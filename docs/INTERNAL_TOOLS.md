@@ -86,7 +86,14 @@ Source: `services/reminder_tool.py`
   checker will never fire).
 - Closes the #1146 gap where the chat agent had no create path and hallucinated a confirmation (the only prior caller
   was `POST /api/reminders`).
-- Routed via the `general` role.
+- Routed via the `general` role, and `presence` (where the router sends „ruf mich um 7 an …“).
+- **By call (#1683, part 2):** only while `TELEPHONY_OUTBOUND_ENABLED` the definition carries `by_call`
+  (`reminder_tool.with_call_option`, swapped in by `agent_tools`; dark = byte-identical text, a stray `by_call` is
+  ignored). `by_call=true` passes the same gate as `internal.phone_call` (`phone_call_tool.own_number`: auth, identified
+  turn, `telephony.call`, confirmed number) or is refused, and stores `reminders.delivery_channel="call"`. At FIRING
+  time `reminder_service._fire_by_call` re-checks that gate and rings („Hier ist Renfield. Erinnerung: …“, purpose
+  `reminder`); any doubt (flag, role, number, rate, lock, gateway) = the ordinary notification. A placed call keeps its
+  claim (never a second ring); not answered → notice „Erinnerung (Anruf nicht angenommen)“ via `call_result`.
 - Confirms the firing time in LOCAL time (`reminder_service.naive_utc_to_local`); the row stores naive UTC. Before
   #264 the confirmation printed the stored UTC, so "um 18:00" came back as "16:00" for a CEST user.
 
@@ -110,7 +117,8 @@ Source: `services/reminder_tool.py` (#264)
 
 ### `internal.phone_call`
 
-„Ruf mich an und sag mir …“ (#1683, Telefonie Phase 4). Role `presence` (the router sends „ruf mich an“
+„Ruf mich an und sag mir …“ (#1683, Telefonie Phase 4). Rings NOW; a later time is `internal.create_reminder` with
+`by_call` (both in role `presence`). Role `presence` (the router sends „ruf mich an“
 there; `general` sees it too). Rings `users.call_number` of the injected `user_id` --
 the number is never a tool argument and is set only after a code call to it was confirmed
 (`/api/preferences/call-number`). Piper speaks „Hier ist Renfield. <message>“ (8 kHz WAV, repeated when short,
