@@ -147,6 +147,7 @@ class ReminderService:
         room: str | None = None,
         user_id: int | None = None,
         session_id: str | None = None,
+        delivery_channel: str | None = None,
     ) -> Reminder:
         """Create a new reminder. Parses trigger_at_str as relative or absolute."""
         parsed = self.parse_duration(trigger_at_str)
@@ -182,6 +183,7 @@ class ReminderService:
             user_id=user_id,
             session_id=session_id,
             status=REMINDER_PENDING,
+            delivery_channel=delivery_channel,
         )
         self.db.add(reminder)
         await self.db.commit()
@@ -275,6 +277,47 @@ class ReminderService:
             await self.db.commit()
 
 
+async def _fire_by_call(reminder: Reminder) -> bool:
+    """Ring the owner for a reminder marked "call" (#1683). False = deliver as notification instead.
+
+    Re-checks everything at FIRING time (flag, permission, confirmed number): the role or the
+    number may have changed since the reminder was set. Never raises -- any doubt means the
+    ordinary notification, so a reminder is never lost. A call that is not answered comes back
+    as ``call_result`` and becomes a notification there (``telephony_outbound``).
+    """
+    from models.database import REMINDER_CHANNEL_CALL
+
+    if reminder.delivery_channel != REMINDER_CHANNEL_CALL or reminder.user_id is None:
+        return False
+    try:
+        from sqlalchemy.orm import selectinload
+
+        from models.database import User
+        from services import telephony_outbound
+        from services.database import AsyncSessionLocal
+        from services.phone_call_tool import own_number
+
+        if not telephony_outbound.enabled():
+            return False
+        async with AsyncSessionLocal() as db:
+            user = (
+                await db.execute(select(User).options(selectinload(User.role)).where(User.id == reminder.user_id))
+            ).scalar_one_or_none()
+            permissions = user.get_permissions() if user is not None else []
+        number, refusal = await own_number(reminder.user_id, permissions)
+        if refusal:
+            logger.info(f"⏰ Reminder #{reminder.id}: no call, falls back to a notification")
+            return False
+        text = " ".join(reminder.message.split())[: settings.telephony_call_max_chars]
+        await telephony_outbound.place_call(
+            user_id=reminder.user_id, number=number, text=f"Erinnerung: {text}", purpose="reminder"
+        )
+        return True
+    except Exception as e:
+        logger.info(f"⏰ Reminder #{reminder.id}: call not placed ({type(e).__name__}), falls back to a notification")
+        return False
+
+
 async def check_due_reminders():
     """Check for and fire due reminders. Called periodically by lifecycle."""
     if not settings.proactive_reminders_enabled:
@@ -293,6 +336,16 @@ async def check_due_reminders():
                 # must stay silent (#264 race).
                 if not await service.claim_for_firing(reminder.id):
                     logger.info(f"⏰ Reminder #{reminder.id} skipped: cancelled before it fired")
+                    continue
+                if await _fire_by_call(reminder):
+                    # The phone rings already: never release the claim, a retry would ring twice.
+                    try:
+                        await service.mark_fired(reminder.id)
+                        logger.info(f"⏰ Reminder #{reminder.id} fired as a call")
+                    except Exception as e:
+                        logger.warning(
+                            f"⚠️ Reminder #{reminder.id} called, stays claimed: {error_text_without_content(e)}"
+                        )
                     continue
                 try:
                     notification_service = NotificationService(db)

@@ -234,8 +234,10 @@ class AgentToolRegistry:
 
         if telephony_outbound.enabled():
             from services.phone_call_tool import PHONE_CALL_TOOL
+            from services.reminder_tool import with_call_option
 
             platform_tools.update(PHONE_CALL_TOOL)
+            platform_tools["internal.create_reminder"] = with_call_option(platform_tools["internal.create_reminder"])
         # Simba tools only where the Simba MCP is present (per-instance-optional —
         # a Simba-less instance carries no Simba tool artifact).
         if simba_available:

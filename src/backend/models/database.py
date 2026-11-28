@@ -1640,6 +1640,7 @@ class NotificationSuppression(Base):
 # Reminder Status Constants
 REMINDER_PENDING = "pending"
 REMINDER_FIRED = "fired"
+REMINDER_CHANNEL_CALL = "call"  # reminders.delivery_channel: ring the owner's confirmed number (#1683)
 REMINDER_CANCELLED = "cancelled"
 
 
@@ -1662,6 +1663,8 @@ class Reminder(Base):
     # The notification this reminder produced when it fired. SET NULL: the
     # hourly cleanup deletes it once expired, the reminder stays (#1585).
     notification_id = Column(Integer, ForeignKey("notifications.id", ondelete="SET NULL"), nullable=True)
+    # NULL = notification (as always); "call" = ring the owner, notification as fallback (#1683).
+    delivery_channel = Column(String(20), nullable=True)
     created_at = Column(DateTime, default=_utcnow)
     fired_at = Column(DateTime, nullable=True)
 

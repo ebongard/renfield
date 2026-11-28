@@ -192,7 +192,7 @@ async def _send(redis, user_id: int, to: str, text: str, purpose: str, call_id: 
     audio = await synthesize(f"Hier ist Renfield. {text}")
     await redis.set(
         f"{PENDING_PREFIX}{call_id}",
-        json.dumps({"user_id": user_id, "purpose": purpose, "text": text if purpose == "message" else ""}),
+        json.dumps({"user_id": user_id, "purpose": purpose, "text": text if purpose in ("message", "reminder") else ""}),
         ex=PENDING_TTL_SECONDS,
     )
     command = {"type": "place_call", "id": call_id, "to": to, "audio_b64": base64.b64encode(audio).decode()}
@@ -245,6 +245,9 @@ async def _handle_call_result(event: dict) -> None:
             "Bestätigungsanruf " + what,
             "Bitte trage die Nummer erneut ein, um einen neuen Code zu bekommen.",
         )
+    elif pending.get("purpose") == "reminder":
+        title = "Erinnerung (Anruf " + what + ")"
+        message = str(pending.get("text") or "").removeprefix("Erinnerung: ")[: settings.telephony_call_max_chars] or title
     else:
         title = "Anruf von Renfield " + what
         message = str(pending.get("text") or "")[: settings.telephony_call_max_chars] or title
