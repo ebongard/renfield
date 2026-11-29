@@ -86,7 +86,8 @@ Source: `services/reminder_tool.py`
   checker will never fire).
 - Closes the #1146 gap where the chat agent had no create path and hallucinated a confirmation (the only prior caller
   was `POST /api/reminders`).
-- Routed via the `general` role, and `presence` (where the router sends „ruf mich um 7 an …“).
+- Routed via the `reminders` role (with `list_reminders`, `cancel_reminder`, `phone_call`; the router sends
+  „erinnere mich …“ and „ruf mich um 7 an …“ there) and the `general` fallback (null = all).
 - **By call (#1683, part 2):** only while `TELEPHONY_OUTBOUND_ENABLED` the definition carries `by_call`
   (`reminder_tool.with_call_option`, swapped in by `agent_tools`; dark = byte-identical text, a stray `by_call` is
   ignored). `by_call=true` passes the same gate as `internal.phone_call` (`phone_call_tool.own_number`: auth, identified
@@ -118,8 +119,9 @@ Source: `services/reminder_tool.py` (#264)
 ### `internal.phone_call`
 
 „Ruf mich an und sag mir …“ (#1683, Telefonie Phase 4). Rings NOW; a later time is `internal.create_reminder` with
-`by_call` (both in role `presence`). Role `presence` (the router sends „ruf mich an“
-there; `general` sees it too). Rings `users.call_number` of the injected `user_id` --
+`by_call` (both in role `reminders`, the router sends „ruf mich an“ there; `general` sees it too as the
+fallback). Deliberately NOT in `presence`: „ruf alle zum Essen“ is one word away and this rings a real phone
+(measured with `bin/measure-router.py --cases bin/router-cases-reminders.json`). Rings `users.call_number` of the injected `user_id` --
 the number is never a tool argument and is set only after a code call to it was confirmed
 (`/api/preferences/call-number`). Piper speaks „Hier ist Renfield. <message>“ (8 kHz WAV, repeated when short,
 ≤ 58 s), sent as gateway command `place_call`; `call_result` other than `answered` falls back to a personal

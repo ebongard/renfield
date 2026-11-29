@@ -318,7 +318,8 @@
       "general": "General",
       "conversation": "Conversation",
       "knowledge": "Knowledge",
-      "routine": "Routine"
+      "routine": "Routine",
+      "reminders": "Reminders"
     },
     "palette": {
       "title": "Actions",
