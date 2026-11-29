@@ -494,6 +494,8 @@ Renfield ruft an (#1683, `TELEPHONY_OUTBOUND_ENABLED`, dunkel): „Ruf mich an u
 Telefon mit der Nummer der Instanz als Absender und spricht die Nachricht. Angerufen wird nur die eigene Nummer aus
 „Mein Konto“, die erst nach einem Bestätigungsanruf mit sechsstelligem Code gilt. Nimmt niemand ab, kommt die
 Nachricht als Meldung. Berechtigung `telephony.call` (Admin, Familie); höchstens `TELEPHONY_CALL_PER_HOUR` Anrufe.
+Erinnerung per Anruf: „Ruf mich um 7 an und erinnere mich an …“ legt eine Erinnerung an, die zur Zeit anruft; geht
+das nicht (Nummer, Berechtigung, Gateway) oder nimmt niemand ab, kommt sie als Meldung.
 
 ### Benachrichtigungs-Glocke (#1653, `NOTIFICATION_BELL_ENABLED`, dark)
 

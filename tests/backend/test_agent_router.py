@@ -257,6 +257,40 @@ class TestParseRoles:
         assert "internal.media_control" in roles["smart_home"].internal_tools
 
     @pytest.mark.unit
+    def test_real_config_reminders_role_owns_the_phone(self):
+        """#1683: "ruf mich an" / "erinnere mich" go to the small `reminders`
+        role. The phone tool rings a real phone, so it must NOT sit in presence
+        ("ruf alle zum Essen" is one word away) — only there and in the general
+        fallback (null = all). No utterances: they would switch on the semantic
+        fast path for every turn."""
+        from pathlib import Path
+
+        config_file = next(
+            (p / "config" / "agent_roles.yaml"
+             for p in Path(__file__).resolve().parents
+             if (p / "config" / "agent_roles.yaml").exists()),
+            None,
+        )
+        if config_file is None:
+            pytest.skip("config/agent_roles.yaml not present in this environment")
+        raw = load_roles_config(str(config_file))
+        roles = _parse_roles(raw)
+        rem = roles["reminders"]
+        assert rem.mcp_servers == []
+        assert set(rem.internal_tools) == {
+            "internal.create_reminder", "internal.list_reminders",
+            "internal.cancel_reminder", "internal.phone_call",
+        }
+        assert "utterances" not in raw["roles"]["reminders"]
+        assert roles["general"].internal_tools is None
+        holders = {n for n, r in roles.items()
+                   if r.internal_tools and "internal.phone_call" in r.internal_tools}
+        assert holders == {"reminders"}
+        router = AgentRouter(raw)
+        assert router.role_for_intent("internal.phone_call") == "reminders"
+        assert router.role_for_intent("internal.create_reminder") == "reminders"
+
+    @pytest.mark.unit
     def test_conversation_role_no_agent_loop(self):
         roles = _parse_roles(SAMPLE_CONFIG)
         role = roles["conversation"]

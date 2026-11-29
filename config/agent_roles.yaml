@@ -91,11 +91,24 @@ roles:
 
   presence:
     description:
-      de: "Anwesenheit & Nachrichten ausrichten: Wo ist eine Person, wer ist zuhause, in welchem Raum ist jemand; einer Person etwas ausrichten/Bescheid sagen/ansagen ('sag ihm/ihr ...', 'richte X aus'); ODER eine Rundansage an ALLE im Haus ('Ansage an alle', 'sag allen Bescheid', 'ruf alle zum Essen', 'Durchsage'); ODER MICH SELBST auf dem Handy anrufen ('ruf mich an und sag mir ...', 'ruf mich auf dem Handy an')"
-      en: "Presence & relaying messages: where is a person, who is home, which room is someone in; relay/announce a message to a person ('tell him/her ...', 'let X know ...'); OR a house-wide announcement to EVERYONE ('announce to all', 'tell everyone', 'call everyone for dinner'); OR phone ME on my mobile ('call me and tell me ...', 'ring my phone')"
+      de: "Anwesenheit & Nachrichten ausrichten: Wo ist eine Person, wer ist zuhause, in welchem Raum ist jemand; einer Person etwas ausrichten/Bescheid sagen/ansagen ('sag ihm/ihr ...', 'richte X aus'); ODER eine Rundansage an ALLE im Haus ('Ansage an alle', 'sag allen Bescheid', 'ruf alle zum Essen', 'Durchsage')"
+      en: "Presence & relaying messages: where is a person, who is home, which room is someone in; relay/announce a message to a person ('tell him/her ...', 'let X know ...'); OR a house-wide announcement to EVERYONE ('announce to all', 'tell everyone', 'call everyone for dinner')"
     mcp_servers: []
-    internal_tools: [internal.get_user_location, internal.get_all_presence, internal.announce_in_room, internal.broadcast_announcement, internal.presence_history, internal.presence_map, internal.phone_call]
+    internal_tools: [internal.get_user_location, internal.get_all_presence, internal.announce_in_room, internal.broadcast_announcement, internal.presence_history, internal.presence_map]
     max_steps: 5
+    prompt_key: agent_prompt
+
+  reminders:
+    description:
+      de: "Erinnerungen & Anrufe an MICH: eine zeitbasierte ERINNERUNG oder einen TIMER anlegen, auflisten oder abbrechen ('erinnere mich in X Minuten an ...', 'erinnere mich um HH:MM an ...', 'stell einen Timer auf ...', 'sag mir in einer Stunde Bescheid', 'welche Erinnerungen laufen?', 'brich die Erinnerung ab'); ODER MICH SELBST auf dem Handy anrufen, jetzt oder zu einer Uhrzeit ('ruf mich an und sag mir ...', 'ruf mich um 7 an und erinnere mich an ...'). NICHT fuer andere Personen oder alle im Haus (das ist 'presence'), NICHT fuer Routinen wie Gute Nacht (das ist 'routine'), NICHT fuer KALENDER-TERMINE eintragen/anzeigen/verschieben (das ist 'general')"
+      en: "Reminders & calls to ME: set, list or cancel a time-based REMINDER or TIMER ('remind me in X minutes to ...', 'remind me at HH:MM to ...', 'set a timer for ...', 'let me know in an hour', 'which reminders are running?', 'cancel the reminder'); OR phone ME on my mobile, now or at a set time ('call me and tell me ...', 'call me at 7 and remind me ...'). NOT for other people or everyone in the house (that is 'presence'), NOT for routines like good night (that is 'routine'), NOT for adding/showing/moving CALENDAR EVENTS (that is 'general')"
+    # Own role (#1683): phone_call rings a real phone, so it sits in a small role
+    # next to the reminder tools instead of in presence ("ruf mich an" vs "ruf alle
+    # zum Essen"). No utterances: they would switch on the semantic fast path for
+    # every turn. general keeps all tools as the fallback.
+    mcp_servers: []
+    internal_tools: [internal.create_reminder, internal.list_reminders, internal.cancel_reminder, internal.phone_call]
+    max_steps: 4
     prompt_key: agent_prompt
 
   routine:
@@ -115,8 +128,8 @@ roles:
 
   general:
     description:
-      de: "Allgemein: Komplexe oder domainuebergreifende Anfragen; AUCH das Anlegen, Auflisten und Abbrechen einer zeitbasierten ERINNERUNG/eines TIMERS ('erinnere mich in X Minuten/Stunden daran ...', 'erinnere mich um HH:MM an ...', 'welche Erinnerungen/Timer laufen?', 'brich die Erinnerung an ... ab'); AUCH wenn der Nutzer Daten oder Fakten ausdruecklich als LISTE oder TABELLE dargestellt haben moechte (z.B. 'liste ... auf', 'zeig mir eine Liste/Tabelle von ...', 'erstelle eine Tabelle mit/der ...', 'vergleiche ... als Tabelle')"
-      en: "General: complex or cross-domain queries; ALSO setting, listing and cancelling a time-based REMINDER/TIMER ('remind me in X minutes/hours to ...', 'remind me at HH:MM to ...', 'which reminders/timers are running?', 'cancel the reminder about ...'); ALSO when the user explicitly wants data or facts shown as a LIST or TABLE (e.g. 'list ...', 'show me a list/table of ...', 'create a table of ...', 'compare ... as a table')"
+      de: "Allgemein: Komplexe oder domainuebergreifende Anfragen; AUCH KALENDER: Termine eintragen, anzeigen, verschieben, absagen ('trag einen Termin ein', 'was steht morgen im Kalender?'); AUCH wenn der Nutzer Daten oder Fakten ausdruecklich als LISTE oder TABELLE dargestellt haben moechte (z.B. 'liste ... auf', 'zeig mir eine Liste/Tabelle von ...', 'erstelle eine Tabelle mit/der ...', 'vergleiche ... als Tabelle')"
+      en: "General: complex or cross-domain queries; ALSO CALENDAR: add, show, move, cancel events ('add an appointment', 'what is in my calendar tomorrow?'); ALSO when the user explicitly wants data or facts shown as a LIST or TABLE (e.g. 'list ...', 'show me a list/table of ...', 'create a table of ...', 'compare ... as a table')"
     mcp_servers: null
     internal_tools: null
     max_steps: 12

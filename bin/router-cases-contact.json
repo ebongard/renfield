@@ -18,7 +18,7 @@
   {"task": "Wie hoch war die letzte Stromrechnung laut Dokument?", "expect": ["knowledge", "documents"]},
   {"task": "Scanne das Dokument", "expect": "documents"},
   {"task": "Wie viele Dokumente sind noch nicht in Paperless?", "expect": "documents"},
-  {"task": "Erinnere mich in 10 Minuten an den Tee", "expect": "general"},
+  {"task": "Erinnere mich in 10 Minuten an den Tee", "expect": "reminders"},
   {"task": "Mach das Licht im Wohnzimmer an", "expect": "smart_home"},
   {"task": "Wer ist gerade zuhause?", "expect": "presence"},
   {"task": "Spiel Radio im Bad", "expect": "media"},

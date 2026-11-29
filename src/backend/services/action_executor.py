@@ -116,6 +116,7 @@ class ActionExecutor:
             from services.reminder_tool import create_reminder
             return await create_reminder(
                 parameters, user_id=user_id, session_id=self.session_id,
+                user_permissions=user_permissions,
             )
 
         # Call the asker on their OWN confirmed number (#1683). user_id + permissions
