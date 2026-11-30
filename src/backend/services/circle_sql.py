@@ -33,7 +33,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from models.database import TIER_PUBLIC
+from models.database import MIN_PEER_GRANTED_TIER, TIER_PUBLIC
 
 
 @dataclass(frozen=True)
@@ -60,6 +60,12 @@ class PeerScope:
 
     owner_id: int
     tier: int
+
+    def __post_init__(self) -> None:
+        # Fail closed: a peer can never be granted "self" (tier 0) or a tier
+        # off the ladder, whatever row or caller produced the number.
+        if not (MIN_PEER_GRANTED_TIER <= int(self.tier) <= TIER_PUBLIC):
+            raise ValueError(f"PeerScope: tier {self.tier} is not grantable to a peer")
 
 
 def circles_filter_clause(

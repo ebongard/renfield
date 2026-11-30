@@ -3039,6 +3039,12 @@ TIER_HOUSEHOLD = 2
 TIER_EXTENDED = 3
 TIER_PUBLIC = 4
 
+# The lowest tier a federation pairing may grant. Tier 0 ("self") is owner-only:
+# granting it to another instance would open everything the owner keeps for
+# themselves. Enforced in the pairing routes, the pairing service, the
+# ``peer_users`` CHECK constraint and ``circle_sql.PeerScope``.
+MIN_PEER_GRANTED_TIER = TIER_TRUSTED
+
 # Atom type discriminators — one per source table the polymorphic registry
 # wraps. Keep in sync with PolymorphicAtomStore source dispatch.
 # 'kb_chunk' was retired in pc20260423_atoms_per_document; historical alembic
@@ -3661,7 +3667,8 @@ class PeerUser(Base):
     #: (`granted_tier <= atom.circle_tier`). 0 would open everything, 4 only
     #: public rows. The default is therefore 4, the narrowest tier -- a peer
     #: that comes into existence through a gap without an explicit grant sees
-    #: nothing.
+    #: nothing. 0 is refused outright (``MIN_PEER_GRANTED_TIER``, CHECK
+    #: ``ck_peer_users_granted_tier``): self stays the owner's.
     granted_tier = Column(Integer, nullable=False, server_default="4", default=4)
 
     # {endpoint_url, transport, tls_fingerprint, relay_via}
@@ -3677,6 +3684,9 @@ class PeerUser(Base):
         Index("uq_peer_users_owner_pubkey", "circle_owner_id", "remote_pubkey", unique=True),
         # Verify-signature lookups pivot on remote_pubkey across all owners.
         Index("idx_peer_users_pubkey", "remote_pubkey"),
+        # Never "self" (tier 0) to another instance. Same name and expression
+        # as in `pc20261130_peer_tier_floor`.
+        CheckConstraint("granted_tier BETWEEN 1 AND 4", name="ck_peer_users_granted_tier"),
     )
 
     owner = relationship("User", foreign_keys=[circle_owner_id])

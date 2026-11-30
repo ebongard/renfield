@@ -28,7 +28,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from models.database import FederationUserLink, PeerUser, User
+from models.database import (
+    MIN_PEER_GRANTED_TIER,
+    TIER_PUBLIC,
+    FederationUserLink,
+    PeerUser,
+    User,
+)
 from services.auth_service import get_user_or_default
 from services.database import get_db
 from services.federation_identity import get_federation_identity
@@ -158,13 +164,13 @@ class CreateOfferRequest(BaseModel):
 
 class AcceptOfferRequest(BaseModel):
     offer: PairingOffer
-    my_tier_for_you: int = Field(..., ge=0, le=4)
+    my_tier_for_you: int = Field(..., ge=MIN_PEER_GRANTED_TIER, le=TIER_PUBLIC)
     accepted_endpoints: list[dict] = Field(default_factory=list)
 
 
 class CompleteHandshakeRequest(BaseModel):
     response: PairingResponse
-    their_tier_for_me: int = Field(..., ge=0, le=4)
+    their_tier_for_me: int = Field(..., ge=MIN_PEER_GRANTED_TIER, le=TIER_PUBLIC)
 
 
 class IdentityResponse(BaseModel):
