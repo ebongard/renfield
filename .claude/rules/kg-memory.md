@@ -41,12 +41,18 @@ exact name → surface-form (jsonb `@>`) → embedding (**SAME-TIER only** + hig
   a collapsed duplicate hands its lowest `tier_cap` to the survivor.
 
 ## Edge tier = LEAST(subject, object, tier_cap) (#1625)
-- `tier_cap` = tier of the most private source document (NULL = no document). It only goes DOWN. The rule lives
+- `tier_cap` = tier of the most private source document, or 0 for an edge a CONVERSATION TURN created (#1688);
+  NULL = neither. It only goes DOWN. The rule lives
   ONCE in `services/kg_edge_tier.py`; every recompute calls it — a cap-blind `LEAST(s.circle_tier, o.circle_tier)`
   anywhere else silently lifts the cap on the next entity tier change (`test_kg_edge_tier.py` greps for it).
 - The ingest hook READS the document tier (`_source_tier_cap`), it is not passed in; no document = cap 0 (fail-closed).
   It re-caps at its END (`_reconcile_document_edges`): extraction takes minutes, the document may be lowered meanwhile.
 - A direct `update_tier` on a `kg_edge` atom is CLAMPED (`clamp_edge_tier`): lowering is free, lifting above the rule is not.
+- 🛑 A turn caps only the edge it CREATES (`save_relation(new_edge_cap=TURN_EDGE_CAP)`); re-asserting an existing edge
+  leaves tier and cap alone — the extraction reads the assistant's answer, which repeats shared facts, and lowering on
+  each repetition would empty the shared graph. Documents keep `tier_cap` (lowers). Never pass both. A turn edge is
+  shared by an explicit grant on its atom (a tier lift is clamped); a merge onto an identical shared edge keeps the
+  lowest cap (over-restricted on purpose). Pre-#1688 turn edges stay uncapped.
 - Entity tier is NOT capped by a document — the private part is the edge. Pre-cutover document edges stay uncapped (D-2a).
 - FOR UPDATE + `services/merge_guard.is_already_merged`; reparent `kg_relations`, re-dedup, follow
   `conversation_memories.subject_entity_id`, tombstone the loser. Cross-user pairs are refused.

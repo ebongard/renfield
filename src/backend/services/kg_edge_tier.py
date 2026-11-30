@@ -5,10 +5,17 @@ the document it was extracted from:
 
     kg_relations.circle_tier = LEAST(subject tier, object tier, tier_cap)
 
-``tier_cap`` is the tier of the most private document that asserted the edge
-(NULL = no document source, no cap). It only ever goes DOWN: a document made
-more open later does not raise it, because the edge may also come from a source
-that is not recorded (``source_session_id`` holds the first source only).
+``tier_cap`` is the tier of the most private document that asserted the edge,
+or ``TURN_EDGE_CAP`` for an edge a conversation turn created (NULL = neither,
+no cap). It only ever goes DOWN: a document made more open later does not raise
+it, because the edge may also come from a source that is not recorded
+(``source_session_id`` holds the first source only).
+
+A conversation turn caps only the edge it CREATES. Re-asserting an existing
+edge leaves its tier and cap alone: the extraction reads the assistant's answer
+too, which keeps repeating shared facts, and lowering on every repetition would
+pull household edges out of the shared graph. Nothing leaks that way — the
+existing edge is already visible at its tier.
 
 Every recompute of an edge tier goes through this module. A copy of the old
 endpoints-only ``LEAST`` elsewhere would silently undo the cap on the next
@@ -19,7 +26,13 @@ from __future__ import annotations
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from models.database import ATOM_TYPE_KG_EDGE, TIER_PUBLIC
+from models.database import ATOM_TYPE_KG_EDGE, TIER_PUBLIC, TIER_SELF
+
+# A conversation turn is its speaker's own: an edge it creates is capped like
+# the turn's memories (tier 0, the owner shares it on purpose — by an explicit
+# grant). Without the cap, a private sentence relating two household entities
+# became a household edge.
+TURN_EDGE_CAP = TIER_SELF
 
 # The tier of edge ``r`` from its endpoints ``s`` / ``o`` and its own cap.
 EDGE_TIER_SQL = f"LEAST(s.circle_tier, o.circle_tier, COALESCE(r.tier_cap, {TIER_PUBLIC}))"
