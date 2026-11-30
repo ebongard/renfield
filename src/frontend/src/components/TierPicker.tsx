@@ -33,6 +33,9 @@ const ALL_TIERS: CircleTier[] = [0, 1, 2, 3, 4];
 export default function TierPicker({ value, onChange, disabled = false, className = '', variant = 'pills', minTier = 0 }: TierPickerProps) {
   const { t } = useTranslation();
   const tiers = ALL_TIERS.filter((tier) => tier >= minTier);
+  // A value below the floor (e.g. a parent's 0 with minTier=1) is shown as
+  // the floor: no blank select, and one pill stays reachable by Tab.
+  const shown: CircleTier = Math.max(minTier, value ?? minTier) as CircleTier;
   const buttonRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   // Track which tier *we* just moved to via keyboard so we can restore focus
@@ -59,7 +62,7 @@ export default function TierPicker({ value, onChange, disabled = false, classNam
   // PairResponderModal, TierControlPopover: "pills"; WissenDetailDrawer:
   // "compact"). The first variable variant would be a crash.
   if (variant === 'compact') {
-    const current: CircleTier = (value != null ? (value as CircleTier) : minTier);
+    const current: CircleTier = shown;
     return (
       <select
         aria-label={t('circles.tierPickerLabel')}
@@ -106,7 +109,7 @@ export default function TierPicker({ value, onChange, disabled = false, classNam
 
   // Roving tabindex: only one button is tabbable. Default to the selected
   // one, or the lowest offered tier if `value` is undefined.
-  const focusedTier: CircleTier = (value != null ? (value as CircleTier) : minTier);
+  const focusedTier: CircleTier = shown;
 
   return (
     <div

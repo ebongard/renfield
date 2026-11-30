@@ -456,12 +456,11 @@ class PairingService:
 
         # Non-mutating as well, so it stands before the nonce is consumed.
         await _refuse_unacceptable_endpoints(response.accepted_endpoints)
+        _refuse_ungrantable_tier(their_tier_for_me)
 
         # Only now consume the nonce (single-use, user-bound).
         if not _pop_cached_nonce(response.nonce, current_user.id):
             raise PairingError("Handshake nonce expired, unknown, or issued to a different user")
-
-        _refuse_ungrantable_tier(their_tier_for_me)
 
         # F5e — TOFU-capture the responder's TLS fingerprint.
         transport_config = await _with_tofu_fingerprint(response.accepted_endpoints)

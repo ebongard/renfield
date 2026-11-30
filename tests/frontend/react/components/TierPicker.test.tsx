@@ -95,4 +95,11 @@ describe('TierPicker', () => {
     ).map((o) => o.value);
     expect(values).toEqual(['1', '2', '3', '4']);
   });
+
+  it('shows a value below minTier as the floor', () => {
+    const { rerender } = render(<TierPicker value={0} onChange={vi.fn()} minTier={1} />);
+    expect(screen.getAllByRole('radio')[0]).toHaveAttribute('tabindex', '0');
+    rerender(<TierPicker value={0} onChange={vi.fn()} minTier={1} variant="compact" />);
+    expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('1');
+  });
 });
