@@ -47,14 +47,16 @@ async def _make_user(db: AsyncSession, name: str) -> User:
     return u
 
 
-async def _entity(db, owner, name, *, tier: int, with_atom: bool = False) -> KGEntity:
+async def _entity(
+    db, owner, name, *, tier: int, with_atom: bool = False, etype: str = "organization",
+) -> KGEntity:
     atom_id = None
     if with_atom:
         atom_id = f"00000000-0000-0000-1625-{_next():012d}"
         db.add(Atom(atom_id=atom_id, atom_type="kg_node", source_table="kg_entities",
                     source_id="0", owner_user_id=owner.id, policy={"tier": tier}))
         await db.flush()
-    e = KGEntity(user_id=owner.id, name=name, entity_type="organization",
+    e = KGEntity(user_id=owner.id, name=name, entity_type=etype,
                  circle_tier=tier, atom_id=atom_id)
     db.add(e)
     await db.flush()
@@ -148,6 +150,110 @@ class TestSaveRelation:
             source_session_id="doc:3", tier_cap=4,
         )
         assert await _edge_state(pg_db_session, first.id) == (0, 0, 0)
+
+
+class _Reply:
+    """Stands in for the extraction model's chat reply."""
+
+    def __init__(self, content: str):
+        self.message = type("M", (), {"content": content})()
+
+
+class _Client:
+    def __init__(self, content: str):
+        self._content = content
+
+    async def chat(self, **_kw):
+        return _Reply(self._content)
+
+
+_TURN_JSON = (
+    '{"entities": [{"name": "Anna", "type": "person"}, {"name": "Bonn", "type": "place"}],'
+    ' "relations": [{"subject": "Anna", "predicate": "lives_in", "object": "Bonn",'
+    ' "confidence": 0.9}]}'
+)
+
+
+async def _turn(db, monkeypatch, speaker, anna, bonn) -> list:
+    """Run one conversation turn's KG extraction that relates Anna and Bonn."""
+    svc = KnowledgeGraphService(db)
+    svc._chat_client = _Client(_TURN_JSON)
+    by_name = {"anna": anna, "bonn": bonn}
+
+    async def _resolve(name, *_a, **_kw):
+        return by_name[name.lower()]
+
+    monkeypatch.setattr(svc, "resolve_entity", _resolve)
+    _entities, relations = await svc.extract_and_save(
+        "Anna wohnt jetzt in Bonn.", "Notiert.", user_id=speaker.id,
+    )
+    return relations
+
+
+class TestConversationTurn:
+    """A turn's edge between two shared entities stays the speaker's own."""
+
+    pytestmark = [pytest.mark.postgres, pytest.mark.asyncio]
+
+    async def test_a_new_edge_from_a_turn_is_private(self, pg_db_session, monkeypatch):
+        _commit_as_flush(pg_db_session, monkeypatch)
+        owner = await _make_user(pg_db_session, "turn_new")
+        anna = await _entity(pg_db_session, owner, "Anna", tier=2, etype="person")
+        bonn = await _entity(pg_db_session, owner, "Bonn", tier=2, etype="place")
+        [rel] = await _turn(pg_db_session, monkeypatch, owner, anna, bonn)
+        # Before the fix: (2, None, 2) — visible to the whole household.
+        assert await _edge_state(pg_db_session, rel.id) == (0, 0, 0)
+
+    async def test_the_cap_survives_a_later_entity_tier_change(self, pg_db_session, monkeypatch):
+        _commit_as_flush(pg_db_session, monkeypatch)
+        owner = await _make_user(pg_db_session, "turn_retier")
+        anna = await _entity(pg_db_session, owner, "Anna", tier=2, etype="person")
+        bonn = await _entity(pg_db_session, owner, "Bonn", tier=2, etype="place")
+        [rel] = await _turn(pg_db_session, monkeypatch, owner, anna, bonn)
+        svc = KnowledgeGraphService(pg_db_session)
+        await svc.update_entity_circle_tier(anna.id, 4)
+        await svc.update_entity_circle_tier(bonn.id, 4)
+        assert await _edge_state(pg_db_session, rel.id) == (0, 0, 0)
+
+    async def test_a_turn_repeating_a_shared_edge_leaves_it_shared(
+        self, pg_db_session, monkeypatch,
+    ):
+        # The assistant's answer repeats known facts all the time; a repetition
+        # must not pull a household edge out of the shared graph.
+        _commit_as_flush(pg_db_session, monkeypatch)
+        owner = await _make_user(pg_db_session, "turn_repeat")
+        anna = await _entity(pg_db_session, owner, "Anna", tier=2, etype="person")
+        bonn = await _entity(pg_db_session, owner, "Bonn", tier=2, etype="place")
+        shared = await KnowledgeGraphService(pg_db_session).save_relation(
+            subject_id=anna.id, predicate="lives_in", object_id=bonn.id, user_id=owner.id,
+        )
+        [rel] = await _turn(pg_db_session, monkeypatch, owner, anna, bonn)
+        assert rel.id == shared.id
+        assert await _edge_state(pg_db_session, shared.id) == (2, None, 2)
+
+    async def test_a_document_cap_still_lowers_a_turn_edge_only_further(
+        self, pg_db_session, monkeypatch,
+    ):
+        _commit_as_flush(pg_db_session, monkeypatch)
+        owner = await _make_user(pg_db_session, "turn_doc")
+        anna = await _entity(pg_db_session, owner, "Anna", tier=2, etype="person")
+        bonn = await _entity(pg_db_session, owner, "Bonn", tier=2, etype="place")
+        [rel] = await _turn(pg_db_session, monkeypatch, owner, anna, bonn)
+        await KnowledgeGraphService(pg_db_session).save_relation(
+            subject_id=anna.id, predicate="lives_in", object_id=bonn.id, user_id=owner.id,
+            source_session_id="doc:5", tier_cap=2,
+        )
+        assert await _edge_state(pg_db_session, rel.id) == (0, 0, 0)
+
+    async def test_both_caps_at_once_is_a_caller_error(self, pg_db_session):
+        owner = await _make_user(pg_db_session, "turn_both")
+        a = await _entity(pg_db_session, owner, "Org V", tier=2)
+        b = await _entity(pg_db_session, owner, "Org W", tier=2)
+        with pytest.raises(ValueError):
+            await KnowledgeGraphService(pg_db_session).save_relation(
+                subject_id=a.id, predicate="kennt", object_id=b.id, user_id=owner.id,
+                tier_cap=2, new_edge_cap=0,
+            )
 
 
 class TestRecomputeKeepsTheCap:

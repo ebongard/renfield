@@ -29,6 +29,7 @@ from services.atom_owner import AtomOwnerResolverMixin
 from services.contact_point_tier import recompute_entity_contact_point_tiers
 from services.contact_points import delete_entity_contact_points, reparent_contact_points
 from services.kg_edge_tier import (
+    TURN_EDGE_CAP,
     cap_document_edges,
     capped_edge_tier,
     document_source_ref,
@@ -810,6 +811,7 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
         stated_by_user_id: int | None = None,
         source_message_id: int | None = None,
         tier_cap: int | None = None,
+        new_edge_cap: int | None = None,
     ) -> KGRelation:
         """Save a relation, deduplicating same subject+predicate+object.
 
@@ -819,7 +821,13 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
         ``tier_cap`` is the tier of the source document (#1625): the edge is never
         more open than it. A re-asserted identical triple takes the lower cap and
         drops its tier to it; it never rises (``services/kg_edge_tier.py``).
+
+        ``new_edge_cap`` caps only an edge this call CREATES (a conversation
+        turn, ``TURN_EDGE_CAP``); an existing edge keeps its tier and cap. Pass
+        one of the two, never both.
         """
+        if tier_cap is not None and new_edge_cap is not None:
+            raise ValueError("save_relation: pass tier_cap or new_edge_cap, not both")
         # Check for existing relation
         query = select(KGRelation).where(
             KGRelation.subject_id == subject_id,
@@ -847,7 +855,9 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
             return existing
 
         # The relation can be no more visible than the more-restricted endpoint
-        # (CEO Finding E) nor than its source document (#1625).
+        # (CEO Finding E) nor than its source document (#1625) or turn.
+        if tier_cap is None:
+            tier_cap = new_edge_cap
         endpoints = (await self.db.execute(
             select(KGEntity.circle_tier).where(KGEntity.id.in_([subject_id, object_id]))
         )).scalars().all()
@@ -1214,6 +1224,7 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
                 confidence=conf,
                 source_session_id=session_id,
                 stated_by_user_id=user_id,  # the authenticated speaker asserted it
+                new_edge_cap=TURN_EDGE_CAP,
             )
             saved_relations.append(relation)
 
