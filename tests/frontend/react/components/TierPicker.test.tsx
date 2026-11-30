@@ -75,4 +75,24 @@ describe('TierPicker', () => {
     fireEvent.keyDown(screen.getAllByRole('radio')[4], { key: 'ArrowRight' });
     expect(onChange).toHaveBeenCalledWith(4);
   });
+
+  // A federation pairing passes minTier={1}: "self" is never offered to
+  // another instance — not as a pill, not as an option, not by keyboard.
+  it('never offers a tier below minTier', () => {
+    const onChange = vi.fn();
+    const { rerender } = render(<TierPicker value={1} onChange={onChange} minTier={1} />);
+    const radios = screen.getAllByRole('radio');
+    expect(radios).toHaveLength(4);
+    fireEvent.keyDown(radios[0], { key: 'ArrowLeft' });
+    expect(onChange).toHaveBeenCalledWith(1);
+    onChange.mockClear();
+    fireEvent.keyDown(radios[2], { key: 'Home' });
+    expect(onChange).toHaveBeenCalledWith(1);
+
+    rerender(<TierPicker value={1} onChange={onChange} minTier={1} variant="compact" />);
+    const values = Array.from(
+      (screen.getByRole('combobox') as HTMLSelectElement).querySelectorAll('option'),
+    ).map((o) => o.value);
+    expect(values).toEqual(['1', '2', '3', '4']);
+  });
 });

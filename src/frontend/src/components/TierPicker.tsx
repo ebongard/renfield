@@ -21,12 +21,18 @@ interface TierPickerProps {
    * picker per page reads clearly.
    */
   variant?: 'pills' | 'compact';
+  /**
+   * Lowest tier offered. A federation pairing passes 1: tier 0 ("self") is
+   * owner-only and must never be granted to another instance.
+   */
+  minTier?: CircleTier;
 }
 
 const ALL_TIERS: CircleTier[] = [0, 1, 2, 3, 4];
 
-export default function TierPicker({ value, onChange, disabled = false, className = '', variant = 'pills' }: TierPickerProps) {
+export default function TierPicker({ value, onChange, disabled = false, className = '', variant = 'pills', minTier = 0 }: TierPickerProps) {
   const { t } = useTranslation();
+  const tiers = ALL_TIERS.filter((tier) => tier >= minTier);
   const buttonRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   // Track which tier *we* just moved to via keyboard so we can restore focus
@@ -53,7 +59,7 @@ export default function TierPicker({ value, onChange, disabled = false, classNam
   // PairResponderModal, TierControlPopover: "pills"; WissenDetailDrawer:
   // "compact"). The first variable variant would be a crash.
   if (variant === 'compact') {
-    const current: CircleTier = (value != null ? (value as CircleTier) : 0);
+    const current: CircleTier = (value != null ? (value as CircleTier) : minTier);
     return (
       <select
         aria-label={t('circles.tierPickerLabel')}
@@ -62,7 +68,7 @@ export default function TierPicker({ value, onChange, disabled = false, classNam
         onChange={(e) => onChange(Number(e.target.value) as CircleTier)}
         className={`text-xs font-medium px-2 py-1 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:outline-hidden focus:ring-2 focus:ring-primary-500 disabled:opacity-50 disabled:cursor-not-allowed ${className}`}
       >
-        {ALL_TIERS.map((tier) => (
+        {tiers.map((tier) => (
           <option key={tier} value={tier}>
             {TIER_SYMBOLS[tier]} {t(`circles.tier.${tier}`)}
           </option>
@@ -73,7 +79,7 @@ export default function TierPicker({ value, onChange, disabled = false, classNam
 
   const move = (newTier: number): void => {
     if (disabled) return;
-    const clamped = Math.max(0, Math.min(4, newTier)) as CircleTier;
+    const clamped = Math.max(minTier, Math.min(4, newTier)) as CircleTier;
     pendingFocusTier.current = clamped;
     onChange(clamped);
   };
@@ -88,7 +94,7 @@ export default function TierPicker({ value, onChange, disabled = false, classNam
       move(tier - 1);
     } else if (e.key === 'Home') {
       e.preventDefault();
-      move(0);
+      move(minTier);
     } else if (e.key === 'End') {
       e.preventDefault();
       move(4);
@@ -99,8 +105,8 @@ export default function TierPicker({ value, onChange, disabled = false, classNam
   };
 
   // Roving tabindex: only one button is tabbable. Default to the selected
-  // one, or tier 0 if `value` is undefined.
-  const focusedTier: CircleTier = (value != null ? (value as CircleTier) : 0);
+  // one, or the lowest offered tier if `value` is undefined.
+  const focusedTier: CircleTier = (value != null ? (value as CircleTier) : minTier);
 
   return (
     <div
@@ -108,7 +114,7 @@ export default function TierPicker({ value, onChange, disabled = false, classNam
       aria-label={t('circles.tierPickerLabel')}
       className={`flex flex-wrap gap-2 ${className}`}
     >
-      {ALL_TIERS.map((tier) => {
+      {tiers.map((tier) => {
         const selected = value === tier;
         return (
           <button
