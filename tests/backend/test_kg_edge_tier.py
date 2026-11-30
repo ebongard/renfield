@@ -14,8 +14,18 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from models.database import Atom, Document, KGEntity, KnowledgeBase, Role, User
+from models.database import (
+    Atom,
+    AtomExplicitGrant,
+    CircleMembership,
+    Document,
+    KGEntity,
+    KnowledgeBase,
+    Role,
+    User,
+)
 from services.atom_service import AtomService
+from services.circle_sql import kg_relations_circles_filter
 from services.kg_edge_tier import capped_edge_tier, lowered_cap
 from services.knowledge_graph_service import (
     KnowledgeGraphService,
@@ -244,6 +254,58 @@ class TestConversationTurn:
             source_session_id="doc:5", tier_cap=2,
         )
         assert await _edge_state(pg_db_session, rel.id) == (0, 0, 0)
+
+    async def test_a_housemate_sees_the_entities_but_not_the_turn_edge(
+        self, pg_db_session, monkeypatch,
+    ):
+        """Through the real circle filter: the household member reaches both
+        tier-2 entities, the owner reaches the edge, the housemate does not --
+        until the owner grants that one edge on purpose."""
+        _commit_as_flush(pg_db_session, monkeypatch)
+        owner = await _make_user(pg_db_session, "turn_vis_owner")
+        mate = await _make_user(pg_db_session, "turn_vis_mate")
+        pg_db_session.add(CircleMembership(
+            circle_owner_id=owner.id, member_user_id=mate.id, dimension="tier",
+            value=2, granted_by=owner.id,
+        ))
+        anna = await _entity(pg_db_session, owner, "Anna", tier=2, etype="person")
+        bonn = await _entity(pg_db_session, owner, "Bonn", tier=2, etype="place")
+        [rel] = await _turn(pg_db_session, monkeypatch, owner, anna, bonn)
+
+        async def sees(user) -> bool:
+            clause, params = kg_relations_circles_filter(user.id, alias="r")
+            return bool((await pg_db_session.execute(
+                text(f"SELECT 1 FROM kg_relations r WHERE r.id = :id AND ({clause})"),
+                {**params, "id": rel.id})).scalar())
+
+        assert await sees(owner)
+        assert not await sees(mate)
+        # Sharing is an explicit act: a grant on the edge atom opens it.
+        pg_db_session.add(AtomExplicitGrant(
+            atom_id=rel.atom_id, granted_to_user_id=mate.id, granted_by=owner.id,
+        ))
+        await pg_db_session.flush()
+        assert await sees(mate)
+
+    async def test_a_merge_onto_a_shared_edge_keeps_the_private_cap(
+        self, pg_db_session, monkeypatch,
+    ):
+        """Deliberate, fail closed: when an entity merge folds a turn edge into
+        an identical shared edge, the survivor takes the LOWEST cap (#1625).
+        The shared edge then turns private -- over-restricted, never leaked."""
+        _commit_as_flush(pg_db_session, monkeypatch)
+        owner = await _make_user(pg_db_session, "turn_merge")
+        anna = await _entity(pg_db_session, owner, "Anna", tier=2, etype="person")
+        anna2 = await _entity(pg_db_session, owner, "Anna B.", tier=2, etype="person")
+        bonn = await _entity(pg_db_session, owner, "Bonn", tier=2, etype="place")
+        svc = KnowledgeGraphService(pg_db_session)
+        monkeypatch.setattr(svc, "_get_embedding", _no_embedding)
+        shared = await svc.save_relation(
+            subject_id=anna.id, predicate="lives_in", object_id=bonn.id, user_id=owner.id,
+        )
+        await _turn(pg_db_session, monkeypatch, owner, anna2, bonn)
+        assert await svc.merge_entities(loser_id=anna2.id, winner_id=anna.id) is not None
+        assert await _edge_state(pg_db_session, shared.id) == (0, 0, 0)
 
     async def test_both_caps_at_once_is_a_caller_error(self, pg_db_session):
         owner = await _make_user(pg_db_session, "turn_both")
