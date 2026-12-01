@@ -625,8 +625,9 @@ class TestMemoryContextFormatting:
         memories_str = "- [PREFERENCE] Mag Jazz-Musik\n- [FACT] Heisst Max"
         result = prompt_manager.get(
             "chat", "memory_context_section", lang="de",
-            memories=memories_str
+            memories=memories_str, speaker_line=""
         )
+        assert "{" not in result
 
         assert "ERINNERUNGEN" in result
         assert "[PREFERENCE] Mag Jazz-Musik" in result
@@ -641,8 +642,9 @@ class TestMemoryContextFormatting:
         memories_str = "- [PREFERENCE] Likes jazz"
         result = prompt_manager.get(
             "chat", "memory_context_section", lang="en",
-            memories=memories_str
+            memories=memories_str, speaker_line=""
         )
+        assert "{" not in result
 
         assert "MEMORIES" in result
         assert "[PREFERENCE] Likes jazz" in result
