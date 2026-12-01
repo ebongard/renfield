@@ -947,6 +947,26 @@ def _format_memory_line(m: dict) -> str:
     return f"- [{tag}] {neutralize_delimiters(m.get('content', ''))}"
 
 
+async def _memory_speaker_name(db, user_id: int | None) -> str | None:
+    """The asker's name from the ACCOUNT, to anchor the memory section.
+
+    Without it the model has no name for the user but the ones in subject-tagged
+    lines, and a fact about somebody else ("[FACT · <name>] Name ist <name>",
+    extracted from a dunning letter) became the user's name (2026-11-30). Never
+    taken from a memory. Sanitised like the KG speaker clause: the profile name is
+    user-controlled and lands in the prompt. None when unknown — no line, no guess.
+    """
+    if user_id is None:
+        return None
+    from models.database import User
+    from services.knowledge_graph_service import KnowledgeGraphService
+
+    user = await db.get(User, user_id)
+    if user is None:
+        return None
+    return KnowledgeGraphService._resolve_speaker_name(user)
+
+
 async def _retrieve_memory_context(content: str, user_id: int | None, lang: str) -> str:
     """Retrieve relevant memories and format as prompt section."""
     from utils.hooks import run_hooks
@@ -975,10 +995,15 @@ async def _retrieve_memory_context(content: str, user_id: int | None, lang: str)
                 if combined:
                     lines = [_format_memory_line(m) for m in combined]
                     memories_str = "\n".join(lines)
+                    speaker = await _memory_speaker_name(db, user_id)
+                    speaker_line = (
+                        prompt_manager.get("chat", "memory_speaker_line", lang=lang, name=speaker).strip()
+                        if speaker else ""
+                    )
 
                     sections.append(prompt_manager.get(
                         "chat", "memory_context_section", lang=lang,
-                        memories=memories_str
+                        memories=memories_str, speaker_line=speaker_line,
                     ))
         except Exception as e:
             logger.warning(f"Memory retrieval failed: {error_text_without_content(e)}")
