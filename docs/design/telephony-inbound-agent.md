@@ -1,0 +1,195 @@
+# Renfield answers the phone: taking a message by voice (telephony Phase 5)
+
+Status: DRAFT 2026-12-03, reviewed once (findings worked in), not built. Issue #1696. Follows the telephony gateway (#1650),
+the voicemail transcript (`voicemail-transcript.md`, #1669), Renfield calls out (#1683) and the caller lookup
+(`caller-lookup.md`, #1240). The gateway side lives in the private `telefonie` repo (`docs/plan.md` Phase 5).
+This design replaces two earlier points of that plan: audio does NOT ride on the events connection, and there is
+NO `telephony_guest` role in `agent_roles.yaml` (see invariants 2 and 8).
+
+## 1. Today
+
+- One line per instance answers with an echo test ("Renfield-Direkt"); the main lines ring 25 s and then go to
+  the answering machine in Asterisk (Phase 2b); one line receives faxes. Several calls on several lines can run
+  at the same time; Asterisk and the gateway already handle that.
+- Renfield dials OUT to the gateway (`/v1/events`, one WebSocket per instance, Bearer token, pinned CA). It carries
+  JSON only. Events are numbered, buffered for 15 minutes and replayed after a reconnect. Renfield handles them one
+  at a time (`telephony_client._consume` → `_handle` → `_deliver`). The gateway is a plain `websockets` server with a
+  path dispatch (`_authenticate`, `_handle`), not FastAPI. Commands today: `place_call` only.
+- Renfield can transcribe a WAV (`voice_server_client`, `/api/voice/stt` with `embed=false`; voicemail checks the
+  reply really has no embedding) and synthesize speech (Piper via voice-server). `telephony_outbound.phone_wav`
+  is NOT reusable as is: it outputs 8 kHz only, adds a 1 s lead-in and repeats clips under 25 s.
+- Asterisk 22.12 has `chan_websocket` (WebSocket media channel) and AudioSocket loaded.
+
+## 2. Decisions taken (user, 2026-12-03)
+
+| Question | Decision |
+|---|---|
+| What may Renfield do for a caller? | **Take a message only.** AI notice, ask for name, reason and callback number, ask follow-ups, then a call note. No calendar, no documents, no house, no availability. |
+| Which lines? | **Several lines, calls in parallel.** The design handles any number of agent lines and simultaneous calls on both instances. The first rollout switches on Renfield-Direkt only; every further line is a dialplan and configuration change, not new code. |
+| Transcript | **Kept 30 days** with the note, then deleted, like voicemail recordings. No audio, no voiceprint. |
+| Barge-in | **Later.** First version speaks short sentences, then listens. |
+
+## 3. Invariants
+
+1. **The DMZ never connects into the LAN.** Renfield opens one audio connection per call to the gateway. No new
+   port in the LAN, no firewall change. Asterisk's media WebSocket stays on 127.0.0.1 in the LXC.
+2. **A caller never gets household rights.** Caller ID can be faked. A call has no `user_id`, no permissions, no
+   tools. The dialogue model sees only this call; it is not the agent, not the router, not a role in
+   `agent_roles.yaml` (a role there could be reached from the chat).
+3. **What the caller says is untrusted third-party text.** It goes into ONE model call per turn with a fixed system
+   prompt and no tools. It never reaches memory extraction, the knowledge graph, RAG, the chat history or the
+   embedding model (see §5 notification). The dialogue prompt contains no household facts and no caller-lookup
+   names, because a caller could talk them back out.
+4. **No voiceprint, not even computed.** STT runs with `embed=false`, and the session rejects a reply that carries
+   an embedding, like the voicemail transcript.
+5. **The caller is told first.** The greeting names Renfield as an AI assistant and says that the call is put into
+   text for the recipients (EU AI Act Art. 50; third-party personal data).
+6. **The answering machine is the fallback, never silence.** Flag off, Renfield not connected, capacity full,
+   Renfield declines, the audio drops mid-call, the backend restarts, or the gateway crashes: the caller ends on
+   the recording path or, at worst, a hang-up after a fixed maximum.
+7. **Dark by default.** `TELEPHONY_INBOUND_AGENT_ENABLED=false` (Renfield), an empty `agent_lines` list (gateway)
+   and a dialplan global that keeps today's path leave behaviour unchanged.
+8. **Media never rides on the events connection.** Events are buffered and replayed; audio must not be. Each call
+   has its own connection, and agent offers are never buffered.
+
+## 4. Parallel calls
+
+- Every call is its own unit end to end: its own Asterisk channels, its own gateway relay task, its own audio
+  WebSocket, its own Renfield session task with its own VAD state and dialogue state.
+- Limits, all configurable: `max_agent_calls` in the gateway (whole LXC) and
+  `TELEPHONY_AGENT_MAX_CALLS` per Renfield instance (default 4). Over either limit, the call goes to the fallback.
+- Shared parts that calls compete for: STT and Piper on voice-server (GPU), the chat model, the VAD model in
+  the backend. The Silero ONNX session is loaded once and shared; each call keeps its own recurrent state and runs
+  inference in a thread (`asyncio.to_thread`), so no call blocks the backend's event loop.
+- The default of 4 is a guess until measured. Step 2 measures latency with 1, 2, 4 and 8 simulated calls at once and
+  sets the default from that (§9).
+- Per-caller limit: at most 3 agent calls per caller ID per hour (anonymous callers counted together), then the
+  fallback. The gateway enforces it, because it sees all calls.
+
+## 5. Flow
+
+```
+Caller → agent line (DID in agent_lines)
+  Asterisk:  Gosub(agent-answer, s, 1(<ring>, <nr>, <instance>))
+             ring <ring> s (0 for Renfield-Direkt), Set(TIMEOUT(absolute)=<max>), Stasis(<app>, agent)
+  Gateway:   capacity + per-caller limit + instance connected?  no → continue to fallback
+             yes → event agent_offer {call_id, did, caller, ts} to the owning instance (NOT buffered, NOT replayed)
+  Renfield:  flag on, offer younger than 2 s, below its own limit?
+             yes → opens wss://gateway/v1/calls/<call_id>/audio      (opening = accepting)
+             no  → does nothing; the gateway falls back after 3 s
+  Gateway:   socket from the owning instance for a call still waiting → Answer, ExternalMedia
+             (transport websocket, slin16, Asterisk side on 127.0.0.1), bridge, relay frames both ways
+             no socket within 3 s, or any error before audio is up → continue to fallback
+  Renfield:  greeting → listen (Silero VAD) → STT (embed=false) → dialogue step → Piper → 16 kHz frames + mark
+             → wait for "mark played" → listen again …
+             end: model says done, caller hangs up, no input twice, 8 turns or 3 min
+             → goodbye → close code 1000 (gateway hangs up)
+             on error or shutdown → close code 4001 (gateway continues to fallback)
+  Renfield:  call row written at start, each turn appended; at the end → note → notification
+```
+
+**Dialplan (gateway repo).** A new subroutine `[agent-answer]` serves every agent line. When the gateway sends the
+channel back (`continue`), or when `Stasis()` returns at once because the app is not connected, the subroutine falls
+through to `[vm-record]`: the greeting and recording half of today's `[vm-answer]`, without the 25 s ring. `[vm-answer]`
+becomes "ring, then `[vm-record]`", so both paths share one recording, file name and `voicemail` event. Before
+the recording, `TIMEOUT(absolute)` is reset, so a long message is not cut. A dialplan global per line
+(`AGENT_<nr>=0/1`) chooses between the agent path and today's path; Renfield-Direkt keeps the echo test while it is 0.
+Each fallback line needs a greeting file; Renfield-Direkt gets its own.
+
+**Media (gateway repo).** ExternalMedia with `transport=websocket` (chan_websocket) instead of RTP: Asterisk sends
+and takes 20 ms slin16 frames on a local WebSocket, paces what it plays itself (media buffering), and reports
+marks (`MARK_MEDIA` → `MEDIA_MARK_PROCESSED`). The gateway only relays: binary frames 1:1, and a small JSON control
+set (`mark`, `mark_played`, `flush`) as text frames. No jitter buffer or clock in the gateway or the backend.
+Step 1 checks these chan_websocket details against 22.12 before anything else is built. If something is missing
+there, AudioSocket over TCP is the fallback choice, with the pacing then done in the gateway relay.
+The trunk may deliver G.711 (8 kHz) audio inside slin16; Whisper handles that.
+
+**Why not voice-server `/ws/voice`.** It returns a speaker embedding and expects one `session_start` per utterance
+from a client that does VAD on the device. The phone path needs server-side VAD and must not compute embeddings.
+
+## 6. Components
+
+**Gateway (`telefonie`)**
+- `[agent-answer]`, `[vm-record]`, `[vm-answer]` refactor, per-line globals, greetings.
+- Config `agent_lines` (DIDs offered to the instance that owns them), `max_agent_calls`, per-caller limit,
+  offer timeout 3 s.
+- Event `agent_offer`, sent only live (outside the replay buffer). Event `call_ended` as today.
+- Route `/v1/calls/<call_id>/audio` in the path dispatch: token of the instance that owns the DID, only for a call
+  in state "offered", only once (a second socket or a late one is refused). Close codes: 1000 = hang up,
+  4001 = fallback. A socket that drops after answer = fallback with a short fixed apology.
+- On gateway restart, calls in Stasis are left to `TIMEOUT(absolute)`.
+
+**Renfield (`renfield`)**
+- `telephony_client.py`: `agent_offer` is handled before any notification and starts the session as its own task
+  (`asyncio.create_task`, tracked, cancelled on shutdown), so a call never holds up the event stream. Agent offers
+  do not create the normal "incoming call" notification; the call note replaces it.
+- `services/telephony_call.py`: one session per call. Audio socket client; Silero VAD; turn buffer → WAV → STT
+  (`embed=false`, reply checked); dialogue step; Piper → resample to 16 kHz (the `_resample` helper moves out of
+  `telephony_outbound` into a shared function that takes the target rate) → 20 ms frames + mark.
+  Turn taking: the caller's audio is ignored until the mark is played plus 200 ms (line echo). Turn end after
+  700 ms silence; 1500 ms while the last question asked for a number; a turn is cut at 30 s. No input for 6 s:
+  ask again once, then goodbye.
+- On SIGTERM (deploy, the backend uses `Recreate`), every session closes with 4001, so callers land on the
+  recording instead of a dead line.
+- Dialogue step: one call to the configured chat model with `prompts/telephony.yaml` (de/en), thinking off, a short
+  prompt, a timeout per step (STT 3 s, model 4 s, Piper 2 s). The answer is JSON
+  `{"say": "...", "done": false, "expect": "text|number", "note": {"name", "callback", "reason"}}`. The model
+  returns the whole note each turn; the session keeps the last non-empty value per field. A timeout or broken
+  answer switches the rest of the call to a scripted mode (fixed questions: name, reason, number), which is also
+  the latency fallback. The greeting offers the caller ID as callback number ("unter dieser Nummer?"). The prompt
+  knows that people who call this line back after a "Renfield ruft an" call reach the agent.
+- Cleaning the note: name and reason capped (80/300 characters), control and format characters removed (as
+  `caller_lookup._clean`), no URLs or markup; callback digits and `+` only. The real caller ID is always shown next
+  to the callback number.
+- Table `telephony_calls` (migration): id, instance line label, caller number, start, end, end reason, note
+  (JSON), transcript (JSON turns), `expires_at` = +30 days. The row is written at the start and each turn is
+  appended, so a crash still leaves a note marked "abgebrochen". Cleanup in the scheduled-task engine.
+- Notification, like voicemail: created with a fixed title and the number only (`privacy="confidential"`),
+  name and reason written into the row afterwards, as `voicemail_transcript.apply_transcript` does, so no caller
+  text reaches the embedding model or the dedup. Recipients: every active user of the instance.
+  The caller lookup (#1240) adds a name hint, outside the dialogue prompt.
+- Notifications expire after 24 h, so the transcript gets its own page: `GET /api/telephony/calls/<id>` and
+  a list, for active users of the instance, with delete. A fallback recording follows the existing voicemail
+  rules.
+
+## 7. Observability (no content, no numbers, no names in logs)
+
+Per call, with a hashed call id: offered / accepted / fallback and why, time to answer, per turn the time for
+VAD end, STT, model, Piper and first frame played, JSON failures, scripted-mode switch, end reason. Gauges:
+calls running per instance and in the gateway. Gateway: frames relayed, socket drops.
+
+## 8. Latency (target: under 1.5 s from the end of speech to Renfield's first sound, with 1 call)
+
+Turn end 0.7 s + STT 0.3-0.5 s + model 0.4-0.8 s (thinking off, short prompt) + Piper 0.2 s. The chat model is
+shared with the chat and Reva; with several calls and chat load at once, latency rises. Step 2 measures it per
+step with 1, 2, 4 and 8 parallel calls. If it misses the target: a short sound ("Mhm") right after the turn ends,
+streaming the first sentence, or the scripted mode for the questions that need no model.
+
+## 9. Build order (each step its own PR, dark)
+
+1. **Gateway media spike + audio bridge (telefonie).** Check chan_websocket on 22.12 (frames, buffering, marks).
+   `agent-answer`/`vm-record` dialplan behind the global, `agent_offer`, audio route, ownership, limits, fallback.
+   A test client that accepts and echoes audio replaces today's echo test when the global is on. Tests without
+   Asterisk: wrong token, late or second socket, capacity, per-caller limit, drop → fallback, parallel calls.
+2. **Renfield session, echo dialogue:** offer handling in its own task, VAD → STT → "Sie sagten: …" → Piper, marks,
+   SIGTERM fallback. A load harness plays recorded turns into N parallel fake calls against the gateway test
+   client and measures every step. Sets `TELEPHONY_AGENT_MAX_CALLS`.
+3. **Call storage and notification:** migration, `telephony_calls`, cleanup, notification without embedding,
+   transcript page with delete. Tests: flag off is unchanged, no caller text reaches `_get_embedding`,
+   cleanup deletes after 30 days, a crash leaves an "abgebrochen" note.
+4. **Message dialogue:** prompt, JSON, note merging and cleaning, scripted mode, AI notice, no-input and number
+   handling. Tests: no user id, no tools, transcript never reaches memory/KG/chat, injection attempts end up as
+   plain text in the note.
+5. **Live on Renfield-Direkt**, measured with real calls, also two at once. Then decide per further line (main
+   lines with "ring, then agent", the second instance) and about barge-in.
+
+## 10. Not in this phase
+
+Barge-in, transferring a call to a person, availability or FAQ answers, DTMF menus, recording audio.
+
+## 11. Done when
+
+A call to Renfield-Direkt is answered with the AI notice, the caller can leave name, reason and number in a short
+conversation, and within a few seconds after hanging up every member gets the note with a link to the transcript.
+Two calls at the same time both work. With the flag off, Renfield unreachable, capacity full, or a deploy during
+the call, the caller lands on the answering machine.
