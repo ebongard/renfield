@@ -92,6 +92,7 @@
     "projects": "Projekte",
     "notes": "Notizen",
     "meetings": "Besprechungen",
+    "calls": "Anrufe",
     "cameras": "Kameras",
     "rooms": "Räume",
     "speakers": "Sprecher",
@@ -2998,6 +2999,7 @@
     "delete": "Anruf löschen",
     "confirmDelete": "Löschen bestätigen",
     "cancelDelete": "Abbrechen",
+    "deleteHint": "Die Benachrichtigung zu diesem Anruf wird mit gelöscht.",
     "endReason": {
       "done": "Nachricht aufgenommen",
       "max_turns": "Gesprächsgrenze erreicht",

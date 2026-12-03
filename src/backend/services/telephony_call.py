@@ -52,6 +52,10 @@ STT_TIMEOUT_S = 3.0
 TTS_TIMEOUT_S = 2.0
 MIN_TURN_LISTEN_S = 3.0  # the shortest turn still offered when the budget runs out
 MIN_TURN_S = 0.25
+# Played the moment a turn ends, while STT + model + TTS run (~1.4 s), so the line is not dead.
+# Not "Mhm": Piper garbles it (Whisper hears "Enaden"); "Okay." is clean (0.7 s) and neutral --
+# "Ja." would sound like a yes to the caller's question. Never part of the transcript.
+ACK_TEXT = "Okay."
 CLOSE_HANGUP = 1000
 CLOSE_FALLBACK = 4001
 
@@ -128,7 +132,10 @@ class Reply:
 
 @dataclass
 class TurnTiming:
-    """Milliseconds per step of one turn; ``first_audio`` = end of speech → first frame sent."""
+    """Milliseconds per step of one turn; ``first_audio`` = end of speech → first frame of the
+    answer sent, ``ack`` = end of speech → acknowledgement sent (-1: none was ready)."""
+
+    ack: int = -1
 
     stt: int = 0
     model: int = 0
@@ -219,6 +226,8 @@ class CallSession:
         self._mark_seq = 0
         self._started = 0.0
         self.timings: list[TurnTiming] = []
+        self._ack_pcm: bytes | None = None
+        self._ack_task: asyncio.Task | None = None
         self.end_reason = "unknown"
         if self.vad is None:
             self.vad = StreamingVad()
@@ -287,6 +296,14 @@ class CallSession:
 
     async def _converse(self) -> str:
         reply = self.dialogue.greeting()
+        self._ack_task = asyncio.create_task(self._prepare_ack())  # ready long before the first turn ends
+        try:
+            return await self._converse_turns(reply)
+        finally:
+            if not self._ack_task.done():
+                self._ack_task.cancel()
+
+    async def _converse_turns(self, reply: Reply) -> str:
         await self._say(reply.say)
         await self.recorder.turn("renfield", reply.say)
         turns, silent = 0, 0
@@ -316,6 +333,7 @@ class CallSession:
             turns += 1
             timing = TurnTiming()
             ended = self.clock()
+            await self._acknowledge(timing, since=ended)
             t0 = self.clock()
             text = await self.transcribe(audio)
             timing.stt = int((self.clock() - t0) * 1000)
@@ -327,10 +345,31 @@ class CallSession:
             await self.recorder.turn("renfield", reply.say)
             self.timings.append(timing)
             logger.info(
-                "Agent call {} turn {}: stt {} ms, model {} ms, tts {} ms, first audio {} ms",
-                self.tag, turns, timing.stt, timing.model, timing.tts, timing.first_audio,
+                "Agent call {} turn {}: ack {} ms, stt {} ms, model {} ms, tts {} ms, first audio {} ms",
+                self.tag, turns, timing.ack, timing.stt, timing.model, timing.tts, timing.first_audio,
             )
         return "done"
+
+    # ------------------------------------------------------------------ acknowledgement
+
+    async def _prepare_ack(self) -> None:
+        from services.telephony_audio import wav_to_rate
+
+        try:
+            wav = await asyncio.wait_for(self.synthesize(ACK_TEXT), TTS_TIMEOUT_S + 3)
+            self._ack_pcm = wav_to_rate(wav, RATE)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # the call works without it, the pause is just longer
+            logger.info("Agent call {}: no acknowledgement ({})", self.tag, type(e).__name__)
+
+    async def _acknowledge(self, timing: TurnTiming, *, since: float) -> None:
+        """Send the acknowledgement without waiting for it to play: the answer queues behind it,
+        and the answer's mark confirms both."""
+        if not self._ack_pcm or self._closed.is_set():
+            return
+        await self._ws.send(self._ack_pcm)
+        timing.ack = int((self.clock() - since) * 1000)
 
     # ------------------------------------------------------------------ audio in
 

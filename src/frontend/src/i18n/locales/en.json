@@ -92,6 +92,7 @@
     "projects": "Projects",
     "notes": "Notes",
     "meetings": "Meetings",
+    "calls": "Calls",
     "cameras": "Cameras",
     "rooms": "Rooms",
     "speakers": "Speakers",
@@ -2998,6 +2999,7 @@
     "delete": "Delete call",
     "confirmDelete": "Confirm delete",
     "cancelDelete": "Cancel",
+    "deleteHint": "This call's notification is deleted too.",
     "endReason": {
       "done": "Message taken",
       "max_turns": "Turn limit reached",

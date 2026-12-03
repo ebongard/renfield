@@ -195,6 +195,7 @@ function CallDetail({ id }: { id: number | null }) {
             </button>
           )}
         </div>
+        {confirming && <p className="text-sm text-gray-600 dark:text-gray-400">{t('calls.deleteHint')}</p>}
         {remove.isError && <p className="text-sm text-red-600 dark:text-red-400">{remove.errorMessage}</p>}
 
         <section aria-labelledby="call-note-heading" className="space-y-1">

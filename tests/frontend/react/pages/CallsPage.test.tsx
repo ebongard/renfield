@@ -85,8 +85,11 @@ describe('CallsPage', () => {
     expect(turns).toHaveLength(2);
     expect(turns[1]).toHaveTextContent('Hier ist Erika.');
 
+    expect(screen.queryByText(/Benachrichtigung zu diesem Anruf|notification is deleted too/)).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Anruf löschen|Delete call/ }));
     expect(deleted).toBe(false);
+    // the confirmation says that the call's notification goes with it
+    expect(screen.getByText(/Benachrichtigung zu diesem Anruf|notification is deleted too/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Löschen bestätigen|Confirm delete/ }));
     await waitFor(() => expect(deleted).toBe(true));
     expect(await screen.findByTestId('calls-empty')).toBeInTheDocument(); // back on the list

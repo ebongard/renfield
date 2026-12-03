@@ -43,6 +43,7 @@ import {
   Radar,
   FolderKanban,
   Mic,
+  Phone,
   NotebookPen,
   Clock,
 } from 'lucide-react';
@@ -214,6 +215,9 @@ export default function Layout({ children }: LayoutProps) {
   // when the runtime flag is on (same reason as projects: item.feature can't
   // hide it — the AuthContext feature map defaults missing keys to true).
   const scheduledTasksEnabled = featureFlags?.scheduled_tasks_enabled ?? false;
+  // Calls Renfield answered itself (#1696): the entry exists only where the agent is on —
+  // the flag already folds in telephony, the agent and auth (api/routes/config.py).
+  const callsEnabled = featureFlags?.telephony_calls_enabled ?? false;
 
   const baseMainNav: NavItemConfig[] = wissenWorkspace
     ? (() => {
@@ -240,6 +244,7 @@ export default function Layout({ children }: LayoutProps) {
     // standalone sidebar entry) — mirrors how the other corpus surfaces collapse.
     ...(notesEnabled && !wissenWorkspace ? [{ nameKey: 'nav.notes', href: '/notes', icon: NotebookPen }] : []),
     ...(meetingsEnabled ? [{ nameKey: 'nav.meetings', href: '/meetings', icon: Mic }] : []),
+    ...(callsEnabled ? [{ nameKey: 'nav.calls', href: '/calls', icon: Phone }] : []),
   ];
 
   const mainNavigation: NavItem[] = mainNavSource.map((item) => ({
