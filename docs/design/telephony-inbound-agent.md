@@ -59,8 +59,9 @@ NO `telephony_guest` role in `agent_roles.yaml` (see invariants 2 and 8).
 - Limits, all configurable: `max_agent_calls` in the gateway (whole LXC) and
   `TELEPHONY_AGENT_MAX_CALLS` per Renfield instance (default 4). Over either limit, the call goes to the fallback.
 - Shared parts that calls compete for: STT and Piper on voice-server (GPU), the chat model, the VAD model in
-  the backend. The Silero ONNX session is loaded once and shared; each call keeps its own recurrent state and runs
-  inference in a thread (`asyncio.to_thread`), so no call blocks the backend's event loop.
+  the backend. The Silero ONNX session (the one faster-whisper ships) is loaded once and shared; each call keeps its
+  own recurrent state. Measured in the backend pod: 0.13 ms per 32 ms chunk, about 0.4 % of one core per call, so it
+  runs inline (a thread hop per frame would cost more than the inference).
 - The default of 4 is a guess until measured. Step 2 measures latency with 1, 2, 4 and 8 simulated calls at once and
   sets the default from that (§9).
 - Per-caller limit: at most 3 agent calls per caller ID per hour (anonymous callers counted together), then the
@@ -100,7 +101,8 @@ Each fallback line needs a greeting file; Renfield-Direkt gets its own.
 and takes 20 ms slin16 frames on a local WebSocket, paces what it plays itself (media buffering), and reports
 marks (`MARK_MEDIA` → `MEDIA_MARK_PROCESSED`). The gateway only relays: binary frames 1:1, and a small JSON control
 set (`mark`, `mark_played`, `flush`) as text frames. No jitter buffer or clock in the gateway or the backend.
-Step 1 checks these chan_websocket details against 22.12 before anything else is built. If something is missing
+Checked against the 22.12 source and live on 2026-12-03 (gateway self-test: setup 34 ms, mark after 1016 ms for 1 s
+of audio, fallback into the recording after an unanswered offer). If something is missing
 there, AudioSocket over TCP is the fallback choice, with the pacing then done in the gateway relay.
 The trunk may deliver G.711 (8 kHz) audio inside slin16; Whisper handles that.
 
