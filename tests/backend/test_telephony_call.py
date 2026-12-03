@@ -686,3 +686,18 @@ async def test_offer_with_agent_off_is_skipped_quietly(caplog):
                     await task
     assert delivered == ["incoming_call"]
     assert "malformed" not in caplog.text
+
+
+async def test_call_logs_carry_timings_but_no_words_or_numbers():
+    from loguru import logger
+
+    lines: list[str] = []
+    sink = logger.add(lambda m: lines.append(str(m)), level="INFO")
+    try:
+        line = FakeLine([frames(0.4, loud=True)])
+        await run_call(line, max_turns=1)
+    finally:
+        logger.remove(sink)
+    text = "".join(lines)
+    assert "turn 1: stt" in text and "ended: max_turns" in text
+    assert "hallo welt" not in text.lower() and "+49170" not in text and "1764.5" not in text

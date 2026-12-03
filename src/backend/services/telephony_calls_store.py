@@ -13,12 +13,11 @@ Caller text therefore never reaches the embedding model, a dedup or an LLM.
 
 from __future__ import annotations
 
-import logging
 from datetime import timedelta
 
-from utils.config import settings
+from loguru import logger
 
-logger = logging.getLogger(__name__)
+from utils.config import settings
 
 EVENT_TYPE = "telephony.call_note"
 MAX_TURNS_STORED = 60
@@ -210,7 +209,7 @@ async def _refresh_bells(user_ids: list[int]) -> None:
         try:
             await NotificationService._emit_changed(uid, "updated")
         except Exception as e:  # a bell refresh never matters more than the note
-            logger.debug("Bell refresh failed: %s", type(e).__name__)
+            logger.debug("Bell refresh failed: {}", type(e).__name__)
 
 
 async def close_orphans() -> int:
