@@ -16,14 +16,13 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import re
 from collections.abc import Awaitable, Callable
 
+from loguru import logger
+
 from services.telephony_call import Dialogue, Reply, call_tag
 from utils.config import settings
-
-logger = logging.getLogger(__name__)
 
 MODEL_TIMEOUT_S = 4.0
 MAX_SAY_CHARS = 300
@@ -76,7 +75,21 @@ def _clean_say(text: object) -> str:
     from services.caller_lookup import _clean
 
     say = _clean(re.sub(r"[*_#`<>\[\]{}|~]", "", str(text or "")), MAX_SAY_CHARS)
-    return say.strip()
+    return _digits_one_by_one(say).strip()
+
+
+def _digits_one_by_one(text: str) -> str:
+    """Phone numbers digit by digit for Piper ("0170 1234567" would be read as a large number).
+    Only runs of 5+ digits (spaces, '/', '-' inside allowed): a year or a time stays as it is."""
+
+    def spell(m: re.Match) -> str:
+        run = m.group(0)
+        digits = re.sub(r"[^0-9+]", "", run)
+        if len(digits.lstrip("+")) < 5:
+            return run
+        return " ".join("plus" if ch == "+" else ch for ch in digits)
+
+    return re.sub(r"\+?\d[\d /-]*\d", spell, text)
 
 
 async def default_chat(messages: list[dict]) -> str:
@@ -152,7 +165,7 @@ class MessageDialogue(Dialogue):
             if reply is not None:
                 return reply
             self.scripted = True
-            logger.info("Agent call %s: scripted mode", self.tag)
+            logger.info("Agent call {}: scripted mode", self.tag)
             # The greeting asked for name and reason at once: keep what was said as the reason.
             if text and not self.note.get("reason"):
                 self.note["reason"] = text
@@ -185,14 +198,14 @@ class MessageDialogue(Dialogue):
         try:
             raw = await asyncio.wait_for(self.chat(messages), MODEL_TIMEOUT_S)
         except TimeoutError:
-            logger.info("Agent call %s: model timeout", self.tag)
+            logger.info("Agent call {}: model timeout", self.tag)
             return None
         except Exception as e:  # model down, bad config: the call goes on scripted
-            logger.info("Agent call %s: model failed (%s)", self.tag, type(e).__name__)
+            logger.info("Agent call {}: model failed ({})", self.tag, type(e).__name__)
             return None
         answer = parse_answer(raw)
         if answer is None:
-            logger.info("Agent call %s: unusable model answer", self.tag)
+            logger.info("Agent call {}: unusable model answer", self.tag)
             return None
         self._merge(answer["note"])
         self.history.append({"role": "assistant", "content": answer["say"]})

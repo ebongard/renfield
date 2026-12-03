@@ -258,3 +258,11 @@ async def test_deliver_skips_a_replaced_incoming_call():
             patch.object(settings, "telephony_agent_answer_lines", "+4921611234567"), \
             patch.object(dbmod, "AsyncSessionLocal", lambda: pytest.fail("no notification")):
         await tc.deliver_via_notification_service(event)
+
+
+def test_numbers_are_spoken_digit_by_digit():
+    assert td._clean_say("Ihre Nummer ist 0170 1234567, richtig?") == (
+        "Ihre Nummer ist 0 1 7 0 1 2 3 4 5 6 7, richtig?"
+    )
+    assert td._clean_say("Unter +49 2161/123-45?") == "Unter plus 4 9 2 1 6 1 1 2 3 4 5?"
+    assert td._clean_say("Am 3. Dezember 2026 um 14:30") == "Am 3. Dezember 2026 um 14:30"  # dates/times stay

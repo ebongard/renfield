@@ -23,17 +23,15 @@ import asyncio
 import contextlib
 import hashlib
 import json
-import logging
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
+from loguru import logger
 from websockets.exceptions import ConnectionClosed
 
 from utils.config import settings
-
-logger = logging.getLogger(__name__)
 
 RATE = 16000
 FRAME_SECONDS = 0.02
@@ -246,7 +244,7 @@ class CallSession:
                     await self._close(CLOSE_FALLBACK)
                     raise
                 except Exception as e:  # every failure goes to the answering machine
-                    logger.warning("Agent call %s failed (%s): to the answering machine", self.tag, type(e).__name__)
+                    logger.warning("Agent call {} failed ({}): to the answering machine", self.tag, type(e).__name__)
                     self.end_reason = "error"
                     await self._close(CLOSE_FALLBACK)
                 finally:
@@ -256,7 +254,7 @@ class CallSession:
         except asyncio.CancelledError:
             raise
         except Exception as e:  # connect refused, TLS, 404 (offer gone)
-            logger.warning("Agent call %s: audio connection failed (%s)", self.tag, type(e).__name__)
+            logger.warning("Agent call {}: audio connection failed ({})", self.tag, type(e).__name__)
             self.end_reason = "connect_failed"
         finally:
             await self._safe(self.recorder.finish(self.end_reason, self.dialogue))
@@ -267,15 +265,15 @@ class CallSession:
         try:
             await coro
         except Exception as e:  # the recorder must never break the call
-            logger.warning("Agent call %s: recorder failed (%s)", self.tag, type(e).__name__)
+            logger.warning("Agent call {}: recorder failed ({})", self.tag, type(e).__name__)
 
     def _log_summary(self) -> None:
         if not self.timings:
-            logger.info("Agent call %s ended: %s, no turns", self.tag, self.end_reason)
+            logger.info("Agent call {} ended: {}, no turns", self.tag, self.end_reason)
             return
         first = sorted(t.first_audio for t in self.timings)
         logger.info(
-            "Agent call %s ended: %s, %d turns, first audio median %d ms / max %d ms",
+            "Agent call {} ended: {}, {} turns, first audio median {} ms / max {} ms",
             self.tag, self.end_reason, len(self.timings), first[len(first) // 2], first[-1],
         )
 
@@ -329,7 +327,7 @@ class CallSession:
             await self.recorder.turn("renfield", reply.say)
             self.timings.append(timing)
             logger.info(
-                "Agent call %s turn %d: stt %d ms, model %d ms, tts %d ms, first audio %d ms",
+                "Agent call {} turn {}: stt {} ms, model {} ms, tts {} ms, first audio {} ms",
                 self.tag, turns, timing.stt, timing.model, timing.tts, timing.first_audio,
             )
         return "done"
@@ -453,7 +451,7 @@ class CallSession:
                 raise CallEnded()
             await asyncio.wait_for(played.wait(), len(pcm) / 2 / RATE + 5.0)
         except TimeoutError:
-            logger.warning("Agent call %s: playback mark not confirmed", self.tag)
+            logger.warning("Agent call {}: playback mark not confirmed", self.tag)
         finally:
             self._marks.pop(mark, None)
         if self._closed.is_set():
@@ -532,7 +530,7 @@ class AgentCalls:
         # No age check against our own clock: the gateway's clock is another host's. A stale
         # offer fails at the claim (404 after the gateway's offer timeout) = connect_failed.
         if len(self.sessions) >= settings.telephony_agent_max_calls:
-            logger.info("Agent offer %s: %d calls running, left to the answering machine", tag, len(self.sessions))
+            logger.info("Agent offer {}: {} calls running, left to the answering machine", tag, len(self.sessions))
             return False
         session = CallSession(
             offer=event,
@@ -547,7 +545,7 @@ class AgentCalls:
         task = asyncio.create_task(session.run(), name=f"agent-call-{tag}")
         self.sessions[call_id] = task
         task.add_done_callback(lambda _t, cid=call_id: self.sessions.pop(cid, None))
-        logger.info("Agent offer %s accepted (%d running)", tag, len(self.sessions))
+        logger.info("Agent offer {} accepted ({} running)", tag, len(self.sessions))
         return True
 
     async def warm_up(self) -> bool:
@@ -569,7 +567,7 @@ class AgentCalls:
             await asyncio.to_thread(_load)
             return True
         except Exception as e:
-            logger.error("Agent calls: speech detection unusable (%s), calls will fail", type(e).__name__)
+            logger.error("Agent calls: speech detection unusable ({}), calls will fail", type(e).__name__)
             return False
 
     async def shutdown(self) -> None:
