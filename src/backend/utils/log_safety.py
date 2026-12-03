@@ -153,12 +153,13 @@ def install_log_sink(level: str) -> None:
     logger.remove()
     logger.add(sys.stderr, level=level, backtrace=True, diagnose=False)
     _route_stdlib_logging_into_loguru()
+    _open_app_loggers(level)
 
 
 class _StdlibToLoguru(logging.Handler):
     """Hands a stdlib `logging` record to loguru, i.e. to the one sink above.
 
-    19 backend modules (and every library) log through stdlib `logging`. With
+    ~20 backend modules (and every library) log through stdlib `logging`. With
     no handler on the root logger, their WARNING lines went to stderr through
     `logging.lastResort` -- unformatted, and past the sink whose options this
     module exists for (#1565). The record's message is rendered by stdlib
@@ -201,6 +202,29 @@ def _route_stdlib_logging_into_loguru() -> None:
     root = logging.getLogger()
     if not any(isinstance(h, _StdlibToLoguru) for h in root.handlers):
         root.addHandler(_StdlibToLoguru())
+
+
+#: Top-level packages of the backend itself. Their stdlib loggers (`getLogger(__name__)`)
+#: are children of these names.
+APP_LOGGER_PACKAGES = ("api", "auth", "ha_glue", "integrations", "models", "services", "utils", "workers")
+
+
+def _open_app_loggers(level: str) -> None:
+    """The backend's OWN stdlib loggers log at the sink's level, libraries stay at WARNING.
+
+    🛑 Found on 2026-12-03 (#1696): the bridge above kept the root at WARNING on
+    purpose, which also swallowed every INFO line of the ~20 backend modules on
+    stdlib `logging` -- the agent's per-turn timings, the fax and voicemail
+    progress. Setting the level on the package loggers (not the root) opens
+    exactly those: `services.x` inherits from `services`, `httpx` still inherits
+    WARNING from the root. An unknown level name (loguru's TRACE/SUCCESS) falls
+    back to INFO.
+    """
+    numeric = logging.getLevelName(str(level).upper())
+    if not isinstance(numeric, int):
+        numeric = logging.INFO
+    for name in APP_LOGGER_PACKAGES:
+        logging.getLogger(name).setLevel(numeric)
 
 
 # --- Credentials in logged URLs ----------------------------------------------
