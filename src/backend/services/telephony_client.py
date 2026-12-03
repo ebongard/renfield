@@ -17,6 +17,9 @@ events over it. Protocol (JSON text frames)::
     <- {"type": "call_result", "seq": n, "id": "<32 hex>", "status": "answered" | "no_answer" | "busy"
         | "failed" | "rejected"}   # #1683: outcome of OUR place_call -- services/telephony_outbound.py
     -> {"type": "place_call", "id": "<32 hex>", "to": "+49...", "audio_b64": "..."}   # #1683, send_command()
+    <- {"type": "agent_offer", "call_id": "...", "did": "...", "caller": "...", "ts": ...}
+        # #1696: NO seq, live only, never replayed -- services/telephony_call.py. Handled by
+        # the frame reader itself, so a slow delivery of an earlier event never delays it.
 
 Guarantees:
 - Resume: (epoch, last seq) are stored in Redis; after a reconnect the gateway
@@ -36,6 +39,7 @@ Guarantees:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import random
@@ -319,6 +323,7 @@ class TelephonyClient:
         ssl_ctx: ssl.SSLContext | None = None,
         connect: Callable | None = None,
         on_gateway_state: Callable[[bool, float], Awaitable[None]] | None = None,
+        on_offer: Callable[[dict], object] | None = None,
     ):
         if connect is None:
             from websockets.asyncio.client import connect as ws_connect
@@ -336,6 +341,7 @@ class TelephonyClient:
         self._on_gateway_state = on_gateway_state
         self._lost_since = time.monotonic()  # never connected yet counts as "without a gateway"
         self._ws = None  # the open connection while a session is healthy (#1683 commands)
+        self._on_offer = on_offer  # #1696: agent_offer -> start a call session (must not block)
 
     async def send(self, message: dict) -> None:
         ws = self._ws
@@ -394,24 +400,58 @@ class TelephonyClient:
                 self._ws = None
 
     async def _consume(self, ws, epoch: str, seq: int, ceiling: int) -> None:
-        async for raw in ws:
-            try:
-                event = json.loads(raw)
-                event_seq = int(event["seq"])
-            except (ValueError, TypeError, KeyError):
-                # Skip, don't reconnect: the replay would hand us the same frame again
-                # and every later call would be stuck behind it.
-                logger.warning("Telephony gateway sent a malformed frame — skipped")
-                continue
-            if event_seq <= seq:
-                continue
-            if event_seq > ceiling + MAX_SEQ_JUMP:
-                logger.warning("Telephony gateway sent an implausible seq — frame skipped")
-                continue
-            if not await self._handle(event):
-                raise RuntimeError("delivery failed — reconnect and retry")
-            seq, ceiling = event_seq, max(ceiling, event_seq)
-            await self._store.save(epoch, seq)
+        # #1696: one task reads frames, the loop below delivers them in order. A live
+        # agent_offer is handed over by the reader at once, never queued behind an
+        # incoming_call whose notifications are still being written.
+        frames: asyncio.Queue = asyncio.Queue()
+        reader = asyncio.create_task(self._read_frames(ws, frames))
+        try:
+            while True:
+                raw = await frames.get()
+                if raw is None:
+                    break
+                seq, ceiling = await self._consume_one(raw, epoch, seq, ceiling)
+        finally:
+            reader.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await reader
+        if reader.done() and not reader.cancelled() and reader.exception() is not None:
+            raise reader.exception()
+
+    async def _read_frames(self, ws, frames: asyncio.Queue) -> None:
+        try:
+            async for raw in ws:
+                if _is_offer(raw):
+                    if self._on_offer is None:
+                        continue  # agent off here: the gateway's offer timeout sends the caller on
+                    try:
+                        self._on_offer(json.loads(raw))
+                    except Exception as e:  # an offer problem never breaks the events connection
+                        logger.warning("Agent offer handling failed: %s", type(e).__name__)
+                    continue
+                frames.put_nowait(raw)
+        finally:
+            frames.put_nowait(None)
+
+    async def _consume_one(self, raw, epoch: str, seq: int, ceiling: int) -> tuple[int, int]:
+        """Deliver one buffered event; returns the new (seq, ceiling). Raises to reconnect."""
+        try:
+            event = json.loads(raw)
+            event_seq = int(event["seq"])
+        except (ValueError, TypeError, KeyError):
+            # Skip, don't reconnect: the replay would hand us the same frame again
+            # and every later call would be stuck behind it.
+            logger.warning("Telephony gateway sent a malformed frame — skipped")
+            return seq, ceiling
+        if event_seq <= seq:
+            return seq, ceiling
+        if event_seq > ceiling + MAX_SEQ_JUMP:
+            logger.warning("Telephony gateway sent an implausible seq — frame skipped")
+            return seq, ceiling
+        if not await self._handle(event):
+            raise RuntimeError("delivery failed — reconnect and retry")
+        await self._store.save(epoch, event_seq)
+        return event_seq, max(ceiling, event_seq)
 
     async def _report_gateway(self, connected: bool) -> None:
         if self._on_gateway_state is None:
@@ -458,6 +498,17 @@ class TelephonyClient:
         return True
 
 
+def _is_offer(raw) -> bool:
+    """A live agent_offer (#1696): type agent_offer and no seq. Cheap check first."""
+    if not isinstance(raw, str) or "agent_offer" not in raw:
+        return False
+    try:
+        event = json.loads(raw)
+    except ValueError:
+        return False
+    return isinstance(event, dict) and event.get("type") == "agent_offer" and "seq" not in event
+
+
 def _is_loopback(url: str) -> bool:
     import ipaddress
     from urllib.parse import urlsplit
@@ -492,6 +543,18 @@ async def run_telephony_client() -> None:
         except (ssl.SSLError, ValueError) as e:
             logger.error("TELEPHONY_GATEWAY_CA_PEM is not a valid certificate (%s) — not started", type(e).__name__)
             return
+    agent_calls = None
+    if settings.telephony_inbound_agent_enabled:
+        # #1696: Renfield answers offered calls; each call opens its own audio connection.
+        from services.telephony_call import AgentCalls, make_ws_factory
+
+        agent_calls = AgentCalls(
+            make_ws_factory(
+                settings.telephony_gateway_url, settings.telephony_gateway_token.get_secret_value(), ssl_ctx
+            )
+        )
+    if agent_calls is not None:
+        await agent_calls.warm_up()
     client = TelephonyClient(
         settings.telephony_gateway_url,
         settings.telephony_gateway_token.get_secret_value(),
@@ -499,6 +562,7 @@ async def run_telephony_client() -> None:
         deliver_via_notification_service,
         ssl_ctx=ssl_ctx,
         on_gateway_state=handle_gateway_state,
+        on_offer=agent_calls.on_offer if agent_calls is not None else None,
     )
     global _active
     _active = client
@@ -506,3 +570,6 @@ async def run_telephony_client() -> None:
         await client.run()
     finally:
         _active = None
+        if agent_calls is not None:
+            # Deploy/stop: running calls go back to the answering machine, not to a dead line.
+            await agent_calls.shutdown()

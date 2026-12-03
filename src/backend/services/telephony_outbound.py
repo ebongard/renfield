@@ -23,13 +23,11 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
-import io
 import json
 import logging
 import secrets
 import time
 import uuid
-import wave
 from dataclasses import dataclass
 
 from utils.config import settings
@@ -93,46 +91,26 @@ def callable_number(value: str) -> str | None:
 
 
 def _resample(pcm: bytes, rate: int) -> bytes:
-    if rate == SAMPLE_RATE:
-        return pcm
-    from math import gcd
+    from services.telephony_audio import resample_pcm
 
-    import numpy as np
-    from scipy.signal import resample_poly
-
-    x = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
-    g = gcd(SAMPLE_RATE, rate)
-    y = resample_poly(x, SAMPLE_RATE // g, rate // g)
-    return np.clip(y, -32768, 32767).astype("<i2").tobytes()
+    return resample_pcm(pcm, rate, SAMPLE_RATE)
 
 
 def phone_wav(wav_bytes: bytes) -> bytes:
     """Any mono/stereo 16-bit WAV -> 8 kHz mono 16 bit, with a lead-in, repeated when short."""
-    try:
-        with wave.open(io.BytesIO(wav_bytes)) as w:
-            channels, width, rate = w.getnchannels(), w.getsampwidth(), w.getframerate()
-            pcm = w.readframes(w.getnframes())
-    except (wave.Error, EOFError):
-        raise CallError("Die Ansage konnte nicht erzeugt werden.", "audio_format") from None
-    if width != 2 or channels not in (1, 2) or not pcm:
-        raise CallError("Die Ansage konnte nicht erzeugt werden.", "audio_format")
-    if channels == 2:
-        import numpy as np
+    from services.telephony_audio import AudioFormatError, pcm_to_wav, wav_to_mono_pcm
 
-        pcm = np.frombuffer(pcm, dtype="<i2").reshape(-1, 2).mean(axis=1).astype("<i2").tobytes()
+    try:
+        pcm, rate = wav_to_mono_pcm(wav_bytes)
+    except AudioFormatError:
+        raise CallError("Die Ansage konnte nicht erzeugt werden.", "audio_format") from None
     speech = _resample(pcm, rate)
     pause = b"\x00\x00" * int(SAMPLE_RATE * LEAD_IN_SECONDS)
     body = pause + speech
     if len(speech) / 2 / SAMPLE_RATE < REPEAT_IF_UNDER_SECONDS:
         body += pause + speech
     body = body[: int(MAX_AUDIO_SECONDS * SAMPLE_RATE) * 2]
-    out = io.BytesIO()
-    with wave.open(out, "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(SAMPLE_RATE)
-        w.writeframes(body)
-    return out.getvalue()
+    return pcm_to_wav(body, SAMPLE_RATE)
 
 
 async def synthesize(text: str) -> bytes:
