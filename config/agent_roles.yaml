@@ -91,8 +91,8 @@ roles:
 
   presence:
     description:
-      de: "Anwesenheit & Nachrichten ausrichten: Wo ist eine Person, wer ist zuhause, in welchem Raum ist jemand; einer Person etwas ausrichten/Bescheid sagen/ansagen ('sag ihm/ihr ...', 'richte X aus'); ODER eine Rundansage an ALLE im Haus ('Ansage an alle', 'sag allen Bescheid', 'ruf alle zum Essen', 'Durchsage')"
-      en: "Presence & relaying messages: where is a person, who is home, which room is someone in; relay/announce a message to a person ('tell him/her ...', 'let X know ...'); OR a house-wide announcement to EVERYONE ('announce to all', 'tell everyone', 'call everyone for dinner')"
+      de: "Anwesenheit & Nachrichten ausrichten: Wo ist eine Person, wer ist zuhause, in welchem Raum ist jemand; einer Person etwas ausrichten/Bescheid sagen/ansagen ('sag ihm/ihr ...', 'richte X aus'); ODER eine Rundansage an ALLE im Haus ('Ansage an alle', 'sag allen Bescheid', 'ruf alle zum Essen', 'Durchsage'). NICHT, wenn der Nutzer SELBST angerufen werden will ('ruf mich an' ist 'reminders')"
+      en: "Presence & relaying messages: where is a person, who is home, which room is someone in; relay/announce a message to a person ('tell him/her ...', 'let X know ...'); OR a house-wide announcement to EVERYONE ('announce to all', 'tell everyone', 'call everyone for dinner'). NOT when the user wants to be called THEMSELVES ('call me' is 'reminders')"
     mcp_servers: []
     internal_tools: [internal.get_user_location, internal.get_all_presence, internal.announce_in_room, internal.broadcast_announcement, internal.presence_history, internal.presence_map]
     max_steps: 5
@@ -100,12 +100,14 @@ roles:
 
   reminders:
     description:
-      de: "Erinnerungen & Anrufe an MICH: eine zeitbasierte ERINNERUNG oder einen TIMER anlegen, auflisten oder abbrechen ('erinnere mich in X Minuten an ...', 'erinnere mich um HH:MM an ...', 'stell einen Timer auf ...', 'sag mir in einer Stunde Bescheid', 'welche Erinnerungen laufen?', 'brich die Erinnerung ab'); ODER MICH SELBST auf dem Handy anrufen, jetzt oder zu einer Uhrzeit ('ruf mich an und sag mir ...', 'ruf mich um 7 an und erinnere mich an ...'). NICHT fuer andere Personen oder alle im Haus (das ist 'presence'), NICHT fuer Routinen wie Gute Nacht (das ist 'routine'), NICHT fuer KALENDER-TERMINE eintragen/anzeigen/verschieben (das ist 'general')"
-      en: "Reminders & calls to ME: set, list or cancel a time-based REMINDER or TIMER ('remind me in X minutes to ...', 'remind me at HH:MM to ...', 'set a timer for ...', 'let me know in an hour', 'which reminders are running?', 'cancel the reminder'); OR phone ME on my mobile, now or at a set time ('call me and tell me ...', 'call me at 7 and remind me ...'). NOT for other people or everyone in the house (that is 'presence'), NOT for routines like good night (that is 'routine'), NOT for adding/showing/moving CALENDAR EVENTS (that is 'general')"
+      de: "Erinnerungen & Anrufe an MICH: eine zeitbasierte ERINNERUNG oder einen TIMER anlegen, auflisten oder abbrechen ('erinnere mich in X Minuten an ...', 'erinnere mich um HH:MM an ...', 'stell einen Timer auf ...', 'sag mir in einer Stunde Bescheid', 'welche Erinnerungen laufen?', 'brich die Erinnerung ab'); ODER MICH SELBST auf dem Handy anrufen, jetzt oder zu einer Uhrzeit, mit oder ohne Nachricht ('ruf mich an', 'kannst du mich anrufen?', 'ruf mich an und sag mir ...', 'ruf mich um 7 an und erinnere mich an ...'). NICHT fuer andere Personen oder alle im Haus (das ist 'presence'), NICHT fuer Routinen wie Gute Nacht (das ist 'routine'), NICHT fuer KALENDER-TERMINE eintragen/anzeigen/verschieben (das ist 'general')"
+      en: "Reminders & calls to ME: set, list or cancel a time-based REMINDER or TIMER ('remind me in X minutes to ...', 'remind me at HH:MM to ...', 'set a timer for ...', 'let me know in an hour', 'which reminders are running?', 'cancel the reminder'); OR phone ME on my mobile, now or at a set time, with or without a message ('call me', 'can you call me?', 'call me and tell me ...', 'call me at 7 and remind me ...'). NOT for other people or everyone in the house (that is 'presence'), NOT for routines like good night (that is 'routine'), NOT for adding/showing/moving CALENDAR EVENTS (that is 'general')"
     # Own role (#1683): phone_call rings a real phone, so it sits in a small role
     # next to the reminder tools instead of in presence ("ruf mich an" vs "ruf alle
     # zum Essen"). No utterances: they would switch on the semantic fast path for
     # every turn. general keeps all tools as the fallback.
+    # 🛑 #1694: the BARE "ruf mich an" must stay named here and excepted in presence;
+    # without it the router sends it to presence 10/10 and no call goes out.
     mcp_servers: []
     internal_tools: [internal.create_reminder, internal.list_reminders, internal.cancel_reminder, internal.phone_call]
     max_steps: 4

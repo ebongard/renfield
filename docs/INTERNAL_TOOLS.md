@@ -121,7 +121,7 @@ Source: `services/reminder_tool.py` (#264)
 „Ruf mich an und sag mir …“ (#1683, Telefonie Phase 4). Rings NOW; a later time is `internal.create_reminder` with
 `by_call` (both in role `reminders`, the router sends „ruf mich an“ there; `general` sees it too as the
 fallback). Deliberately NOT in `presence`: „ruf alle zum Essen“ is one word away and this rings a real phone
-(measured with `bin/measure-router.py --cases bin/router-cases-reminders.json`). Rings `users.call_number` of the injected `user_id` --
+(measured with `bin/measure-router.py --cases bin/router-cases-reminders.json`). 🛑 The cases must include the BARE „ruf mich an“ / „ruf mich bitte an“ / „kannst du mich anrufen?“: #1683 measured only „ruf mich an und sag mir …“, and moving `phone_call` out of `presence` left the bare forms in `presence` 10/10 without a call (#1694; fixed by naming them in the `reminders` description and an exception in `presence`, 90–96/105 → 105/105 on both instances). Rings `users.call_number` of the injected `user_id` --
 the number is never a tool argument and is set only after a code call to it was confirmed
 (`/api/preferences/call-number`). Piper speaks „Hier ist Renfield. <message>“ (8 kHz WAV, repeated when short,
 ≤ 58 s), sent as gateway command `place_call`; `call_result` other than `answered` falls back to a personal
