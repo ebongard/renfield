@@ -2082,7 +2082,7 @@ class Settings(BaseSettings):
     telephony_agent_mode: Literal["echo", "message"] = "echo"
     telephony_agent_max_calls: int = Field(default=4, ge=1, le=16)
     telephony_agent_max_turns: int = Field(default=8, ge=2, le=20)
-    telephony_agent_max_seconds: int = Field(default=180, ge=30, le=280)  # < Asterisk AGENT_MAX_SECONDS (300)
+    telephony_agent_max_seconds: int = Field(default=180, ge=30, le=220)  # + one last turn (<= 30 s listen + STT/model/TTS) < Asterisk AGENT_MAX_SECONDS (300)
     telephony_agent_retention_days: int = Field(default=30, ge=1, le=365)
 
     # Notification bell (#1653): a bell with an unread badge in the app header

@@ -421,7 +421,9 @@ class TelephonyClient:
     async def _read_frames(self, ws, frames: asyncio.Queue) -> None:
         try:
             async for raw in ws:
-                if self._on_offer is not None and _is_offer(raw):
+                if _is_offer(raw):
+                    if self._on_offer is None:
+                        continue  # agent off here: the gateway's offer timeout sends the caller on
                     try:
                         self._on_offer(json.loads(raw))
                     except Exception as e:  # an offer problem never breaks the events connection
@@ -551,6 +553,8 @@ async def run_telephony_client() -> None:
                 settings.telephony_gateway_url, settings.telephony_gateway_token.get_secret_value(), ssl_ctx
             )
         )
+    if agent_calls is not None:
+        await agent_calls.warm_up()
     client = TelephonyClient(
         settings.telephony_gateway_url,
         settings.telephony_gateway_token.get_secret_value(),

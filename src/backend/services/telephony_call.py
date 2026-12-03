@@ -29,13 +29,14 @@ from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
+from websockets.exceptions import ConnectionClosed
+
 from utils.config import settings
 
 logger = logging.getLogger(__name__)
 
 RATE = 16000
 FRAME_SECONDS = 0.02
-OFFER_MAX_AGE_S = 3.0  # an older offer is gone at the gateway already (its offer timeout)
 READY_TIMEOUT_S = 6.0
 VAD_CHUNK = 512  # samples per Silero step (32 ms at 16 kHz)
 VAD_CONTEXT = 64
@@ -51,13 +52,14 @@ ECHO_TAIL_S = 0.2  # after our audio was played, line echo may still come back
 SEND_CHUNK_S = 1.0
 STT_TIMEOUT_S = 3.0
 TTS_TIMEOUT_S = 2.0
+MIN_TURN_LISTEN_S = 3.0  # the shortest turn still offered when the budget runs out
 MIN_TURN_S = 0.25
 CLOSE_HANGUP = 1000
 CLOSE_FALLBACK = 4001
 
 
 def call_tag(call_id: str) -> str:
-    """Log handle for a call: stable, not reversible to the Asterisk id."""
+    """Log handle for a call: stable, carries no phone number (the Asterisk id is a timestamp)."""
     return hashlib.sha256(call_id.encode()).hexdigest()[:8]
 
 
@@ -224,8 +226,8 @@ class CallSession:
 
     async def run(self) -> str:
         """Talk until done; returns the end reason. Never raises."""
-        await self._safe(self.recorder.start(self.offer))
         try:
+            await self._safe(self.recorder.start(self.offer))
             async with self.ws_factory(self.call_id) as ws:
                 self._ws = ws
                 reader = asyncio.create_task(self._read())
@@ -234,7 +236,7 @@ class CallSession:
                     self._started = self.clock()
                     self.end_reason = await self._converse()
                     await self._close(CLOSE_HANGUP)
-                except CallEnded:
+                except (CallEnded, ConnectionClosed):
                     self.end_reason = "caller_hangup"
                 except asyncio.CancelledError:
                     self.end_reason = "shutdown"
@@ -296,7 +298,12 @@ class CallSession:
                 reply = self.dialogue.last_turn()
                 await self._say(reply.say)
                 return "max_turns"
-            audio = await self._listen(END_SILENCE_NUMBER_S if reply.expect == "number" else END_SILENCE_S)
+            # A turn never outlasts the call budget: Asterisk cuts the line hard at AGENT_MAX_SECONDS.
+            remaining = self.max_seconds - (self.clock() - self._started)
+            audio = await self._listen(
+                END_SILENCE_NUMBER_S if reply.expect == "number" else END_SILENCE_S,
+                max(MIN_TURN_LISTEN_S, min(MAX_TURN_S, remaining)),
+            )
             if audio is None:
                 silent += 1
                 reply = self.dialogue.no_input(silent)
@@ -357,8 +364,8 @@ class CallSession:
             ev = self._reader_go_ev = asyncio.Event()
         return ev
 
-    async def _listen(self, end_silence_s: float) -> bytes | None:
-        """One caller turn as a WAV, or None after NO_INPUT_S without speech."""
+    async def _listen(self, end_silence_s: float, max_s: float = MAX_TURN_S) -> bytes | None:
+        """One caller turn (at most ``max_s``) as a WAV, or None after NO_INPUT_S without speech."""
         from services.telephony_audio import pcm_to_wav
 
         while not self._frames.empty():  # nothing from before we started listening
@@ -372,6 +379,7 @@ class CallSession:
             started = False
             waited = 0.0
             spoken = 0.0
+            voiced = 0.0  # time the VAD called speech: pre-roll and pauses do not count
             while True:
                 if self._closed.is_set() and self._frames.empty():
                     raise CallEnded()
@@ -393,6 +401,7 @@ class CallSession:
                         speech_run = speech_run + 1 if p >= SPEECH_PROB else 0
                     if speech_run >= SPEECH_START_CHUNKS:
                         started = True
+                        voiced = speech_run * VAD_CHUNK / RATE
                         turn = list(pre)
                         spoken = len(turn) * FRAME_SECONDS
                     elif waited >= NO_INPUT_S:
@@ -405,9 +414,10 @@ class CallSession:
                         silence_s += VAD_CHUNK / RATE
                     elif p >= SPEECH_PROB:
                         silence_s = 0.0
-                if silence_s >= end_silence_s or spoken >= MAX_TURN_S:
+                        voiced += VAD_CHUNK / RATE
+                if silence_s >= end_silence_s or spoken >= max_s:
                     break
-            if spoken - silence_s < MIN_TURN_S:
+            if voiced < MIN_TURN_S:  # a click, a cough, line noise: no turn
                 return None
             return pcm_to_wav(b"".join(turn), RATE)
         finally:
@@ -425,16 +435,19 @@ class CallSession:
             timing.tts = int((self.clock() - t0) * 1000)
         if self._closed.is_set():
             raise CallEnded()
-        step = int(SEND_CHUNK_S * RATE) * 2
-        for i in range(0, len(pcm), step):
-            await self._ws.send(pcm[i : i + step])
-            if i == 0 and timing is not None and since is not None:
-                timing.first_audio = int((self.clock() - since) * 1000)
+        # Registered before any audio goes out: a line that drops from here on sets it (_read's finally).
         self._mark_seq += 1
         mark = f"m{self._mark_seq}"
         played = self._marks[mark] = asyncio.Event()
-        await self._ws.send(json.dumps({"type": "mark", "id": mark}))
+        step = int(SEND_CHUNK_S * RATE) * 2
         try:
+            for i in range(0, len(pcm), step):
+                await self._ws.send(pcm[i : i + step])
+                if i == 0 and timing is not None and since is not None:
+                    timing.first_audio = int((self.clock() - since) * 1000)
+            await self._ws.send(json.dumps({"type": "mark", "id": mark}))
+            if self._closed.is_set():
+                raise CallEnded()
             await asyncio.wait_for(played.wait(), len(pcm) / 2 / RATE + 5.0)
         except TimeoutError:
             logger.warning("Agent call %s: playback mark not confirmed", self.tag)
@@ -497,14 +510,12 @@ class AgentCalls:
         recorder_factory: Callable[[dict], CallRecorder] | None = None,
         synthesize: Speech = synthesize_wav,
         transcribe: Transcriber = transcribe_wav,
-        now: Callable[[], float] = time.time,
     ):
         self.ws_factory = ws_factory
         self.dialogue_factory = dialogue_factory or default_dialogue
         self.recorder_factory = recorder_factory or default_recorder
         self.synthesize = synthesize
         self.transcribe = transcribe
-        self.now = now
         self.sessions: dict[str, asyncio.Task] = {}
 
     def on_offer(self, event: dict) -> bool:
@@ -515,13 +526,8 @@ class AgentCalls:
             return False
         if not call_id or call_id in self.sessions:
             return False
-        try:
-            age = self.now() - float(event.get("ts", 0))
-        except (TypeError, ValueError):
-            age = OFFER_MAX_AGE_S + 1
-        if age > OFFER_MAX_AGE_S:
-            logger.info("Agent offer %s too old (%.1f s): left to the answering machine", tag, age)
-            return False
+        # No age check against our own clock: the gateway's clock is another host's. A stale
+        # offer fails at the claim (404 after the gateway's offer timeout) = connect_failed.
         if len(self.sessions) >= settings.telephony_agent_max_calls:
             logger.info("Agent offer %s: %d calls running, left to the answering machine", tag, len(self.sessions))
             return False
@@ -540,6 +546,28 @@ class AgentCalls:
         task.add_done_callback(lambda _t, cid=call_id: self.sessions.pop(cid, None))
         logger.info("Agent offer %s accepted (%d running)", tag, len(self.sessions))
         return True
+
+    async def warm_up(self) -> bool:
+        """Load the VAD model and scipy off the event loop and check the model's interface once.
+
+        Without this the first call would block the events connection and every other
+        call's audio for a few hundred ms. Returns False (and logs) when the VAD does not
+        work: every call would then fail after the greeting."""
+
+        def _load():
+            from services.telephony_audio import resample_pcm
+
+            resample_pcm(b"\x00\x00" * 441, 22050, RATE)
+            probs = StreamingVad().feed(b"\x00\x00" * VAD_CHUNK)
+            if len(probs) != 1 or not 0.0 <= probs[0] <= 1.0:
+                raise RuntimeError("unexpected VAD output")
+
+        try:
+            await asyncio.to_thread(_load)
+            return True
+        except Exception as e:
+            logger.error("Agent calls: speech detection unusable (%s), calls will fail", type(e).__name__)
+            return False
 
     async def shutdown(self) -> None:
         """Deploy/stop: every running call goes back to the answering machine (close 4001)."""

@@ -909,7 +909,7 @@ TELEPHONY_INBOUND_AGENT_ENABLED=false
 TELEPHONY_AGENT_MODE=echo          # echo = Diagnose (wiederholt das Verstandene, speichert nichts) | message
 TELEPHONY_AGENT_MAX_CALLS=4        # 1–16 gleichzeitige Gespräche dieser Instanz; darüber AB
 TELEPHONY_AGENT_MAX_TURNS=8        # 2–20 Anrufer-Beiträge, dann Verabschiedung
-TELEPHONY_AGENT_MAX_SECONDS=180    # 30–280 s (unter Asterisks AGENT_MAX_SECONDS = 300)
+TELEPHONY_AGENT_MAX_SECONDS=180    # 30–220 s (plus ein letzter Zug bleibt unter Asterisks AGENT_MAX_SECONDS = 300)
 TELEPHONY_AGENT_RETENTION_DAYS=30  # Notiz + Transkript (Modus message)
 ```
 

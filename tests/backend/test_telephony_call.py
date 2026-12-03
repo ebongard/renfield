@@ -7,6 +7,7 @@ replaced by an amplitude rule, STT and TTS by stubs -- no model, no network.
 """
 
 import asyncio
+import contextlib
 import io
 import json
 import struct
@@ -114,7 +115,6 @@ def fast(monkeypatch):
     monkeypatch.setattr(tcall, "END_SILENCE_NUMBER_S", 0.2)
     monkeypatch.setattr(tcall, "ECHO_TAIL_S", 0.0)
     monkeypatch.setattr(tcall, "READY_TIMEOUT_S", 1.0)
-    monkeypatch.setattr(tcall, "MIN_TURN_S", 0.05)
 
 
 async def run_call(line, *, dialogue=None, transcribe=None, recorder=None, **kw):
@@ -334,13 +334,13 @@ def agent_on():
         yield
 
 
-def _calls(now=1000.0):
+def _calls():
     started = []
 
     class Dummy(tcall.CallRecorder):
         pass
 
-    calls = tcall.AgentCalls(lambda cid: None, now=lambda: now)
+    calls = tcall.AgentCalls(lambda cid: None)
 
     async def fake_run(self):
         started.append(self.call_id)
@@ -362,13 +362,16 @@ async def test_offer_starts_sessions_up_to_the_limit(agent_on):
     assert calls.sessions == {}
 
 
-async def test_old_bad_or_empty_offers_are_left_alone(agent_on):
-    calls, _, fake_run = _calls()
+async def test_empty_offers_are_left_alone_and_no_clock_comparison(agent_on):
+    calls, started, fake_run = _calls()
     with patch.object(tcall.CallSession, "run", fake_run):
-        assert not calls.on_offer({"call_id": "a", "ts": 990.0})  # 10 s old
-        assert not calls.on_offer({"call_id": "a", "ts": "x"})
         assert not calls.on_offer({"ts": 1000.0})
-    assert calls.sessions == {}
+        assert not calls.on_offer({"call_id": ""})
+        # the gateway's clock is another host's: a "stale" ts is not ours to judge
+        assert calls.on_offer({"call_id": "a", "ts": 1.0})
+        await asyncio.sleep(0.01)
+        assert started == ["a"]
+        await calls.shutdown()
 
 
 def test_offer_ignored_when_off():
@@ -520,3 +523,166 @@ async def test_offer_is_not_delayed_by_a_slow_delivery():
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
+
+
+# --------------------------------------------------------------------------- review fixes
+
+
+async def test_a_click_is_not_a_turn():
+    """A short noise passes the 3-chunk speech start but is under MIN_TURN_S of voiced time."""
+    click = frames(0.12, loud=True) + frames(0.6, loud=False)
+    line = FakeLine([click, click, click])
+    reason, _, heard = await run_call(line)
+    assert heard == []  # never sent to STT
+    assert reason == "no_input"
+
+
+async def test_listen_is_bounded_by_the_remaining_call_time(monkeypatch):
+    seen = []
+    original = tcall.CallSession._listen
+
+    async def spy(self, end_silence_s, max_s=tcall.MAX_TURN_S):
+        seen.append(max_s)
+        return await original(self, end_silence_s, max_s)
+
+    monkeypatch.setattr(tcall.CallSession, "_listen", spy)
+    line = FakeLine([None, None, None])
+    await run_call(line, max_seconds=10.0)
+    assert seen and all(tcall.MIN_TURN_LISTEN_S <= m <= 10.0 for m in seen)
+
+
+class _DroppingWs:
+    """A line that answers 'ready' and then fails every send, like a caller hanging up mid-sentence."""
+
+    def __init__(self):
+        self.closed_with = None
+        self._gone = asyncio.Event()
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def recv(self):
+        return json.dumps({"type": "ready", "rate": 16000})
+
+    async def send(self, _data):
+        from websockets.exceptions import ConnectionClosedOK
+        from websockets.frames import Close
+
+        raise ConnectionClosedOK(Close(1000, ""), Close(1000, ""), True)
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        await self._gone.wait()
+        raise StopAsyncIteration
+
+    async def close(self, code=1000):
+        self.closed_with = code
+        self._gone.set()
+
+
+async def test_hangup_while_sending_is_a_hangup_not_an_error():
+    ws = _DroppingWs()
+
+    async def tts(_text):
+        return wav(0.1)
+
+    rec = ListRecorder()
+    session = tcall.CallSession(
+        offer={"call_id": "s1"}, ws_factory=lambda _cid: ws, dialogue=tcall.EchoDialogue(),
+        synthesize=tts, transcribe=None, recorder=rec, vad=AmplitudeVad(),
+    )
+    assert await session.run() == "caller_hangup"
+    assert rec.events[-1] == ("finish", "caller_hangup")
+
+
+async def test_cancel_during_recorder_start_still_finishes():
+    gate = asyncio.Event()
+
+    class Slow(ListRecorder):
+        async def start(self, offer):
+            await super().start(offer)
+            await gate.wait()
+
+    rec = Slow()
+    session = tcall.CallSession(
+        offer={"call_id": "s2"}, ws_factory=lambda _cid: None, dialogue=tcall.EchoDialogue(),
+        synthesize=None, transcribe=None, recorder=rec, vad=AmplitudeVad(),
+    )
+    task = asyncio.create_task(session.run())
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert rec.events[-1][0] == "finish"
+
+
+async def test_warm_up_checks_the_vad(monkeypatch):
+    calls = tcall.AgentCalls(lambda cid: None)
+
+    class Session:
+        def run(self, _out, inputs):
+            import numpy as np
+
+            return np.array([[0.1]], dtype="float32"), inputs["h"], inputs["c"]
+
+    monkeypatch.setattr(tcall._SharedVad, "_session", Session())
+    assert await calls.warm_up() is True
+
+    class Broken:
+        def run(self, _out, _inputs):
+            raise RuntimeError("wrong model interface")
+
+    monkeypatch.setattr(tcall._SharedVad, "_session", Broken())
+    assert await calls.warm_up() is False
+
+
+async def test_offer_with_agent_off_is_skipped_quietly(caplog):
+    """No on_offer here: an agent_offer must not count as a malformed frame."""
+    import logging
+
+    async def handler(ws):
+        await ws.recv()
+        await ws.send(json.dumps({"type": "welcome", "instance": "haushalt", "epoch": "E", "last_seq": 0}))
+        await ws.send(json.dumps({"type": "agent_offer", "call_id": "c9", "ts": 1.0}))
+        await ws.send(json.dumps({"type": "incoming_call", "seq": 1, "call_id": "c9", "did": "d", "caller": "x"}))
+        await ws.wait_closed()
+
+    delivered = []
+
+    class Store:
+        async def load(self):
+            return "E", 0
+
+        async def save(self, epoch, seq):
+            return None
+
+        async def is_done(self, key):
+            return False
+
+        async def mark_done(self, key):
+            return None
+
+    async def deliver(event):
+        delivered.append(event["type"])
+
+    async with serve(handler, "127.0.0.1", 0) as server:
+        url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/events"
+        client = tc.TelephonyClient(url, "t", Store(), deliver)
+        with caplog.at_level(logging.WARNING):
+            task = asyncio.create_task(client.run())
+            try:
+                for _ in range(100):
+                    if delivered:
+                        break
+                    await asyncio.sleep(0.02)
+            finally:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+    assert delivered == ["incoming_call"]
+    assert "malformed" not in caplog.text
