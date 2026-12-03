@@ -1,0 +1,522 @@
+"""Renfield answers the phone (#1696): call session, offers, audio helpers.
+
+The gateway's audio connection is faked in-process (``FakeLine``): it sends
+``ready``, records what Renfield plays, answers every mark with
+``mark_played`` and then "speaks" the next scripted caller turn. The VAD is
+replaced by an amplitude rule, STT and TTS by stubs -- no model, no network.
+"""
+
+import asyncio
+import io
+import json
+import struct
+import wave
+from unittest.mock import patch
+
+import pytest
+from websockets.asyncio.client import connect
+from websockets.asyncio.server import serve
+
+from services import telephony_audio as ta
+from services import telephony_call as tcall
+from services import telephony_client as tc
+from utils.config import settings
+
+pytestmark = pytest.mark.unit
+
+RATE = 16000
+FRAME = 640  # 20 ms slin16
+
+
+def frames(seconds: float, loud: bool) -> list[bytes]:
+    sample = struct.pack("<h", 6000 if loud else 0)
+    return [sample * (FRAME // 2) for _ in range(int(seconds / 0.02))]
+
+
+def wav(seconds=0.2, rate=22050, channels=1) -> bytes:
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(channels)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(struct.pack("<h", 1000) * int(seconds * rate) * channels)
+    return out.getvalue()
+
+
+class AmplitudeVad:
+    """Speech = loud. Same contract as StreamingVad.feed: one probability per 512 samples."""
+
+    def __init__(self):
+        self.pending = b""
+
+    def feed(self, pcm: bytes) -> list[float]:
+        self.pending += pcm
+        probs = []
+        while len(self.pending) >= 1024:
+            chunk, self.pending = self.pending[:1024], self.pending[1024:]
+            loud = abs(struct.unpack("<h", chunk[:2])[0]) > 1000
+            probs.append(0.9 if loud else 0.0)
+        return probs
+
+
+class FakeLine:
+    """The gateway end of one call's audio connection."""
+
+    def __init__(self, script, *, ready=None, hang_up_after=None):
+        self.script = list(script)  # caller turns, each a list of frames (None = say nothing)
+        self.ready = ready or {"type": "ready", "rate": 16000, "frame_bytes": 640}
+        self.hang_up_after = hang_up_after  # close after this many marks
+        self.played = bytearray()
+        self.marks: list[str] = []
+        self.close_code = None
+        self.paths: list[str] = []
+        self.headers: list[str] = []
+
+    def check(self, connection, request):
+        self.paths.append(request.path)
+        self.headers.append(request.headers.get("Authorization", ""))
+        return None
+
+    async def handler(self, ws):
+        await ws.send(json.dumps(self.ready))
+        # Audio before Renfield listens is never part of a turn
+        for f in frames(0.2, loud=True):
+            await ws.send(f)
+        try:
+            async for msg in ws:
+                if isinstance(msg, bytes):
+                    self.played += msg
+                    continue
+                ev = json.loads(msg)
+                if ev.get("type") != "mark":
+                    continue
+                self.marks.append(ev["id"])
+                await ws.send(json.dumps({"type": "mark_played", "id": ev["id"]}))
+                if self.hang_up_after is not None and len(self.marks) >= self.hang_up_after:
+                    await ws.close()
+                    return
+                if self.script:
+                    turn = self.script.pop(0)
+                    await asyncio.sleep(0.05)
+                    for f in turn or []:
+                        await ws.send(f)
+                    # keep the line alive with silence, like a real call
+                    for f in frames(1.0, loud=False):
+                        await ws.send(f)
+        finally:
+            self.close_code = ws.close_code
+
+
+@pytest.fixture(autouse=True)
+def fast(monkeypatch):
+    monkeypatch.setattr(tcall, "NO_INPUT_S", 0.4)
+    monkeypatch.setattr(tcall, "END_SILENCE_S", 0.1)
+    monkeypatch.setattr(tcall, "END_SILENCE_NUMBER_S", 0.2)
+    monkeypatch.setattr(tcall, "ECHO_TAIL_S", 0.0)
+    monkeypatch.setattr(tcall, "READY_TIMEOUT_S", 1.0)
+    monkeypatch.setattr(tcall, "MIN_TURN_S", 0.05)
+
+
+async def run_call(line, *, dialogue=None, transcribe=None, recorder=None, **kw):
+    async with serve(line.handler, "127.0.0.1", 0, process_request=line.check) as server:
+        url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/events"
+        factory = tcall.make_ws_factory(url, "tok", None)
+        heard = []
+
+        async def stt(audio):
+            heard.append(audio)
+            return "hallo welt"
+
+        async def tts(text):
+            return wav(0.1)
+
+        session = tcall.CallSession(
+            offer={"call_id": "1764.5", "did": "+49301", "caller": "+49170"},
+            ws_factory=factory,
+            dialogue=dialogue or tcall.EchoDialogue(),
+            synthesize=tts,
+            transcribe=transcribe or stt,
+            recorder=recorder or tcall.CallRecorder(),
+            vad=AmplitudeVad(),
+            **kw,
+        )
+        reason = await asyncio.wait_for(session.run(), 10)
+        await asyncio.sleep(0.05)
+        return reason, session, heard
+
+
+class ListRecorder(tcall.CallRecorder):
+    def __init__(self):
+        self.events = []
+
+    async def start(self, offer):
+        self.events.append(("start", offer["call_id"]))
+
+    async def turn(self, speaker, text):
+        self.events.append((speaker, text))
+
+    async def finish(self, reason, dialogue):
+        self.events.append(("finish", reason))
+
+
+# --------------------------------------------------------------------------- session
+
+
+async def test_echo_call_turn_taking_and_hangup():
+    line = FakeLine([frames(0.4, loud=True)])
+    rec = ListRecorder()
+    reason, session, heard = await run_call(line, recorder=rec, max_turns=1)
+    assert reason == "max_turns"
+    assert line.close_code == 1000  # Renfield hung up regularly
+    assert line.paths == ["/v1/calls/1764.5/audio"] and line.headers == ["Bearer tok"]
+    assert line.marks == ["m1", "m2", "m3"]  # greeting, echo, goodbye
+    assert len(line.played) > 0 and len(line.played) % 2 == 0
+    # one turn, as a 16 kHz WAV, without the audio sent before Renfield listened
+    assert len(heard) == 1
+    with wave.open(io.BytesIO(heard[0])) as w:
+        assert w.getframerate() == RATE and w.getnchannels() == 1
+        assert 0.3 <= w.getnframes() / RATE <= 0.9
+    assert rec.events[0] == ("start", "1764.5")
+    assert ("caller", "hallo welt") in rec.events
+    assert ("renfield", "Sie sagten: hallo welt") in rec.events
+    assert rec.events[-1] == ("finish", "max_turns")
+    assert len(session.timings) == 1 and session.timings[0].first_audio >= 0
+
+
+async def test_no_input_twice_says_goodbye():
+    line = FakeLine([None, None, None])
+    reason, _, heard = await run_call(line)
+    assert reason == "no_input" and heard == []
+    assert line.marks == ["m1", "m2", "m3"]  # greeting, "noch da?", goodbye
+    assert line.close_code == 1000
+
+
+async def test_caller_hangup_during_call():
+    line = FakeLine([], hang_up_after=1)
+    rec = ListRecorder()
+    reason, _, _ = await run_call(line, recorder=rec)
+    assert reason == "caller_hangup"
+    assert rec.events[-1] == ("finish", "caller_hangup")
+
+
+async def test_a_failing_step_hands_the_caller_to_the_answering_machine():
+    async def broken(_audio):
+        raise RuntimeError("voice-server down")
+
+    line = FakeLine([frames(0.4, loud=True)])
+    reason, _, _ = await run_call(line, transcribe=broken)
+    assert reason == "error"
+    assert line.close_code == tcall.CLOSE_FALLBACK
+
+
+async def test_wrong_ready_falls_back():
+    line = FakeLine([], ready={"type": "ready", "rate": 8000})
+    reason, _, _ = await run_call(line)
+    assert reason == "error" and line.close_code == tcall.CLOSE_FALLBACK
+
+
+async def test_connect_failure_is_reported_not_raised():
+    def factory(_cid):
+        return connect("ws://127.0.0.1:1/v1/calls/x/audio", open_timeout=1)
+
+    rec = ListRecorder()
+    session = tcall.CallSession(
+        offer={"call_id": "x"}, ws_factory=factory, dialogue=tcall.EchoDialogue(),
+        synthesize=None, transcribe=None, recorder=rec, vad=AmplitudeVad(),
+    )
+    assert await session.run() == "connect_failed"
+    assert rec.events == [("start", "x"), ("finish", "connect_failed")]
+
+
+async def test_max_seconds_ends_politely():
+    line = FakeLine([frames(0.4, loud=True)] * 3)
+    reason, _, _ = await run_call(line, max_seconds=0.0)
+    assert reason == "max_seconds" and line.close_code == 1000
+
+
+async def test_number_question_waits_longer_and_dialogue_can_finish():
+    class Ask(tcall.Dialogue):
+        def greeting(self):
+            return tcall.Reply("Ihre Nummer?", expect="number")
+
+        async def respond(self, text):
+            return tcall.Reply("Danke.", done=True)
+
+    line = FakeLine([frames(0.3, loud=True) + frames(0.15, loud=False) + frames(0.3, loud=True)])
+    reason, _, heard = await run_call(line, dialogue=Ask())
+    assert reason == "done"
+    # the 150 ms pause did not end the turn (number mode waits 200 ms here)
+    with wave.open(io.BytesIO(heard[0])) as w:
+        assert w.getnframes() / RATE >= 0.7
+
+
+async def test_shutdown_cancel_closes_with_fallback():
+    line = FakeLine([None] * 10)
+
+    async def slow_tts(_text):
+        await asyncio.sleep(5)
+        return wav()
+
+    async with serve(line.handler, "127.0.0.1", 0) as server:
+        url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/events"
+        rec = ListRecorder()
+        session = tcall.CallSession(
+            offer={"call_id": "c"}, ws_factory=tcall.make_ws_factory(url, "t", None),
+            dialogue=tcall.EchoDialogue(), synthesize=slow_tts, transcribe=None, recorder=rec, vad=AmplitudeVad(),
+        )
+        task = asyncio.create_task(session.run())
+        await asyncio.sleep(0.3)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await asyncio.sleep(0.1)
+    assert line.close_code == tcall.CLOSE_FALLBACK
+    assert rec.events[-1] == ("finish", "shutdown")
+
+
+async def test_recorder_failure_never_breaks_the_call():
+    class Broken(tcall.CallRecorder):
+        async def start(self, offer):
+            raise RuntimeError("db down")
+
+        async def finish(self, reason, dialogue):
+            raise RuntimeError("db down")
+
+    line = FakeLine([None, None])
+    reason, _, _ = await run_call(line, recorder=Broken())
+    assert reason == "no_input"
+
+
+def test_dialogue_defaults():
+    d = tcall.EchoDialogue()
+    assert "KI-Assistent" in d.greeting().say  # AI notice first (EU AI Act Art. 50)
+    assert d.no_input(1).done is False and d.no_input(2).done is True
+    assert d.last_turn().done is True
+    assert asyncio.run(d.respond("")).say == "Das habe ich nicht verstanden."
+
+
+def test_call_tag_is_stable_and_not_the_id():
+    assert tcall.call_tag("1764.5") == tcall.call_tag("1764.5")
+    assert "1764" not in tcall.call_tag("1764.5") and len(tcall.call_tag("x")) == 8
+
+
+# --------------------------------------------------------------------------- VAD
+
+
+def test_streaming_vad_chunks_and_keeps_state():
+    class Session:
+        def __init__(self):
+            self.inputs = []
+
+        def run(self, _out, feeds):
+            self.inputs.append(feeds["input"].shape)
+            import numpy as np
+
+            return np.array([[0.7]], dtype="float32"), feeds["h"] + 1, feeds["c"]
+
+    s = Session()
+    vad = tcall.StreamingVad(session=s)
+    assert vad.feed(b"\x00\x00" * 300) == []  # less than one chunk
+    probs = vad.feed(b"\x00\x00" * 800)  # 1100 samples -> 2 chunks
+    assert probs == [pytest.approx(0.7)] * 2
+    assert s.inputs == [(1, 576), (1, 576)]
+    assert float(vad._h[0, 0, 0]) == 2.0  # recurrent state carried across chunks
+
+
+# --------------------------------------------------------------------------- offers
+
+
+@pytest.fixture
+def agent_on():
+    with patch.object(settings, "telephony_inbound_agent_enabled", True), patch.object(
+        settings, "telephony_agent_max_calls", 2
+    ):
+        yield
+
+
+def _calls(now=1000.0):
+    started = []
+
+    class Dummy(tcall.CallRecorder):
+        pass
+
+    calls = tcall.AgentCalls(lambda cid: None, now=lambda: now)
+
+    async def fake_run(self):
+        started.append(self.call_id)
+        await asyncio.sleep(10)
+
+    return calls, started, fake_run
+
+
+async def test_offer_starts_sessions_up_to_the_limit(agent_on):
+    calls, started, fake_run = _calls()
+    with patch.object(tcall.CallSession, "run", fake_run):
+        assert calls.on_offer({"call_id": "a", "ts": 999.0})
+        assert not calls.on_offer({"call_id": "a", "ts": 999.0})  # same call twice
+        assert calls.on_offer({"call_id": "b", "ts": 999.5})
+        assert not calls.on_offer({"call_id": "c", "ts": 999.5})  # limit 2: the gateway falls back
+        await asyncio.sleep(0.01)
+        assert started == ["a", "b"]
+        await calls.shutdown()
+    assert calls.sessions == {}
+
+
+async def test_old_bad_or_empty_offers_are_left_alone(agent_on):
+    calls, _, fake_run = _calls()
+    with patch.object(tcall.CallSession, "run", fake_run):
+        assert not calls.on_offer({"call_id": "a", "ts": 990.0})  # 10 s old
+        assert not calls.on_offer({"call_id": "a", "ts": "x"})
+        assert not calls.on_offer({"ts": 1000.0})
+    assert calls.sessions == {}
+
+
+def test_offer_ignored_when_off():
+    calls, _, _ = _calls()
+    with patch.object(settings, "telephony_inbound_agent_enabled", False):
+        assert not calls.on_offer({"call_id": "a", "ts": 1000.0})
+
+
+def test_default_dialogue_and_recorder_echo_mode():
+    with patch.object(settings, "telephony_agent_mode", "echo"):
+        assert isinstance(tcall.default_dialogue({}), tcall.EchoDialogue)
+        assert type(tcall.default_recorder({})) is tcall.CallRecorder
+
+
+def test_audio_url():
+    assert tcall.audio_url("wss://10.0.0.1:8090/v1/events", "1764.5") == "wss://10.0.0.1:8090/v1/calls/1764.5/audio"
+    assert tcall.audio_url("ws://h:1/v1/events", "a/b") == "ws://h:1/v1/calls/a%2Fb/audio"
+
+
+def test_ws_factory_passes_token_and_ssl():
+    seen = {}
+
+    def fake_connect(url, **kw):
+        seen.update(url=url, **kw)
+        return "cm"
+
+    f = tcall.make_ws_factory("wss://h:1/v1/events", "secret", "CTX", connect=fake_connect)
+    assert f("c1") == "cm"
+    assert seen["url"] == "wss://h:1/v1/calls/c1/audio"
+    assert seen["additional_headers"] == {"Authorization": "Bearer secret"} and seen["ssl"] == "CTX"
+
+
+# --------------------------------------------------------------------------- STT / TTS
+
+
+async def test_transcribe_requires_confirmed_no_voiceprint():
+    async def ok(*a, **kw):
+        assert kw["embed"] is False
+        return {"text": "  Hallo​ Welt ", "embedded": False}
+
+    async def old_server(*a, **kw):
+        return {"text": "Hallo", "speaker_embedding": [0.1]}
+
+    with patch("services.voice_server_client.stt", ok):
+        assert await tcall.transcribe_wav(b"x") == "Hallo Welt"
+    with patch("services.voice_server_client.stt", old_server), pytest.raises(RuntimeError):
+        await tcall.transcribe_wav(b"x")
+
+
+async def test_synthesize_empty_raises():
+    class Piper:
+        async def synthesize_to_bytes(self, text, lang):
+            return b""
+
+    with patch("services.piper_service.get_piper_service", lambda: Piper()), pytest.raises(RuntimeError):
+        await tcall.synthesize_wav("x")
+
+
+def test_service_token_only_with_auth():
+    with patch.object(settings, "voice_server_auth_enabled", False):
+        assert tcall._service_token() == ""
+
+
+# --------------------------------------------------------------------------- audio helpers
+
+
+def test_wav_to_rate_resamples_and_downmixes():
+    pcm = ta.wav_to_rate(wav(0.5, rate=22050, channels=2), 16000)
+    assert abs(len(pcm) / 2 - 8000) <= 2
+    assert ta.wav_to_rate(wav(0.1, rate=16000), 16000) == struct.pack("<h", 1000) * 1600
+
+
+def test_bad_wav_is_rejected():
+    with pytest.raises(ta.AudioFormatError):
+        ta.wav_to_mono_pcm(b"nope")
+    with pytest.raises(ta.AudioFormatError):
+        ta.wav_to_mono_pcm(ta.pcm_to_wav(b"", 16000))
+
+
+def test_pcm_to_wav_roundtrip():
+    pcm = struct.pack("<h", 5) * 160
+    assert ta.wav_to_mono_pcm(ta.pcm_to_wav(pcm, 16000)) == (pcm, 16000)
+    assert ta.resample_pcm(b"", 8000, 16000) == b""
+
+
+# --------------------------------------------------------------------------- events connection
+
+
+def test_is_offer():
+    assert tc._is_offer(json.dumps({"type": "agent_offer", "call_id": "a"}))
+    assert not tc._is_offer(json.dumps({"type": "agent_offer", "seq": 3}))  # buffered = not a live offer
+    assert not tc._is_offer(json.dumps({"type": "incoming_call", "seq": 1}))
+    assert not tc._is_offer("agent_offer but not json")
+    assert not tc._is_offer(b"\x00")
+
+
+async def test_offer_is_not_delayed_by_a_slow_delivery():
+    """An incoming_call whose notifications take long must not hold up the agent offer behind it."""
+    release = asyncio.Event()
+    offers, delivered = [], []
+
+    async def handler(ws):
+        await ws.recv()
+        await ws.send(json.dumps({"type": "welcome", "instance": "haushalt", "epoch": "E", "last_seq": 0}))
+        await ws.send(json.dumps({"type": "incoming_call", "seq": 1, "call_id": "c1", "did": "d", "caller": "x"}))
+        await ws.send(json.dumps({"type": "agent_offer", "call_id": "c1", "did": "d", "caller": "x", "ts": 1.0}))
+        await ws.wait_closed()
+
+    class Store:
+        seq = 0
+
+        async def load(self):
+            return "E", 0
+
+        async def save(self, epoch, seq):
+            Store.seq = seq
+
+        async def is_done(self, key):
+            return False
+
+        async def mark_done(self, key):
+            return None
+
+    async def deliver(event):
+        await release.wait()
+        delivered.append(event["call_id"])
+
+    def bad_offer_handler(event):
+        offers.append(event["call_id"])
+        raise RuntimeError("boom")  # never breaks the connection
+
+    async with serve(handler, "127.0.0.1", 0) as server:
+        url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/events"
+        client = tc.TelephonyClient(url, "t", Store(), deliver, on_offer=bad_offer_handler)
+        task = asyncio.create_task(client.run())
+        try:
+            for _ in range(100):
+                if offers:
+                    break
+                await asyncio.sleep(0.02)
+            assert offers == ["c1"] and delivered == []  # offer handled while delivery still waits
+            release.set()
+            for _ in range(100):
+                if Store.seq == 1:
+                    break
+                await asyncio.sleep(0.02)
+            assert delivered == ["c1"] and Store.seq == 1
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task

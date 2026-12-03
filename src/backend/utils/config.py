@@ -2071,6 +2071,19 @@ class Settings(BaseSettings):
     telephony_outbound_enabled: bool = False
     telephony_call_per_hour: int = Field(default=5, ge=1, le=30)   # calls per user (incl. code calls)
     telephony_call_max_chars: int = Field(default=400, ge=50, le=1000)  # spoken message length
+    # Inbound agent (#1696, Telefonie Phase 5): Renfield answers calls the gateway
+    # offers (agent_offer) on its agent lines and takes a message. Several calls run
+    # in parallel, each its own session; over TELEPHONY_AGENT_MAX_CALLS the offer is
+    # left alone and the gateway sends the caller to the answering machine. The caller
+    # has no user, no tools; no voiceprint. Mode "echo" = diagnostic (repeats what it
+    # heard, nothing stored), "message" = the message dialogue with note + transcript
+    # (kept TELEPHONY_AGENT_RETENTION_DAYS). Off = offers ignored (gateway falls back).
+    telephony_inbound_agent_enabled: bool = False
+    telephony_agent_mode: Literal["echo", "message"] = "echo"
+    telephony_agent_max_calls: int = Field(default=4, ge=1, le=16)
+    telephony_agent_max_turns: int = Field(default=8, ge=2, le=20)
+    telephony_agent_max_seconds: int = Field(default=180, ge=30, le=280)  # < Asterisk AGENT_MAX_SECONDS (300)
+    telephony_agent_retention_days: int = Field(default=30, ge=1, le=365)
 
     # Notification bell (#1653): a bell with an unread badge in the app header
     # that lists the viewer's own notifications (always viewer-scoped, admins

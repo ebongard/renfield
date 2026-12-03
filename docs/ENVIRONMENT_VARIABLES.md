@@ -901,6 +901,16 @@ TELEPHONY_GATEWAY_ALERT_AFTER_SECONDS=300   # 60–86400; so lange ohne Gateway 
 TELEPHONY_OUTBOUND_ENABLED=false
 TELEPHONY_CALL_PER_HOUR=5          # 1–30 Anrufe je Nutzer und Stunde (Bestätigungsanrufe eingeschlossen)
 TELEPHONY_CALL_MAX_CHARS=400       # 50–1000 Zeichen gesprochene Nachricht
+# Renfield nimmt an (#1696, Phase 5): das Gateway bietet Anrufe auf seinen Agent-Leitungen live an (agent_offer);
+# Renfield nimmt an, indem es je Anruf eine eigene Audio-Verbindung öffnet. Mehrere Anrufe laufen parallel.
+# Aus (oder voll, Fehler, Deploy) = der Anrufer landet auf dem Anrufbeantworter. Kein Nutzer, keine Werkzeuge,
+# kein Voiceprint (embed=false, geprüft). Design: docs/design/telephony-inbound-agent.md
+TELEPHONY_INBOUND_AGENT_ENABLED=false
+TELEPHONY_AGENT_MODE=echo          # echo = Diagnose (wiederholt das Verstandene, speichert nichts) | message
+TELEPHONY_AGENT_MAX_CALLS=4        # 1–16 gleichzeitige Gespräche dieser Instanz; darüber AB
+TELEPHONY_AGENT_MAX_TURNS=8        # 2–20 Anrufer-Beiträge, dann Verabschiedung
+TELEPHONY_AGENT_MAX_SECONDS=180    # 30–280 s (unter Asterisks AGENT_MAX_SECONDS = 300)
+TELEPHONY_AGENT_RETENTION_DAYS=30  # Notiz + Transkript (Modus message)
 ```
 
 - An: Ein empfangenes Fax wird ein Auftrag in `telephony_faxes` (Migration `pc20261127b_telephony_faxes`, VOR dem

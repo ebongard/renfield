@@ -497,6 +497,12 @@ Nachricht als Meldung. Berechtigung `telephony.call` (Admin, Familie); höchsten
 Erinnerung per Anruf: „Ruf mich um 7 an und erinnere mich an …“ legt eine Erinnerung an, die zur Zeit anruft; geht
 das nicht (Nummer, Berechtigung, Gateway) oder nimmt niemand ab, kommt sie als Meldung.
 
+Renfield nimmt an (#1696, `TELEPHONY_INBOUND_AGENT_ENABLED`, dunkel, im Aufbau): Auf den Agent-Leitungen des
+Gateways nimmt Renfield selbst ab, sagt zuerst, dass hier ein KI-Assistent spricht, und führt ein kurzes Gespräch;
+mehrere Anrufe auf mehreren Nummern laufen gleichzeitig. Modus `echo` (Diagnose) wiederholt, was er verstanden hat.
+Der Anrufer hat keine Rechte und keine Werkzeuge; es wird kein Stimmabdruck berechnet. Bei jedem Problem (aus,
+voll, Fehler, Deploy) landet der Anrufer auf dem Anrufbeantworter. Entwurf: `docs/design/telephony-inbound-agent.md`.
+
 ### Benachrichtigungs-Glocke (#1653, `NOTIFICATION_BELL_ENABLED`, dark)
 
 Eine Glocke mit Badge im Header zeigt die ungelesenen eigenen Benachrichtigungen, etwa Anrufe,
