@@ -497,9 +497,13 @@ Nachricht als Meldung. Berechtigung `telephony.call` (Admin, Familie); höchsten
 Erinnerung per Anruf: „Ruf mich um 7 an und erinnere mich an …“ legt eine Erinnerung an, die zur Zeit anruft; geht
 das nicht (Nummer, Berechtigung, Gateway) oder nimmt niemand ab, kommt sie als Meldung.
 
-Renfield nimmt an (#1696, `TELEPHONY_INBOUND_AGENT_ENABLED`, dunkel, im Aufbau): Auf den Agent-Leitungen des
+Renfield nimmt an (#1696, `TELEPHONY_INBOUND_AGENT_ENABLED`, dunkel): Auf den Agent-Leitungen des
 Gateways nimmt Renfield selbst ab, sagt zuerst, dass hier ein KI-Assistent spricht, und führt ein kurzes Gespräch;
-mehrere Anrufe auf mehreren Nummern laufen gleichzeitig. Modus `echo` (Diagnose) wiederholt, was er verstanden hat.
+mehrere Anrufe auf mehreren Nummern laufen gleichzeitig. Im Modus `message` (Standard) nimmt er eine Nachricht auf:
+Name, Anliegen und Rückrufnummer (die übermittelte Nummer bietet er an). Das Gespräch führt das Chat-Modell ohne
+Thinking, nur mit den Zügen dieses Anrufs und ohne Werkzeuge, Benutzer oder Gedächtnis; antwortet es zu langsam
+oder unbrauchbar, fragt Renfield für den Rest des Anrufs die drei Angaben fest ab. Modus `echo` (Diagnose)
+wiederholt, was er verstanden hat.
 Der Anrufer hat keine Rechte und keine Werkzeuge; es wird kein Stimmabdruck berechnet. Bei jedem Problem (aus,
 voll, Fehler, Deploy) landet der Anrufer auf dem Anrufbeantworter. Entwurf: `docs/design/telephony-inbound-agent.md`.
 

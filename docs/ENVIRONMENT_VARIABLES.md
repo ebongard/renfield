@@ -906,11 +906,15 @@ TELEPHONY_CALL_MAX_CHARS=400       # 50–1000 Zeichen gesprochene Nachricht
 # Aus (oder voll, Fehler, Deploy) = der Anrufer landet auf dem Anrufbeantworter. Kein Nutzer, keine Werkzeuge,
 # kein Voiceprint (embed=false, geprüft). Design: docs/design/telephony-inbound-agent.md
 TELEPHONY_INBOUND_AGENT_ENABLED=false
-TELEPHONY_AGENT_MODE=echo          # echo = Diagnose (wiederholt das Verstandene, speichert nichts) | message
+TELEPHONY_AGENT_MODE=message       # message = Nachricht aufnehmen (Notiz + Mitschrift) | echo = Diagnose (wiederholt, speichert nichts)
 TELEPHONY_AGENT_MAX_CALLS=4        # 1–16 gleichzeitige Gespräche dieser Instanz; darüber AB
 TELEPHONY_AGENT_MAX_TURNS=8        # 2–20 Anrufer-Beiträge, dann Verabschiedung
 TELEPHONY_AGENT_MAX_SECONDS=180    # 30–220 s (plus ein letzter Zug bleibt unter Asterisks AGENT_MAX_SECONDS = 300)
 TELEPHONY_AGENT_RETENTION_DAYS=30  # Notiz + Transkript (Modus message)
+TELEPHONY_AGENT_MODEL=             # Modell für den Dialog; leer = OLLAMA_CHAT_MODEL (ohne Thinking, nur JSON)
+TELEPHONY_AGENT_ANSWER_LINES=      # E.164, kommagetrennt: Leitungen, auf denen Renfield SOFORT annimmt; dort
+                                   # kein „Anruf von …“, die Gesprächsnotiz ersetzt ihn. Echte Nummern gehören
+                                   # ins Secret renfield-env-private, nicht in die öffentliche ConfigMap.
 ```
 
 - An: Ein empfangenes Fax wird ein Auftrag in `telephony_faxes` (Migration `pc20261127b_telephony_faxes`, VOR dem

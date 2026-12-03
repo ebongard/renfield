@@ -2079,11 +2079,18 @@ class Settings(BaseSettings):
     # heard, nothing stored), "message" = the message dialogue with note + transcript
     # (kept TELEPHONY_AGENT_RETENTION_DAYS). Off = offers ignored (gateway falls back).
     telephony_inbound_agent_enabled: bool = False
-    telephony_agent_mode: Literal["echo", "message"] = "echo"
+    telephony_agent_mode: Literal["echo", "message"] = "message"
     telephony_agent_max_calls: int = Field(default=4, ge=1, le=16)
     telephony_agent_max_turns: int = Field(default=8, ge=2, le=20)
     telephony_agent_max_seconds: int = Field(default=180, ge=30, le=220)  # + one last turn (<= 30 s listen + STT/model/TTS) < Asterisk AGENT_MAX_SECONDS (300)
     telephony_agent_retention_days: int = Field(default=30, ge=1, le=365)
+    # The model for the message dialogue; empty = OLLAMA_CHAT_MODEL. Called with thinking
+    # off, JSON only, the call's own turns only (no user, tools, memory).
+    telephony_agent_model: str = ""
+    # Lines (E.164, comma-separated) where Renfield answers AT ONCE (nothing rings): the
+    # gateway's "incoming call" for them is not notified, the call note replaces it. Only
+    # with the agent on and in "message" mode. Lines that ring first stay notified.
+    telephony_agent_answer_lines: str = ""
 
     # Notification bell (#1653): a bell with an unread badge in the app header
     # that lists the viewer's own notifications (always viewer-scoped, admins
