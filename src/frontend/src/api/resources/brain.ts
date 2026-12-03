@@ -162,6 +162,8 @@ export interface FeatureFlags {
   contact_points_enabled?: boolean;
   /** Outbound calls (#1683): "own number for calls" on the account page. */
   telephony_outbound_enabled?: boolean;
+  /** Calls Renfield answered itself (#1696): the /anrufe page the call notes link to. */
+  telephony_calls_enabled?: boolean;
 }
 
 async function fetchAtomSearch(query: string): Promise<AtomMatch[]> {

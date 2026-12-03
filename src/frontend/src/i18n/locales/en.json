@@ -1876,7 +1876,8 @@
       "saveAsNote": "Save as note",
       "savedAsNote": "Saved as note",
       "empty": "No notifications",
-      "failed": "Could not load notifications"
+      "failed": "Could not load notifications",
+      "openCall": "View call"
     }
   },
   "errors": {
@@ -2971,5 +2972,43 @@
     "confirmed": "The number is confirmed.",
     "wrongCode": "The code is wrong or has expired.",
     "removed": "The number was removed. Renfield will no longer call you."
+  },
+  "calls": {
+    "title": "Calls",
+    "subtitle": "Calls Renfield answered itself. They are deleted automatically after the retention period.",
+    "empty": "No answered calls yet",
+    "failedToLoad": "Calls could not be loaded",
+    "failedToDelete": "The call could not be deleted",
+    "backToList": "All calls",
+    "notFound": "Call not found",
+    "detailTitle": "Call from {{caller}}",
+    "toLine": "to {{line}}",
+    "unknownCaller": "Unknown",
+    "note": "Note",
+    "name": "Name",
+    "reason": "Reason",
+    "callback": "Call back",
+    "noNote": "The caller left no message.",
+    "unverified": "Stated by the caller, not verified. The number above is the transmitted caller ID.",
+    "transcript": "Transcript",
+    "noTranscript": "No transcript",
+    "speakerCaller": "Caller",
+    "speakerRenfield": "Renfield",
+    "expires": "Deleted automatically on {{date}}.",
+    "delete": "Delete call",
+    "confirmDelete": "Confirm delete",
+    "cancelDelete": "Cancel",
+    "endReason": {
+      "done": "Message taken",
+      "max_turns": "Turn limit reached",
+      "max_seconds": "Time limit reached",
+      "no_input": "No answer",
+      "caller_hangup": "Hung up",
+      "error": "Handed to the answering machine",
+      "shutdown": "Handed to the answering machine",
+      "aborted": "Cut off",
+      "connect_failed": "Not answered",
+      "running": "In progress"
+    }
   }
 }

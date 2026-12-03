@@ -58,6 +58,7 @@ from api.routes import (
     skills,
     speakers,
     tasks,
+    telephony_calls,
     tool_health,
     trajectories,
     users,
@@ -273,6 +274,7 @@ app.include_router(scanner_jobs.router, prefix="/api/scanner", tags=["Scanner Jo
 app.include_router(email_ingest.router, prefix="/api/email-ingest", tags=["Email Ingest"])
 app.include_router(memory.router, prefix="/api/memory", tags=["Memory"])
 app.include_router(preferences.router, prefix="/api/preferences", tags=["Preferences"])
+app.include_router(telephony_calls.router, prefix="/api/telephony/calls", tags=["Telephony"])
 app.include_router(projects.router, prefix="/api/projects", tags=["Projects"])
 app.include_router(notes.router, prefix="/api/notes", tags=["Notes"])
 app.include_router(meetings.router, prefix="/api/meetings", tags=["Meetings"])

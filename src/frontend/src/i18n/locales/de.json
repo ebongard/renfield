@@ -1876,7 +1876,8 @@
       "saveAsNote": "Als Notiz speichern",
       "savedAsNote": "Als Notiz gespeichert",
       "empty": "Keine Benachrichtigungen",
-      "failed": "Benachrichtigungen konnten nicht geladen werden"
+      "failed": "Benachrichtigungen konnten nicht geladen werden",
+      "openCall": "Gespräch ansehen"
     }
   },
   "errors": {
@@ -2971,5 +2972,43 @@
     "confirmed": "Die Nummer ist bestätigt.",
     "wrongCode": "Der Code stimmt nicht oder ist abgelaufen.",
     "removed": "Die Nummer ist entfernt. Renfield ruft dich nicht mehr an."
+  },
+  "calls": {
+    "title": "Anrufe",
+    "subtitle": "Anrufe, die Renfield selbst angenommen hat. Sie werden nach Ablauf der Aufbewahrungsfrist automatisch gelöscht.",
+    "empty": "Noch keine angenommenen Anrufe",
+    "failedToLoad": "Anrufe konnten nicht geladen werden",
+    "failedToDelete": "Der Anruf konnte nicht gelöscht werden",
+    "backToList": "Alle Anrufe",
+    "notFound": "Anruf nicht gefunden",
+    "detailTitle": "Anruf von {{caller}}",
+    "toLine": "an {{line}}",
+    "unknownCaller": "Unbekannt",
+    "note": "Notiz",
+    "name": "Name",
+    "reason": "Anliegen",
+    "callback": "Rückruf",
+    "noNote": "Der Anrufer hat keine Nachricht hinterlassen.",
+    "unverified": "Vom Anrufer genannt, nicht geprüft. Die Rufnummer oben ist die übermittelte Nummer.",
+    "transcript": "Mitschrift",
+    "noTranscript": "Keine Mitschrift",
+    "speakerCaller": "Anrufer",
+    "speakerRenfield": "Renfield",
+    "expires": "Wird am {{date}} automatisch gelöscht.",
+    "delete": "Anruf löschen",
+    "confirmDelete": "Löschen bestätigen",
+    "cancelDelete": "Abbrechen",
+    "endReason": {
+      "done": "Nachricht aufgenommen",
+      "max_turns": "Gesprächsgrenze erreicht",
+      "max_seconds": "Zeitgrenze erreicht",
+      "no_input": "Keine Antwort",
+      "caller_hangup": "Aufgelegt",
+      "error": "An den Anrufbeantworter übergeben",
+      "shutdown": "An den Anrufbeantworter übergeben",
+      "aborted": "Abgebrochen",
+      "connect_failed": "Nicht angenommen",
+      "running": "Läuft"
+    }
   }
 }
