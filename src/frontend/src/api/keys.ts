@@ -229,6 +229,11 @@ export const keys = {
     detail: (id: number) => ['trajectories', 'detail', id] as const,
     stats: () => ['trajectories', 'stats'] as const,
   },
+  telephonyCalls: {
+    all: ['telephonyCalls'] as const,
+    list: () => ['telephonyCalls', 'list'] as const,
+    detail: (id: number) => ['telephonyCalls', id, 'detail'] as const,
+  },
   notifications: {
     all: ['notifications'] as const,
     unreadCount: () => ['notifications', 'unreadCount'] as const,

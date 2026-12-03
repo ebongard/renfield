@@ -168,6 +168,8 @@ class FeatureFlags(BaseModel):
     contact_points_enabled: bool = False
     # Outbound calls (#1683): the "own number for calls" card on the account page.
     telephony_outbound_enabled: bool = False
+    # Calls Renfield answered itself (#1696): the /anrufe page (needs auth: the routes 403 without).
+    telephony_calls_enabled: bool = False
 
 
 @router.get("/features", response_model=FeatureFlags)
@@ -205,4 +207,5 @@ async def get_features(
         notification_bell_enabled=settings.notification_bell_enabled,
         contact_points_enabled=settings.contact_points_enabled,
         telephony_outbound_enabled=telephony_outbound_active(),
+        telephony_calls_enabled=bool(settings.telephony_enabled and settings.auth_enabled),
     )

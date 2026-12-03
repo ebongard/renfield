@@ -139,7 +139,10 @@ class TurnTiming:
 
 
 class Dialogue:
-    """What Renfield says. Subclasses: ``EchoDialogue`` here, ``MessageDialogue`` in telephony_dialogue."""
+    """What Renfield says. Subclasses: ``EchoDialogue`` here, ``MessageDialogue`` in telephony_dialogue.
+    ``note`` = what the caller left ({name, reason, callback}); the recorder stores it at the end."""
+
+    note: dict = {}
 
     def greeting(self) -> Reply:  # pragma: no cover - interface
         raise NotImplementedError

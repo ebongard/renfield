@@ -1,7 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { isAxiosError } from 'axios';
-import { Bell, Check, CheckCheck, NotebookPen } from 'lucide-react';
+import { Link } from 'react-router';
+import { Bell, Check, CheckCheck, NotebookPen, Phone } from 'lucide-react';
 
 import {
   UNREAD_STATUSES,
@@ -245,6 +246,8 @@ export default function NotificationBell({ enabled, notesEnabled = false }: Noti
               const isLong = isExpanded || overflowing.has(n.id);
               const isSaved = savedAsNote.has(n.id);
               const messageId = `${panelId}-message-${n.id}`;
+              // Only an in-app path (server-built from known ids, #1696), never an outside URL.
+              const link = n.link && n.link.startsWith('/') && !n.link.startsWith('//') ? n.link : null;
               return (
                 <li key={n.id} className="flex items-start gap-3 px-4 py-3" data-testid="notification-bell-item">
                   <span
@@ -266,7 +269,7 @@ export default function NotificationBell({ enabled, notesEnabled = false }: Noti
                     >
                       {n.message}
                     </p>
-                    {(isLong || notesEnabled) && (
+                    {(isLong || notesEnabled || link) && (
                       <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5">
                         {isLong && (
                           <button
@@ -279,6 +282,18 @@ export default function NotificationBell({ enabled, notesEnabled = false }: Noti
                           >
                             {isExpanded ? t('notifications.bell.showLess') : t('notifications.bell.showMore')}
                           </button>
+                        )}
+                        {link && (
+                          <Link
+                            to={link}
+                            onClick={() => setIsOpen(false)}
+                            aria-describedby={messageId}
+                            className="inline-flex items-center gap-1 text-xs font-medium text-primary-600 hover:underline dark:text-primary-400"
+                            data-testid="notification-bell-link"
+                          >
+                            <Phone className="w-3.5 h-3.5" aria-hidden="true" />
+                            {t('notifications.bell.openCall')}
+                          </Link>
                         )}
                         {notesEnabled && (
                           // Stays mounted when saved (disabled), so keyboard focus is not lost.

@@ -61,6 +61,8 @@ class NotificationResponse(BaseModel):
     created_at: str
     delivered_at: str | None
     acknowledged_at: str | None
+    # An in-app path the bell links to, built server-side from known ids only (#1696).
+    link: str | None = None
 
 
 class NotificationListResponse(BaseModel):

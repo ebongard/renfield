@@ -1612,6 +1612,30 @@ class TelephonyFax(Base):
     __table_args__ = (Index("ix_telephony_faxes_due", "status", "next_attempt_at"),)
 
 
+class TelephonyCall(Base):
+    """A call Renfield answered itself (#1696, Telefonie Phase 5).
+
+    ``note`` = {name, reason, callback} as the caller stated it (cleaned, unverified);
+    ``transcript`` = [{"s": "caller" | "renfield", "t": text}, ...]. Third-party words:
+    never embedded, never in memory/KG/RAG, shown only on the call page and in the
+    confidential notification. Deleted at ``expires_at`` (TELEPHONY_AGENT_RETENTION_DAYS).
+    No audio, no voiceprint is ever stored. ``call_id`` is unique: one row per call."""
+    __tablename__ = "telephony_calls"
+
+    id = Column(Integer, primary_key=True)
+    call_id = Column(String(64), nullable=False, unique=True)
+    line = Column(String(32), nullable=True)      # the called number (E.164)
+    caller = Column(String(32), nullable=True)    # the caller's number (E.164) or "anonymous"
+    started_at = Column(DateTime, nullable=False, default=_utcnow, server_default=sa_text("now()"))
+    ended_at = Column(DateTime, nullable=True)
+    end_reason = Column(String(24), nullable=True)
+    note = Column(JSON, nullable=True)
+    transcript = Column(JSON, nullable=False, default=list, server_default=sa_text("'[]'::json"))
+    expires_at = Column(DateTime, nullable=False)
+
+    __table_args__ = (Index("ix_telephony_calls_expires_at", "expires_at"),)
+
+
 class NotificationSuppression(Base):
     """
     Feedback learning: a user suppresses similar notifications.

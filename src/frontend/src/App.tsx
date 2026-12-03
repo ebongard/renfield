@@ -27,6 +27,7 @@ const ScheduledTasksPage = lazy(() => import('./pages/ScheduledTasksPage'));
 const AuthCallback = lazy(() => import('./pages/AuthCallback'));
 const MeetingsPage = lazy(() => import('./pages/MeetingsPage'));
 const MeetingDetailPage = lazy(() => import('./pages/MeetingDetailPage'));
+const CallsPage = lazy(() => import('./pages/CallsPage'));
 const CameraPage = lazy(() => import('./pages/CameraPage'));
 const HomeAssistantPage = lazy(() => import('./pages/HomeAssistantPage'));
 const SpeakersPage = lazy(() => import('./pages/SpeakersPage'));
@@ -81,6 +82,8 @@ function AppRoutes() {
   // §2 meeting transcription: the /meetings surface is gated by a runtime flag
   // (/api/config/features). Off (the default on both instances) => route absent.
   const meetingsEnabled = featureFlags?.meeting_transcription_enabled ?? false;
+  // #1696: calls Renfield answered itself; reached from the call-note notification.
+  const callsEnabled = featureFlags?.telephony_calls_enabled ?? false;
 
   // Per-user live event socket (/ws/user): content-free "refetch" push so KB
   // surfaces reflect server-side changes without polling/reload. Connect only
@@ -157,6 +160,20 @@ function AppRoutes() {
               <Route path="/notes" element={
                 <ProtectedRoute>
                   <NotesPage />
+                </ProtectedRoute>
+              } />
+            )}
+            {callsEnabled && (
+              <Route path="/anrufe" element={
+                <ProtectedRoute>
+                  <CallsPage />
+                </ProtectedRoute>
+              } />
+            )}
+            {callsEnabled && (
+              <Route path="/anrufe/:id" element={
+                <ProtectedRoute>
+                  <CallsPage />
                 </ProtectedRoute>
               } />
             )}

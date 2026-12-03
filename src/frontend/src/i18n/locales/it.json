@@ -1477,7 +1477,8 @@
       "saveAsNote": "Salva come nota",
       "savedAsNote": "Salvato come nota",
       "empty": "Nessuna notifica",
-      "failed": "Impossibile caricare le notifiche"
+      "failed": "Impossibile caricare le notifiche",
+      "openCall": "Vedi chiamata"
     }
   },
   "errors": {

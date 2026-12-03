@@ -87,6 +87,15 @@ def _require_bell() -> None:
         raise HTTPException(status_code=404, detail="Not found")
 
 
+def _notification_link(n) -> str | None:
+    """The page a notification points to; never taken from sender-controlled text."""
+    data = n.source_data if isinstance(getattr(n, "source_data", None), dict) else {}
+    record = data.get("call_record_id")
+    if n.event_type == "telephony.call_note" and isinstance(record, int) and not isinstance(record, bool):
+        return f"/anrufe/{record}"
+    return None
+
+
 def _notification_to_response(n) -> NotificationResponse:
     """Convert DB Notification to response schema."""
     return NotificationResponse(
@@ -104,6 +113,7 @@ def _notification_to_response(n) -> NotificationResponse:
         created_at=n.created_at.isoformat() if n.created_at else "",
         delivered_at=n.delivered_at.isoformat() if n.delivered_at else None,
         acknowledged_at=n.acknowledged_at.isoformat() if n.acknowledged_at else None,
+        link=_notification_link(n),
     )
 
 

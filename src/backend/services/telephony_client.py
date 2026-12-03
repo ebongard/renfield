@@ -124,6 +124,7 @@ def format_number(number: str) -> str:
 
 ANNOUNCED_TYPES = ("incoming_call", "voicemail")
 FAX_TYPE = "fax_received"  # #1677: announced only with TELEPHONY_FAX_ENABLED (off = ignored as before)
+CALL_NOTE_TYPE = "call_note"  # #1696: a call Renfield answered itself (never from the gateway)
 
 
 def announced_types() -> tuple[str, ...]:
@@ -175,6 +176,10 @@ def build_notification(event: dict, hint=None) -> dict:
         )
     elif event.get("type") == FAX_TYPE:
         title, message = _fax_text(event, route, long_route)
+    elif event.get("type") == CALL_NOTE_TYPE:
+        # #1696: only numbers (and this recipient's name hint) -- the caller's own words
+        # are written into the rows afterwards (telephony_calls_store), never embedded.
+        title, message = f"Gesprächsnotiz {route}", f"Renfield hat einen Anruf {long_route} angenommen"
     else:
         title, message = f"Anruf {route}", f"Eingehender Anruf {long_route}"
     data = {
@@ -184,6 +189,8 @@ def build_notification(event: dict, hint=None) -> dict:
     }
     if event.get("type") == "voicemail":
         data["duration_s"] = _seconds(event.get("duration_s"))
+    if event.get("type") == CALL_NOTE_TYPE and isinstance(event.get("record_id"), int):
+        data["call_record_id"] = event["record_id"]
     if event.get("type") == FAX_TYPE:
         data["pages"] = _pages(event.get("pages"))
         data["fax_status"] = _fax_status(event)

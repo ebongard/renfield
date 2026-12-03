@@ -722,7 +722,9 @@ class TestBatchBCHandlers:
         # conversation_tombstone_retention_days, 0 = keep forever.
         # +1: expire voice turn traces (#1613) -- ungated like the routing
         # traces, so switching capture off never keeps rows forever.
-        assert len(seeds) == 31
+        # +1: answered calls (#1696) -- close aborted calls, delete expired ones;
+        # ungated, so turning the agent off never keeps callers' words forever.
+        assert len(seeds) == 32
         names = [s.name for s in seeds]
         # Names are the ON CONFLICT seed key — a duplicate would silently drop a
         # built-in. Expressed against len(seeds) so adding a built-in updates ONE

@@ -1871,7 +1871,8 @@
       "saveAsNote": "Enregistrer comme note",
       "savedAsNote": "Enregistré comme note",
       "empty": "Aucune notification",
-      "failed": "Impossible de charger les notifications"
+      "failed": "Impossible de charger les notifications",
+      "openCall": "Voir l'appel"
     },
     "scanJob": {
       "done": "Numérisation terminée – détails dans le chat.",
