@@ -164,14 +164,14 @@ function AppRoutes() {
               } />
             )}
             {callsEnabled && (
-              <Route path="/anrufe" element={
+              <Route path="/calls" element={
                 <ProtectedRoute>
                   <CallsPage />
                 </ProtectedRoute>
               } />
             )}
             {callsEnabled && (
-              <Route path="/anrufe/:id" element={
+              <Route path="/calls/:id" element={
                 <ProtectedRoute>
                   <CallsPage />
                 </ProtectedRoute>

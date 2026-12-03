@@ -511,8 +511,8 @@ Gesprächsnotizen (Modus `message`): Jeder angenommene Anruf wird mit Mitschrift
 (Zug für Zug, damit ein Absturz nichts verliert) und nach `TELEPHONY_AGENT_RETENTION_DAYS` (30) gelöscht. Alle
 aktiven Benutzer bekommen eine Meldung „Gesprächsnotiz von …“; Name, Anliegen und Rückrufnummer stehen als
 „vom Anrufer genannt, nicht geprüft“ darin, vertraulich und nie im Embedding, im Gedächtnis oder im Wissensgraph.
-Die Meldung verlinkt auf die Seite `/anrufe/<id>` mit Notiz, Mitschrift und Löschen; die Liste steht unter
-`/anrufe`. Ein Anruf, dessen Sitzung mit dem Pod starb, erscheint nach 10 Minuten als „abgebrochen“ (Aufgabe
+Die Meldung verlinkt auf die Seite `/calls/<id>` mit Notiz, Mitschrift und Löschen; die Liste steht unter
+`/calls`. Ein Anruf, dessen Sitzung mit dem Pod starb, erscheint nach 10 Minuten als „abgebrochen“ (Aufgabe
 „Angenommene Anrufe aufräumen“, alle 10 Minuten, auch bei abgeschaltetem Agenten).
 
 ### Benachrichtigungs-Glocke (#1653, `NOTIFICATION_BELL_ENABLED`, dark)

@@ -168,7 +168,8 @@ class FeatureFlags(BaseModel):
     contact_points_enabled: bool = False
     # Outbound calls (#1683): the "own number for calls" card on the account page.
     telephony_outbound_enabled: bool = False
-    # Calls Renfield answered itself (#1696): the /anrufe page (needs auth: the routes 403 without).
+    # Calls Renfield answered itself (#1696): the /calls page. Only where the agent is on (an
+    # instance with telephony but no agent has no calls to show) and with auth (403 without).
     telephony_calls_enabled: bool = False
 
 
@@ -207,5 +208,6 @@ async def get_features(
         notification_bell_enabled=settings.notification_bell_enabled,
         contact_points_enabled=settings.contact_points_enabled,
         telephony_outbound_enabled=telephony_outbound_active(),
-        telephony_calls_enabled=bool(settings.telephony_enabled and settings.auth_enabled),
+        telephony_calls_enabled=bool(settings.telephony_enabled and settings.telephony_inbound_agent_enabled
+                                     and settings.auth_enabled),
     )

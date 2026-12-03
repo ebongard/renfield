@@ -218,6 +218,7 @@ class TestRoutes:
     @pytest.fixture
     def on(self, monkeypatch):
         monkeypatch.setattr(route.settings, "telephony_enabled", True)
+        monkeypatch.setattr(route.settings, "telephony_inbound_agent_enabled", True)
         monkeypatch.setattr(route.settings, "auth_enabled", True)
 
     async def test_list_detail_delete(self, pg_db_session, db_env, on):
@@ -251,6 +252,12 @@ class TestRoutes:
             await route.list_calls(user=user, db=db)
         assert exc.value.status_code == 404
         monkeypatch.setattr(route.settings, "telephony_enabled", True)
+        # telephony on, agent off (an instance with voicemail/fax only): no calls page either
+        monkeypatch.setattr(route.settings, "telephony_inbound_agent_enabled", False)
+        with pytest.raises(HTTPException) as exc:
+            await route.list_calls(user=user, db=db)
+        assert exc.value.status_code == 404
+        monkeypatch.setattr(route.settings, "telephony_inbound_agent_enabled", True)
         monkeypatch.setattr(route.settings, "auth_enabled", False)
         with pytest.raises(HTTPException) as exc:
             await route.list_calls(user=user, db=db)
@@ -313,7 +320,7 @@ class TestOrphansHintAndLink:
         assert "nicht geprüft" in rows[a.id].message
         assert rows[b.id].title.startswith("Gesprächsnotiz von 01701234567")
         [call] = await _calls(db)
-        assert _notification_to_response(rows[b.id]).link == f"/anrufe/{call.id}"
+        assert _notification_to_response(rows[b.id]).link == f"/calls/{call.id}"
 
 
 def test_link_only_for_call_notes_with_an_integer_id():
@@ -324,8 +331,31 @@ def test_link_only_for_call_notes_with_an_integer_id():
     def n(event_type, data):
         return SimpleNamespace(event_type=event_type, source_data=data)
 
-    assert _notification_link(n("telephony.call_note", {"call_record_id": 7})) == "/anrufe/7"
+    assert _notification_link(n("telephony.call_note", {"call_record_id": 7})) == "/calls/7"
     assert _notification_link(n("telephony.call_note", {"call_record_id": "7/../x"})) is None
     assert _notification_link(n("telephony.call_note", {"call_record_id": True})) is None
     assert _notification_link(n("telephony.voicemail", {"call_record_id": 7})) is None
     assert _notification_link(n("telephony.call_note", None)) is None
+
+
+@pytest.mark.parametrize(
+    ("telephony", "agent", "auth", "expected"),
+    [
+        (True, True, True, True),
+        (True, False, True, False),  # voicemail/fax only (no agent): no calls page
+        (False, True, True, False),
+        (True, True, False, False),
+    ],
+)
+async def test_features_flag_needs_telephony_agent_and_auth(monkeypatch, telephony, agent, auth, expected):
+    from types import SimpleNamespace
+
+    from api.routes.config import get_features
+    from utils.config import settings as cfg
+
+    monkeypatch.setattr(cfg, "telephony_enabled", telephony)
+    monkeypatch.setattr(cfg, "telephony_inbound_agent_enabled", agent)
+    monkeypatch.setattr(cfg, "auth_enabled", auth)
+    request = SimpleNamespace(app=SimpleNamespace(routes=[], state=SimpleNamespace()))
+    flags = await get_features(request=request, _current_user=None)
+    assert flags.telephony_calls_enabled is expected

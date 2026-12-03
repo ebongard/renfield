@@ -29,8 +29,8 @@ const CALL = {
 function renderAt(route: string) {
   return renderWithProviders(
     <Routes>
-      <Route path="/anrufe" element={<CallsPage />} />
-      <Route path="/anrufe/:id" element={<CallsPage />} />
+      <Route path="/calls" element={<CallsPage />} />
+      <Route path="/calls/:id" element={<CallsPage />} />
     </Routes>,
     { route },
   );
@@ -43,17 +43,17 @@ describe('CallsPage', () => {
         HttpResponse.json([CALL, { ...CALL, id: 8, name: null, reason: null, caller: 'anonymous', end_reason: 'caller_hangup' }]),
       ),
     );
-    renderAt('/anrufe');
+    renderAt('/calls');
     const list = await screen.findByTestId('calls-list');
     expect(list).toHaveTextContent('Erika <b>Beispiel</b>'); // as text, not as markup
     expect(list.querySelector('b')).toBeNull();
     expect(list).toHaveTextContent(/Unbekannt|Unknown/);
-    expect(screen.getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual(['/anrufe/7', '/anrufe/8']);
+    expect(screen.getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual(['/calls/7', '/calls/8']);
   });
 
   it('shows an empty state', async () => {
     server.use(http.get(`${BASE_URL}/api/telephony/calls`, () => HttpResponse.json([])));
-    renderAt('/anrufe');
+    renderAt('/calls');
     expect(await screen.findByTestId('calls-empty')).toBeInTheDocument();
   });
 
@@ -76,7 +76,7 @@ describe('CallsPage', () => {
       }),
     );
     const user = userEvent.setup();
-    renderAt('/anrufe/7');
+    renderAt('/calls/7');
     const note = await screen.findByTestId('call-note');
     expect(note).toHaveTextContent('Heizung tropft');
     expect(note).toHaveTextContent('01709999999');
@@ -93,7 +93,7 @@ describe('CallsPage', () => {
   });
 
   it('shows not found for a bad id and the API error for a missing call', async () => {
-    renderAt('/anrufe/abc');
+    renderAt('/calls/abc');
     expect(await screen.findByText(/Anruf nicht gefunden|Call not found/)).toBeInTheDocument();
   });
 
@@ -103,7 +103,7 @@ describe('CallsPage', () => {
         HttpResponse.json({ ...CALL, id: 9, name: null, reason: null, callback: null, end_reason: null, transcript: [] }),
       ),
     );
-    renderAt('/anrufe/9');
+    renderAt('/calls/9');
     expect(await screen.findByText(/keine Nachricht|left no message/)).toBeInTheDocument();
     expect(screen.getByText(/Keine Mitschrift|No transcript/)).toBeInTheDocument();
   });
