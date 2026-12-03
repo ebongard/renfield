@@ -646,6 +646,11 @@ data:
   TELEPHONY_ENABLED: "true"
   TELEPHONY_LINE_ALERTS_ENABLED: "true"   # #1680: Admin-Meldung bei abgemeldeter Nummer / fehlendem Gateway
   TELEPHONY_OUTBOUND_ENABLED: "true"   # #1683: Renfield ruft die eigene, per Code-Anruf bestaetigte Nummer an
+  # Renfield nimmt an (#1696): Angebote des Gateways annehmen und eine Nachricht aufnehmen. Welche Nummern
+  # Angebote bekommen, entscheidet das Gateway (agent.lines + Dialplan-Global); die Leitungen, auf denen
+  # Renfield sofort annimmt (TELEPHONY_AGENT_ANSWER_LINES), stehen im Secret renfield-env-private.
+  TELEPHONY_INBOUND_AGENT_ENABLED: "true"
+  TELEPHONY_AGENT_MODE: "message"
   SCHEDULED_TASKS_ENABLED: "true"
   SCHICHT_A_EXTRACTION_ENABLED: "true"
   # #1162: functional health probe for the search MCP (degraded when too few
