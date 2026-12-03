@@ -30,8 +30,8 @@ MAX_HISTORY_TURNS = 16
 NOTE_FIELDS = ("name", "reason", "callback")
 
 GREETING = (
-    "Guten Tag, hier ist Renfield, ein KI-Assistent. Ich nehme gern eine Nachricht auf. "
-    "Wie ist Ihr Name, und worum geht es?"
+    "Guten Tag, hier ist Renfield, ein KI-Assistent. Ich nehme gern eine Nachricht auf; "
+    "das Gespräch wird dafür mitgeschrieben. Wie ist Ihr Name, und worum geht es?"
 )
 GOODBYE = "Danke, ich gebe Ihre Nachricht weiter. Auf Wiederhören."
 NOT_UNDERSTOOD = "Entschuldigung, das habe ich nicht verstanden. Können Sie das bitte wiederholen?"

@@ -71,7 +71,8 @@ async def test_greeting_names_the_ai_and_a_model_dialogue_collects_the_note():
     )
     d = td.MessageDialogue(OFFER, chat=chat)
     g = d.greeting()
-    assert "KI-Assistent" in g.say and not g.done
+    assert "KI-Assistent" in g.say and not g.done  # AI notice (EU AI Act Art. 50)
+    assert "mitgeschrieben" in g.say  # the caller learns that the call is transcribed
     r1 = await d.respond("Hier ist Erika Beispiel, die Heizung tropft")
     assert not r1.done
     r2 = await d.respond("Ja, gern")
