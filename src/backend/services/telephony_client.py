@@ -283,6 +283,22 @@ async def recipient_user_ids(db) -> list[int]:
     return list((await db.execute(query)).scalars())
 
 
+def agent_answer_lines() -> set[str]:
+    return {n for n in (_plain_number(p.strip()) for p in settings.telephony_agent_answer_lines.split(",")) if n}
+
+
+def _replaced_by_call_note(event: dict) -> bool:
+    """#1696: on a line where Renfield answers at once, the call note is the notification.
+    A caller Renfield cannot take (off, full, error) lands on the answering machine,
+    whose own voicemail notification still comes."""
+    return (
+        event.get("type") == "incoming_call"
+        and settings.telephony_inbound_agent_enabled
+        and settings.telephony_agent_mode == "message"
+        and _plain_number(event.get("did")) in agent_answer_lines()
+    )
+
+
 async def deliver_via_notification_service(event: dict) -> None:
     from services.database import AsyncSessionLocal
     from services.notification_service import NotificationService
@@ -292,6 +308,9 @@ async def deliver_via_notification_service(event: dict) -> None:
         from services.telephony_fax import handle_event
 
         await handle_event(event)
+        return
+
+    if _replaced_by_call_note(event):
         return
 
     async with AsyncSessionLocal() as db:
