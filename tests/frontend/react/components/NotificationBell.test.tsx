@@ -95,7 +95,7 @@ describe('NotificationBell', () => {
       http.get(`${BASE_URL}/api/notifications/unread-count`, () => HttpResponse.json({ count: 1 })),
       http.get(`${BASE_URL}/api/notifications`, () => HttpResponse.json({
         notifications: [
-          { ...item(1, 'Gesprächsnotiz'), event_type: 'telephony.call_note', link: '/anrufe/7' },
+          { ...item(1, 'Gesprächsnotiz'), event_type: 'telephony.call_note', link: '/calls/7' },
           { ...item(2, 'Fremd'), link: '//evil.example/x' },
         ],
         total: 2, limit: 20, offset: 0,
@@ -107,9 +107,9 @@ describe('NotificationBell', () => {
     await screen.findAllByTestId('notification-bell-item');
     const links = screen.getAllByTestId('notification-bell-link');
     expect(links).toHaveLength(1);
-    expect(links[0]).toHaveAttribute('href', '/anrufe/7');
+    expect(links[0]).toHaveAttribute('href', '/calls/7');
     await user.click(links[0]);
-    expect(window.location.pathname).toBe('/anrufe/7');
+    expect(window.location.pathname).toBe('/calls/7');
   });
 
   it('renders nothing and fetches nothing when disabled', async () => {

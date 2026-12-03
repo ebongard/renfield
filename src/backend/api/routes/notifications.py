@@ -92,7 +92,7 @@ def _notification_link(n) -> str | None:
     data = n.source_data if isinstance(getattr(n, "source_data", None), dict) else {}
     record = data.get("call_record_id")
     if n.event_type == "telephony.call_note" and isinstance(record, int) and not isinstance(record, bool):
-        return f"/anrufe/{record}"
+        return f"/calls/{record}"
     return None
 
 

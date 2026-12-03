@@ -3,7 +3,9 @@
 The note and transcript are the caller's words (third-party personal data). Who
 may see them = who got the notification: every active human account of the
 instance (``telephony_client.recipient_user_ids``), never a device account, and
-only with authentication on. 404 while telephony is off.
+only with authentication on. 404 unless telephony AND the inbound agent are on: an
+instance without the agent has no calls to show. Stored calls still expire (cleanup
+task, ungated) after the agent is switched off.
 """
 
 from __future__ import annotations
@@ -48,7 +50,7 @@ class CallDetail(CallSummary):
 
 
 def _viewer(user: User | None) -> User:
-    if not settings.telephony_enabled:
+    if not (settings.telephony_enabled and settings.telephony_inbound_agent_enabled):
         raise HTTPException(status_code=404, detail="Not found")
     if not settings.auth_enabled or user is None:
         raise HTTPException(status_code=403, detail="Nur mit Anmeldung verfügbar")

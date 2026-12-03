@@ -21,7 +21,7 @@ export interface BellNotification {
   status: string;
   created_at: string;
   acknowledged_at: string | null;
-  /** In-app page this notification points to (server-built, e.g. /anrufe/7), or null. */
+  /** In-app page this notification points to (server-built, e.g. /calls/7), or null. */
   link?: string | null;
 }
 

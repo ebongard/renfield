@@ -70,7 +70,7 @@ function CallList() {
           {(calls.data ?? []).map((call: TelephonyCall) => (
             <li key={call.id}>
               <Link
-                to={`/anrufe/${call.id}`}
+                to={`/calls/${call.id}`}
                 className="flex items-start gap-3 px-4 py-3 hover:bg-gray-50 dark:hover:bg-gray-800"
               >
                 <Phone className="w-4 h-4 mt-1 shrink-0 text-gray-400 dark:text-gray-500" aria-hidden="true" />
@@ -104,7 +104,7 @@ function CallDetail({ id }: { id: number | null }) {
   const unknown = t('calls.unknownCaller');
 
   const backLink = (
-    <Link to="/anrufe" className="inline-flex items-center gap-1 text-sm text-primary-600 dark:text-primary-400 hover:underline">
+    <Link to="/calls" className="inline-flex items-center gap-1 text-sm text-primary-600 dark:text-primary-400 hover:underline">
       <ArrowLeft className="w-4 h-4" aria-hidden="true" />
       {t('calls.backToList')}
     </Link>
@@ -139,7 +139,7 @@ function CallDetail({ id }: { id: number | null }) {
     if (remove.isPending) return;
     try {
       await remove.mutateAsync(c.id);
-      navigate('/anrufe');
+      navigate('/calls');
     } catch {
       setConfirming(false); // shown via remove.errorMessage
     }
