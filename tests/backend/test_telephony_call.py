@@ -699,5 +699,67 @@ async def test_call_logs_carry_timings_but_no_words_or_numbers():
     finally:
         logger.remove(sink)
     text = "".join(lines)
-    assert "turn 1: stt" in text and "ended: max_turns" in text
+    assert "turn 1: ack " in text and "stt " in text and "ended: max_turns" in text
     assert "hallo welt" not in text.lower() and "+49170" not in text and "1764.5" not in text
+
+
+def _tone(amplitude: int, seconds: float = 0.1) -> bytes:
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(RATE)
+        w.writeframes(struct.pack("<h", amplitude) * int(seconds * RATE))
+    return out.getvalue()
+
+
+async def _call_with_tts(tts):
+    line = FakeLine([frames(0.4, loud=True)])
+    async with serve(line.handler, "127.0.0.1", 0) as server:
+        url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/events"
+        rec = tcall.CallRecorder()
+        said: list[str] = []
+
+        async def turn(speaker, text):
+            said.append(text)
+
+        rec.turn = turn
+
+        async def stt(_audio):
+            return "hallo"
+
+        session = tcall.CallSession(
+            offer={"call_id": "ack-1"}, ws_factory=tcall.make_ws_factory(url, "tok", None),
+            dialogue=tcall.EchoDialogue(), synthesize=tts, transcribe=stt, recorder=rec,
+            vad=AmplitudeVad(), max_turns=1,
+        )
+        reason = await asyncio.wait_for(session.run(), 10)
+    return reason, session, line, said
+
+
+async def test_acknowledgement_plays_between_end_of_turn_and_answer():
+    async def tts(text):
+        return _tone(3000 if text == tcall.ACK_TEXT else 1000)
+
+    reason, session, line, said = await _call_with_tts(tts)
+    assert reason == "max_turns"
+    samples = [abs(s) for (s,) in struct.iter_unpack("<h", bytes(line.played))]
+    first_ack = next(i for i, s in enumerate(samples) if s > 2000)
+    # greeting before it, the answer after it
+    assert any(800 < s < 1200 for s in samples[:first_ack])
+    last_ack = max(i for i, s in enumerate(samples) if s > 2000)
+    assert any(800 < s < 1200 for s in samples[last_ack:])
+    assert 0 <= session.timings[0].ack <= session.timings[0].first_audio
+    assert tcall.ACK_TEXT not in said  # never part of the transcript
+
+
+async def test_call_works_when_the_acknowledgement_cannot_be_synthesized():
+    async def tts(text):
+        if text == tcall.ACK_TEXT:
+            raise RuntimeError("piper down")
+        return _tone(1000)
+
+    reason, session, line, _ = await _call_with_tts(tts)
+    assert reason == "max_turns"
+    assert session.timings[0].ack == -1
+    assert all(abs(s) < 2000 for (s,) in struct.iter_unpack("<h", bytes(line.played)))
