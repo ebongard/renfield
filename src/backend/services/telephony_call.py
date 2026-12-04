@@ -52,6 +52,12 @@ STT_TIMEOUT_S = 3.0
 TTS_TIMEOUT_S = 2.0
 MIN_TURN_LISTEN_S = 3.0  # the shortest turn still offered when the budget runs out
 MIN_TURN_S = 0.25
+# Early STT (TELEPHONY_AGENT_EARLY_STT): the turn goes to speech recognition this long BEFORE the
+# end-of-turn silence is reached; if the caller speaks again the result is dropped. Measured
+# 2026-12-04: one transcription costs the GPU ~0.2 s and the whole round trip ~0.5 s, so starting
+# 0.45 s early hides it behind the wait for the end of the turn. Never earlier than EARLY_STT_MIN_S.
+EARLY_STT_LEAD_S = 0.45
+EARLY_STT_MIN_S = 0.25
 # Played the moment a turn ends, while STT + model + TTS run (~1.4 s), so the line is not dead.
 # Not "Mhm": Piper garbles it (Whisper hears "Enaden"); "Okay." is clean (0.7 s) and neutral --
 # "Ja." would sound like a yes to the caller's question. Never part of the transcript.
@@ -136,6 +142,7 @@ class TurnTiming:
     answer sent, ``ack`` = end of speech → acknowledgement sent (-1: none was ready)."""
 
     ack: int = -1
+    early: bool = False  # the text came from the early transcription
 
     stt: int = 0
     model: int = 0
@@ -213,6 +220,7 @@ class CallSession:
     vad: StreamingVad | None = None
     max_turns: int = 8
     max_seconds: float = 180.0
+    early_stt: bool = False
     clock: Callable[[], float] = time.monotonic
 
     def __post_init__(self):
@@ -228,6 +236,9 @@ class CallSession:
         self.timings: list[TurnTiming] = []
         self._ack_pcm: bytes | None = None
         self._ack_task: asyncio.Task | None = None
+        self._early: asyncio.Task | None = None  # early transcription of the current turn
+        self._early_valid = False  # False once the caller spoke again after it started
+        self._early_tasks: set[asyncio.Task] = set()
         self.end_reason = "unknown"
         if self.vad is None:
             self.vad = StreamingVad()
@@ -266,6 +277,8 @@ class CallSession:
             logger.warning("Agent call {}: audio connection failed ({})", self.tag, type(e).__name__)
             self.end_reason = "connect_failed"
         finally:
+            for t in list(self._early_tasks):
+                t.cancel()
             await self._safe(self.recorder.finish(self.end_reason, self.dialogue))
             self._log_summary()
         return self.end_reason
@@ -335,7 +348,7 @@ class CallSession:
             ended = self.clock()
             await self._acknowledge(timing, since=ended)
             t0 = self.clock()
-            text = await self.transcribe(audio)
+            text, timing.early = await self._transcribe_turn(audio)
             timing.stt = int((self.clock() - t0) * 1000)
             await self.recorder.turn("caller", text)
             t0 = self.clock()
@@ -345,8 +358,9 @@ class CallSession:
             await self.recorder.turn("renfield", reply.say)
             self.timings.append(timing)
             logger.info(
-                "Agent call {} turn {}: ack {} ms, stt {} ms, model {} ms, tts {} ms, first audio {} ms",
-                self.tag, turns, timing.ack, timing.stt, timing.model, timing.tts, timing.first_audio,
+                "Agent call {} turn {}: ack {} ms, stt {} ms{}, model {} ms, tts {} ms, first audio {} ms",
+                self.tag, turns, timing.ack, timing.stt, " (early)" if timing.early else "",
+                timing.model, timing.tts, timing.first_audio,
             )
         return "done"
 
@@ -411,6 +425,8 @@ class CallSession:
         while not self._frames.empty():  # nothing from before we started listening
             self._frames.get_nowait()
         self._listening = True
+        self._early, self._early_valid = None, False
+        early_at = max(EARLY_STT_MIN_S, end_silence_s - EARLY_STT_LEAD_S)
         try:
             pre: deque[bytes] = deque(maxlen=max(1, int(PRE_ROLL_S / FRAME_SECONDS)))
             turn: list[bytes] = []
@@ -449,19 +465,56 @@ class CallSession:
                     continue
                 turn.append(frame)
                 spoken += dur
+                resumed = False
                 for p in probs:
                     if p < SILENCE_PROB:
                         silence_s += VAD_CHUNK / RATE
                     elif p >= SPEECH_PROB:
                         silence_s = 0.0
                         voiced += VAD_CHUNK / RATE
+                        resumed = True
+                if resumed and self._early_valid:
+                    self._early_valid = False  # the caller went on: that text is incomplete
                 if silence_s >= end_silence_s or spoken >= max_s:
                     break
+                if (self.early_stt and not self._early_valid and silence_s >= early_at
+                        and voiced >= MIN_TURN_S and not self._early_busy()):
+                    self._start_early(pcm_to_wav(b"".join(turn), RATE))
             if voiced < MIN_TURN_S:  # a click, a cough, line noise: no turn
+                self._early_valid = False
                 return None
             return pcm_to_wav(b"".join(turn), RATE)
         finally:
             self._listening = False
+
+    # ------------------------------------------------------------------ early transcription
+
+    def _early_busy(self) -> bool:
+        """At most one early transcription per call in flight: a dropped one still costs the GPU."""
+        return self._early is not None and not self._early.done()
+
+    def _start_early(self, wav: bytes) -> None:
+        task = asyncio.create_task(self.transcribe(wav))
+        self._early, self._early_valid = task, True
+        self._early_tasks.add(task)
+
+        def _done(t: asyncio.Task) -> None:
+            self._early_tasks.discard(t)
+            if not t.cancelled():
+                t.exception()  # retrieved: a dropped early result never logs "never retrieved"
+
+        task.add_done_callback(_done)
+
+    async def _transcribe_turn(self, audio: bytes) -> tuple[str, bool]:
+        """The early text when the caller did not speak again after it started, else a normal pass."""
+        task, valid = self._early, self._early_valid
+        self._early, self._early_valid = None, False
+        if task is not None and valid:
+            await asyncio.wait({task})
+            if not task.cancelled() and task.exception() is None:
+                return task.result(), True
+            logger.info("Agent call {}: early transcription failed, normal pass", self.tag)
+        return await self.transcribe(audio), False
 
     # ------------------------------------------------------------------ audio out
 
@@ -580,6 +633,7 @@ class AgentCalls:
             recorder=self.recorder_factory(event),
             max_turns=settings.telephony_agent_max_turns,
             max_seconds=float(settings.telephony_agent_max_seconds),
+            early_stt=settings.telephony_agent_early_stt,
         )
         task = asyncio.create_task(session.run(), name=f"agent-call-{tag}")
         self.sessions[call_id] = task

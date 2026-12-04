@@ -2082,6 +2082,9 @@ class Settings(BaseSettings):
     telephony_agent_mode: Literal["echo", "message"] = "message"
     telephony_agent_max_calls: int = Field(default=4, ge=1, le=16)
     telephony_agent_max_turns: int = Field(default=8, ge=2, le=20)
+    # Start speech recognition on the first pause instead of after the end-of-turn silence; the result
+    # is dropped if the caller speaks again (#1696). Saves ~0.45 s per turn, costs GPU on mid-sentence pauses.
+    telephony_agent_early_stt: bool = False
     telephony_agent_max_seconds: int = Field(default=180, ge=30, le=220)  # + one last turn (<= 30 s listen + STT/model/TTS) < Asterisk AGENT_MAX_SECONDS (300)
     telephony_agent_retention_days: int = Field(default=30, ge=1, le=365)
     # The model for the message dialogue; empty = OLLAMA_CHAT_MODEL. Called with thinking

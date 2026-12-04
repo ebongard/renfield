@@ -651,6 +651,7 @@ data:
   # Renfield sofort annimmt (TELEPHONY_AGENT_ANSWER_LINES), stehen im Secret renfield-env-private.
   TELEPHONY_INBOUND_AGENT_ENABLED: "true"
   TELEPHONY_AGENT_MODE: "message"
+  TELEPHONY_AGENT_EARLY_STT: "true"   # STT schon in der Pause starten, ~0,45 s je Zug (#1696)
   SCHEDULED_TASKS_ENABLED: "true"
   SCHICHT_A_EXTRACTION_ENABLED: "true"
   # #1162: functional health probe for the search MCP (degraded when too few
