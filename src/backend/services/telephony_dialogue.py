@@ -39,6 +39,21 @@ GREETING = (
     "Guten Tag, hier ist Renfield, ein KI-Assistent. Ich nehme gern eine Nachricht auf; "
     "das Gespräch wird dafür mitgeschrieben. Wie ist Ihr Name, und worum geht es?"
 )
+_AI_NOTICE = re.compile(r"\bKI\b|künstliche intelligenz|\bAI\b|artificial intelligence", re.I)
+_DEFAULT_ANSWERS_FOR = {"de": "einen Haushalt", "en": "a household"}
+
+
+def greeting_text() -> str:
+    """TELEPHONY_AGENT_GREETING if it names the AI (EU AI Act Art. 50), else the built-in greeting."""
+    custom = (settings.telephony_agent_greeting or "").strip()
+    if not custom:
+        return GREETING
+    if not _AI_NOTICE.search(custom):
+        logger.warning("TELEPHONY_AGENT_GREETING does not name the AI; using the built-in greeting")
+        return GREETING
+    return custom
+
+
 GOODBYE = "Danke, ich gebe Ihre Nachricht weiter. Auf Wiederhören."
 NOT_UNDERSTOOD = "Entschuldigung, das habe ich nicht verstanden. Können Sie das bitte wiederholen?"
 ASK = {
@@ -251,8 +266,9 @@ class MessageDialogue(Dialogue):
     # ------------------------------------------------------------------ interface
 
     def greeting(self) -> Reply:
-        self.history.append({"role": "assistant", "content": GREETING})
-        return Reply(GREETING)
+        text = greeting_text()
+        self.history.append({"role": "assistant", "content": text})
+        return Reply(text)
 
     async def respond(self, text: str, speak: Speak | None = None) -> Reply:
         text = (text or "").strip()
@@ -291,6 +307,8 @@ class MessageDialogue(Dialogue):
         return prompt_manager.get(
             "telephony", "system", default="Nimm eine Nachricht auf. Antworte als JSON.",
             lang=self.lang, caller_hint=hint.strip(),
+            answers_for=(settings.telephony_agent_answers_for or "").strip()
+            or _DEFAULT_ANSWERS_FOR.get(self.lang, _DEFAULT_ANSWERS_FOR["de"]),
         )
 
     async def _stream_answer(self, messages: list[dict], speak: Speak, said: list[str]) -> str:

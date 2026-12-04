@@ -920,6 +920,11 @@ TELEPHONY_AGENT_MODEL=             # Modell für den Dialog; leer = OLLAMA_CHAT_
 TELEPHONY_AGENT_ANSWER_LINES=      # E.164, kommagetrennt: Leitungen, auf denen Renfield SOFORT annimmt; dort
                                    # kein „Anruf von …“, die Gesprächsnotiz ersetzt ihn. Echte Nummern gehören
                                    # ins Secret renfield-env-private, nicht in die öffentliche ConfigMap.
+TELEPHONY_AGENT_ANSWERS_FOR=       # für wen Renfield annimmt (im Prompt): leer = „einen Haushalt“; eine Firmenleitung
+                                   # z. B. „die Firma Beispiel GmbH“ (max. 120 Zeichen)
+TELEPHONY_AGENT_GREETING=          # erster Satz an den Anrufer; leer = eingebaute Begrüßung. Muss die KI nennen
+                                   # („KI“/„künstliche Intelligenz“, EU AI Act Art. 50) und die Mitschrift ansagen;
+                                   # ohne KI-Hinweis gilt die eingebaute Begrüßung (Warnung im Log). Max. 400 Zeichen.
 ```
 
 - An: Ein empfangenes Fax wird ein Auftrag in `telephony_faxes` (Migration `pc20261127b_telephony_faxes`, VOR dem
