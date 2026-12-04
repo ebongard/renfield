@@ -267,3 +267,160 @@ def test_numbers_are_spoken_digit_by_digit():
     )
     assert td._clean_say("Unter +49 2161/123-45?") == "Unter plus 4 9 2 1 6 1 1 2 3 4 5?"
     assert td._clean_say("Am 3. Dezember 2026 um 14:30") == "Am 3. Dezember 2026 um 14:30"  # dates/times stay
+
+
+# --------------------------------------------------------------------------- streaming the answer
+
+
+def streamed(*texts, chunk=5, delay=0.0):
+    """A chat_stream that writes each model answer in small pieces, like the real model does."""
+    it = iter(texts)
+
+    async def chat_stream(messages):
+        raw = next(it)
+        if isinstance(raw, BaseException):
+            raise raw
+        for i in range(0, len(raw), chunk):
+            if delay:
+                await asyncio.sleep(delay)
+            yield raw[i : i + chunk]
+
+    return chat_stream
+
+
+def test_say_extractor_hands_out_finished_sentences_and_handles_escapes():
+    ex = td.SayExtractor()
+    raw = json.dumps({"say": 'Danke, Herr Müller. Sie sagten "Garten". Wie ist Ihre Nummer?', "done": False})
+    out = []
+    for i in range(0, len(raw), 3):
+        out += ex.feed(raw[i : i + 3])
+    assert out == ["Danke, Herr Müller.", ' Sie sagten "Garten".', " Wie ist Ihre Nummer?"]
+    assert ex.closed
+    assert ex.feed("noch mehr") == []
+    # a short first sentence waits for the next one; no key -> nothing
+    ex = td.SayExtractor()
+    assert ex.feed('{"say": "Ja. Gut, ') == []
+    assert ex.feed('notiert. Und') == ["Ja. Gut, notiert."]
+    assert td.SayExtractor().feed('{"note": {"name": "x"}}') == []
+    # an escape split across pieces waits instead of guessing
+    ex = td.SayExtractor()
+    assert ex.feed('{"say": "A\\') == [] and ex.feed('u00e4h"}') == ["Aäh"]
+
+
+async def collect(dialogue, text):
+    spoken: list[str] = []
+
+    async def speak(piece):
+        spoken.append(piece)
+
+    reply = await dialogue.respond(text, speak=speak)
+    return reply, spoken
+
+
+async def test_streamed_answer_is_spoken_sentence_by_sentence_before_the_model_is_done():
+    events: list[str] = []
+    raw = answer("Danke, Herr Mustermann. Unter welcher Nummer erreichen wir Sie?", expect="number",
+                 name="Max Mustermann", reason="Garten")
+
+    async def chat_stream(messages):
+        for i in range(0, len(raw), 4):
+            events.append("chunk")
+            yield raw[i : i + 4]
+
+    d = td.MessageDialogue(OFFER, chat=scripted_chat()[0], chat_stream=chat_stream)
+    spoken: list[str] = []
+
+    async def speak(piece):
+        events.append("speak")
+        spoken.append(piece)
+
+    reply = await d.respond("Hier ist Max Mustermann, wegen dem Garten", speak=speak)
+    assert spoken == ["Danke, Herr Mustermann.", "Unter welcher Nummer erreichen wir Sie?"]
+    assert reply.spoken and reply.say == " ".join(spoken) and reply.expect == "number" and not reply.done
+    assert d.note["name"] == "Max Mustermann"
+    first_speak = events.index("speak")
+    assert events[first_speak + 1 :].count("chunk") > 0  # the first sentence went out while the model wrote
+    assert d.history[-1] == {"role": "assistant", "content": reply.say}
+
+
+async def test_streamed_numbers_are_spelled_like_the_whole_answer():
+    d = td.MessageDialogue(OFFER, chat_stream=streamed(answer("Ihre Nummer ist 0170 1234567, richtig?")))
+    reply, spoken = await collect(d, "null eins sieben null eins zwei drei vier fünf sechs sieben")
+    assert spoken == ["Ihre Nummer ist 0 1 7 0 1 2 3 4 5 6 7, richtig?"]
+    assert reply.say == spoken[0]
+
+
+@pytest.mark.parametrize("tail", ['", "done": fal', '", "done": false, "note": {"name": "x"'])
+async def test_answer_that_breaks_after_a_spoken_sentence_continues_scripted(tail, monkeypatch):
+    raw = '{"say": "Danke schön, notiert. Und dann' + tail
+    d = td.MessageDialogue(ANON, chat_stream=streamed(raw))
+    reply, spoken = await collect(d, "Max Mustermann wegen Garten")
+    assert d.scripted
+    assert spoken[0] == "Danke schön, notiert."
+    assert spoken[-1] == td.ASK["name"] or spoken[-1] in td.ASK.values()
+    assert reply.spoken and reply.say == " ".join(spoken)
+
+
+async def test_timeout_after_a_spoken_sentence_continues_scripted(monkeypatch):
+    monkeypatch.setattr(td, "MODEL_TIMEOUT_S", 0.4)
+    raw = answer("Danke schön, notiert. Das ist ein sehr langer Satz, der nie fertig wird.")
+    d = td.MessageDialogue(ANON, chat_stream=streamed(raw, chunk=3, delay=0.02))
+    reply, spoken = await collect(d, "Max wegen Garten")
+    assert d.scripted and spoken[0] == "Danke schön, notiert." and len(spoken) == 2
+    assert reply.spoken and reply.say == " ".join(spoken)
+
+
+async def test_nothing_spoken_yet_leaves_the_speaking_to_the_call():
+    # the model fails before any sentence: the scripted reply comes back unspoken, the call speaks it
+    d = td.MessageDialogue(ANON, chat_stream=streamed(RuntimeError("down")))
+    reply, spoken = await collect(d, "Hallo")
+    assert spoken == [] and not reply.spoken and d.scripted
+    # scripted mode after that: never streamed
+    reply, spoken = await collect(d, "Max")
+    assert spoken == [] and not reply.spoken
+
+
+async def test_without_speak_the_dialogue_uses_the_blocking_chat():
+    chat, calls = scripted_chat(answer("Danke. Und Ihre Nummer?"))
+
+    async def never(messages):  # pragma: no cover - must not be called
+        raise AssertionError("streamed")
+        yield ""
+
+    d = td.MessageDialogue(OFFER, chat=chat, chat_stream=never)
+    reply = await d.respond("Max wegen Garten")
+    assert reply.say == "Danke. Und Ihre Nummer?" and not reply.spoken and len(calls) == 1
+
+
+async def test_spoken_text_is_capped_like_the_whole_answer(monkeypatch):
+    monkeypatch.setattr(td, "MAX_SAY_CHARS", 40)
+    long = " ".join(["Das ist ein ganzer Satz mit Inhalt."] * 6)
+    d = td.MessageDialogue(OFFER, chat_stream=streamed(answer(long)))
+    reply, spoken = await collect(d, "x")
+    assert sum(len(p) for p in spoken) <= 40 + len("Das ist ein ganzer Satz mit Inhalt.")
+    assert reply.say == " ".join(spoken)
+
+
+async def test_default_chat_stream_streams_json_without_tools():
+    seen = {}
+    from types import SimpleNamespace
+
+    class Client:
+        async def chat(self, **kwargs):
+            seen.update(kwargs)
+
+            async def gen():
+                for piece in ('{"say": "Hal', 'lo."}', ""):
+                    yield SimpleNamespace(message=SimpleNamespace(content=piece))
+                yield SimpleNamespace(message=None)
+
+            return gen()
+
+    with patch("utils.llm_client.get_default_client", return_value=Client()), \
+            patch.object(settings, "telephony_agent_model", "qwen3:14b"):
+        pieces = [p async for p in td.default_chat_stream([{"role": "system", "content": "s"}])]
+    assert "".join(pieces) == '{"say": "Hallo."}'
+    assert seen["stream"] is True and seen["format"] == "json" and "tools" not in seen
+    with patch.object(settings, "telephony_agent_model", ""), patch.object(settings, "ollama_chat_model", ""):
+        with pytest.raises(RuntimeError):
+            [p async for p in td.default_chat_stream([])]

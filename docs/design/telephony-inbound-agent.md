@@ -186,6 +186,16 @@ fired (it counted silence only from frames). Since then wall-clock time without 
 the end-of-turn silence. The turn log now also names `answer … ms after speech` (last voiced chunk -> first
 answer frame), which is what the caller experiences; the "Okay." comes at the end of the turn, before it.
 
+**Streamed answer (2026-12-04, `TELEPHONY_AGENT_STREAM_REPLY`).** The model writes `{"say": …, "done", "expect",
+"note"}` with "say" first; the call used to wait for the whole object (the note fields cost ~0.3–0.6 s of tokens)
+and then synthesize the whole answer. Now `SayExtractor` reads the "say" string out of the stream and hands out
+each finished sentence (at least 12 characters, so "Ja." does not go alone); each is cleaned like the whole
+answer (`_clean_say`: markup, digits one by one) and capped at `MAX_SAY_CHARS` in total. The call synthesizes
+and sends piece by piece and sets ONE playback mark at the end. `MODEL_TIMEOUT_S` covers the whole stream. If the
+JSON breaks or times out after a sentence was spoken, the scripted question is spoken after it and the
+transcript and history hold exactly what was said; if nothing was spoken yet, the scripted reply goes back
+unspoken as before. Scripted mode never streams. Household on, xidra off.
+
 **Speaking over a prompt (2026-12-04).** Caller audio is only queued while Renfield listens. A test caller that
 started during a no-input prompt lost its first word. The last `CARRY_S` (0.6 s) of audio received while Renfield
 speaks is kept, time-stamped (the line sends nothing in pauses, so a frame count is no age limit), and put in front
