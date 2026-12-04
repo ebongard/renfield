@@ -763,3 +763,123 @@ async def test_call_works_when_the_acknowledgement_cannot_be_synthesized():
     assert reason == "max_turns"
     assert session.timings[0].ack == -1
     assert all(abs(s) < 2000 for (s,) in struct.iter_unpack("<h", bytes(line.played)))
+
+
+# --------------------------------------------------------------------------- early STT
+
+
+@pytest.fixture
+def early_timing(monkeypatch):
+    # end of turn after 0.3 s of silence, early transcription after 0.1 s
+    monkeypatch.setattr(tcall, "END_SILENCE_S", 0.3)
+    monkeypatch.setattr(tcall, "EARLY_STT_LEAD_S", 0.2)
+    monkeypatch.setattr(tcall, "EARLY_STT_MIN_S", 0.05)
+
+
+async def _early_call(caller_turn, *, transcribe, early_stt=True):
+    line = FakeLine([caller_turn])
+    said: list[str] = []
+    rec = tcall.CallRecorder()
+
+    async def turn(speaker, text):
+        if speaker == "caller":
+            said.append(text)
+
+    rec.turn = turn
+    async with serve(line.handler, "127.0.0.1", 0) as server:
+        url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/events"
+
+        async def tts(_text):
+            return wav(0.05)
+
+        session = tcall.CallSession(
+            offer={"call_id": "early-1"}, ws_factory=tcall.make_ws_factory(url, "tok", None),
+            dialogue=tcall.EchoDialogue(), synthesize=tts, transcribe=transcribe, recorder=rec,
+            vad=AmplitudeVad(), max_turns=1, early_stt=early_stt,
+        )
+        reason = await asyncio.wait_for(session.run(), 10)
+    return reason, session, said
+
+
+def _pcm_seconds(audio: bytes) -> float:
+    with wave.open(io.BytesIO(audio)) as w:
+        return w.getnframes() / w.getframerate()
+
+
+async def test_early_transcription_is_used_when_the_caller_stays_silent(early_timing):
+    calls: list[float] = []
+
+    async def stt(audio):
+        calls.append(_pcm_seconds(audio))
+        return "hallo"
+
+    reason, session, said = await _early_call(frames(0.4, loud=True), transcribe=stt)
+    assert reason == "max_turns"
+    assert said == ["hallo"]
+    assert len(calls) == 1  # the early pass only, no second transcription
+    assert session.timings[0].early is True
+    assert not session._early_tasks
+
+
+async def test_early_text_is_dropped_when_the_caller_speaks_again(early_timing):
+    calls: list[float] = []
+
+    async def stt(audio):
+        calls.append(_pcm_seconds(audio))
+        return f"{len(calls)}"
+
+    # speech, a pause longer than the early mark but shorter than the end of turn, more speech
+    turn = frames(0.4, loud=True) + frames(0.16, loud=False) + frames(0.4, loud=True)
+    reason, _session, said = await _early_call(turn, transcribe=stt)
+    assert reason == "max_turns"
+    assert len(calls) >= 2
+    # the text that reached the dialogue was made from the WHOLE turn, not from the first half
+    used = int(said[0])
+    assert calls[used - 1] == max(calls)
+    assert calls[0] < max(calls)
+
+
+async def test_failed_early_transcription_falls_back_to_a_normal_pass(early_timing):
+    calls: list[float] = []
+
+    async def stt(audio):
+        calls.append(_pcm_seconds(audio))
+        if len(calls) == 1:
+            raise RuntimeError("voice-server busy")
+        return "zweiter versuch"
+
+    reason, session, said = await _early_call(frames(0.4, loud=True), transcribe=stt)
+    assert reason == "max_turns"
+    assert said == ["zweiter versuch"]
+    assert len(calls) == 2
+    assert session.timings[0].early is False
+
+
+async def test_without_the_flag_transcription_starts_only_at_the_end_of_the_turn(early_timing):
+    calls: list[float] = []
+
+    async def stt(audio):
+        calls.append(_pcm_seconds(audio))
+        return "hallo"
+
+    _reason, session, said = await _early_call(frames(0.4, loud=True), transcribe=stt, early_stt=False)
+    assert said == ["hallo"] and len(calls) == 1
+    assert session.timings[0].early is False
+
+
+async def test_agent_calls_pass_the_setting_on(monkeypatch):
+    monkeypatch.setattr(settings, "telephony_inbound_agent_enabled", True)
+    monkeypatch.setattr(settings, "telephony_agent_early_stt", True)
+    seen = {}
+    real = tcall.CallSession
+
+    def capture(**kw):
+        seen.update(kw)
+        return real(**kw)
+
+    monkeypatch.setattr(tcall, "CallSession", capture)
+    calls = tcall.AgentCalls(lambda _cid: None)
+    monkeypatch.setattr(real, "run", lambda self: asyncio.sleep(0))
+    assert calls.on_offer({"call_id": "x1"}) is True
+    await asyncio.sleep(0)
+    assert seen["early_stt"] is True

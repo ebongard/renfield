@@ -167,6 +167,16 @@ shared with the chat and Reva; with several calls and chat load at once, latency
 step with 1, 2, 4 and 8 parallel calls. If it misses the target: a short sound ("Mhm") right after the turn ends,
 streaming the first sentence, or the scripted mode for the questions that need no model.
 
+**Measured 2026-12-04.** STT is the bottleneck, not the model: the chat model's server batches (1 call 0.24 s,
+4 at once 0.55 s each), while the voice-server transcribes strictly one at a time (global lock; ~0.21 s GPU per
+turn, because Whisper always encodes a 30 s window). Ruled out by measurement: `num_workers` (GPU saturated,
+4 at once still ~0.85 s), large-v3-turbo (not faster), connection reuse (−10 ms). Batching 4 clips in one
+encoder/generate pass: 0.60 s instead of 0.83 s — a voice-server rework, kept in reserve. Built instead:
+"Okay." right after the turn (#1705) and **early STT** (`TELEPHONY_AGENT_EARLY_STT`): the turn goes to STT
+`EARLY_STT_LEAD_S` (0.45 s) before the end-of-turn silence, at most one in flight per call; if the caller speaks
+again the text is dropped. Next candidate: a streaming recogniser (Voxtral Mini 4B Realtime, German, Apache 2.0)
+— trial pending on a free GPU.
+
 ## 9. Build order (each step its own PR, dark)
 
 1. **Gateway media spike + audio bridge (telefonie).** Check chan_websocket on 22.12 (frames, buffering, marks).
