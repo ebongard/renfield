@@ -329,6 +329,12 @@ class Settings(BaseSettings):
     # `message_metadata.sources` are byte-identical to before
     # (`api/websocket/document_sources.py`). Env: CHAT_DOCUMENT_LINKS_ENABLED.
     chat_document_links_enabled: bool = False
+    # Turn privacy: each conversational turn carries a TurnContext whose state
+    # (unknown/normal/private) is decided by `classify_turn` hooks; a private
+    # turn later keeps its content on the host. Off: open_turn() calls no hook
+    # and returns an unknown turn (services/turn_privacy.py). Env:
+    # TURN_PRIVACY_ENABLED.
+    turn_privacy_enabled: bool = False
     followup_chips_model: str = ""              # "" → ollama_intent_model (small/fast tier)
     followup_chips_count: int = Field(default=3, ge=1, le=5)
     followup_chips_timeout_seconds: float = Field(default=5.0, ge=1.0, le=30.0)
