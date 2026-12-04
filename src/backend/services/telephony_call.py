@@ -58,6 +58,9 @@ MIN_TURN_S = 0.25
 # 0.45 s early hides it behind the wait for the end of the turn. Never earlier than EARLY_STT_MIN_S.
 EARLY_STT_LEAD_S = 0.45
 EARLY_STT_MIN_S = 0.25
+# The line sends NO frames while the caller is silent (seen live 2026-12-04: every turn ended by the
+# frame timeout, ~1 s late). Time without frames therefore counts as silence, checked this often.
+GAP_POLL_S = 0.1
 # Played the moment a turn ends, while STT + model + TTS run (~1.4 s), so the line is not dead.
 # Not "Mhm": Piper garbles it (Whisper hears "Enaden"); "Okay." is clean (0.7 s) and neutral --
 # "Ja." would sound like a yes to the caller's question. Never part of the transcript.
@@ -245,6 +248,7 @@ class CallSession:
         self._early_started = 0
         self._early_blocked = 0
         self._turn_end = ""
+        self._blocked_this_pause = False
         self.end_reason = "unknown"
         if self.vad is None:
             self.vad = StreamingVad()
@@ -439,7 +443,9 @@ class CallSession:
         self._early_started = self._early_blocked = 0
         self._turn_end = ""
         early_at = max(EARLY_STT_MIN_S, end_silence_s - EARLY_STT_LEAD_S)
-        blocked_this_pause = False
+        self._blocked_this_pause = False
+        loop = asyncio.get_running_loop()
+        last_frame_at = loop.time()
         try:
             pre: deque[bytes] = deque(maxlen=max(1, int(PRE_ROLL_S / FRAME_SECONDS)))
             turn: list[bytes] = []
@@ -452,16 +458,23 @@ class CallSession:
             while True:
                 if self._closed.is_set() and self._frames.empty():
                     raise CallEnded()
-                timeout = NO_INPUT_S - waited if not started else end_silence_s + 1.0
+                timeout = NO_INPUT_S - waited if not started else GAP_POLL_S
                 try:
                     frame = await asyncio.wait_for(self._frames.get(), max(0.05, timeout))
                 except TimeoutError:
                     if not started:
                         return None
-                    self._turn_end = "gap"
-                    break  # no frames at all any more: treat as the end of the turn
+                    now = loop.time()  # real time: an injected test clock must not stall this
+                    silence_s += now - last_frame_at
+                    last_frame_at = now
+                    if silence_s >= end_silence_s:
+                        self._turn_end = "gap"
+                        break
+                    self._maybe_start_early(turn, silence_s, early_at, voiced)
+                    continue
                 if frame is None:
                     raise CallEnded()
+                last_frame_at = loop.time()
                 dur = len(frame) / 2 / RATE
                 probs = self.vad.feed(frame)  # ~0.13 ms per 32 ms chunk: cheaper inline than a thread hop
                 if not started:
@@ -487,19 +500,13 @@ class CallSession:
                         silence_s = 0.0
                         voiced += VAD_CHUNK / RATE
                         resumed = True
-                        blocked_this_pause = False
+                        self._blocked_this_pause = False
                 if resumed and self._early_valid:
                     self._early_valid = False  # the caller went on: that text is incomplete
                 if silence_s >= end_silence_s or spoken >= max_s:
                     self._turn_end = "silence" if silence_s >= end_silence_s else "max"
                     break
-                if self.early_stt and not self._early_valid and silence_s >= early_at and voiced >= MIN_TURN_S:
-                    if not self._early_busy():
-                        self._start_early(pcm_to_wav(b"".join(turn), RATE))
-                        self._early_started += 1
-                    elif not blocked_this_pause:
-                        self._early_blocked += 1
-                        blocked_this_pause = True
+                self._maybe_start_early(turn, silence_s, early_at, voiced)
             if voiced < MIN_TURN_S:  # a click, a cough, line noise: no turn
                 self._early_valid = False
                 return None
@@ -508,6 +515,18 @@ class CallSession:
             self._listening = False
 
     # ------------------------------------------------------------------ early transcription
+
+    def _maybe_start_early(self, turn: list[bytes], silence_s: float, early_at: float, voiced: float) -> None:
+        if not self.early_stt or self._early_valid or silence_s < early_at or voiced < MIN_TURN_S:
+            return
+        if not self._early_busy():
+            from services.telephony_audio import pcm_to_wav
+
+            self._start_early(pcm_to_wav(b"".join(turn), RATE))
+            self._early_started += 1
+        elif not self._blocked_this_pause:
+            self._early_blocked += 1
+            self._blocked_this_pause = True
 
     def _early_busy(self) -> bool:
         """At most one early transcription per call in flight: a dropped one still costs the GPU."""

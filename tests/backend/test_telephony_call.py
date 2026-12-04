@@ -63,7 +63,8 @@ class AmplitudeVad:
 class FakeLine:
     """The gateway end of one call's audio connection."""
 
-    def __init__(self, script, *, ready=None, hang_up_after=None):
+    def __init__(self, script, *, ready=None, hang_up_after=None, keepalive=True):
+        self.keepalive = keepalive  # False: no frames while the caller is silent (as the live line does)
         self.script = list(script)  # caller turns, each a list of frames (None = say nothing)
         self.ready = ready or {"type": "ready", "rate": 16000, "frame_bytes": 640}
         self.hang_up_after = hang_up_after  # close after this many marks
@@ -101,8 +102,8 @@ class FakeLine:
                     await asyncio.sleep(0.05)
                     for f in turn or []:
                         await ws.send(f)
-                    # keep the line alive with silence, like a real call
-                    for f in frames(1.0, loud=False):
+                    # keep the line alive with silence (keepalive) or send nothing, like the live line
+                    for f in frames(1.0, loud=False) if self.keepalive else []:
                         await ws.send(f)
         finally:
             self.close_code = ws.close_code
@@ -776,8 +777,8 @@ def early_timing(monkeypatch):
     monkeypatch.setattr(tcall, "EARLY_STT_MIN_S", 0.05)
 
 
-async def _early_call(caller_turn, *, transcribe, early_stt=True):
-    line = FakeLine([caller_turn])
+async def _early_call(caller_turn, *, transcribe, early_stt=True, keepalive=True):
+    line = FakeLine([caller_turn], keepalive=keepalive)
     said: list[str] = []
     rec = tcall.CallRecorder()
 
@@ -914,3 +915,73 @@ async def test_turn_that_ends_without_frames_is_logged_as_gap(monkeypatch):
     _reason, session, said = await _early_call(frames(0.4, loud=True), transcribe=stt, early_stt=False)
     assert said == ["hallo"]
     assert session.timings[0].end == "gap"
+
+
+async def test_a_line_without_frames_in_pauses_ends_the_turn_after_the_silence(early_timing):
+    # Live 2026-12-04: the line sends nothing while the caller is quiet. That time is silence: the turn
+    # ends after END_SILENCE_S (not after a frame timeout) and the early transcription starts on the way.
+    calls = []
+
+    async def stt(audio):
+        calls.append(audio)
+        return "hallo"
+
+    loop = asyncio.get_running_loop()
+    t0 = loop.time()
+    _reason, session, said = await _early_call(frames(0.4, loud=True), transcribe=stt, keepalive=False)
+    assert said == ["hallo"]
+    assert session.timings[0].end == "gap"
+    assert session.timings[0].early is True and len(calls) == 1
+    assert loop.time() - t0 < 1.0 + tcall.END_SILENCE_S  # no extra second of waiting
+
+
+async def test_a_gap_after_speech_drops_the_early_text_when_speech_resumes(early_timing):
+    # speech, a pause with no frames at all (early starts), speech again: the whole turn is transcribed
+    calls: list[float] = []
+
+    async def stt(audio):
+        calls.append(_pcm_seconds(audio))
+        return f"{len(calls)}"
+
+    class GapLine(FakeLine):
+        async def handler(self, ws):
+            await ws.send(json.dumps(self.ready))
+            async for msg in ws:
+                if isinstance(msg, bytes):
+                    continue
+                ev = json.loads(msg)
+                if ev.get("type") != "mark":
+                    continue
+                await ws.send(json.dumps({"type": "mark_played", "id": ev["id"]}))
+                if self.script:
+                    self.script.pop(0)
+                    await asyncio.sleep(0.05)
+                    for f in frames(0.4, loud=True):
+                        await ws.send(f)
+                    await asyncio.sleep(0.2)  # > early mark (0.1 s), < end of turn (0.3 s)
+                    for f in frames(0.4, loud=True):
+                        await ws.send(f)
+
+    line = GapLine([None])
+    said: list[str] = []
+    rec = tcall.CallRecorder()
+
+    async def turn(speaker, text):
+        if speaker == "caller":
+            said.append(text)
+
+    rec.turn = turn
+    async with serve(line.handler, "127.0.0.1", 0) as server:
+        url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/events"
+
+        async def tts(_text):
+            return wav(0.05)
+
+        session = tcall.CallSession(
+            offer={"call_id": "gap-1"}, ws_factory=tcall.make_ws_factory(url, "tok", None),
+            dialogue=tcall.EchoDialogue(), synthesize=tts, transcribe=stt, recorder=rec,
+            vad=AmplitudeVad(), max_turns=1, early_stt=True,
+        )
+        await asyncio.wait_for(session.run(), 10)
+    assert len(calls) >= 2
+    assert calls[int(said[0]) - 1] == max(calls)  # the text came from the whole turn
