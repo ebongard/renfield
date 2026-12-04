@@ -149,6 +149,8 @@ class TurnTiming:
     early_started: int = 0  # early transcriptions started during this turn (each costs GPU)
     early_blocked: int = 0  # pauses where one would have started but another was still running
     end: str = ""  # how the turn ended: silence | max | gap (no audio frames any more)
+    audio_s: float = 0.0  # length of the clip that went to STT
+    lead_s: float = 0.0  # audio received before the VAD called speech (part of it is the pre-roll)
 
     stt: int = 0
     model: int = 0
@@ -248,6 +250,7 @@ class CallSession:
         self._early_started = 0
         self._early_blocked = 0
         self._turn_end = ""
+        self._lead_s = 0.0
         self._blocked_this_pause = False
         self.end_reason = "unknown"
         if self.vad is None:
@@ -360,6 +363,8 @@ class CallSession:
             t0 = self.clock()
             timing.early_started, timing.early_blocked = self._early_started, self._early_blocked
             timing.end = self._turn_end
+            timing.audio_s = max(0.0, (len(audio) - 44) / 2 / RATE)
+            timing.lead_s = self._lead_s
             text, timing.early = await self._transcribe_turn(audio)
             timing.stt = int((self.clock() - t0) * 1000)
             await self.recorder.turn("caller", text)
@@ -370,8 +375,9 @@ class CallSession:
             await self.recorder.turn("renfield", reply.say)
             self.timings.append(timing)
             logger.info(
-                "Agent call {} turn {}: end {}, ack {} ms, stt {} ms{}, model {} ms, tts {} ms, first audio {} ms",
-                self.tag, turns, timing.end, timing.ack, timing.stt,
+                "Agent call {} turn {}: audio {:.2f} s (lead {:.2f} s), end {}, ack {} ms, stt {} ms{}, model {} ms,"
+                " tts {} ms, first audio {} ms",
+                self.tag, turns, timing.audio_s, timing.lead_s, timing.end, timing.ack, timing.stt,
                 (f" (early {'used' if timing.early else 'not used'}, {timing.early_started} started,"
                  f" {timing.early_blocked} blocked)") if self.early_stt else "",
                 timing.model, timing.tts, timing.first_audio,
@@ -484,6 +490,7 @@ class CallSession:
                         speech_run = speech_run + 1 if p >= SPEECH_PROB else 0
                     if speech_run >= SPEECH_START_CHUNKS:
                         started = True
+                        self._lead_s = waited
                         voiced = speech_run * VAD_CHUNK / RATE
                         turn = list(pre)
                         spoken = len(turn) * FRAME_SECONDS

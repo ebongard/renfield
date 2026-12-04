@@ -700,7 +700,7 @@ async def test_call_logs_carry_timings_but_no_words_or_numbers():
     finally:
         logger.remove(sink)
     text = "".join(lines)
-    assert "turn 1: end silence, ack " in text and "stt " in text and "ended: max_turns" in text
+    assert "turn 1: audio " in text and "end silence, ack " in text and "stt " in text and "ended: max_turns" in text
     assert "hallo welt" not in text.lower() and "+49170" not in text and "1764.5" not in text
 
 
@@ -932,6 +932,8 @@ async def test_a_line_without_frames_in_pauses_ends_the_turn_after_the_silence(e
     assert said == ["hallo"]
     assert session.timings[0].end == "gap"
     assert session.timings[0].early is True and len(calls) == 1
+    assert 0.35 <= session.timings[0].audio_s <= 0.4 + tcall.PRE_ROLL_S + 0.1
+    assert session.timings[0].lead_s > 0
     assert loop.time() - t0 < 1.0 + tcall.END_SILENCE_S  # no extra second of waiting
 
 
