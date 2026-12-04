@@ -182,6 +182,23 @@ every turn ending by the frame timeout (end-of-turn silence + 1 s), so each turn
 fired (it counted silence only from frames). Since then wall-clock time without frames counts as silence
 (`GAP_POLL_S`); the turn log names the end (`silence` | `gap` | `max`) and the early starts.
 
+**Streaming STT trial, Voxtral Mini 4B Realtime (2026-12-04, measurement only, not built).** vLLM 0.34 on an
+RTX 4060 Ti 16 GB (bf16; the V100 has no bf16). Test-caller sentences streamed in real time in 20 ms frames,
+plus 0.7 s of silence frames as the end of turn, once at 16 kHz and once in the phone band (3.4 kHz low-pass,
+8 kHz):
+- **Accuracy:** name and reason were correct. The phone number in the phone band was wrong ("nun einSiebenund…"
+  at 480 ms delay, gibberish at 960 ms). Whisper medium got the same clip right 3/3. Calls arrive in the phone band.
+- **Latency:** the delta stream is incomplete at the end of the turn (44–90 % of the final text). The final text
+  arrives ~0.7 s after the commit at 480 ms (~0.93 s at 960 ms); 4 streams 1.25 s (1.7 s), 8 streams 1.33 s.
+  Whisper with early STT: 0–0.57 s with 4 calls.
+- **Memory:** 8.4 GB of weights. A 16 GB card holds one 4096-token stream (~5 min of audio); the voice-server
+  GPU could not host it next to Whisper/Piper.
+- **Integration:** the line sends no frames in pauses, so Renfield would have to fill them with silence frames
+  (the model only advances with audio).
+
+Verdict: not better than Whisper + early STT for German phone audio; not pursued. Worth a retest only with a
+model trained on narrowband German, or if Whisper's queue becomes the limit at more than 4 calls.
+
 ## 9. Build order (each step its own PR, dark)
 
 1. **Gateway media spike + audio bridge (telefonie).** Check chan_websocket on 22.12 (frames, buffering, marks).
