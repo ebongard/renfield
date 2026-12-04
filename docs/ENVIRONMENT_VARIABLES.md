@@ -3968,9 +3968,24 @@ PLUGIN_MCP_BINDINGS=some_adapter=some_server
 - `PLUGIN_MODULES`: `""` (deaktiviert)
 - `PLUGIN_MCP_BINDINGS`: `""` (keine Plugin→MCP-Health-Bindung)
 
-**Hook Events:** `startup`, `shutdown`, `register_routes`, `register_tools`, `post_message`, `retrieve_context`
+**Hook Events:** `startup`, `shutdown`, `register_routes`, `register_tools`, `post_message`, `retrieve_context` (vollständige Liste mit Verträgen: `HOOK_EVENTS` in `src/backend/utils/hooks.py`)
 
 **Hinweis:** Das Hook-System ist der empfohlene Weg für tiefe Integrationen (Kontext-Injektion, Post-Processing, Custom Routes). Für einfache Tool-Integrationen sind MCP-Server weiterhin der bevorzugte Weg.
+
+### Private Gesprächsschritte (Turn Privacy)
+
+```bash
+# Jeder Gesprächsschritt trägt ein TurnContext-Objekt (unknown/normal/private,
+# nur in Richtung private veränderbar; src/backend/services/turn_privacy.py).
+# An: open_turn() fragt die `classify_turn`-Hooks; ein Hook-Fehler oder eine
+# unbekannte Antwort macht DIESEN Schritt privat. Aus: kein Hook wird gerufen,
+# der Schritt bleibt "unknown".
+TURN_PRIVACY_ENABLED=false
+```
+
+**Default:** `false`. Stand: nur Grundtypen und die Hook-Events `classify_turn`
+und `tool_policy` — noch an keinen Einstiegspunkt und keinen Tool-Pfad
+angeschlossen; der Schalter hat im laufenden System derzeit keine Wirkung.
 
 ### Digital-Twin-Adapter (privates Plugin `twin_adapter`)
 
