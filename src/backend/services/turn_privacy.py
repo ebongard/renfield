@@ -67,7 +67,7 @@ class TurnContext:
         super().__setattr__(name, value)
 
     @property
-    def is_private(self) -> bool:
+    def is_private_turn(self) -> bool:
         return self.state is TurnPrivacy.PRIVATE
 
     def mark_private(self, *, source: str) -> None:

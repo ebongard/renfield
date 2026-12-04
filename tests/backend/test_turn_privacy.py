@@ -55,32 +55,32 @@ class TestTransitions:
     def test_default_state_is_unknown(self):
         turn = _turn()
         assert turn.state is TurnPrivacy.UNKNOWN
-        assert not turn.is_private
+        assert not turn.is_private_turn
 
     def test_private_turn_stays_private_on_mark_normal(self):
         turn = _turn()
         turn.mark_private(source="test")
         turn.mark_normal()
         assert turn.state is TurnPrivacy.PRIVATE
-        assert turn.is_private
+        assert turn.is_private_turn
 
     def test_control_unknown_turn_becomes_normal(self):
         turn = _turn()
         turn.mark_normal()
         assert turn.state is TurnPrivacy.NORMAL
-        assert not turn.is_private
+        assert not turn.is_private_turn
 
     def test_normal_turn_can_still_become_private(self):
         turn = _turn()
         turn.mark_normal()
         turn.mark_private(source="test")
-        assert turn.is_private
+        assert turn.is_private_turn
 
     def test_direct_assignment_cannot_leave_private(self):
         turn = _turn(TurnPrivacy.PRIVATE)
         with pytest.raises(ValueError):
             turn.state = TurnPrivacy.NORMAL
-        assert turn.is_private
+        assert turn.is_private_turn
 
     def test_control_direct_assignment_from_unknown_is_allowed(self):
         turn = _turn()
@@ -139,7 +139,7 @@ class TestOpenTurnFlag:
         assert set(calls[0]) == {
             "turn", "message", "user_id", "session_id", "channel", "lang",
         }
-        assert turn.is_private
+        assert turn.is_private_turn
 
     async def test_sticky_private_is_honoured_with_flag_off(self, flag_off):
         calls = []
@@ -150,7 +150,7 @@ class TestOpenTurnFlag:
 
         register_hook("classify_turn", classifier)
         turn = await _open(sticky_private=True)
-        assert turn.is_private
+        assert turn.is_private_turn
         assert calls == []
 
     async def test_control_sticky_private_with_flag_on_skips_classifier(self, flag_on):
@@ -162,7 +162,7 @@ class TestOpenTurnFlag:
 
         register_hook("classify_turn", classifier)
         sticky = await _open(sticky_private=True)
-        assert sticky.is_private and calls == []
+        assert sticky.is_private_turn and calls == []
         not_sticky = await _open()
         assert not_sticky.state is TurnPrivacy.NORMAL and len(calls) == 1
 
@@ -176,7 +176,7 @@ class TestOpenTurnClassification:
             raise RuntimeError("boom")
 
         register_hook("classify_turn", broken)
-        assert (await _open()).is_private
+        assert (await _open()).is_private_turn
 
     async def test_control_classifier_returning_none_leaves_unknown(self, flag_on):
         async def silent(**_):
@@ -194,7 +194,7 @@ class TestOpenTurnClassification:
 
         register_hook("classify_turn", normal)
         register_hook("classify_turn", broken)
-        assert (await _open()).is_private
+        assert (await _open()).is_private_turn
 
     async def test_all_normal_makes_turn_normal(self, flag_on):
         async def a(**_):
@@ -222,7 +222,7 @@ class TestOpenTurnClassification:
 
         for fn in (a, b, c):
             register_hook("classify_turn", fn)
-        assert (await _open()).is_private
+        assert (await _open()).is_private_turn
 
     async def test_no_classifier_leaves_unknown(self, flag_on):
         assert (await _open()).state is TurnPrivacy.UNKNOWN
@@ -232,7 +232,7 @@ class TestOpenTurnClassification:
             return {"verdict": "normal"}
 
         register_hook("classify_turn", odd)
-        assert (await _open()).is_private
+        assert (await _open()).is_private_turn
 
     async def test_control_explicit_unknown_is_an_abstention(self, flag_on):
         async def unsure(**_):
@@ -255,7 +255,7 @@ class TestOpenTurnClassification:
 
         register_hook("classify_turn", marks)
         register_hook("classify_turn", normal)
-        assert (await _open()).is_private
+        assert (await _open()).is_private_turn
 
 
 # --- hook registry: events + local_only ------------------------------------------
