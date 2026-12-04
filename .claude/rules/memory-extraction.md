@@ -17,7 +17,8 @@ people cannot conflate. Do not drop the tag from the context builder. `subject_n
 🛑 The tag alone does not stop the model from taking a tagged name as the USER's: the section names the asker from
 the ACCOUNT (`memory_speaker_line`, `chat_handler._memory_speaker_name`, sanitised) and says a named line is about
 that person. 2026-11-30 a dunning letter's recipient became the user's name — old header 25/30 replies, wording
-alone still 15/30, wording + anchor 0/30 (live agent model). Never derive the anchor from a memory.
+alone still 15/30, wording + anchor 0/30 (live agent model). Never derive the anchor from a memory. With NO memory the
+anchor line still goes in on its own (xidra 2026-12-01: no memories → no name → "Wie heiße ich?" unanswerable).
 
 ## Memory→KG bridge (`MEMORY_KG_BRIDGE_ENABLED`, dark; off = byte-identical)
 - `ConversationMemoryService._bridge_subject_entity` runs in the **BACKGROUND** extraction path, never the sync turn.

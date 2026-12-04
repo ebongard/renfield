@@ -992,19 +992,22 @@ async def _retrieve_memory_context(content: str, user_id: int | None, lang: str)
                     if m["id"] not in seen_ids:
                         combined.append(m)
 
+                speaker = await _memory_speaker_name(db, user_id)
+                speaker_line = (
+                    prompt_manager.get("chat", "memory_speaker_line", lang=lang, name=speaker).strip()
+                    if speaker else ""
+                )
                 if combined:
                     lines = [_format_memory_line(m) for m in combined]
                     memories_str = "\n".join(lines)
-                    speaker = await _memory_speaker_name(db, user_id)
-                    speaker_line = (
-                        prompt_manager.get("chat", "memory_speaker_line", lang=lang, name=speaker).strip()
-                        if speaker else ""
-                    )
-
                     sections.append(prompt_manager.get(
                         "chat", "memory_context_section", lang=lang,
                         memories=memories_str, speaker_line=speaker_line,
                     ))
+                elif speaker_line:
+                    # No memories (yet) — the account name still goes in: without it "Wie heiße ich?"
+                    # had no answer on an instance where the user had no memories (xidra, 2026-12-01).
+                    sections.append(speaker_line)
         except Exception as e:
             logger.warning(f"Memory retrieval failed: {error_text_without_content(e)}")
 
