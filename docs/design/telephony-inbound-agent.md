@@ -182,6 +182,16 @@ every turn ending by the frame timeout (end-of-turn silence + 1 s), so each turn
 fired (it counted silence only from frames). Since then wall-clock time without frames counts as silence
 (`GAP_POLL_S`); the turn log names the end (`silence` | `gap` | `max`) and the early starts.
 
+**What the caller waits for (2026-12-04).** `first audio` counts from the declared end of the turn, i.e. after
+the end-of-turn silence. The turn log now also names `answer … ms after speech` (last voiced chunk -> first
+answer frame), which is what the caller experiences; the "Okay." comes at the end of the turn, before it.
+
+**Speaking over a prompt (2026-12-04).** Caller audio is only queued while Renfield listens. A test caller that
+started during a no-input prompt lost its first word. The last `CARRY_S` (0.6 s) of audio received while Renfield
+speaks is kept, time-stamped (the line sends nothing in pauses, so a frame count is no age limit), and put in front
+of the turn when the caller is speaking within `CARRY_S` of listening again; otherwise it is dropped. No-input
+and closing prompts are now in the transcript and the log (they were missing).
+
 **Streaming STT trial, Voxtral Mini 4B Realtime (2026-12-04, measurement only, not built).** vLLM 0.34 on an
 RTX 4060 Ti 16 GB (bf16; the V100 has no bf16). Test-caller sentences streamed in real time in 20 ms frames,
 plus 0.7 s of silence frames as the end of turn, once at 16 kHz and once in the phone band (3.4 kHz low-pass,
