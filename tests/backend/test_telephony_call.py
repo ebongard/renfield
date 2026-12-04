@@ -699,7 +699,7 @@ async def test_call_logs_carry_timings_but_no_words_or_numbers():
     finally:
         logger.remove(sink)
     text = "".join(lines)
-    assert "turn 1: ack " in text and "stt " in text and "ended: max_turns" in text
+    assert "turn 1: end silence, ack " in text and "stt " in text and "ended: max_turns" in text
     assert "hallo welt" not in text.lower() and "+49170" not in text and "1764.5" not in text
 
 
@@ -883,3 +883,34 @@ async def test_agent_calls_pass_the_setting_on(monkeypatch):
     assert calls.on_offer({"call_id": "x1"}) is True
     await asyncio.sleep(0)
     assert seen["early_stt"] is True
+
+
+async def test_turn_log_counts_early_starts_and_names_how_the_turn_ended(early_timing):
+    from loguru import logger
+
+    async def stt(_audio):
+        return "hallo"
+
+    lines: list[str] = []
+    sink = logger.add(lambda m: lines.append(str(m)), level="INFO")
+    try:
+        await _early_call(frames(0.4, loud=True), transcribe=stt)
+    finally:
+        logger.remove(sink)
+    text = "".join(lines)
+    assert "end silence" in text
+    assert "(early used, 1 started, 0 blocked)" in text
+
+
+async def test_turn_that_ends_without_frames_is_logged_as_gap(monkeypatch):
+    # The caller's side stops sending audio (no RTP during a pause): the turn ends by the frame timeout.
+    monkeypatch.setattr(tcall, "END_SILENCE_S", 1.2)  # FakeLine sends only 1.0 s of silence after a turn
+    calls = []
+
+    async def stt(audio):
+        calls.append(audio)
+        return "hallo"
+
+    _reason, session, said = await _early_call(frames(0.4, loud=True), transcribe=stt, early_stt=False)
+    assert said == ["hallo"]
+    assert session.timings[0].end == "gap"

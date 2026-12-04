@@ -143,6 +143,9 @@ class TurnTiming:
 
     ack: int = -1
     early: bool = False  # the text came from the early transcription
+    early_started: int = 0  # early transcriptions started during this turn (each costs GPU)
+    early_blocked: int = 0  # pauses where one would have started but another was still running
+    end: str = ""  # how the turn ended: silence | max | gap (no audio frames any more)
 
     stt: int = 0
     model: int = 0
@@ -239,6 +242,9 @@ class CallSession:
         self._early: asyncio.Task | None = None  # early transcription of the current turn
         self._early_valid = False  # False once the caller spoke again after it started
         self._early_tasks: set[asyncio.Task] = set()
+        self._early_started = 0
+        self._early_blocked = 0
+        self._turn_end = ""
         self.end_reason = "unknown"
         if self.vad is None:
             self.vad = StreamingVad()
@@ -348,6 +354,8 @@ class CallSession:
             ended = self.clock()
             await self._acknowledge(timing, since=ended)
             t0 = self.clock()
+            timing.early_started, timing.early_blocked = self._early_started, self._early_blocked
+            timing.end = self._turn_end
             text, timing.early = await self._transcribe_turn(audio)
             timing.stt = int((self.clock() - t0) * 1000)
             await self.recorder.turn("caller", text)
@@ -358,8 +366,10 @@ class CallSession:
             await self.recorder.turn("renfield", reply.say)
             self.timings.append(timing)
             logger.info(
-                "Agent call {} turn {}: ack {} ms, stt {} ms{}, model {} ms, tts {} ms, first audio {} ms",
-                self.tag, turns, timing.ack, timing.stt, " (early)" if timing.early else "",
+                "Agent call {} turn {}: end {}, ack {} ms, stt {} ms{}, model {} ms, tts {} ms, first audio {} ms",
+                self.tag, turns, timing.end, timing.ack, timing.stt,
+                (f" (early {'used' if timing.early else 'not used'}, {timing.early_started} started,"
+                 f" {timing.early_blocked} blocked)") if self.early_stt else "",
                 timing.model, timing.tts, timing.first_audio,
             )
         return "done"
@@ -426,7 +436,10 @@ class CallSession:
             self._frames.get_nowait()
         self._listening = True
         self._early, self._early_valid = None, False
+        self._early_started = self._early_blocked = 0
+        self._turn_end = ""
         early_at = max(EARLY_STT_MIN_S, end_silence_s - EARLY_STT_LEAD_S)
+        blocked_this_pause = False
         try:
             pre: deque[bytes] = deque(maxlen=max(1, int(PRE_ROLL_S / FRAME_SECONDS)))
             turn: list[bytes] = []
@@ -445,6 +458,7 @@ class CallSession:
                 except TimeoutError:
                     if not started:
                         return None
+                    self._turn_end = "gap"
                     break  # no frames at all any more: treat as the end of the turn
                 if frame is None:
                     raise CallEnded()
@@ -473,13 +487,19 @@ class CallSession:
                         silence_s = 0.0
                         voiced += VAD_CHUNK / RATE
                         resumed = True
+                        blocked_this_pause = False
                 if resumed and self._early_valid:
                     self._early_valid = False  # the caller went on: that text is incomplete
                 if silence_s >= end_silence_s or spoken >= max_s:
+                    self._turn_end = "silence" if silence_s >= end_silence_s else "max"
                     break
-                if (self.early_stt and not self._early_valid and silence_s >= early_at
-                        and voiced >= MIN_TURN_S and not self._early_busy()):
-                    self._start_early(pcm_to_wav(b"".join(turn), RATE))
+                if self.early_stt and not self._early_valid and silence_s >= early_at and voiced >= MIN_TURN_S:
+                    if not self._early_busy():
+                        self._start_early(pcm_to_wav(b"".join(turn), RATE))
+                        self._early_started += 1
+                    elif not blocked_this_pause:
+                        self._early_blocked += 1
+                        blocked_this_pause = True
             if voiced < MIN_TURN_S:  # a click, a cough, line noise: no turn
                 self._early_valid = False
                 return None
