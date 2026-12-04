@@ -177,6 +177,11 @@ encoder/generate pass: 0.60 s instead of 0.83 s — a voice-server rework, kept 
 again the text is dropped. Next candidate: a streaming recogniser (Voxtral Mini 4B Realtime, German, Apache 2.0)
 — trial pending on a free GPU.
 
+**Frame gaps (2026-12-04).** The line sends no frames while the caller is silent; the first live run showed
+every turn ending by the frame timeout (end-of-turn silence + 1 s), so each turn lost ~1 s and early STT never
+fired (it counted silence only from frames). Since then wall-clock time without frames counts as silence
+(`GAP_POLL_S`); the turn log names the end (`silence` | `gap` | `max`) and the early starts.
+
 ## 9. Build order (each step its own PR, dark)
 
 1. **Gateway media spike + audio bridge (telefonie).** Check chan_websocket on 22.12 (frames, buffering, marks).
