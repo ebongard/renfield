@@ -581,6 +581,7 @@ async def run_telephony_client() -> None:
         )
     if agent_calls is not None:
         await agent_calls.warm_up()
+        agent_calls.start_voice_watch()
     client = TelephonyClient(
         settings.telephony_gateway_url,
         settings.telephony_gateway_token.get_secret_value(),
