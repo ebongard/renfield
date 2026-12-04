@@ -72,6 +72,10 @@ CARRY_S = 0.6
 ACK_TEXT = "Okay."
 CLOSE_HANGUP = 1000
 CLOSE_FALLBACK = 4001
+# Voice-server watch: a call without STT/TTS is a mute line, the answering machine is better.
+VOICE_PROBE_S = 10.0
+VOICE_PROBE_TIMEOUT_S = 3.0
+VOICE_DOWN_AFTER = 2
 
 
 def call_tag(call_id: str) -> str:
@@ -726,8 +730,13 @@ class AgentCalls:
         recorder_factory: Callable[[dict], CallRecorder] | None = None,
         synthesize: Speech = synthesize_wav,
         transcribe: Transcriber = transcribe_wav,
+        voice_probe: Callable[[], Awaitable[bool]] | None = None,
     ):
         self.ws_factory = ws_factory
+        self.voice_probe = voice_probe or probe_voice_server
+        self.voice_down = False  # known down: offers go to the answering machine instead of a mute call
+        self._voice_failures = 0
+        self._voice_watch: asyncio.Task | None = None
         self.dialogue_factory = dialogue_factory or default_dialogue
         self.recorder_factory = recorder_factory or default_recorder
         self.synthesize = synthesize
@@ -746,6 +755,9 @@ class AgentCalls:
         # offer fails at the claim (404 after the gateway's offer timeout) = connect_failed.
         if len(self.sessions) >= settings.telephony_agent_max_calls:
             logger.info("Agent offer {}: {} calls running, left to the answering machine", tag, len(self.sessions))
+            return False
+        if self.voice_down:
+            logger.info("Agent offer {}: voice-server unreachable, left to the answering machine", tag)
             return False
         session = CallSession(
             offer=event,
@@ -787,13 +799,56 @@ class AgentCalls:
             logger.error("Agent calls: speech detection unusable ({}), calls will fail", type(e).__name__)
             return False
 
+    def start_voice_watch(self) -> None:
+        if self._voice_watch is None or self._voice_watch.done():
+            self._voice_watch = asyncio.create_task(self._watch_voice(), name="agent-voice-watch")
+
+    async def check_voice(self) -> None:
+        """One probe. Down after ``VOICE_DOWN_AFTER`` failures in a row, up again after one success."""
+        try:
+            ok = await asyncio.wait_for(self.voice_probe(), VOICE_PROBE_TIMEOUT_S + 1)
+        except Exception:
+            ok = False
+        if ok:
+            if self.voice_down:
+                logger.info("Agent calls: voice-server reachable again, offers are taken")
+            self.voice_down, self._voice_failures = False, 0
+            return
+        self._voice_failures += 1
+        if not self.voice_down and self._voice_failures >= VOICE_DOWN_AFTER:
+            self.voice_down = True
+            logger.warning("Agent calls: voice-server unreachable, offers go to the answering machine")
+
+    async def _watch_voice(self) -> None:
+        while True:
+            await self.check_voice()
+            await asyncio.sleep(VOICE_PROBE_S)
+
     async def shutdown(self) -> None:
         """Deploy/stop: every running call goes back to the answering machine (close 4001)."""
+        if self._voice_watch is not None:
+            self._voice_watch.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._voice_watch
         tasks = list(self.sessions.values())
         for t in tasks:
             t.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def probe_voice_server() -> bool:
+    """The voice-server answers /health and its speech recognition is loaded."""
+    import httpx
+
+    if not settings.voice_server_url:
+        return True  # nothing to watch: STT/TTS run elsewhere
+    async with httpx.AsyncClient(timeout=VOICE_PROBE_TIMEOUT_S) as client:
+        r = await client.get(settings.voice_server_url.rstrip("/") + "/health")
+    if r.status_code != 200:
+        return False
+    body = r.json()
+    return body.get("status") == "ok" and body.get("stt_ready", True) is not False
 
 
 def default_dialogue(event: dict) -> Dialogue:

@@ -473,7 +473,8 @@ data:
   # 21,5-Stunden-Ausfall vom 2026-09-11 hindurch geschwiegen.
   # Leer = wirkungslos. Alarmiert über die Fehlserien-Logik der geplanten
   # Aufgaben (drei Fehlläufe in Folge → EINE Meldung).
-  WATCHDOG_TARGETS: "xidra=http://backend.renfield-xidra.svc.cluster.local:8000/health/ready"
+  # voice-server: ohne STT/TTS ist jeder Sprachdienst stumm (Hänger 2026-12-04 fiel erst Stunden später auf, #1696)
+  WATCHDOG_TARGETS: "xidra=http://backend.renfield-xidra.svc.cluster.local:8000/health/ready,voice-server=http://voice-server-anon.voice:8081/health"
   MEMORY_ENABLED: "true"
   MEMORY_EPISODIC_ENABLED: "true"
   MEMORY_EXTRACTION_ENABLED: "true"

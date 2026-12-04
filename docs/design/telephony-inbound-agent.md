@@ -196,6 +196,13 @@ JSON breaks or times out after a sentence was spoken, the scripted question is s
 transcript and history hold exactly what was said; if nothing was spoken yet, the scripted reply goes back
 unspoken as before. Scripted mode never streams. Household on, xidra off.
 
+**Voice-server down (2026-12-04).** A hung voice-server made every call a mute line, and nobody noticed for
+hours. Now `AgentCalls` probes `VOICE_SERVER_URL/health` every 10 s (`stt_ready` must not be false); after two
+failures in a row it declines offers, so the gateway sends the caller to the answering machine, until one probe
+succeeds. Transitions are logged once each. The alert to the admin comes from the existing HTTP watchdog
+(`WATCHDOG_TARGETS` has the voice-server) and its failure-streak alerting; the voice-server's own liveness
+probe restarts a hung pod after ~30 s (manifest in the private cluster repo).
+
 **Speaking over a prompt (2026-12-04).** Caller audio is only queued while Renfield listens. A test caller that
 started during a no-input prompt lost its first word. The last `CARRY_S` (0.6 s) of audio received while Renfield
 speaks is kept, time-stamped (the line sends nothing in pauses, so a frame count is no age limit), and put in front

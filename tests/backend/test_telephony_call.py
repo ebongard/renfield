@@ -1133,3 +1133,97 @@ async def test_agent_calls_pass_the_stream_setting_on(monkeypatch):
     assert tcall.AgentCalls(lambda _cid: None).on_offer({"call_id": "x2"}) is True
     await asyncio.sleep(0)
     assert seen["stream_reply"] is True
+
+
+# --------------------------------------------------------------------------- voice-server watch
+
+
+def probes(*results):
+    it = iter(results)
+
+    async def probe():
+        r = next(it)
+        if isinstance(r, BaseException):
+            raise r
+        if r == "hang":
+            await asyncio.sleep(10)
+        return r
+
+    return probe
+
+
+async def test_offers_go_to_the_answering_machine_while_the_voice_server_is_down(monkeypatch):
+    monkeypatch.setattr(settings, "telephony_inbound_agent_enabled", True)
+    monkeypatch.setattr(tcall, "VOICE_PROBE_TIMEOUT_S", 0.0)  # "hang" times out after 1 s
+    started = []
+    monkeypatch.setattr(tcall.CallSession, "run", lambda self: asyncio.sleep(0, started.append(1)))
+    calls = tcall.AgentCalls(lambda _cid: None, voice_probe=probes(False, OSError("refused"), "hang", True))
+    await calls.check_voice()
+    assert not calls.voice_down  # one failure is not an outage
+    await calls.check_voice()
+    assert calls.voice_down
+    assert calls.on_offer({"call_id": "v1"}) is False and calls.sessions == {}
+    await calls.check_voice()  # still down, a hanging probe counts as a failure
+    assert calls.voice_down
+    await calls.check_voice()
+    assert not calls.voice_down
+    assert calls.on_offer({"call_id": "v2"}) is True
+
+
+async def test_voice_watch_runs_until_shutdown(monkeypatch):
+    seen = []
+
+    async def probe():
+        seen.append(1)
+        return True
+
+    monkeypatch.setattr(tcall, "VOICE_PROBE_S", 0.01)
+    calls = tcall.AgentCalls(lambda _cid: None, voice_probe=probe)
+    calls.start_voice_watch()
+    calls.start_voice_watch()  # idempotent
+    await asyncio.sleep(0.05)
+    await calls.shutdown()
+    n = len(seen)
+    assert n >= 2 and calls._voice_watch.done()
+    await asyncio.sleep(0.03)
+    assert len(seen) == n
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "ok"),
+    [
+        (200, {"status": "ok", "stt_ready": True}, True),
+        (200, {"status": "ok"}, True),
+        (200, {"status": "ok", "stt_ready": False}, False),
+        (200, {"status": "loading"}, False),
+        (503, {"status": "ok"}, False),
+    ],
+)
+async def test_probe_voice_server(status, body, ok, monkeypatch):
+    import httpx
+
+    seen = []
+
+    class Client:
+        def __init__(self, timeout):
+            self.timeout = timeout
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url):
+            seen.append(url)
+            return httpx.Response(status, json=body)
+
+    monkeypatch.setattr(httpx, "AsyncClient", Client)
+    monkeypatch.setattr(settings, "voice_server_url", "http://voice:8080/")
+    assert await tcall.probe_voice_server() is ok
+    assert seen == ["http://voice:8080/health"]
+
+
+async def test_probe_without_a_voice_server_is_always_up(monkeypatch):
+    monkeypatch.setattr(settings, "voice_server_url", None)
+    assert await tcall.probe_voice_server() is True
