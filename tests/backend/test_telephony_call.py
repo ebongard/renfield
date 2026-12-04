@@ -1043,3 +1043,93 @@ async def test_a_gap_after_speech_drops_the_early_text_when_speech_resumes(early
         await asyncio.wait_for(session.run(), 10)
     assert len(calls) >= 2
     assert calls[int(said[0]) - 1] == max(calls)  # the text came from the whole turn
+
+
+
+# --------------------------------------------------------------------------- streamed answer
+
+
+class StreamingDialogue(tcall.EchoDialogue):
+    def __init__(self, *, pieces=("Erster Satz hier.", "Zweiter Satz da."), gap=0.3, spoken=True):
+        self.pieces, self.gap, self.spoken, self.calls = pieces, gap, spoken, []
+
+    async def respond(self, text, speak=None):
+        self.calls.append(speak is not None)
+        if speak is None or not self.spoken:
+            return tcall.Reply(" ".join(self.pieces))
+        for i, p in enumerate(self.pieces):
+            if i:
+                await asyncio.sleep(self.gap)
+            await speak(p)
+        return tcall.Reply(" ".join(self.pieces), spoken=True)
+
+
+async def test_streamed_answer_starts_playing_before_the_dialogue_is_done():
+    line = FakeLine([frames(0.4, loud=True)])
+    rec = ListRecorder()
+    synth: list[str] = []
+
+    d = StreamingDialogue()
+    async with serve(line.handler, "127.0.0.1", 0) as server:
+        url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/events"
+
+        async def tts(text):
+            synth.append(text)
+            return wav(0.05)
+
+        async def stt(_audio):
+            return "hallo"
+
+        session = tcall.CallSession(
+            offer={"call_id": "s-1"}, ws_factory=tcall.make_ws_factory(url, "tok", None), dialogue=d,
+            synthesize=tts, transcribe=stt, recorder=rec, vad=AmplitudeVad(), max_turns=1, stream_reply=True,
+        )
+        reason = await asyncio.wait_for(session.run(), 10)
+    assert reason == "max_turns" and d.calls == [True]
+    t = session.timings[0]
+    assert t.first_audio < t.model  # the first sentence was on the line while the dialogue still worked
+    i = synth.index("Erster Satz hier.")
+    assert synth[i + 1] == "Zweiter Satz da."  # each sentence synthesized on its own, in order
+    assert ("renfield", "Erster Satz hier. Zweiter Satz da.") in rec.events
+    assert line.marks == ["m1", "m2", "m3"]  # greeting, ONE mark for the streamed answer, goodbye
+
+
+async def test_streaming_session_speaks_an_unspoken_reply_itself():
+    line = FakeLine([frames(0.4, loud=True)])
+    rec = ListRecorder()
+    d = StreamingDialogue(spoken=False)
+    reason, _session, _ = await run_call(line, dialogue=d, recorder=rec, max_turns=1, stream_reply=True)
+    assert reason == "max_turns" and d.calls == [True]
+    assert ("renfield", "Erster Satz hier. Zweiter Satz da.") in rec.events
+    assert line.marks == ["m1", "m2", "m3"]
+
+
+async def test_without_the_flag_the_dialogue_is_not_asked_to_stream():
+    line = FakeLine([frames(0.4, loud=True)])
+    d = StreamingDialogue()
+    reason, _session, _ = await run_call(line, dialogue=d, max_turns=1)
+    assert reason == "max_turns" and d.calls == [False]
+
+
+async def test_streamed_answer_on_a_dropped_line_ends_the_call():
+    line = FakeLine([frames(0.4, loud=True)], hang_up_after=1)
+    d = StreamingDialogue()
+    reason, _session, _ = await run_call(line, dialogue=d, max_turns=1, stream_reply=True)
+    assert reason == "caller_hangup"
+
+
+async def test_agent_calls_pass_the_stream_setting_on(monkeypatch):
+    monkeypatch.setattr(settings, "telephony_inbound_agent_enabled", True)
+    monkeypatch.setattr(settings, "telephony_agent_stream_reply", True)
+    seen = {}
+    real = tcall.CallSession
+
+    def capture(**kw):
+        seen.update(kw)
+        return real(**kw)
+
+    monkeypatch.setattr(tcall, "CallSession", capture)
+    monkeypatch.setattr(real, "run", lambda self: asyncio.sleep(0))
+    assert tcall.AgentCalls(lambda _cid: None).on_offer({"call_id": "x2"}) is True
+    await asyncio.sleep(0)
+    assert seen["stream_reply"] is True

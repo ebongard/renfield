@@ -142,6 +142,10 @@ class Reply:
     say: str
     done: bool = False
     expect: str = "text"  # "number" = longer pause before the turn ends
+    spoken: bool = False  # the dialogue already handed ``say`` out piece by piece through ``speak``
+
+
+Speak = Callable[[str], Awaitable[None]]
 
 
 @dataclass
@@ -174,7 +178,9 @@ class Dialogue:
     def greeting(self) -> Reply:  # pragma: no cover - interface
         raise NotImplementedError
 
-    async def respond(self, text: str) -> Reply:  # pragma: no cover - interface
+    async def respond(self, text: str, speak: Speak | None = None) -> Reply:  # pragma: no cover - interface
+        """``speak``: hand out finished sentences while the answer is still being made; then return a
+        Reply with ``spoken=True`` whose ``say`` is exactly what was handed out. Optional."""
         raise NotImplementedError
 
     def no_input(self, count: int) -> Reply:
@@ -195,7 +201,7 @@ class EchoDialogue(Dialogue):
             "Sagen Sie etwas, und ich wiederhole, was ich verstanden habe."
         )
 
-    async def respond(self, text: str) -> Reply:
+    async def respond(self, text: str, speak: Speak | None = None) -> Reply:
         if not text:
             return Reply("Das habe ich nicht verstanden.")
         return Reply(f"Sie sagten: {text}")
@@ -236,6 +242,7 @@ class CallSession:
     max_turns: int = 8
     max_seconds: float = 180.0
     early_stt: bool = False
+    stream_reply: bool = False  # speak the answer sentence by sentence while the model still writes
     clock: Callable[[], float] = time.monotonic
 
     def __post_init__(self):
@@ -388,9 +395,12 @@ class CallSession:
             timing.stt = int((self.clock() - t0) * 1000)
             await self.recorder.turn("caller", text)
             t0 = self.clock()
-            reply = await self.dialogue.respond(text)
-            timing.model = int((self.clock() - t0) * 1000)
-            await self._say(reply.say, timing=timing, since=ended)
+            if self.stream_reply:
+                reply = await self._respond_streaming(text, timing, since=ended, t0=t0)
+            else:
+                reply = await self.dialogue.respond(text)
+                timing.model = int((self.clock() - t0) * 1000)
+                await self._say(reply.say, timing=timing, since=ended)
             if self._speech_end_at:
                 timing.after_speech = int((self._first_audio_at - self._speech_end_at) * 1000)
             await self.recorder.turn("renfield", reply.say)
@@ -596,34 +606,67 @@ class CallSession:
 
     # ------------------------------------------------------------------ audio out
 
+    async def _respond_streaming(self, text: str, timing: TurnTiming, *, since: float, t0: float) -> Reply:
+        """The answer goes out sentence by sentence while the model still writes; one mark at the end."""
+        pieces: asyncio.Queue = asyncio.Queue()
+        speaker = asyncio.create_task(self._say_pieces(pieces, timing=timing, since=since))
+        try:
+            reply = await self.dialogue.respond(text, speak=pieces.put)
+            timing.model = int((self.clock() - t0) * 1000)
+            if not reply.spoken:
+                await pieces.put(reply.say)
+            await pieces.put(None)
+            await speaker
+        finally:
+            if not speaker.done():
+                speaker.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await speaker
+        return reply
+
     async def _say(self, text: str, *, timing: TurnTiming | None = None, since: float | None = None) -> None:
+        pieces: asyncio.Queue = asyncio.Queue()
+        pieces.put_nowait(text)
+        pieces.put_nowait(None)
+        await self._say_pieces(pieces, timing=timing, since=since)
+
+    async def _say_pieces(
+        self, pieces: asyncio.Queue, *, timing: TurnTiming | None = None, since: float | None = None
+    ) -> None:
+        """Synthesize and send each piece as it comes (None = the end), then wait until all of it played."""
         from services.telephony_audio import wav_to_rate
 
-        t0 = self.clock()
-        wav = await asyncio.wait_for(self.synthesize(text), TTS_TIMEOUT_S + 3)
-        pcm = wav_to_rate(wav, RATE)
-        if timing is not None:
-            timing.tts = int((self.clock() - t0) * 1000)
-        if self._closed.is_set():
-            raise CallEnded()
         # Registered before any audio goes out: a line that drops from here on sets it (_read's finally).
         self._mark_seq += 1
         mark = f"m{self._mark_seq}"
         played = self._marks[mark] = asyncio.Event()
         step = int(SEND_CHUNK_S * RATE) * 2
+        sent = 0
         try:
-            for i in range(0, len(pcm), step):
-                await self._ws.send(pcm[i : i + step])
-                if i == 0:
-                    self._first_audio_at = self.clock()
-                    if timing is not None and since is not None:
-                        timing.first_audio = int((self._first_audio_at - since) * 1000)
+            while (text := await pieces.get()) is not None:
+                t0 = self.clock()
+                wav = await asyncio.wait_for(self.synthesize(text), TTS_TIMEOUT_S + 3)
+                pcm = wav_to_rate(wav, RATE)
+                if timing is not None and not sent:
+                    timing.tts = int((self.clock() - t0) * 1000)
+                if self._closed.is_set():
+                    raise CallEnded()
+                for i in range(0, len(pcm), step):
+                    await self._ws.send(pcm[i : i + step])
+                    if not sent and i == 0:
+                        self._first_audio_at = self.clock()
+                        if timing is not None and since is not None:
+                            timing.first_audio = int((self._first_audio_at - since) * 1000)
+                sent += len(pcm)
+            if not sent:
+                return
             await self._ws.send(json.dumps({"type": "mark", "id": mark}))
             if self._closed.is_set():
                 raise CallEnded()
-            await asyncio.wait_for(played.wait(), len(pcm) / 2 / RATE + 5.0)
-        except TimeoutError:
-            logger.warning("Agent call {}: playback mark not confirmed", self.tag)
+            try:
+                await asyncio.wait_for(played.wait(), sent / 2 / RATE + 5.0)
+            except TimeoutError:
+                logger.warning("Agent call {}: playback mark not confirmed", self.tag)
         finally:
             self._marks.pop(mark, None)
         if self._closed.is_set():
@@ -714,6 +757,7 @@ class AgentCalls:
             max_turns=settings.telephony_agent_max_turns,
             max_seconds=float(settings.telephony_agent_max_seconds),
             early_stt=settings.telephony_agent_early_stt,
+            stream_reply=settings.telephony_agent_stream_reply,
         )
         task = asyncio.create_task(session.run(), name=f"agent-call-{tag}")
         self.sessions[call_id] = task

@@ -912,6 +912,8 @@ TELEPHONY_AGENT_MAX_TURNS=8        # 2–20 Anrufer-Beiträge, dann Verabschiedu
 TELEPHONY_AGENT_EARLY_STT=false    # Spracherkennung schon in der Pause starten (0,45 s vor dem Zugende); spricht der
                                    # Anrufer weiter, wird das Ergebnis verworfen. Spart ~0,45 s je Zug, kostet GPU bei
                                    # Pausen mitten im Satz (höchstens eine frühe Erkennung je Anruf gleichzeitig).
+TELEPHONY_AGENT_STREAM_REPLY=false # Antwort Satz für Satz sprechen, während das Modell noch schreibt ("say" steht
+                                   # zuerst im JSON). Bricht das JSON danach, folgt die feste Frage dem Gesagten.
 TELEPHONY_AGENT_MAX_SECONDS=180    # 30–220 s (plus ein letzter Zug bleibt unter Asterisks AGENT_MAX_SECONDS = 300)
 TELEPHONY_AGENT_RETENTION_DAYS=30  # Notiz + Transkript (Modus message)
 TELEPHONY_AGENT_MODEL=             # Modell für den Dialog; leer = OLLAMA_CHAT_MODEL (ohne Thinking, nur JSON)

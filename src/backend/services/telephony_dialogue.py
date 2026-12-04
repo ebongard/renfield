@@ -9,19 +9,25 @@ prompt:
 - a timeout, an error or a broken answer switches the REST of the call to a scripted
   mode (fixed questions: name, reason, number) that needs no model at all.
 
+Streaming (``TELEPHONY_AGENT_STREAM_REPLY``): the "say" field is read out of the model's
+stream as it is written and handed to the call sentence by sentence; a sentence is cleaned
+like the whole answer would be. If the JSON then turns out broken, the scripted question
+is spoken after what was already said, and the transcript holds exactly what was spoken.
+
 Logs carry only the call tag, never the caller's words or numbers.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 
 from loguru import logger
 
-from services.telephony_call import Dialogue, Reply, call_tag
+from services.telephony_call import Dialogue, Reply, Speak, call_tag
 from utils.config import settings
 
 MODEL_TIMEOUT_S = 4.0
@@ -50,6 +56,8 @@ _DIGIT_WORDS = {
 }
 
 ChatFn = Callable[[list[dict]], Awaitable[str]]
+ChatStreamFn = Callable[[list[dict]], AsyncIterator[str]]
+MIN_PIECE_CHARS = 12  # no "Ja." on its own: a piece that short is spoken with the next one
 
 
 def spoken_digits(text: str) -> str:
@@ -109,6 +117,91 @@ async def default_chat(messages: list[dict]) -> str:
     return extract_response_content(response) or ""
 
 
+async def default_chat_stream(messages: list[dict]) -> AsyncIterator[str]:
+    """Same model and settings as ``default_chat``, as a stream of content pieces."""
+    from utils.llm_client import get_classification_chat_kwargs, get_default_client
+
+    model = settings.telephony_agent_model or settings.ollama_chat_model
+    if not model:
+        raise RuntimeError("no chat model configured")
+    stream = await get_default_client().chat(
+        model=model,
+        messages=messages,
+        stream=True,
+        format="json",
+        options={"temperature": 0.2, "num_predict": 300},
+        **get_classification_chat_kwargs(model),
+    )
+    async for chunk in stream:
+        content = getattr(getattr(chunk, "message", None), "content", None)
+        if content:
+            yield content
+
+
+class SayExtractor:
+    """Reads the JSON string value of "say" out of a growing model answer and returns finished
+    sentences as soon as they are complete (the rest when the string closes). Never guesses: text
+    after an unfinished escape waits for the next piece."""
+
+    _KEY = re.compile(r'"say"\s*:\s*"')
+    _END = re.compile(r"[.!?](?=\s)")
+    _ESCAPES = {"n": " ", "t": " ", "r": " ", "b": "", "f": "", "/": "/"}
+
+    def __init__(self):
+        self.buf = ""
+        self.pos: int | None = None
+        self.text = ""
+        self.handed = 0
+        self.closed = False
+
+    def feed(self, piece: str) -> list[str]:
+        self.buf += piece
+        if self.closed:
+            return []
+        if self.pos is None:
+            m = self._KEY.search(self.buf)
+            if not m:
+                return []
+            self.pos = m.end()
+        while self.pos < len(self.buf):
+            ch = self.buf[self.pos]
+            if ch == "\\":
+                if self.pos + 1 >= len(self.buf):
+                    break
+                esc = self.buf[self.pos + 1]
+                if esc == "u":
+                    if self.pos + 6 > len(self.buf):
+                        break
+                    with contextlib.suppress(ValueError):
+                        self.text += chr(int(self.buf[self.pos + 2 : self.pos + 6], 16))
+                    self.pos += 6
+                    continue
+                self.text += self._ESCAPES.get(esc, esc)
+                self.pos += 2
+                continue
+            if ch == '"':
+                self.closed = True
+                self.pos += 1
+                break
+            self.text += ch
+            self.pos += 1
+        return self._pieces()
+
+    def _pieces(self) -> list[str]:
+        pending = self.text[self.handed :]
+        if self.closed:
+            self.handed = len(self.text)
+            return [pending] if pending.strip() else []
+        cut = 0
+        for m in self._END.finditer(pending):
+            if m.end() >= MIN_PIECE_CHARS:
+                cut = m.end()
+        if not cut:
+            return []
+        self.handed += cut
+        return [pending[:cut]]
+
+
 def parse_answer(raw: str) -> dict | None:
     """The model's JSON answer, validated; None = unusable (the caller gets the scripted mode)."""
     text = (raw or "").strip()
@@ -139,12 +232,15 @@ def parse_answer(raw: str) -> dict | None:
 class MessageDialogue(Dialogue):
     """Name, reason, callback number: by the model while it answers well, else scripted."""
 
-    def __init__(self, offer: dict, *, chat: ChatFn | None = None, lang: str = "de"):
+    def __init__(
+        self, offer: dict, *, chat: ChatFn | None = None, chat_stream: ChatStreamFn | None = None, lang: str = "de"
+    ):
         from services.telephony_client import _plain_number
 
         self.tag = call_tag(str(offer.get("call_id") or ""))
         self.caller = _plain_number(offer.get("caller"))  # None for "anonymous"
         self.chat = chat or default_chat
+        self.chat_stream = chat_stream or default_chat_stream
         self.lang = lang
         self.note: dict = {}
         self.history: list[dict] = []
@@ -158,10 +254,11 @@ class MessageDialogue(Dialogue):
         self.history.append({"role": "assistant", "content": GREETING})
         return Reply(GREETING)
 
-    async def respond(self, text: str) -> Reply:
+    async def respond(self, text: str, speak: Speak | None = None) -> Reply:
         text = (text or "").strip()
+        said: list[str] = []
         if not self.scripted:
-            reply = await self._model_turn(text)
+            reply = await self._model_turn(text, speak, said)
             if reply is not None:
                 return reply
             self.scripted = True
@@ -169,8 +266,15 @@ class MessageDialogue(Dialogue):
             # The greeting asked for name and reason at once: keep what was said as the reason.
             if text and not self.note.get("reason"):
                 self.note["reason"] = text
-            return self._next_question()
-        return self._scripted_turn(text)
+            reply = self._next_question()
+        else:
+            reply = self._scripted_turn(text)
+        if speak is None or not said:
+            return reply
+        # Part of a model answer was already spoken before it broke: the question follows it.
+        await speak(reply.say)
+        said.append(reply.say)
+        return Reply(" ".join(said), done=reply.done, expect=reply.expect, spoken=True)
 
     def last_turn(self) -> Reply:
         return Reply(GOODBYE, done=True)
@@ -189,14 +293,32 @@ class MessageDialogue(Dialogue):
             lang=self.lang, caller_hint=hint.strip(),
         )
 
-    async def _model_turn(self, text: str) -> Reply | None:
+    async def _stream_answer(self, messages: list[dict], speak: Speak, said: list[str]) -> str:
+        extractor = SayExtractor()
+        raw: list[str] = []
+        spoken_chars = 0
+        async for piece in self.chat_stream(messages):
+            raw.append(piece)
+            for sentence in extractor.feed(piece):
+                say = _clean_say(sentence)
+                if not say or spoken_chars >= MAX_SAY_CHARS:
+                    continue
+                said.append(say)
+                spoken_chars += len(say)
+                await speak(say)
+        return "".join(raw)
+
+    async def _model_turn(self, text: str, speak: Speak | None = None, said: list[str] | None = None) -> Reply | None:
         if text:
             self.history.append({"role": "user", "content": text})
         messages = [{"role": "system", "content": self._system_prompt()}, *self.history[-MAX_HISTORY_TURNS:]]
         if not text:
             messages.append({"role": "user", "content": "(nicht verstanden)"})
         try:
-            raw = await asyncio.wait_for(self.chat(messages), MODEL_TIMEOUT_S)
+            if speak is not None and said is not None:
+                raw = await asyncio.wait_for(self._stream_answer(messages, speak, said), MODEL_TIMEOUT_S)
+            else:
+                raw = await asyncio.wait_for(self.chat(messages), MODEL_TIMEOUT_S)
         except TimeoutError:
             logger.info("Agent call {}: model timeout", self.tag)
             return None
@@ -208,6 +330,10 @@ class MessageDialogue(Dialogue):
             logger.info("Agent call {}: unusable model answer", self.tag)
             return None
         self._merge(answer["note"])
+        if said:  # streamed: the transcript and the history hold what was actually spoken
+            say = " ".join(said)
+            self.history.append({"role": "assistant", "content": say})
+            return Reply(say, done=answer["done"], expect=answer["expect"], spoken=True)
         self.history.append({"role": "assistant", "content": answer["say"]})
         return Reply(answer["say"], done=answer["done"], expect=answer["expect"])
 
