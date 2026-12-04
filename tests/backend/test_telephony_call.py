@@ -182,14 +182,70 @@ async def test_echo_call_turn_taking_and_hangup():
     assert ("renfield", "Sie sagten: hallo welt") in rec.events
     assert rec.events[-1] == ("finish", "max_turns")
     assert len(session.timings) == 1 and session.timings[0].first_audio >= 0
+    assert session.timings[0].carried_s == 0.0  # the audio from before the greeting is long stale
+    assert session.timings[0].after_speech >= session.timings[0].first_audio
 
 
 async def test_no_input_twice_says_goodbye():
     line = FakeLine([None, None, None])
-    reason, _, heard = await run_call(line)
+    rec = ListRecorder()
+    reason, _, heard = await run_call(line, recorder=rec)
     assert reason == "no_input" and heard == []
     assert line.marks == ["m1", "m2", "m3"]  # greeting, "noch da?", goodbye
     assert line.close_code == 1000
+    # every prompt Renfield spoke is in the transcript, not only the answers to a turn
+    spoken = [text for who, text in rec.events if who == "renfield"]
+    assert len(spoken) == 3
+
+
+class OverlapLine(FakeLine):
+    """The caller starts speaking while Renfield's prompt is still playing (before mark_played)."""
+
+    def __init__(self, before: float, after: float, pause: float = 0.0):
+        super().__init__([], keepalive=False)
+        self.before, self.after, self.pause = before, after, pause
+
+    async def handler(self, ws):
+        await ws.send(json.dumps(self.ready))
+        sent = False
+        async for msg in ws:
+            if isinstance(msg, bytes):
+                continue
+            ev = json.loads(msg)
+            if ev.get("type") != "mark":
+                continue
+            if not sent:
+                sent = True
+                for f in frames(self.before, loud=True):  # still during our prompt: Renfield is not listening
+                    await ws.send(f)
+                await asyncio.sleep(0.05)
+                await ws.send(json.dumps({"type": "mark_played", "id": ev["id"]}))
+                await asyncio.sleep(self.pause)
+                for f in frames(self.after, loud=True):  # in real time, like the line
+                    await ws.send(f)
+                    await asyncio.sleep(len(f) / 2 / RATE)
+            else:
+                await ws.send(json.dumps({"type": "mark_played", "id": ev["id"]}))
+
+
+async def test_speech_that_started_during_our_prompt_is_kept():
+    line = OverlapLine(before=0.3, after=0.4)
+    reason, session, heard = await run_call(line, max_turns=1)
+    assert reason == "max_turns" and len(heard) == 1
+    t = session.timings[0]
+    assert 0.25 <= t.carried_s <= 0.35
+    with wave.open(io.BytesIO(heard[0])) as w:
+        assert w.getnframes() / RATE >= 0.65  # the first word is in the turn
+
+
+async def test_speech_long_after_listening_does_not_get_the_old_audio(monkeypatch):
+    monkeypatch.setattr(tcall, "NO_INPUT_S", 2.0)
+    line = OverlapLine(before=0.3, after=0.4, pause=0.9)  # > CARRY_S after listening started
+    reason, session, heard = await run_call(line, max_turns=1)
+    assert reason == "max_turns" and len(heard) == 1
+    assert session.timings[0].carried_s == 0.0
+    with wave.open(io.BytesIO(heard[0])) as w:
+        assert w.getnframes() / RATE <= 0.55
 
 
 async def test_caller_hangup_during_call():
@@ -700,7 +756,7 @@ async def test_call_logs_carry_timings_but_no_words_or_numbers():
     finally:
         logger.remove(sink)
     text = "".join(lines)
-    assert "turn 1: audio " in text and "end silence, ack " in text and "stt " in text and "ended: max_turns" in text
+    assert "turn 1: answer " in text and " ms after speech | audio " in text and "end silence, ack " in text and "stt " in text and "ended: max_turns" in text
     assert "hallo welt" not in text.lower() and "+49170" not in text and "1764.5" not in text
 
 

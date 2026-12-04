@@ -61,6 +61,11 @@ EARLY_STT_MIN_S = 0.25
 # The line sends NO frames while the caller is silent (seen live 2026-12-04: every turn ended by the
 # frame timeout, ~1 s late). Time without frames therefore counts as silence, checked this often.
 GAP_POLL_S = 0.1
+# Caller audio while Renfield speaks is not lost: the last CARRY_S of it is kept and put in front of
+# the turn if the caller is (still) speaking within CARRY_S of listening again. Seen 2026-12-04: a
+# caller who starts during our prompt lost the first word ("Bitte ..."). Echo of our own voice in that
+# window is harmless: it only joins a turn the caller really started.
+CARRY_S = 0.6
 # Played the moment a turn ends, while STT + model + TTS run (~1.4 s), so the line is not dead.
 # Not "Mhm": Piper garbles it (Whisper hears "Enaden"); "Okay." is clean (0.7 s) and neutral --
 # "Ja." would sound like a yes to the caller's question. Never part of the transcript.
@@ -148,6 +153,8 @@ class TurnTiming:
     early: bool = False  # the text came from the early transcription
     early_started: int = 0  # early transcriptions started during this turn (each costs GPU)
     early_blocked: int = 0  # pauses where one would have started but another was still running
+    carried_s: float = 0.0  # caller audio from while Renfield was speaking, put in front of the turn
+    after_speech: int = -1  # end of the caller's speech -> first frame of the answer (what the caller waits)
     end: str = ""  # how the turn ended: silence | max | gap (no audio frames any more)
     audio_s: float = 0.0  # length of the clip that went to STT
     lead_s: float = 0.0  # audio received before the VAD called speech (part of it is the pre-roll)
@@ -236,6 +243,10 @@ class CallSession:
         self.tag = call_tag(self.call_id)
         self._ws = None
         self._frames: asyncio.Queue = asyncio.Queue()
+        self._carry: deque[tuple[float, bytes]] = deque(maxlen=max(1, int(CARRY_S / FRAME_SECONDS)))
+        self._carried_s = 0.0
+        self._speech_end_at = 0.0
+        self._first_audio_at = 0.0
         self._marks: dict[str, asyncio.Event] = {}
         self._listening = False
         self._closed = asyncio.Event()
@@ -307,9 +318,12 @@ class CallSession:
             logger.info("Agent call {} ended: {}, no turns", self.tag, self.end_reason)
             return
         first = sorted(t.first_audio for t in self.timings)
+        heard = sorted(t.after_speech for t in self.timings)
         logger.info(
-            "Agent call {} ended: {}, {} turns, first audio median {} ms / max {} ms",
-            self.tag, self.end_reason, len(self.timings), first[len(first) // 2], first[-1],
+            "Agent call {} ended: {}, {} turns, answer after speech median {} ms / max {} ms,"
+            " first audio median {} ms / max {} ms",
+            self.tag, self.end_reason, len(self.timings), heard[len(heard) // 2], heard[-1],
+            first[len(first) // 2], first[-1],
         )
 
     async def _await_ready(self) -> None:
@@ -337,10 +351,12 @@ class CallSession:
             if self.clock() - self._started > self.max_seconds:
                 reply = self.dialogue.last_turn()
                 await self._say(reply.say)
+                await self.recorder.turn("renfield", reply.say)
                 return "max_seconds"
             if turns >= self.max_turns:
                 reply = self.dialogue.last_turn()
                 await self._say(reply.say)
+                await self.recorder.turn("renfield", reply.say)
                 return "max_turns"
             # A turn never outlasts the call budget: Asterisk cuts the line hard at AGENT_MAX_SECONDS.
             remaining = self.max_seconds - (self.clock() - self._started)
@@ -350,8 +366,10 @@ class CallSession:
             )
             if audio is None:
                 silent += 1
+                logger.info("Agent call {}: no input ({})", self.tag, silent)
                 reply = self.dialogue.no_input(silent)
                 await self._say(reply.say)
+                await self.recorder.turn("renfield", reply.say)
                 if reply.done:
                     return "no_input"
                 continue
@@ -365,6 +383,7 @@ class CallSession:
             timing.end = self._turn_end
             timing.audio_s = max(0.0, (len(audio) - 44) / 2 / RATE)
             timing.lead_s = self._lead_s
+            timing.carried_s = self._carried_s
             text, timing.early = await self._transcribe_turn(audio)
             timing.stt = int((self.clock() - t0) * 1000)
             await self.recorder.turn("caller", text)
@@ -372,12 +391,15 @@ class CallSession:
             reply = await self.dialogue.respond(text)
             timing.model = int((self.clock() - t0) * 1000)
             await self._say(reply.say, timing=timing, since=ended)
+            if self._speech_end_at:
+                timing.after_speech = int((self._first_audio_at - self._speech_end_at) * 1000)
             await self.recorder.turn("renfield", reply.say)
             self.timings.append(timing)
             logger.info(
-                "Agent call {} turn {}: audio {:.2f} s (lead {:.2f} s), end {}, ack {} ms, stt {} ms{}, model {} ms,"
-                " tts {} ms, first audio {} ms",
-                self.tag, turns, timing.audio_s, timing.lead_s, timing.end, timing.ack, timing.stt,
+                "Agent call {} turn {}: answer {} ms after speech | audio {:.2f} s (lead {:.2f} s, carried {:.2f} s),"
+                " end {}, ack {} ms, stt {} ms{}, model {} ms, tts {} ms, first audio {} ms",
+                self.tag, turns, timing.after_speech, timing.audio_s, timing.lead_s, timing.carried_s, timing.end,
+                timing.ack, timing.stt,
                 (f" (early {'used' if timing.early else 'not used'}, {timing.early_started} started,"
                  f" {timing.early_blocked} blocked)") if self.early_stt else "",
                 timing.model, timing.tts, timing.first_audio,
@@ -414,6 +436,8 @@ class CallSession:
                 if isinstance(msg, bytes):
                     if self._listening:
                         self._frames.put_nowait(msg)
+                    else:  # stamped: the line sends nothing in pauses, so count alone is no age limit
+                        self._carry.append((asyncio.get_running_loop().time(), msg))
                     continue
                 try:
                     ev = json.loads(msg)
@@ -448,10 +472,13 @@ class CallSession:
         self._early, self._early_valid = None, False
         self._early_started = self._early_blocked = 0
         self._turn_end = ""
+        self._carried_s = 0.0
         early_at = max(EARLY_STT_MIN_S, end_silence_s - EARLY_STT_LEAD_S)
         self._blocked_this_pause = False
         loop = asyncio.get_running_loop()
-        last_frame_at = loop.time()
+        last_frame_at = listen_at = loop.time()
+        carry = [f for t, f in self._carry if t >= listen_at - CARRY_S]
+        self._carry.clear()
         try:
             pre: deque[bytes] = deque(maxlen=max(1, int(PRE_ROLL_S / FRAME_SECONDS)))
             turn: list[bytes] = []
@@ -491,8 +518,12 @@ class CallSession:
                     if speech_run >= SPEECH_START_CHUNKS:
                         started = True
                         self._lead_s = waited
+                        self._speech_end_at = self.clock()
                         voiced = speech_run * VAD_CHUNK / RATE
                         turn = list(pre)
+                        if carry and loop.time() - listen_at <= CARRY_S:
+                            turn = carry + turn
+                            self._carried_s = sum(len(f) for f in carry) / 2 / RATE
                         spoken = len(turn) * FRAME_SECONDS
                     elif waited >= NO_INPUT_S:
                         return None
@@ -507,6 +538,7 @@ class CallSession:
                         silence_s = 0.0
                         voiced += VAD_CHUNK / RATE
                         resumed = True
+                        self._speech_end_at = self.clock()
                         self._blocked_this_pause = False
                 if resumed and self._early_valid:
                     self._early_valid = False  # the caller went on: that text is incomplete
@@ -582,8 +614,10 @@ class CallSession:
         try:
             for i in range(0, len(pcm), step):
                 await self._ws.send(pcm[i : i + step])
-                if i == 0 and timing is not None and since is not None:
-                    timing.first_audio = int((self.clock() - since) * 1000)
+                if i == 0:
+                    self._first_audio_at = self.clock()
+                    if timing is not None and since is not None:
+                        timing.first_audio = int((self._first_audio_at - since) * 1000)
             await self._ws.send(json.dumps({"type": "mark", "id": mark}))
             if self._closed.is_set():
                 raise CallEnded()
