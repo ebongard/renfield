@@ -74,3 +74,15 @@ the pulled image a short local name first (`docker tag <image@digest> llama-new:
 
 Never `docker restart` / `docker run` the container by hand while the unit is active: the
 unit owns it and recreates it with `--rm`.
+
+## NVIDIA driver: no unattended upgrades
+
+`52unattended-upgrades-no-nvidia` goes to `/etc/apt/apt.conf.d/`. Without it, unattended-upgrades
+replaces the NVIDIA libraries while the old kernel module stays loaded: every new GPU container
+then fails with "Driver/library version mismatch", and a stop or crash of `llama-server` keeps
+the LLM down until a reboot (2026-12-04). Check with
+`unattended-upgrade --dry-run -d 2>&1 | grep -i nvidia` (the packages show up as blacklisted).
+
+Upgrade the driver by hand, in a planned window: `apt-get install --only-upgrade 'nvidia-*' 'libnvidia-*'`,
+then check that `dkms status` lists the new version for the kernel that will boot and that its
+`/boot/initrd.img-<kernel>` exists, then reboot.
