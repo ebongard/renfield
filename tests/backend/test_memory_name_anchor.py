@@ -48,11 +48,11 @@ def _session_with_user(user):
     return factory
 
 
-async def _render(user, user_id, lang="de"):
+async def _render(user, user_id, lang="de", memories=None):
     from api.websocket import chat_handler
 
     svc = MagicMock()
-    svc.retrieve_essential = AsyncMock(return_value=[OTHER])
+    svc.retrieve_essential = AsyncMock(return_value=[OTHER] if memories is None else memories)
     svc.retrieve = AsyncMock(return_value=[])
     with patch.object(chat_handler, "AsyncSessionLocal", _session_with_user(user)), \
          patch("services.conversation_memory_service.ConversationMemoryService", return_value=svc), \
@@ -63,6 +63,16 @@ async def _render(user, user_id, lang="de"):
 
 class TestRetrieveMemoryContext:
     pytestmark = pytest.mark.asyncio
+
+    async def test_name_without_any_memory(self):
+        # xidra, 2026-12-01: no memories -> no section -> "Wie heiße ich?" had no answer.
+        user = SimpleNamespace(first_name="Max", last_name="Mustermann", username="maxm")
+        out = await _render(user, 2, memories=[])
+        assert out.strip() == "Der Benutzer heisst Max Mustermann."
+        assert "ERINNERUNGEN" not in out
+
+    async def test_nothing_without_memories_and_without_a_user(self):
+        assert (await _render(None, None, memories=[])).strip() == ""
 
     async def test_account_name_anchors_the_section(self):
         user = SimpleNamespace(first_name="Max", last_name="Mustermann", username="maxm")
