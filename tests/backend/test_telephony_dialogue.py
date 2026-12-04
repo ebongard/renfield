@@ -424,3 +424,45 @@ async def test_default_chat_stream_streams_json_without_tools():
     with patch.object(settings, "telephony_agent_model", ""), patch.object(settings, "ollama_chat_model", ""):
         with pytest.raises(RuntimeError):
             [p async for p in td.default_chat_stream([])]
+
+
+# --------------------------------------------------------------------------- who Renfield answers for
+
+
+async def test_answers_for_and_greeting_default_to_the_household():
+    chat, calls = scripted_chat(answer("Wie ist Ihr Name?"))
+    d = td.MessageDialogue(OFFER, chat=chat)
+    assert d.greeting().say == td.GREETING
+    await d.respond("Hallo")
+    assert "für einen Haushalt Telefonanrufe an" in calls[0][0]["content"]
+
+
+async def test_a_company_line_sets_who_renfield_answers_for_and_its_greeting():
+    greeting = "Guten Tag, Sie sind bei Beispiel GmbH. Hier ist Renfield, ein KI-Assistent; das Gespräch wird mitgeschrieben."
+    with (
+        patch.object(settings, "telephony_agent_answers_for", "die Firma Beispiel GmbH"),
+        patch.object(settings, "telephony_agent_greeting", greeting),
+    ):
+        chat, calls = scripted_chat(answer("Wie ist Ihr Name?"))
+        d = td.MessageDialogue(OFFER, chat=chat)
+        assert d.greeting().say == greeting
+        assert d.history[0]["content"] == greeting
+        await d.respond("Hallo")
+    assert "für die Firma Beispiel GmbH Telefonanrufe an" in calls[0][0]["content"]
+    assert "Haushalt" not in calls[0][0]["content"]
+
+
+async def test_english_prompt_default_answers_for():
+    chat, calls = scripted_chat(answer("What is your name?"))
+    d = td.MessageDialogue(OFFER, chat=chat, lang="en")
+    await d.respond("Hello")
+    assert "phone calls for a household" in calls[0][0]["content"]
+
+
+def test_a_greeting_without_the_ai_notice_falls_back_to_the_built_in_one():
+    for bad in ("Guten Tag, Sie sind bei Beispiel GmbH.", "Hallo Kiel", "   "):
+        with patch.object(settings, "telephony_agent_greeting", bad):
+            assert td.greeting_text() == td.GREETING, bad
+    for ok in ("Hier ist eine künstliche Intelligenz.", "This is an AI assistant.", "KI-Assistent hier"):
+        with patch.object(settings, "telephony_agent_greeting", ok):
+            assert td.greeting_text() == ok, ok

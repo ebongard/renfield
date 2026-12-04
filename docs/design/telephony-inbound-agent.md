@@ -43,7 +43,9 @@ NO `telephony_guest` role in `agent_roles.yaml` (see invariants 2 and 8).
 4. **No voiceprint, not even computed.** STT runs with `embed=false`, and the session rejects a reply that carries
    an embedding, like the voicemail transcript.
 5. **The caller is told first.** The greeting names Renfield as an AI assistant and says that the call is put into
-   text for the recipients (EU AI Act Art. 50; third-party personal data).
+   text for the recipients (EU AI Act Art. 50; third-party personal data). A line of a company sets its own
+   greeting (`TELEPHONY_AGENT_GREETING`) and whom Renfield answers for (`TELEPHONY_AGENT_ANSWERS_FOR`, in the
+   prompt); a custom greeting without "KI"/"künstliche Intelligenz" is ignored and the built-in one is used.
 6. **The answering machine is the fallback, never silence.** Flag off, Renfield not connected, capacity full,
    Renfield declines, the audio drops mid-call, the backend restarts, or the gateway crashes: the caller ends on
    the recording path or, at worst, a hang-up after a fixed maximum.

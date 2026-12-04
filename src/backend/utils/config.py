@@ -2097,6 +2097,12 @@ class Settings(BaseSettings):
     # gateway's "incoming call" for them is not notified, the call note replaces it. Only
     # with the agent on and in "message" mode. Lines that ring first stay notified.
     telephony_agent_answer_lines: str = ""
+    # Who Renfield answers for, in the prompt ("Du nimmst für ... Telefonanrufe an"); empty = "einen
+    # Haushalt" / "a household". A company line sets e.g. "die Firma Beispiel GmbH".
+    telephony_agent_answers_for: str = Field(default="", max_length=120)
+    # The first sentence the caller hears; empty = the built-in German greeting. Must name the AI
+    # (EU AI Act Art. 50: "KI" or "künstliche Intelligenz") and say that the call is written down.
+    telephony_agent_greeting: str = Field(default="", max_length=400)
 
     # Notification bell (#1653): a bell with an unread badge in the app header
     # that lists the viewer's own notifications (always viewer-scoped, admins
