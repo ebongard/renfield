@@ -2088,6 +2088,10 @@ class Settings(BaseSettings):
     # Speak the answer sentence by sentence while the model still writes its JSON (#1696): the "say"
     # field comes first, so the note fields no longer delay the answer. One playback mark at the end.
     telephony_agent_stream_reply: bool = False
+    # Barge-in: the caller speaking over an answer (or a "noch da?" prompt) stops it; the unplayed rest is
+    # dropped at the gateway and what the caller says is the next turn. Never during the greeting (AI notice)
+    # or the final goodbye. Stricter than a normal turn start (~320 ms at VAD 0.7) so line echo does not cut.
+    telephony_agent_barge_in: bool = False
     telephony_agent_max_seconds: int = Field(default=180, ge=30, le=220)  # + one last turn (<= 30 s listen + STT/model/TTS) < Asterisk AGENT_MAX_SECONDS (300)
     telephony_agent_retention_days: int = Field(default=30, ge=1, le=365)
     # The model for the message dialogue; empty = OLLAMA_CHAT_MODEL. Called with thinking

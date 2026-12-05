@@ -69,6 +69,10 @@ CARRY_S = 0.6
 # Played the moment a turn ends, while STT + model + TTS run (~1.4 s), so the line is not dead.
 # Not "Mhm": Piper garbles it (Whisper hears "Enaden"); "Okay." is clean (0.7 s) and neutral --
 # "Ja." would sound like a yes to the caller's question. Never part of the transcript.
+# Barge-in (#1696): the caller speaking over an answer stops it. Stricter than the start of a turn, because
+# line echo of our own voice must not cut us off: BARGE_CHUNKS chunks in a row at BARGE_PROB or more.
+BARGE_PROB = 0.7
+BARGE_CHUNKS = 10  # ~320 ms
 ACK_TEXT = "Okay."
 CLOSE_HANGUP = 1000
 CLOSE_FALLBACK = 4001
@@ -166,6 +170,7 @@ class TurnTiming:
     end: str = ""  # how the turn ended: silence | max | gap (no audio frames any more)
     audio_s: float = 0.0  # length of the clip that went to STT
     lead_s: float = 0.0  # audio received before the VAD called speech (part of it is the pre-roll)
+    cut: bool = False  # the caller spoke over the answer (barge-in) and the rest was dropped
 
     stt: int = 0
     model: int = 0
@@ -247,6 +252,7 @@ class CallSession:
     max_seconds: float = 180.0
     early_stt: bool = False
     stream_reply: bool = False  # speak the answer sentence by sentence while the model still writes
+    barge_in: bool = False  # the caller may speak over an answer; the rest of it is dropped
     clock: Callable[[], float] = time.monotonic
 
     def __post_init__(self):
@@ -275,6 +281,12 @@ class CallSession:
         self._lead_s = 0.0
         self._blocked_this_pause = False
         self.end_reason = "unknown"
+        self._barge_armed = False  # an interruptible answer is playing
+        self._barging = False  # the caller spoke over it: frames go to the next turn
+        self._barged = asyncio.Event()
+        self._barge_run = 0
+        self._barge_vad = None
+        self.barge_ins = 0
         if self.vad is None:
             self.vad = StreamingVad()
 
@@ -332,9 +344,9 @@ class CallSession:
         heard = sorted(t.after_speech for t in self.timings)
         logger.info(
             "Agent call {} ended: {}, {} turns, answer after speech median {} ms / max {} ms,"
-            " first audio median {} ms / max {} ms",
+            " first audio median {} ms / max {} ms{}",
             self.tag, self.end_reason, len(self.timings), heard[len(heard) // 2], heard[-1],
-            first[len(first) // 2], first[-1],
+            first[len(first) // 2], first[-1], f", {self.barge_ins} barge-ins" if self.barge_in else "",
         )
 
     async def _await_ready(self) -> None:
@@ -379,8 +391,8 @@ class CallSession:
                 silent += 1
                 logger.info("Agent call {}: no input ({})", self.tag, silent)
                 reply = self.dialogue.no_input(silent)
-                await self._say(reply.say)
-                await self.recorder.turn("renfield", reply.say)
+                cut = await self._say(reply.say, interruptible=not reply.done)
+                await self.recorder.turn("renfield", reply.say + (" …" if cut else ""))
                 if reply.done:
                     return "no_input"
                 continue
@@ -400,23 +412,26 @@ class CallSession:
             await self.recorder.turn("caller", text)
             t0 = self.clock()
             if self.stream_reply:
-                reply = await self._respond_streaming(text, timing, since=ended, t0=t0)
+                reply, cut = await self._respond_streaming(text, timing, since=ended, t0=t0)
             else:
                 reply = await self.dialogue.respond(text)
                 timing.model = int((self.clock() - t0) * 1000)
-                await self._say(reply.say, timing=timing, since=ended)
+                cut = await self._say(reply.say, timing=timing, since=ended, interruptible=True)
             if self._speech_end_at:
                 timing.after_speech = int((self._first_audio_at - self._speech_end_at) * 1000)
-            await self.recorder.turn("renfield", reply.say)
+            await self.recorder.turn("renfield", reply.say + (" …" if cut else ""))
+            timing.cut = cut
+            if cut and reply.done:  # the caller still had something to say: hear it before hanging up
+                reply = Reply(reply.say, done=False, expect=reply.expect)
             self.timings.append(timing)
             logger.info(
                 "Agent call {} turn {}: answer {} ms after speech | audio {:.2f} s (lead {:.2f} s, carried {:.2f} s),"
-                " end {}, ack {} ms, stt {} ms{}, model {} ms, tts {} ms, first audio {} ms",
+                " end {}, ack {} ms, stt {} ms{}, model {} ms, tts {} ms, first audio {} ms{}",
                 self.tag, turns, timing.after_speech, timing.audio_s, timing.lead_s, timing.carried_s, timing.end,
                 timing.ack, timing.stt,
                 (f" (early {'used' if timing.early else 'not used'}, {timing.early_started} started,"
                  f" {timing.early_blocked} blocked)") if self.early_stt else "",
-                timing.model, timing.tts, timing.first_audio,
+                timing.model, timing.tts, timing.first_audio, ", cut by the caller" if cut else "",
             )
         return "done"
 
@@ -448,10 +463,12 @@ class CallSession:
         try:
             async for msg in self._ws:
                 if isinstance(msg, bytes):
-                    if self._listening:
+                    if self._listening or self._barging:
                         self._frames.put_nowait(msg)
                     else:  # stamped: the line sends nothing in pauses, so count alone is no age limit
                         self._carry.append((asyncio.get_running_loop().time(), msg))
+                        if self._barge_armed:
+                            self._check_barge(msg)
                     continue
                 try:
                     ev = json.loads(msg)
@@ -461,6 +478,7 @@ class CallSession:
                     done = self._marks.get(str(ev.get("id", "")))
                     if done is not None:
                         done.set()
+                        self._barge_armed = False  # all of it played: speech from now on is the next turn
         except Exception:  # closed connection = call over
             pass
         finally:
@@ -468,6 +486,30 @@ class CallSession:
             self._frames.put_nowait(None)
             for ev in self._marks.values():
                 ev.set()
+
+    def _arm_barge(self) -> None:
+        if self._barge_vad is None:
+            self._barge_vad = StreamingVad() if isinstance(self.vad, StreamingVad) else type(self.vad)()
+        self._barge_run = 0
+        self._barged.clear()
+        self._barge_armed = True
+
+    def _check_barge(self, frame: bytes) -> None:
+        """Caller speech over an interruptible answer: from now on the frames belong to the next turn,
+        starting with the recent ones (the start of what the caller said)."""
+        for p in self._barge_vad.feed(frame):
+            self._barge_run = self._barge_run + 1 if p >= BARGE_PROB else 0
+        if self._barge_run < BARGE_CHUNKS:
+            return
+        self._barge_armed = False
+        self._barging = True
+        now = asyncio.get_running_loop().time()
+        for t, f in self._carry:
+            if t >= now - CARRY_S:
+                self._frames.put_nowait(f)
+        self._carry.clear()
+        self.barge_ins += 1
+        self._barged.set()
 
     @property
     def _reader_go(self) -> asyncio.Event:
@@ -480,9 +522,11 @@ class CallSession:
         """One caller turn (at most ``max_s``) as a WAV, or None after NO_INPUT_S without speech."""
         from services.telephony_audio import pcm_to_wav
 
-        while not self._frames.empty():  # nothing from before we started listening
+        barged = self._barging
+        while not barged and not self._frames.empty():  # nothing from before we started listening
             self._frames.get_nowait()
         self._listening = True
+        self._barging = False  # the frames queued since the caller spoke over us start this turn
         self._early, self._early_valid = None, False
         self._early_started = self._early_blocked = 0
         self._turn_end = ""
@@ -491,7 +535,7 @@ class CallSession:
         self._blocked_this_pause = False
         loop = asyncio.get_running_loop()
         last_frame_at = listen_at = loop.time()
-        carry = [f for t, f in self._carry if t >= listen_at - CARRY_S]
+        carry = [] if barged else [f for t, f in self._carry if t >= listen_at - CARRY_S]
         self._carry.clear()
         try:
             pre: deque[bytes] = deque(maxlen=max(1, int(PRE_ROLL_S / FRAME_SECONDS)))
@@ -610,34 +654,55 @@ class CallSession:
 
     # ------------------------------------------------------------------ audio out
 
-    async def _respond_streaming(self, text: str, timing: TurnTiming, *, since: float, t0: float) -> Reply:
-        """The answer goes out sentence by sentence while the model still writes; one mark at the end."""
+    async def _respond_streaming(
+        self, text: str, timing: TurnTiming, *, since: float, t0: float
+    ) -> tuple[Reply, bool]:
+        """The answer goes out sentence by sentence while the model still writes; one mark at the end.
+        Returns the reply and whether the caller cut it short (the model still finishes: the note counts)."""
         pieces: asyncio.Queue = asyncio.Queue()
-        speaker = asyncio.create_task(self._say_pieces(pieces, timing=timing, since=since))
+        speaker = asyncio.create_task(self._say_pieces(pieces, timing=timing, since=since, interruptible=True))
         try:
             reply = await self.dialogue.respond(text, speak=pieces.put)
             timing.model = int((self.clock() - t0) * 1000)
             if not reply.spoken:
                 await pieces.put(reply.say)
             await pieces.put(None)
-            await speaker
+            cut = await speaker
         finally:
             if not speaker.done():
                 speaker.cancel()
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await speaker
-        return reply
+        return reply, cut
 
-    async def _say(self, text: str, *, timing: TurnTiming | None = None, since: float | None = None) -> None:
+    async def _say(
+        self, text: str, *, timing: TurnTiming | None = None, since: float | None = None, interruptible: bool = False
+    ) -> bool:
         pieces: asyncio.Queue = asyncio.Queue()
         pieces.put_nowait(text)
         pieces.put_nowait(None)
-        await self._say_pieces(pieces, timing=timing, since=since)
+        return await self._say_pieces(pieces, timing=timing, since=since, interruptible=interruptible)
 
     async def _say_pieces(
-        self, pieces: asyncio.Queue, *, timing: TurnTiming | None = None, since: float | None = None
-    ) -> None:
-        """Synthesize and send each piece as it comes (None = the end), then wait until all of it played."""
+        self,
+        pieces: asyncio.Queue,
+        *,
+        timing: TurnTiming | None = None,
+        since: float | None = None,
+        interruptible: bool = False,
+    ) -> bool:
+        """Synthesize and send each piece as it comes (None = the end), then wait until all of it played.
+        Interruptible (with barge-in on): caller speech stops it, the unplayed rest is flushed at the gateway
+        and further pieces are dropped. Returns True when the caller cut it short."""
+        interruptible = interruptible and self.barge_in
+        try:
+            return await self._play_pieces(pieces, timing, since, interruptible)
+        finally:
+            self._barge_armed = False
+
+    async def _play_pieces(
+        self, pieces: asyncio.Queue, timing: TurnTiming | None, since: float | None, interruptible: bool
+    ) -> bool:
         from services.telephony_audio import wav_to_rate
 
         # Registered before any audio goes out: a line that drops from here on sets it (_read's finally).
@@ -646,8 +711,11 @@ class CallSession:
         played = self._marks[mark] = asyncio.Event()
         step = int(SEND_CHUNK_S * RATE) * 2
         sent = 0
+        self._barged.clear()
         try:
             while (text := await pieces.get()) is not None:
+                if self._barged.is_set():
+                    continue  # cut short: the rest of the answer is not spoken (the queue still drains)
                 t0 = self.clock()
                 wav = await asyncio.wait_for(self.synthesize(text), TTS_TIMEOUT_S + 3)
                 pcm = wav_to_rate(wav, RATE)
@@ -656,26 +724,40 @@ class CallSession:
                 if self._closed.is_set():
                     raise CallEnded()
                 for i in range(0, len(pcm), step):
+                    if self._barged.is_set():
+                        break
                     await self._ws.send(pcm[i : i + step])
+                    if interruptible and not sent and i == 0:
+                        self._arm_barge()  # only once something plays: a cut answer always said something
                     if not sent and i == 0:
                         self._first_audio_at = self.clock()
                         if timing is not None and since is not None:
                             timing.first_audio = int((self._first_audio_at - since) * 1000)
                 sent += len(pcm)
             if not sent:
-                return
-            await self._ws.send(json.dumps({"type": "mark", "id": mark}))
-            if self._closed.is_set():
-                raise CallEnded()
-            try:
-                await asyncio.wait_for(played.wait(), sent / 2 / RATE + 5.0)
-            except TimeoutError:
-                logger.warning("Agent call {}: playback mark not confirmed", self.tag)
+                return False
+            if not self._barged.is_set():
+                await self._ws.send(json.dumps({"type": "mark", "id": mark}))
+                if self._closed.is_set():
+                    raise CallEnded()
+                waits = {asyncio.ensure_future(played.wait()), asyncio.ensure_future(self._barged.wait())}
+                try:
+                    await asyncio.wait(waits, timeout=sent / 2 / RATE + 5.0, return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    for w in waits:
+                        w.cancel()
+                if not played.is_set() and not self._barged.is_set():
+                    logger.warning("Agent call {}: playback mark not confirmed", self.tag)
+            if self._barged.is_set() and not played.is_set():
+                await self._ws.send(json.dumps({"type": "flush"}))  # the unplayed rest is dropped
+                logger.info("Agent call {}: the caller spoke over the answer, playback stopped", self.tag)
+                return True
         finally:
             self._marks.pop(mark, None)
         if self._closed.is_set():
             raise CallEnded()
         await asyncio.sleep(ECHO_TAIL_S)
+        return False
 
     async def _close(self, code: int) -> None:
         with contextlib.suppress(Exception):
@@ -770,6 +852,7 @@ class AgentCalls:
             max_seconds=float(settings.telephony_agent_max_seconds),
             early_stt=settings.telephony_agent_early_stt,
             stream_reply=settings.telephony_agent_stream_reply,
+            barge_in=settings.telephony_agent_barge_in,
         )
         task = asyncio.create_task(session.run(), name=f"agent-call-{tag}")
         self.sessions[call_id] = task

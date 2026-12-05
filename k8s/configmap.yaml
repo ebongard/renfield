@@ -654,6 +654,7 @@ data:
   TELEPHONY_AGENT_MODE: "message"
   TELEPHONY_AGENT_EARLY_STT: "true"   # STT schon in der Pause starten, ~0,45 s je Zug (#1696)
   TELEPHONY_AGENT_STREAM_REPLY: "true"   # ersten Satz sprechen, während das Modell noch schreibt (#1696)
+  TELEPHONY_AGENT_BARGE_IN: "true"  # Anrufer darf Renfield ins Wort fallen (#1696)
   SCHEDULED_TASKS_ENABLED: "true"
   SCHICHT_A_EXTRACTION_ENABLED: "true"
   # #1162: functional health probe for the search MCP (degraded when too few
