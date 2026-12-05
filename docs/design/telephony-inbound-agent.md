@@ -27,7 +27,7 @@ NO `telephony_guest` role in `agent_roles.yaml` (see invariants 2 and 8).
 | What may Renfield do for a caller? | **Take a message only.** AI notice, ask for name, reason and callback number, ask follow-ups, then a call note. No calendar, no documents, no house, no availability. |
 | Which lines? | **Several lines, calls in parallel.** The design handles any number of agent lines and simultaneous calls on both instances. The first rollout switches on Renfield-Direkt only; every further line is a dialplan and configuration change, not new code. |
 | Transcript | **Kept 30 days** with the note, then deleted, like voicemail recordings. No audio, no voiceprint. |
-| Barge-in | **Later.** First version speaks short sentences, then listens. |
+| Barge-in | **Later.** First version speaks short sentences, then listens. Built 2026-12-04 (`TELEPHONY_AGENT_BARGE_IN`, section 8). |
 
 ## 3. Invariants
 
@@ -210,6 +210,17 @@ started during a no-input prompt lost its first word. The last `CARRY_S` (0.6 s)
 speaks is kept, time-stamped (the line sends nothing in pauses, so a frame count is no age limit), and put in front
 of the turn when the caller is speaking within `CARRY_S` of listening again; otherwise it is dropped. No-input
 and closing prompts are now in the transcript and the log (they were missing).
+
+**Barge-in (2026-12-04, `TELEPHONY_AGENT_BARGE_IN`).** While an answer or a no-input prompt plays, the reader feeds
+the caller's frames to a second VAD (own state, same model). `BARGE_CHUNKS` (10, ~320 ms) chunks in a row at
+`BARGE_PROB` 0.7 or more count: stricter than a turn start, so line echo of Renfield's own voice does not cut it
+off. Then the session sends `{"type": "flush"}` (the gateway drops the unplayed audio and confirms the held mark),
+drops the pieces a streamed answer still produces (the model still finishes: its note counts), and the frames from
+then on, starting with the last `CARRY_S`, are the next turn. Armed only once the first audio of the answer was
+sent and disarmed by its `mark_played` (the gateway sends that and the caller's next words back to back: without
+this a fully played answer counted as cut). Never during the greeting (AI notice, Art. 50) or a last-turn goodbye.
+A model answer with `done` that the caller cut short does not hang up: the caller is heard once more. The
+transcript marks a cut answer with " …"; the turn log says "cut by the caller", the summary counts barge-ins.
 
 **Streaming STT trial, Voxtral Mini 4B Realtime (2026-12-04, measurement only, not built).** vLLM 0.34 on an
 RTX 4060 Ti 16 GB (bf16; the V100 has no bf16). Test-caller sentences streamed in real time in 20 ms frames,

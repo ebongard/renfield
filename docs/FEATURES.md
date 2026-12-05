@@ -509,7 +509,10 @@ voll, Fehler, Deploy) landet der Anrufer auf dem Anrufbeantworter. Sobald der An
 Renfield sofort „Okay.“ (nicht in der Mitschrift), damit die Leitung während Erkennung und Antwort (~1,4 s) nicht
 stumm ist. Mit `TELEPHONY_AGENT_EARLY_STT` beginnt die Spracherkennung schon in der Pause vor dem Satzende; spricht
 der Anrufer weiter, wird das Ergebnis verworfen. Mit `TELEPHONY_AGENT_STREAM_REPLY` spricht Renfield den ersten Satz
-der Antwort, während das Modell den Rest noch schreibt. Entwurf: `docs/design/telephony-inbound-agent.md`.
+der Antwort, während das Modell den Rest noch schreibt. Mit `TELEPHONY_AGENT_BARGE_IN` kann der Anrufer Renfield
+ins Wort fallen: die Antwort bricht ab, was er sagt, ist der nächste Zug (nie während der Begrüßung mit dem
+KI-Hinweis). Pro Instanz eigene Begrüßung und „für wen“ (`TELEPHONY_AGENT_GREETING`, `TELEPHONY_AGENT_ANSWERS_FOR`).
+Entwurf: `docs/design/telephony-inbound-agent.md`.
 
 Gesprächsnotizen (Modus `message`): Jeder angenommene Anruf wird mit Mitschrift in `telephony_calls` gespeichert
 (Zug für Zug, damit ein Absturz nichts verliert) und nach `TELEPHONY_AGENT_RETENTION_DAYS` (30) gelöscht. Alle
