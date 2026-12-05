@@ -1,0 +1,19 @@
+{
+  "_comment": "Suite kgquery of bin/measure-extraction.py: KGRetrieval._extract_query_entities. expect: the proper names the question mentions (compared case-insensitively; an extracted name that contains the expected one, or the other way round, counts). forbid: generic terms that are NOT proper names and must not be extracted. An empty `expect` means the right answer is the empty list.",
+  "cases": [
+    {"id": "eine-person", "query": "Wo arbeitet Kim Brandis?", "expect": ["Kim Brandis"], "forbid": ["Arbeit", "Arbeitgeber"]},
+    {"id": "person-und-firma", "query": "Seit wann ist Alex Tannert bei der Ferrowerk GmbH angestellt?", "expect": ["Alex Tannert", "Ferrowerk"], "forbid": ["Anstellung"]},
+    {"id": "nur-vorname", "query": "Was mag Robin besonders gern essen?", "expect": ["Robin"], "forbid": ["Essen"]},
+    {"id": "ort", "query": "Wer aus der Familie wohnt in Mühlenfurt?", "expect": ["Mühlenfurt"], "forbid": ["Familie"]},
+    {"id": "organisation", "query": "Welche Verträge habe ich bei der Kranich Versicherung AG?", "expect": ["Kranich Versicherung"], "forbid": ["Verträge", "Vertrag"]},
+    {"id": "produkt", "query": "Wann habe ich die Waschfix 7000 gekauft?", "expect": ["Waschfix 7000"], "forbid": ["Kauf"]},
+    {"id": "zwei-personen", "query": "Kennen sich Toni Elsner und Kim Brandis eigentlich?", "expect": ["Toni Elsner", "Kim Brandis"]},
+    {"id": "kein-eigenname-rechnung", "query": "Wie hoch war die letzte Stromrechnung?", "expect": [], "forbid": ["Stromrechnung", "Rechnung", "Strom"]},
+    {"id": "kein-eigenname-termine", "query": "Welche Termine habe ich nächste Woche?", "expect": [], "forbid": ["Termine", "Termin", "Woche", "nächste Woche"]},
+    {"id": "kein-eigenname-rolle", "query": "Was hat mein Vermieter zur Heizung geschrieben?", "expect": [], "forbid": ["Vermieter", "Heizung"]},
+    {"id": "verein-mit-ort", "query": "Wann ist die nächste Versammlung vom Turnverein Mühlenfurt?", "expect": ["Turnverein Mühlenfurt"], "forbid": ["Versammlung"]},
+    {"id": "kleingeschrieben", "query": "was weisst du über kim brandis und ihren hund balu", "expect": ["Kim Brandis", "Balu"], "forbid": ["Hund"]},
+    {"id": "en-person-place", "lang": "en", "query": "Does Alex Tannert still live in Mühlenfurt?", "expect": ["Alex Tannert", "Mühlenfurt"]},
+    {"id": "en-no-name", "lang": "en", "query": "What did my landlord write about the heating?", "expect": [], "forbid": ["landlord", "heating"]}
+  ]
+}

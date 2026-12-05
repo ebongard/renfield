@@ -12,9 +12,20 @@ NOT a CI test — needs the prod extraction model. Run in a backend pod:
 
 Exit 0 = all cases pass; exit 1 = any failure (use as a gate before enabling
 the bridge in a new deployment).
+
+Bench mode (optional; without these flags the runner behaves as before):
+  --url URL --model NAME   use this endpoint and model instead of the configured
+                           ones (a /v1 URL means OpenAI-compatible); every
+                           fallback is switched off
+  --reps N                 N repetitions per case, interleaved and shuffled
+  --json-out FILE          every job: messages sent, RAW model text, parsed
+                           result, verdict, latency
+In bench mode a call that did not come back is ERROR -- never a pass or a
+fail -- and makes the exit code 1.
 """
 from __future__ import annotations
 
+import argparse
 import asyncio
 import sys
 from pathlib import Path
@@ -85,6 +96,85 @@ async def main(path: str) -> int:
         return 0 if passed == len(cases) else 1
 
 
+def _bench_flags(parser) -> bool:
+    """Add the bench flags when the shared plumbing sits next to this file. A
+    runner copied somewhere on its own keeps working without them."""
+    try:
+        from _llm_quality_bench import add_endpoint_args
+    except ImportError:
+        return False
+    add_endpoint_args(parser, required=False)
+    return True
+
+
+def _bench_wanted(args) -> bool:
+    return any(getattr(args, name, None) is not None for name in ("url", "model", "reps", "json_out"))
+
+
+async def _bench(path: str, args) -> int:
+    """Bench mode: the same prompt, parser and check, with the endpoint
+    pinned, the calls recorded and the cases repeated."""
+    from _llm_quality_bench import ERROR, runner_jobs, setup_runner, write_json_out
+
+    recorder = setup_runner(args)
+    spec = yaml.safe_load(Path(path).read_text())
+    forbidden = {x.lower() for x in spec.get("forbidden_subjects", [])}
+    cases = spec.get("cases", [])
+    reps = args.reps or 1
+    by_id = {c["id"]: c for c in cases}
+    records: list[dict] = []
+    async with AsyncSessionLocal() as db:
+        svc = ConversationMemoryService(db)
+        client = await svc._get_chat_client()
+        model = settings.memory_extraction_model or settings.ollama_model
+        for cid, rep in runner_jobs(list(by_id), args.reps, args.seed):
+            c = by_id[cid]
+            recorder.reset()
+            problem = None
+            try:
+                subs = await _subjects_for(svc, client, model, c.get("lang", "de"),
+                                           c["user"], c.get("assistant", "Ok."))
+            except Exception as exc:
+                subs, problem = [], f"{type(exc).__name__}: {exc}"
+            record = {"runner": "memory_subject", "case": cid, "rep": rep, **recorder.snapshot()}
+            if recorder.failed or not recorder.calls:
+                record.update(outcome=ERROR, parsed=None, checks=None, error=record.get("error") or problem)
+            else:
+                fails = _check(c, subs, forbidden)
+                if problem:
+                    fails = [*fails, f"unhandled exception: {problem}"]
+                record.update(outcome="FAIL" if fails else "PASS", parsed=subs,
+                              checks={"passed": not fails, "failures": fails})
+            records.append(record)
+
+    passed = errors = 0
+    for c in cases:
+        mine = [r for r in records if r["case"] == c["id"]]
+        n_error = sum(1 for r in mine if r["outcome"] == ERROR)
+        n_pass = sum(1 for r in mine if r["outcome"] == "PASS")
+        errors += n_error
+        status = ERROR if n_error == len(mine) else ("PASS" if n_pass == len(mine) else "FAIL")
+        passed += status == "PASS"
+        tally = f" {n_pass}/{len(mine)}" + (f" ({n_error} {ERROR})" if n_error else "") if reps > 1 else ""
+        seen = sorted({str(r["parsed"]) for r in mine if r["outcome"] != ERROR})
+        print(f"[{status}]{tally} {c['id']:24s} subjects={' | '.join(seen)}")
+        for f in sorted({f for r in mine if r["checks"] for f in r["checks"]["failures"]}):
+            print(f"         - {f}")
+    print(f"--- {passed}/{len(cases)} cases passed (model={model}"
+          + (f", a case passes only if all {reps} repetitions pass" if reps > 1 else "") + ") ---")
+    if errors:
+        print(f"{errors} call(s) did not come back -- those jobs are not a measurement")
+    write_json_out(args.json_out, {"runner": "memory_subject", "model": model, "url": args.url,
+                                   "reps": reps, "seed": args.seed, "fixture": path,
+                                   "errors": errors}, records)
+    return 0 if passed == len(cases) and not errors else 1
+
+
 if __name__ == "__main__":
-    p = sys.argv[1] if len(sys.argv) > 1 else "tests/eval/memory_subject_extraction_eval.yaml"
-    raise SystemExit(asyncio.run(main(p)))
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("fixture", nargs="?", default="tests/eval/memory_subject_extraction_eval.yaml")
+    bench = _bench_flags(parser)
+    cli = parser.parse_args()
+    if bench and _bench_wanted(cli):
+        raise SystemExit(asyncio.run(_bench(cli.fixture, cli)))
+    raise SystemExit(asyncio.run(main(cli.fixture)))

@@ -20,6 +20,16 @@ Expect-block keys (see tests/eval/kg_extraction_eval.yaml):
   relations_must_not_include: list of the same matcher; case fails if any match
   entity_count_at_most:       int
   relations_count_at_least:   int
+
+Bench mode (optional; without these flags the runner behaves as before):
+  --url URL --model NAME   use this endpoint and model instead of the configured
+                           ones (a /v1 URL means OpenAI-compatible); every
+                           fallback is switched off
+  --reps N                 N repetitions per case, interleaved and shuffled
+  --json-out FILE          every job: messages sent, RAW model text, parsed
+                           result, verdict, latency
+In bench mode a call that did not come back is ERROR -- never a pass or a
+fail -- and makes the exit code 1.
 """
 from __future__ import annotations
 
@@ -126,10 +136,78 @@ async def _extract(case: dict) -> tuple[list[dict], list[dict]]:
     return parsed.get("entities", []), parsed.get("relations", [])
 
 
+def _bench_flags(parser) -> bool:
+    """Add the bench flags when the shared plumbing sits next to this file. A
+    runner copied somewhere on its own keeps working without them."""
+    try:
+        from _llm_quality_bench import add_endpoint_args
+    except ImportError:
+        return False
+    add_endpoint_args(parser, required=False)
+    return True
+
+
+def _bench_wanted(args) -> bool:
+    return any(getattr(args, name, None) is not None for name in ("url", "model", "reps", "json_out"))
+
+
+async def _bench(cases: list[dict], args) -> int:
+    """Bench mode: the same extraction and the same check, with the endpoint
+    pinned, the calls recorded and the cases repeated."""
+    from _llm_quality_bench import ERROR, runner_jobs, setup_runner, write_json_out
+
+    recorder = setup_runner(args)
+    reps = args.reps or 1
+    by_id = {c["id"]: c for c in cases}
+    records: list[dict] = []
+    for cid, rep in runner_jobs(list(by_id), args.reps, args.seed):
+        case = by_id[cid]
+        recorder.reset()
+        problem = None
+        try:
+            entities, relations = await _extract(case)
+        except Exception as exc:
+            entities, relations, problem = [], [], f"{type(exc).__name__}: {exc}"
+        record = {"runner": "kg_extraction", "case": cid, "rep": rep, **recorder.snapshot()}
+        if recorder.failed or not recorder.calls:
+            record.update(outcome=ERROR, parsed=None, checks=None, error=record.get("error") or problem)
+        else:
+            passed, failures = check_expectations(entities, relations, case["expect"])
+            if problem:
+                passed, failures = False, [*failures, f"unhandled exception: {problem}"]
+            record.update(outcome="PASS" if passed else "FAIL",
+                          parsed={"entities": entities, "relations": relations},
+                          checks={"passed": passed, "failures": failures})
+        records.append(record)
+
+    passed_cases = failed = errors = 0
+    for case in cases:
+        mine = [r for r in records if r["case"] == case["id"]]
+        n_error = sum(1 for r in mine if r["outcome"] == ERROR)
+        n_pass = sum(1 for r in mine if r["outcome"] == "PASS")
+        errors += n_error
+        status = ERROR if n_error == len(mine) else ("PASS" if n_pass == len(mine) else "FAIL")
+        failed += status == "FAIL"
+        passed_cases += status == "PASS"
+        tally = f" {n_pass}/{len(mine)}" + (f" ({n_error} {ERROR})" if n_error else "") if reps > 1 else ""
+        print(f"[{status}]{tally} {case['id']}")
+        for failure in sorted({f for r in mine if r["checks"] for f in r["checks"]["failures"]}):
+            print(f"        - {failure}")
+    print(f"\n{passed_cases}/{len(cases)} cases passed"
+          + (f" (a case passes only if all {reps} repetitions pass)" if reps > 1 else ""))
+    if errors:
+        print(f"{errors} call(s) did not come back -- those jobs are not a measurement")
+    write_json_out(args.json_out, {"runner": "kg_extraction", "model": args.model, "url": args.url,
+                                   "reps": reps, "seed": args.seed, "fixture": args.fixture,
+                                   "errors": errors}, records)
+    return 1 if failed or errors else 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--fixture", default=str(Path(__file__).resolve().parents[1] / "tests/eval/kg_extraction_eval.yaml"))
     parser.add_argument("--case", default=None, help="run only the case with this id")
+    bench = _bench_flags(parser)
     args = parser.parse_args()
 
     import asyncio
@@ -140,6 +218,9 @@ def main() -> int:
     cases = load_cases(fixture)
     if args.case:
         cases = [c for c in cases if c.get("id") == args.case] or sys.exit(f"no case {args.case!r}")
+
+    if bench and _bench_wanted(args):
+        return asyncio.run(_bench(cases, args))
 
     failed = 0
     for case in cases:
