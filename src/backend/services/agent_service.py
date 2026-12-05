@@ -822,6 +822,17 @@ def _fix_json_control_chars(raw: str) -> str:
     return ''.join(out)
 
 
+#: „text" -- a German opening mark whose closing mark is a bare ASCII quote. Kept to
+#: one line and 300 characters so it cannot swallow a real JSON delimiter far away.
+_GERMAN_QUOTE_ASCII_CLOSE = re.compile(r'„([^"“”„\n]{1,300})"')
+
+
+def _strip_code_fence(raw: str) -> str:
+    """The body of a ```json ... ``` block, or the text unchanged."""
+    match = re.search(r"```(?:json)?\s*(\{.*\})\s*```", raw, re.DOTALL)
+    return match.group(1) if match else raw
+
+
 def _parse_agent_json(raw: str) -> dict | None:
     """
     Robustly parse JSON from LLM output.
@@ -853,6 +864,22 @@ def _parse_agent_json(raw: str) -> dict | None:
                 return result
         except json.JSONDecodeError:
             pass
+
+    # Method 1.6: German quotation closed with an ASCII quote inside a string value
+    # („Hast du was gefangen?" -- the closing mark ends the JSON string early).
+    # Requoted from the RAW text: the control-character fix above tracks string
+    # state by quote parity, so the stray quote makes it escape the newlines
+    # around a code fence and the fence is no longer recognisable.
+    requoted = _GERMAN_QUOTE_ASCII_CLOSE.sub(r"„\1“", raw)
+    if requoted != raw:
+        for body in (requoted, _strip_code_fence(requoted)):
+            for candidate in (body, _fix_json_control_chars(body)):
+                try:
+                    result = json.loads(candidate)
+                    if isinstance(result, dict):
+                        return result
+                except json.JSONDecodeError:
+                    pass
 
     # Method 2: Markdown code block
     if "```" in raw:
@@ -920,6 +947,23 @@ _AGENT_SCHEMA_KEYS = ("action", "actions", "answer", "parameters", "reason", "th
 
 #: The only keys a final answer without ``action`` may carry (#1381).
 _BARE_ANSWER_KEYS = frozenset({"answer", "reason"})
+
+
+def _is_parallel_call(parsed: dict) -> bool:
+    """True for the parallel shape the agent prompts teach: ``{"actions": [...]}``.
+
+    That shape has no top-level ``action``. The "JSON missing 'action'" guard
+    used to discard it and pay a retry call, so a model that followed the prompt
+    exactly never reached the parallel branch. One entry with an ``action`` is
+    enough here; the parallel branch validates every entry itself.
+    """
+    if not settings.agent_parallel_tools:
+        return False
+    actions = parsed.get("actions")
+    return isinstance(actions, list) and any(
+        isinstance(act, dict) and isinstance(act.get("action"), str) and act["action"]
+        for act in actions
+    )
 
 
 def _answer_without_action(parsed: dict) -> dict | None:
@@ -2512,7 +2556,7 @@ class AgentService:
             # JSON without "action": a bare final answer is accepted as one
             # (#1381); any other shape (typically just the parameters) is
             # malformed and goes to the retry below.
-            if parsed and "action" not in parsed:
+            if parsed and "action" not in parsed and not _is_parallel_call(parsed):
                 repaired = _answer_without_action(parsed)
                 if repaired is not None:
                     logger.info(

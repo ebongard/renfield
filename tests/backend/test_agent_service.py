@@ -222,6 +222,56 @@ class TestParseAgentJson:
         assert result["action"] == "mcp.email.send_email"
         assert len(result["parameters"]["attachments"]) == 1
 
+    # A German quotation closed with an ASCII quote ends the JSON string early.
+
+    @pytest.mark.unit
+    def test_german_quote_closed_with_ascii_quote_is_repaired(self):
+        raw = '{"action": "final_answer", "answer": "Er fragte: „Hast du was gefangen?" und ging."}'
+        with pytest.raises(json.JSONDecodeError):
+            json.loads(raw)  # negative control: the input really is broken JSON
+
+        result = _parse_agent_json(raw)
+
+        assert result == {
+            "action": "final_answer",
+            "answer": "Er fragte: „Hast du was gefangen?“ und ging.",
+        }
+
+    @pytest.mark.unit
+    def test_german_quote_repair_also_inside_a_code_fence(self):
+        raw = '```json\n{"action": "final_answer", "answer": "Sie sagte „Ja" dazu."}\n```'
+        result = _parse_agent_json(raw)
+        assert result is not None
+        assert result["answer"] == "Sie sagte „Ja“ dazu."
+
+    @pytest.mark.unit
+    def test_german_quote_repair_with_a_raw_line_break_in_the_answer(self):
+        """Both defects at once: the stray quote and an unescaped newline."""
+        raw = '{"action": "final_answer", "answer": "Sie sagte „Ja" dazu.\nDann ging sie."}'
+        result = _parse_agent_json(raw)
+        assert result is not None
+        assert result["answer"] == "Sie sagte „Ja“ dazu.\nDann ging sie."
+
+    @pytest.mark.unit
+    def test_valid_json_with_german_quotes_is_left_alone(self):
+        """Properly closed „…“ parses on the first attempt and stays as written."""
+        raw = json.dumps(
+            {"action": "final_answer", "answer": "Er sagte „Nein“ und dann \"doch\"."},
+            ensure_ascii=False,
+        )
+        assert _parse_agent_json(raw)["answer"] == "Er sagte „Nein“ und dann \"doch\"."
+
+    @pytest.mark.unit
+    def test_german_quote_repair_never_reaches_across_a_line(self):
+        """An opening mark with no closing mark on its line is not paired with a
+        JSON delimiter further down: the pattern stops at the line end."""
+        from services.agent_service import _GERMAN_QUOTE_ASCII_CLOSE
+
+        text = 'eine Zeile mit „offenem Zitat\nund "hier" erst die naechste'
+        assert _GERMAN_QUOTE_ASCII_CLOSE.sub(r"„\1“", text) == text
+        long_run = "„" + "x" * 301 + '"'
+        assert _GERMAN_QUOTE_ASCII_CLOSE.sub(r"„\1“", long_run) == long_run
+
 
 # ============================================================================
 # Test _truncate
@@ -2979,6 +3029,86 @@ class TestAnswerWithoutAction:
         from services.agent_service import _answer_without_action
 
         assert _answer_without_action(parsed) is None
+
+
+class TestParallelCallWithoutAction:
+    """`{"actions": [...]}` has no top-level `action` and is still a tool call.
+
+    The agent prompts teach exactly this shape. The "JSON missing 'action'"
+    guard threw it away and paid a retry, so a model that followed the prompt
+    to the letter never reached the parallel branch."""
+
+    PARALLEL = json.dumps({
+        "actions": [
+            {"action": "mcp.homeassistant.turn_on", "parameters": {"entity_id": "light.test"}},
+            {"action": "mcp.homeassistant.get_state", "parameters": {"entity_id": "sensor.temp"}},
+        ],
+        "reason": "independent",
+    })
+    FINAL = '{"action": "final_answer", "answer": "Erledigt.", "reason": "done"}'
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("parsed,expected", [
+        ({"actions": [{"action": "a.b", "parameters": {}}]}, True),
+        ({"actions": [{"note": "x"}, {"action": "a.b"}]}, True),   # one usable entry is enough
+        ({"actions": []}, False),
+        ({"actions": [{"parameters": {}}]}, False),                # no entry names a tool
+        ({"actions": [{"action": ""}]}, False),
+        ({"actions": [{"action": 7}]}, False),
+        ({"actions": "a.b"}, False),
+        ({"actions": ["a.b"]}, False),
+        ({"answer": "a"}, False),
+        ({}, False),
+    ])
+    def test_shape_recognition(self, parsed, expected, monkeypatch):
+        from services.agent_service import _is_parallel_call
+        from utils.config import settings
+
+        monkeypatch.setattr(settings, "agent_parallel_tools", True)
+        assert _is_parallel_call(parsed) is expected
+
+    @pytest.mark.unit
+    def test_switch_off_means_never_a_parallel_call(self, monkeypatch):
+        from services.agent_service import _is_parallel_call
+        from utils.config import settings
+
+        monkeypatch.setattr(settings, "agent_parallel_tools", False)
+        assert _is_parallel_call({"actions": [{"action": "a.b"}]}) is False
+
+    async def _run(self):
+        helpers = TestAgentServiceRun()
+        ollama = helpers._make_ollama_mock([self.PARALLEL, self.FINAL])
+        executor = helpers._make_executor_mock()
+        agent = AgentService(helpers._make_registry(), max_steps=5)
+        steps = await collect_steps(
+            agent, message="Licht an und Temperatur", ollama=ollama, executor=executor
+        )
+        return steps, executor
+
+    @pytest.mark.unit
+    async def test_parallel_shape_runs_both_tools_without_a_retry(self, monkeypatch):
+        from utils.config import settings
+
+        monkeypatch.setattr(settings, "agent_parallel_tools", True)
+        steps, executor = await self._run()
+
+        called = [s.tool for s in steps if s.step_type == "tool_call"]
+        assert called == ["mcp.homeassistant.turn_on", "mcp.homeassistant.get_state"]
+        assert executor.execute.await_count == 2
+        assert steps[-1].step_type == "final_answer"
+        assert steps[-1].content == "Erledigt."
+
+    @pytest.mark.unit
+    async def test_switch_off_keeps_the_old_retry_and_runs_no_tool(self, monkeypatch):
+        """Negative control: with the switch off the same answer is malformed,
+        the retry consumes the next model answer and no tool is executed."""
+        from utils.config import settings
+
+        monkeypatch.setattr(settings, "agent_parallel_tools", False)
+        steps, executor = await self._run()
+
+        assert [s for s in steps if s.step_type == "tool_call"] == []
+        assert executor.execute.await_count == 0
 
 
 class TestDescribeUnparsable:

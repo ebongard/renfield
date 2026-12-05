@@ -165,3 +165,15 @@ nicht mehr aus: Ergebnis `success=True` mit `background_job_already_started` aus
   `chat.error_llm_unreachable`, which names NO host: under auth every household member reads it. Agent loop and every
   `OllamaService` chat path go through it (`llm_failure_text`); an open LLM breaker answers `error_service_unavailable`
   in the chat language instead of "Fehler: Circuit Breaker aktiv".
+
+## Formtreue einer Antwort ist modellabhängig — drei Stellen, die ein neueres Modell aufdeckte
+- **`{"actions": [...]}` ohne `action` ist ein Aufruf, kein Formfehler.** Die Agent-Prompts lehren genau diese Form;
+  der Riegel „JSON ohne `action`" verwarf sie und bezahlte einen Nachfrage-Aufruf. `_is_parallel_call` nimmt sie
+  aus — nur bei `agent_parallel_tools`, und nur wenn mindestens ein Eintrag ein Werkzeug nennt.
+- **„…" mit ASCII-Schlusszeichen beendet den JSON-String zu früh.** `_parse_agent_json` setzt das Schlusszeichen
+  auf dem ROHTEXT um (einzeilig, höchstens 300 Zeichen), nicht nach `_fix_json_control_chars`: der zählt
+  Anführungszeichen und maskiert sonst die Umbrüche um einen Codeblock.
+- **Der typisierte Planer hat einen eigenen Prompt** (`orchestrator_detect_prompt_typed`): Regeln und Beispiele in
+  der Objektform des Schemas. Array- und `null`-Beispiele neben einem Objektschema ergaben bei jedem Auftrag einen
+  leeren Plan. 🛑 Beide Planer-Prompts von Hand im Gleichschritt halten; ein Test vergleicht die Regeln 3–5.
+- Vor einem Modellwechsel messen: `bin/measure-*.py` und `bin/run_*_eval.py` (Fälle synthetisch, unter `bin/`).

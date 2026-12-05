@@ -365,7 +365,14 @@ class QueryOrchestrator:
                 and _enum_roles
             ):
                 plan_format = _build_plan_schema(_enum_roles)
-                plan_prompt = (
+                # The typed prompt shows rules and examples in the SAME object shape
+                # the schema enforces. A prompt set without that key (a plugin's
+                # own agent.yaml) keeps the old prompt plus the format suffix.
+                typed_prompt = prompt_manager.get(
+                    "agent", "orchestrator_detect_prompt_typed", lang=lang,
+                    message=message, role_descriptions=role_descriptions,
+                )
+                plan_prompt = typed_prompt or (
                     detect_prompt
                     + '\n\nRespond ONLY with JSON: {"sub_queries": [{"role": <one '
                     'of the roles above>, "query": <localized sub-query>}]}. For a '
