@@ -164,6 +164,41 @@ def load_cases(fixture: Path) -> list[dict]:
     return data.get("cases", [])
 
 
+class Unparseable(RuntimeError):
+    """An extraction answer nobody could read. It says nothing about loss:
+    an unreadable memory answer subsumes nothing and would read `lost=False`,
+    an unreadable KG answer captures nothing and would read as a loss.
+
+    So this runner reports such a case as an ERROR row, "not a measurement"
+    (the reason is in `error`) -- unlike `measure-extraction.py`, where an
+    unparseable answer is a scored miss: there the question is the answer's
+    quality, here it is what the two answers say about each other."""
+
+
+def _holds_json_array(raw: str) -> bool:
+    """Is there a JSON array in the answer at all? The memory parser returns
+    [] for "nothing to remember" AND for "could not read it".
+
+    The first position from which an array decodes counts, the way the parser
+    takes the first balanced bracket. A copy of `contains_json` in
+    `_llm_quality_bench.py` (and of its twin in `run_memory_subject_eval.py`): this runner
+    must work when copied without that file, so it cannot import it."""
+    import json
+
+    text = (raw or "").strip()
+    decoder = json.JSONDecoder()
+    start = text.find("[")
+    while start >= 0:
+        try:
+            value, _end = decoder.raw_decode(text, start)
+        except ValueError:
+            value = None
+        if isinstance(value, list):
+            return True
+        start = text.find("[", start + 1)
+    return False
+
+
 async def _extract_memory(case: dict) -> list[dict]:
     from services.conversation_memory_service import ConversationMemoryService
     from services.prompt_manager import prompt_manager
@@ -185,7 +220,11 @@ async def _extract_memory(case: dict) -> list[dict]:
         options=prompt_manager.get_config("memory", "llm_options") or {},
         **get_classification_chat_kwargs(model),
     )
-    return svc._parse_extraction_response(extract_response_content(resp)) or []
+    raw = extract_response_content(resp)
+    items = svc._parse_extraction_response(raw) or []
+    if not items and not _holds_json_array(raw):
+        raise Unparseable("memory answer could not be parsed")
+    return [i for i in items if isinstance(i, dict)]
 
 
 async def _extract_kg(case: dict) -> tuple[list[dict], list[dict]]:
@@ -211,8 +250,12 @@ async def _extract_kg(case: dict) -> tuple[list[dict], list[dict]]:
         options=prompt_manager.get_config("knowledge_graph", "llm_options") or {},
         **get_classification_chat_kwargs(model),
     )
-    parsed = svc._parse_extraction_response(extract_response_content(resp)) or {}
-    return parsed.get("entities", []), parsed.get("relations", [])
+    parsed = svc._parse_extraction_response(extract_response_content(resp))
+    if parsed is None or not isinstance(parsed.get("entities"), list):
+        raise Unparseable("KG answer could not be parsed")
+    relations = parsed.get("relations")
+    return ([e for e in parsed["entities"] if isinstance(e, dict)],
+            [r for r in relations if isinstance(r, dict)] if isinstance(relations, list) else [])
 
 
 async def run_case(case: dict, perfact: bool = False) -> dict:
@@ -224,14 +267,19 @@ async def run_case(case: dict, perfact: bool = False) -> dict:
 
 
 async def _rows(cases: list[dict], perfact: bool, verdicts: list[tuple[dict, dict | None]] | None):
-    """The (case, verdict) rows a report prints: run inline, as always, or --
-    in bench mode -- the verdicts collected beforehand (None = ERROR)."""
+    """The (case, verdict) rows a report prints: run inline, or -- in bench
+    mode -- the verdicts collected beforehand. None = no measurement: an
+    answer that could not be parsed (either mode) or a call that did not come
+    back (bench mode)."""
     if verdicts is not None:
         for row in verdicts:
             yield row
         return
     for case in cases:
-        yield case, await run_case(case, perfact=perfact)
+        try:
+            yield case, await run_case(case, perfact=perfact)
+        except Unparseable:
+            yield case, None
 
 
 async def _main_legacy(cases: list[dict], verdicts: list[tuple[dict, dict | None]] | None = None) -> int:
@@ -248,7 +296,8 @@ async def _main_legacy(cases: list[dict], verdicts: list[tuple[dict, dict | None
         n_rows += 1
         if v is None:
             n_error += 1
-            print(f"{case['id']:28s} ERROR -- a call did not come back; not a measurement")
+            print(f"{case['id']:28s} ERROR -- a call did not come back or its answer "
+                  "could not be parsed; not a measurement")
             continue
         n_subsumed += int(v["subsumed"])
         n_captured += int(v["captured"])
@@ -277,7 +326,7 @@ async def _main_legacy(cases: list[dict], verdicts: list[tuple[dict, dict | None
               f"= {100*n_captured/n_subsumed:.0f}%")
     print(f"unexpected losses (control cases): {n_unexpected}")
     if n_error:
-        print(f"ERROR rows (call did not come back, counted nowhere above): {n_error}")
+        print(f"ERROR rows (call did not come back or answer unparseable, counted nowhere above): {n_error}")
     return 1 if n_unexpected or n_error else 0
 
 
@@ -307,7 +356,8 @@ async def _main_perfact(cases: list[dict], verdicts: list[tuple[dict, dict | Non
         n_rows += 1
         if v is None:
             n_error += 1
-            print(f"{case['id']:28s} ERROR -- a call did not come back; not a measurement")
+            print(f"{case['id']:28s} ERROR -- a call did not come back or its answer "
+                  "could not be parsed; not a measurement")
             continue
         n_subsumed += int(v["subsumed"])
         n_kept += int(v["kept_flat"])
@@ -349,7 +399,8 @@ async def _main_perfact(cases: list[dict], verdicts: list[tuple[dict, dict | Non
     print(f"  hard-invariant violations (loss with 0 captured relations — must be 0): "
           f"{n_invariant_violation}")
     if n_error:
-        print(f"  ERROR rows (call did not come back, counted nowhere above): {n_error}")
+        print("  ERROR rows (call did not come back or answer unparseable, "
+              f"counted nowhere above): {n_error}")
     return 1 if n_invariant_violation or n_error else 0
 
 
@@ -365,7 +416,9 @@ def _bench_flags(parser) -> bool:
 
 
 def _bench_wanted(args) -> bool:
-    return any(getattr(args, name, None) is not None for name in ("url", "model", "reps", "json_out"))
+    from _llm_quality_bench import runner_flags_used
+
+    return runner_flags_used(args)
 
 
 async def _bench(cases: list[dict], args) -> int:

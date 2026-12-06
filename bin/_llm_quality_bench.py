@@ -34,11 +34,14 @@ import re
 import statistics
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 ERROR = "ERROR"
+DEFAULT_SEED = 20261205
+DEFAULT_TIMEOUT = 300.0
 
 # An address nothing listens on. Every setting the bench does not point at
 # `--url` is pointed here, so a code path that resolves "its own" client can
@@ -69,8 +72,12 @@ THINK_LEAK_RE = re.compile(
 )
 
 
-def no_think_leak(raw: str) -> bool:
-    return THINK_LEAK_RE.search(raw or "") is None
+def no_think_leak(raw: str) -> bool | None:
+    """None for an empty answer: it leaks nothing because it says nothing, and
+    a pass here would make this column better the more a model stays silent."""
+    if not (raw or "").strip():
+        return None
+    return THINK_LEAK_RE.search(raw) is None
 
 
 def strict_json(raw: str) -> Any:
@@ -107,8 +114,13 @@ def add_endpoint_args(ap, *, required: bool) -> None:
         ap.add_argument("--model", help="model name to send instead of the configured one; needs --url")
         ap.add_argument("--reps", type=int, default=None,
                         help="repetitions per case, interleaved and shuffled (default: one pass in fixture order)")
-    ap.add_argument("--seed", type=int, default=20261205, help="shuffle seed for the job order")
-    ap.add_argument("--timeout", type=float, default=300.0, help="seconds per call (default 300)")
+    # The eval runners take the bench path when ANY bench flag is given, so
+    # there these two have no argparse default (`setup_runner` fills it in):
+    # a default would make "--timeout 60 alone" look like "no flag given".
+    ap.add_argument("--seed", type=int, default=DEFAULT_SEED if required else None,
+                    help=f"shuffle seed for the job order (default {DEFAULT_SEED})")
+    ap.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT if required else None,
+                    help=f"seconds per call (default {DEFAULT_TIMEOUT:g})")
     ap.add_argument("--json-out", metavar="FILE",
                     help="write every job (messages sent, RAW model text, parsed result, "
                          "per-check verdicts, latency) to FILE")
@@ -143,6 +155,15 @@ def pin_endpoint(url: str | None, model: str | None) -> str:
             setattr(settings, f"llm_openai_for_{tier}", True)
     settings.ollama_url = url if (url and not openai_style) else DEAD_URL
     settings.agent_ollama_url = url or DEAD_URL
+    # Tiers with an endpoint of their own. No bench using this module measures
+    # them, so a job that reaches for one cannot get an answer from the model
+    # the container's environment names. (The Recorder does not stand in front
+    # of these clients: where the backend swallows the failure, it stays
+    # invisible -- but it is a failure, not a foreign model's answer.)
+    settings.ollama_vision_url = DEAD_URL
+    settings.ollama_embed_url = DEAD_URL
+    settings.llm_openai_embed_base_url = None
+    settings.agent_router_url = DEAD_URL
     if model:
         for name in MODEL_SETTINGS:
             setattr(settings, name, model)
@@ -310,10 +331,13 @@ def shuffled_jobs(keys: list, reps: int, seed: int) -> list[tuple]:
 # The bench mode of the run_*_eval.py runners
 # ---------------------------------------------------------------------------
 
+BENCH_FLAGS = ("url", "model", "reps", "seed", "timeout", "json_out")
+
+
 def runner_flags_used(args) -> bool:
     """True when an eval runner was started with any of the bench flags. With
     none of them the runner must behave exactly as it did before they existed."""
-    return any(getattr(args, name, None) is not None for name in ("url", "model", "reps", "json_out"))
+    return any(getattr(args, name, None) is not None for name in BENCH_FLAGS)
 
 
 def setup_runner(args) -> Recorder:
@@ -325,6 +349,10 @@ def setup_runner(args) -> Recorder:
     fallbacks included, exactly as before; the Recorder then only watches."""
     if bool(args.url) != bool(args.model):
         sys.exit("--url and --model belong together: give both or neither")
+    if args.seed is None:
+        args.seed = DEFAULT_SEED
+    if args.timeout is None:
+        args.timeout = DEFAULT_TIMEOUT
     if args.url:
         print(endpoint_banner(args.url, args.model, pin_endpoint(args.url, args.model)))
 
@@ -364,6 +392,75 @@ def print_messages(title: str, snapshot: dict) -> None:
 
 def median(values: list[float]) -> float:
     return round(statistics.median(values), 2) if values else 0.0
+
+
+def contains_json(raw: str, expect_type: type) -> bool:
+    """Is there a JSON value of this type in the text at all -- as sent, in a
+    code fence, or with prose around it? For the parsers that answer "nothing
+    found" and "could not read it" with the same empty value.
+
+    It takes the FIRST position from which a value of the type decodes, the
+    way the backend parsers take the first balanced bracket: `[] (see [1])`
+    holds an array, `[1, 2` does not. It is a reading aid, not the parser: a
+    reply whose first fence holds prose and whose array comes after it counts
+    here although the memory parser gives up on it.
+
+    `run_memory_subject_eval.py` and `run_subsume_recall_loss_eval.py` carry a
+    copy (`_holds_json_array`): they must run when copied without this file."""
+    text = (raw or "").strip()
+    opener = "[" if expect_type is list else "{"
+    decoder = json.JSONDecoder()
+    start = text.find(opener)
+    while start >= 0:
+        try:
+            value, _end = decoder.raw_decode(text, start)
+        except ValueError:
+            value = None
+        if isinstance(value, expect_type):
+            return True
+        start = text.find(opener, start + 1)
+    return False
+
+
+def fail_unparsed(checks: dict, names: tuple[str, ...]) -> dict:
+    """The verdicts of an answer that could not be parsed: every check in
+    `names` that applies to the case is a miss.
+
+    These are the checks that ask for the ABSENCE of something ("nothing
+    invented", "no extra entry"). An answer nobody could read contains nothing
+    and would pass each of them -- the worse the model, the better the rate."""
+    return {name: (False if name in names and verdict is not None else verdict)
+            for name, verdict in checks.items()}
+
+
+def repetition_note(reps: int, temperatures: list) -> str | None:
+    """The line a report owes its reader when the repetitions are not
+    independent samples: at temperature 0 a repetition re-asks for the same
+    answer, so 3/3 is one observation of stability, not three of quality."""
+    temperatures = [t for t in temperatures if t is not None]  # a job without a call has none
+    if reps < 2 or not temperatures or any(t != 0 for t in temperatures):
+        return None
+    return (f"every call ran at temperature 0: the {reps} repetitions of a case are the same "
+            "sample asked again (they show stability), not independent trials")
+
+
+@contextmanager
+def saved_on_failure(path: str | None, meta: dict, jobs: list[dict], write=None):
+    """`with saved_on_failure(path, meta, jobs):` around a job loop -- when the
+    loop dies (a bench bug, Ctrl-C), what was collected so far is still
+    written, marked `complete: false`. Without it one bad answer in job 290
+    of 300 lost the other 289. Nothing collected, nothing written: an earlier
+    complete file is not replaced by an empty one.
+
+    `write`: the writer of the other plumbing module, which has its own file
+    shape."""
+    try:
+        yield
+    except BaseException as exc:
+        if jobs:
+            (write or write_json_out)(path, {**meta, "complete": False,
+                                             "aborted_by": f"{type(exc).__name__}: {exc}"}, jobs)
+        raise
 
 
 def write_json_out(path: str | None, meta: dict, jobs: list[dict]) -> None:
