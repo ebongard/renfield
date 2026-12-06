@@ -178,3 +178,12 @@ nicht mehr aus: Ergebnis `success=True` mit `background_job_already_started` aus
   der Objektform des Schemas. Array- und `null`-Beispiele neben einem Objektschema ergaben bei jedem Auftrag einen
   leeren Plan. 🛑 Beide Planer-Prompts von Hand im Gleichschritt halten; ein Test vergleicht die Regeln 3–5.
 - Vor einem Modellwechsel messen: `bin/measure-*.py` und `bin/run_*_eval.py` (Fälle synthetisch, unter `bin/`).
+
+## Der Parallelzweig trägt dieselben Riegel wie der Einzelpfad (#1722)
+- `{"actions": [...]}` hat absichtlich kein `action` auf oberster Ebene; `_is_parallel_shape` nimmt die Form vom
+  „missing action"-Retry aus. 🛑 Wer dort etwas öffnet, schaltet den Zweig ein — vorher lief er praktisch nie.
+- Ein neuer Riegel im Einzelpfad gehört auch in den Parallelzweig: Hintergrundjob (auch gegen Geschwister in
+  derselben Liste), `_prepare_tool_call` (Anhänge, `$blob:`), leere Ergebnisse, Schleifen. Die Schleifenriegel
+  zählen dort je SCHRITT (`detect_repeated_step`, `count_tool_steps`): dreimal `[A, B]` endet auf `B, A, B`.
+- Ein Eintrag läuft als Einzelaufruf; unbekannte Namen werden dem Modell beim Namen genannt; eine eingewickelte
+  `final_answer` ist die Antwort. Offen: ein Download IM Parallelschritt füllt den Blob-Speicher nicht.

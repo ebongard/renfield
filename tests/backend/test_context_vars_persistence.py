@@ -331,18 +331,13 @@ class TestAgentCollects:
         assert out == RECORDED_SHAPES[_PAPERLESS][1]
 
     async def test_parallel_tools_fill_context_vars_out(self, scripted_llm, shipped_rules, monkeypatch):
-        """The parallel path once skipped extraction entirely.
-
-        The response carries an `action` key next to `actions`: a bare
-        `{"actions": [...]}` is discarded by the "JSON missing 'action'" guard
-        before the parallel branch is reached (a separate, pre-existing gap).
-        """
+        """The parallel path once skipped extraction entirely."""
         from utils.config import settings
 
         monkeypatch.setattr(settings, "agent_parallel_tools", True)
         jelly_payload, jelly_vars = RECORDED_SHAPES["mcp.jellyfin.search_media"]
         _, ollama = scripted_llm([
-            json.dumps({"action": "parallel", "actions": [
+            json.dumps({"actions": [
                 {"action": _PAPERLESS, "parameters": {"query": "a"}},
                 {"action": "mcp.jellyfin.search_media", "parameters": {"query": "b"}},
             ], "reason": "beides"}),
