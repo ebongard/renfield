@@ -253,6 +253,21 @@ class TestParseAgentJson:
         assert result["answer"] == "Sie sagte „Ja“ dazu.\nDann ging sie."
 
     @pytest.mark.unit
+    def test_german_quote_repair_does_not_override_the_brace_method(self):
+        """The repair is the LAST resort. Here the ASCII quote is the real end of
+        the string and junk follows; the brace-counting method already reads the
+        object correctly, and requoting first would pull the junk into the answer."""
+        raw = '{"action":"final_answer","answer":"Er sagte „Ja"}"}'
+        assert _parse_agent_json(raw) == {"action": "final_answer", "answer": "Er sagte „Ja"}
+
+    @pytest.mark.unit
+    def test_german_quote_repair_leaves_an_escaped_quote_alone(self):
+        raw = '```json\n{"action": "final_answer", "answer": "Er sagte „Hallo\\" und „Tschuess" dann."}\n```'
+        result = _parse_agent_json(raw)
+        assert result is not None
+        assert result["answer"] == 'Er sagte „Hallo" und „Tschuess“ dann.'
+
+    @pytest.mark.unit
     def test_valid_json_with_german_quotes_is_left_alone(self):
         """Properly closed „…“ parses on the first attempt and stays as written."""
         raw = json.dumps(
@@ -3029,86 +3044,6 @@ class TestAnswerWithoutAction:
         from services.agent_service import _answer_without_action
 
         assert _answer_without_action(parsed) is None
-
-
-class TestParallelCallWithoutAction:
-    """`{"actions": [...]}` has no top-level `action` and is still a tool call.
-
-    The agent prompts teach exactly this shape. The "JSON missing 'action'"
-    guard threw it away and paid a retry, so a model that followed the prompt
-    to the letter never reached the parallel branch."""
-
-    PARALLEL = json.dumps({
-        "actions": [
-            {"action": "mcp.homeassistant.turn_on", "parameters": {"entity_id": "light.test"}},
-            {"action": "mcp.homeassistant.get_state", "parameters": {"entity_id": "sensor.temp"}},
-        ],
-        "reason": "independent",
-    })
-    FINAL = '{"action": "final_answer", "answer": "Erledigt.", "reason": "done"}'
-
-    @pytest.mark.unit
-    @pytest.mark.parametrize("parsed,expected", [
-        ({"actions": [{"action": "a.b", "parameters": {}}]}, True),
-        ({"actions": [{"note": "x"}, {"action": "a.b"}]}, True),   # one usable entry is enough
-        ({"actions": []}, False),
-        ({"actions": [{"parameters": {}}]}, False),                # no entry names a tool
-        ({"actions": [{"action": ""}]}, False),
-        ({"actions": [{"action": 7}]}, False),
-        ({"actions": "a.b"}, False),
-        ({"actions": ["a.b"]}, False),
-        ({"answer": "a"}, False),
-        ({}, False),
-    ])
-    def test_shape_recognition(self, parsed, expected, monkeypatch):
-        from services.agent_service import _is_parallel_call
-        from utils.config import settings
-
-        monkeypatch.setattr(settings, "agent_parallel_tools", True)
-        assert _is_parallel_call(parsed) is expected
-
-    @pytest.mark.unit
-    def test_switch_off_means_never_a_parallel_call(self, monkeypatch):
-        from services.agent_service import _is_parallel_call
-        from utils.config import settings
-
-        monkeypatch.setattr(settings, "agent_parallel_tools", False)
-        assert _is_parallel_call({"actions": [{"action": "a.b"}]}) is False
-
-    async def _run(self):
-        helpers = TestAgentServiceRun()
-        ollama = helpers._make_ollama_mock([self.PARALLEL, self.FINAL])
-        executor = helpers._make_executor_mock()
-        agent = AgentService(helpers._make_registry(), max_steps=5)
-        steps = await collect_steps(
-            agent, message="Licht an und Temperatur", ollama=ollama, executor=executor
-        )
-        return steps, executor
-
-    @pytest.mark.unit
-    async def test_parallel_shape_runs_both_tools_without_a_retry(self, monkeypatch):
-        from utils.config import settings
-
-        monkeypatch.setattr(settings, "agent_parallel_tools", True)
-        steps, executor = await self._run()
-
-        called = [s.tool for s in steps if s.step_type == "tool_call"]
-        assert called == ["mcp.homeassistant.turn_on", "mcp.homeassistant.get_state"]
-        assert executor.execute.await_count == 2
-        assert steps[-1].step_type == "final_answer"
-        assert steps[-1].content == "Erledigt."
-
-    @pytest.mark.unit
-    async def test_switch_off_keeps_the_old_retry_and_runs_no_tool(self, monkeypatch):
-        """Negative control: with the switch off the same answer is malformed,
-        the retry consumes the next model answer and no tool is executed."""
-        from utils.config import settings
-
-        monkeypatch.setattr(settings, "agent_parallel_tools", False)
-        steps, executor = await self._run()
-
-        assert [s for s in steps if s.step_type == "tool_call"] == []
-        assert executor.execute.await_count == 0
 
 
 class TestDescribeUnparsable:

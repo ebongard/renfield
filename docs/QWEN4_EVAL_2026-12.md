@@ -120,7 +120,9 @@ Befunde:
   dann leer. Mit Beispielen in Objektform trifft Qwen4 alle Fälle, qwen3.6 bleibt gleich.
 - **Fehler in der Agentenschleife, modellunabhängig.** Eine reine `{"actions": [...]}`-Antwort
   wurde vom Wächter „fehlende Aktion" verworfen und neu angefordert. Qwen4 löste das häufiger
-  aus als qwen3.6.
+  aus als qwen3.6. Gemessen wurde mit einer Schleife, die diese Form durchlässt; ins Backend
+  ist das NICHT übernommen, weil dem Parallelzweig die Riegel des Einzelpfads fehlen (#1722).
+  Die Zeile „Agent: Schleife" gilt also für den Stand nach #1722, nicht für main.
 - **Qwen4 setzt JSON gern in Code-Blöcke** und schreibt in JSON-Zeichenketten „…" mit einem
   ASCII-Schlusszeichen. Die Parser kommen damit zurecht; „gültiges JSON" im strengen Sinn
   fällt deshalb in einigen Extraktionsreihen ab, der Inhalt stimmt.
@@ -170,7 +172,32 @@ Befunde:
 
 Wieder prüfen, sobald Strata MTP und Bilder für die GGUF-Route ausliefert.
 
-## 7. Rohdaten
+## 7. Bekannte Messgrenzen
+
+Im Review der Messskripte gefunden, nach der Messung. Die Zahlen oben sind NICHT neu gemessen
+(die Modelldateien sind gelöscht); die Grenzen wirken auf alle Modelle gleich, begünstigen aber
+dasjenige, das öfter leere oder unlesbare Antworten liefert.
+
+- **Abwesenheitsprüfungen bestehen auch bei leerer oder unlesbarer Antwort.** „Nichts erfunden",
+  „kein Extra", „leer, wenn nichts da ist" (Extraktion, KG, Gedächtnis, Zusammenführen) sind dann
+  wahr und bleiben im Nenner.
+- **Planer „Einzelbereich" und „Weitergabe an Partner"** zählen einen leeren oder unlesbaren
+  Plan als Treffer. Aussagekräftig ist nur „Aufteilung". Ob der typisierte Planer an war, steht
+  nicht in den Messdaten.
+- **Agent „Schleife"** zählt eine unlesbare Antwort als angenommen, wenn die Schleife sie als
+  Rohtext-Antwort weiterreicht.
+- **Bilder:** ein gescheiterter Aufruf erscheint als Fehlantwort statt als Fehler, und der
+  Ollama-Rückfall ist nicht abgeschaltet.
+- **RAG „nennt Quelle"** rechnet die Fälle mit, in denen die richtige Antwort keine Quelle hat.
+- **Wiederholungen bei Temperatur 0** (Absicht, Planer, Bildabschrift) sind keine unabhängigen
+  Stichproben; „n/3" ist dort etwa eine Messung.
+- Kleinere: `--timeout` oder `--seed` allein schaltet die alten Läufer nicht in den Messmodus;
+  die Absichtsmessung bricht bei einer Antwort `null` ganz ab.
+
+Die Korrekturen stehen in #1723 aus. Das Urteil hängt nicht daran: es stützt sich auf Tempo,
+fehlende Bilder, fehlendes MTP und den Einrichtungsfehler.
+
+## 8. Rohdaten
 
 Die Messskripte liegen in diesem Zweig unter `bin/`. Rohdaten, Protokolle und die
 Laufskripte der Messung sind lokal archiviert (nicht im Repository):
