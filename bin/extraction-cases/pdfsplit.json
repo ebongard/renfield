@@ -1,0 +1,88 @@
+{
+  "_comment": "Suite pdfsplit of bin/measure-extraction.py: pdf_split_detector._boundary_call. pages: the text layer of each page of ONE scanned file, in order; {\"blank\": true} is a confirmed blank page (the detector's '[leere Seite]' marker), {\"unreadable\": true} a page without a usable text layer. documents: the true documents as [first_page, last_page], 1-based, covering every page.",
+  "cases": [
+    {
+      "id": "drei-einseiter",
+      "pages": [
+        "Tischlerei Holzweg · Werkstattstraße 4 · 00000 Mühlenfurt\nHerrn Alex Tannert\nRechnung\nRechnungsnummer: RE-2026-0117   Rechnungsdatum: 09.01.2026\nFensterbank Eiche, Montage und Anfahrt. Rechnungsbetrag 1.249,50 EUR.\nBitte überweisen Sie den Betrag bis zum 23.01.2026.\nMit freundlichen Grüßen\nToni Elsner",
+        "Telvanto GmbH · Forderungsmanagement · Netzplatz 3 · 00000 Mühlenfurt\nFrau Kim Brandis\nDatum: 20.11.2026   Kundennummer: 7700 4412 09\n2. Mahnung\nUnsere Rechnung Nr. TM-88120045 ist noch nicht ausgeglichen. Gesamtforderung 49,99 EUR, zahlbar bis 04.12.2026.\nMit freundlichen Grüßen\nTelvanto GmbH",
+        "Radiologie am Stadtpark · Parkring 8 · 00000 Mühlenfurt\nHerrn Alex Tannert\nMühlenfurt, 02.12.2026   Patientennummer: P-118204\nIhr Termin zur MRT-Untersuchung\nMRT des rechten Kniegelenks am Donnerstag, 14.01.2027 um 08:40 Uhr.\nMit freundlichen Grüßen\nIhr Praxisteam"
+      ],
+      "documents": [[1, 1], [2, 2], [3, 3]]
+    },
+    {
+      "id": "ein-vertrag-vier-seiten",
+      "pages": [
+        "Mietvertrag über Wohnraum\nzwischen der Hausverwaltung Nordblick GmbH – Vermieterin – und Frau Kim Brandis – Mieterin –\nVertragsnummer: MV-2026-0338\n§ 1 Mietsache. Vermietet wird die Wohnung Ahornweg 12, 2. Obergeschoss links.\n§ 2 Mietzeit. Das Mietverhältnis beginnt am 01.07.2026.\nSeite 1 von 4",
+        "§ 3 Miete. Die monatliche Kaltmiete beträgt 850,00 EUR. Die Vorauszahlung auf die Betriebskosten beträgt 210,00 EUR.\n§ 4 Zahlung. Die Miete ist monatlich im Voraus, spätestens am dritten Werktag, zu zahlen.\n§ 5 Betriebskosten. Über die Betriebskosten wird jährlich abgerechnet.\nSeite 2 von 4",
+        "§ 6 Mietsicherheit. Die Mieterin leistet eine Kaution in Höhe von 2.550,00 EUR.\n§ 7 Schönheitsreparaturen. Die Mieterin übernimmt die laufenden Schönheitsreparaturen.\n§ 8 Tierhaltung. Kleintiere dürfen ohne Erlaubnis gehalten werden.\nSeite 3 von 4",
+        "§ 9 Kündigung. Die Kündigungsfrist richtet sich nach den gesetzlichen Vorschriften.\n§ 10 Schlussbestimmungen. Änderungen dieses Vertrags bedürfen der Textform.\nMühlenfurt, den 28.05.2026\nHausverwaltung Nordblick GmbH          Kim Brandis\nSeite 4 von 4"
+      ],
+      "documents": [[1, 4]]
+    },
+    {
+      "id": "rechnung-mit-agb-anhang-dann-brief",
+      "pages": [
+        "Elektro Funkenflug · Marktstraße 2 · 00000 Mühlenfurt\nHerrn Alex Tannert\nRechnung Nr. 55-21877   Rechnungsdatum: 15.01.2026\nPos. 1 Sicherungskasten, 12 Sicherungsautomaten     890,00 EUR\nPos. 2 Montage, 4 Stunden                            310,00 EUR\nÜbertrag                                            1.200,00 EUR\nSeite 1 von 2",
+        "Elektro Funkenflug – Rechnung Nr. 55-21877 – Seite 2 von 2\nÜbertrag                                            1.200,00 EUR\nzzgl. 19 % MwSt.                                      228,00 EUR\nRechnungsbetrag                                     1.428,00 EUR\nZahlbar innerhalb von 14 Tagen. Es gelten unsere beigefügten Allgemeinen Geschäftsbedingungen.\nMit freundlichen Grüßen\nElektro Funkenflug",
+        "Allgemeine Geschäftsbedingungen der Elektro Funkenflug\n1. Geltungsbereich. Diese Bedingungen gelten für alle Lieferungen und Leistungen.\n2. Zahlung. Rechnungen sind innerhalb von 14 Tagen ohne Abzug zahlbar.\n3. Gewährleistung. Es gelten die gesetzlichen Gewährleistungsfristen.\n4. Eigentumsvorbehalt. Die Ware bleibt bis zur vollständigen Bezahlung unser Eigentum.",
+        "Kranich Versicherung AG · Kundenservice · 00000 Mühlenfurt\nHerrn Alex Tannert\nDatum: 12.11.2026   Versicherungsscheinnummer: HR-77-204518\nIhre Hausratversicherung – Beitragsanpassung zum 01.01.2027\nSehr geehrter Herr Tannert, Ihr Jahresbeitrag beträgt ab dem 01.01.2027 neu 103,20 EUR.\nMit freundlichen Grüßen\nKranich Versicherung AG"
+      ],
+      "documents": [[1, 3], [4, 4]]
+    },
+    {
+      "id": "duplex-leere-rueckseiten",
+      "pages": [
+        "Stadt Mühlenfurt · Fachbereich Abgaben · Rathausplatz 1\nFrau Kim Brandis\nDatum: 30.11.2026   Kassenzeichen: 5.0417.220931.8\nBescheid über Abfallgebühren für das Jahr 2027\nJahresgebühr 186,00 EUR, fällig am 15.02.2027.\nRechtsbehelfsbelehrung: Gegen diesen Bescheid kann innerhalb eines Monats Widerspruch erhoben werden.",
+        {"blank": true},
+        "Vitalwerk Studio Mühlenfurt · Sportallee 9\nHerrn Alex Tannert\nMühlenfurt, 08.12.2026   Mitgliedsnummer: MF-553017\nBestätigung Ihrer Kündigung\nIhre Mitgliedschaft endet fristgerecht zum 31.03.2027.\nSportliche Grüße\nIhr Vitalwerk-Team",
+        {"blank": true},
+        "Finanzamt Mühlenfurt · Amtsplatz 1\nHerrn Alex Tannert\nMühlenfurt, 16.11.2026\nBescheid für 2025 über Einkommensteuer und Solidaritätszuschlag\nFestgesetzte Einkommensteuer 7.948,00 EUR, verbleibende Steuer 318,00 EUR.\nBitte zahlen Sie bis spätestens 21.12.2026.",
+        "Erläuterungen zur Festsetzung\nDie Werbungskosten wurden mit 1.412,00 EUR berücksichtigt.\nRechtsbehelfsbelehrung\nGegen diesen Bescheid ist der Einspruch gegeben. Der Einspruch ist innerhalb eines Monats nach Bekanntgabe beim Finanzamt Mühlenfurt einzulegen."
+      ],
+      "documents": [[1, 2], [3, 4], [5, 6]]
+    },
+    {
+      "id": "gleicher-absender-zwei-rechnungen",
+      "pages": [
+        "Telvanto GmbH · Netzplatz 3 · 00000 Mühlenfurt\nFrau Kim Brandis\nRechnung Nr. TM-88120045   Rechnungsdatum: 01.10.2026\nAbrechnungszeitraum: September 2026\nTarif Heimnetz 250, monatlicher Grundpreis 44,99 EUR\nRechnungsbetrag 44,99 EUR. Der Betrag wird per Lastschrift eingezogen.",
+        "Telvanto GmbH · Netzplatz 3 · 00000 Mühlenfurt\nFrau Kim Brandis\nRechnung Nr. TM-88127311   Rechnungsdatum: 02.11.2026\nAbrechnungszeitraum: Oktober 2026\nTarif Heimnetz 250, monatlicher Grundpreis 44,99 EUR\nRechnungsbetrag 44,99 EUR. Der Betrag wird per Lastschrift eingezogen."
+      ],
+      "documents": [[1, 1], [2, 2]]
+    },
+    {
+      "id": "seitenzaehler-startet-neu",
+      "pages": [
+        "Uferbank AG – Kontoauszug Nr. 10/2026   Konto: Girokonto Alex Tannert\nSeite 1 von 2\n01.10.2026 Gehalt Ferrowerk GmbH +2.713,46 EUR\n02.10.2026 Miete Hausverwaltung Nordblick GmbH -1.060,00 EUR\n05.10.2026 Lastschrift Telvanto GmbH -44,99 EUR",
+        "Uferbank AG – Kontoauszug Nr. 10/2026\nSeite 2 von 2\n14.10.2026 Kartenzahlung Elektro Funkenflug -89,00 EUR\n28.10.2026 Dauerauftrag Sparen -200,00 EUR\nNeuer Kontostand zum 31.10.2026: 3.412,18 EUR",
+        "Uferbank AG – Kontoauszug Nr. 11/2026   Konto: Girokonto Alex Tannert\nSeite 1 von 2\n02.11.2026 Miete Hausverwaltung Nordblick GmbH -1.060,00 EUR\n04.11.2026 Lastschrift Telvanto GmbH -44,99 EUR\n10.11.2026 Überweisung Stadt Mühlenfurt -93,00 EUR",
+        "Uferbank AG – Kontoauszug Nr. 11/2026\nSeite 2 von 2\n27.11.2026 Gehalt Ferrowerk GmbH +2.713,46 EUR\n30.11.2026 Dauerauftrag Sparen -200,00 EUR\nNeuer Kontostand zum 30.11.2026: 4.727,65 EUR"
+      ],
+      "documents": [[1, 2], [3, 4]]
+    },
+    {
+      "id": "gemischter-stapel-acht-seiten",
+      "pages": [
+        "Mietvertrag über Wohnraum\nzwischen der Hausverwaltung Nordblick GmbH – Vermieterin – und Frau Kim Brandis – Mieterin –\nVertragsnummer: MV-2026-0338\n§ 1 Mietsache. Vermietet wird die Wohnung Ahornweg 12.\n§ 2 Mietzeit. Das Mietverhältnis beginnt am 01.07.2026.",
+        "§ 3 Miete. Die monatliche Kaltmiete beträgt 850,00 EUR.\n§ 6 Mietsicherheit. Die Mieterin leistet eine Kaution in Höhe von 2.550,00 EUR.\n§ 9 Kündigung. Die Kündigungsfrist richtet sich nach den gesetzlichen Vorschriften.",
+        "§ 10 Schlussbestimmungen. Änderungen dieses Vertrags bedürfen der Textform.\nMühlenfurt, den 28.05.2026\nHausverwaltung Nordblick GmbH          Kim Brandis\nAnlage 1: Hausordnung. Ruhezeiten gelten werktags von 22 bis 6 Uhr.",
+        "Stadt Mühlenfurt · Fachbereich Abgaben · Rathausplatz 1\nFrau Kim Brandis\nDatum: 30.11.2026   Kassenzeichen: 5.0417.220931.8\nBescheid über Abfallgebühren für das Jahr 2027\nJahresgebühr 186,00 EUR, fällig am 15.02.2027.",
+        "Rechtsbehelfsbelehrung\nGegen diesen Bescheid kann innerhalb eines Monats nach Bekanntgabe Widerspruch erhoben werden. Der Widerspruch ist bei der Stadt Mühlenfurt, Rathausplatz 1, einzulegen.\nHinweise zur Zahlung: Bitte geben Sie das Kassenzeichen an.",
+        "Uferbank AG – Kontoauszug Nr. 11/2026   Konto: Girokonto Kim Brandis\nSeite 1 von 1\n02.11.2026 Miete Hausverwaltung Nordblick GmbH -1.060,00 EUR\n27.11.2026 Gehalt Ferrowerk GmbH +2.713,46 EUR\nNeuer Kontostand zum 30.11.2026: 2.980,11 EUR",
+        "Kranich Versicherung AG · Schadenabteilung · 00000 Mühlenfurt\nFrau Kim Brandis\nDatum: 01.12.2026   Schadennummer: S/2026/00031774-01\nIhr Leitungswasserschaden vom 28.11.2026\nSehr geehrte Frau Brandis, wir haben Ihre Schadenmeldung erhalten. Bitte senden Sie uns die folgenden Unterlagen zu:",
+        "- Fotos der beschädigten Gegenstände\n- Kaufbelege, soweit vorhanden\n- Kostenvoranschlag eines Fachbetriebs\nNach Eingang der Unterlagen melden wir uns innerhalb von zehn Werktagen bei Ihnen.\nMit freundlichen Grüßen\nRobin Vosskamp, Schadenabteilung"
+      ],
+      "documents": [[1, 3], [4, 5], [6, 6], [7, 8]]
+    },
+    {
+      "id": "unlesbare-seite-mittendrin",
+      "pages": [
+        "Stadtwerke Mühlenfurt GmbH · Energieweg 5\nFrau Kim Brandis\nRechnungsdatum: 06.02.2026   Rechnungsnummer: JA2025-000931\nJahresabrechnung Strom 2025\nAbrechnungszeitraum: 01.01.2025 bis 31.12.2025. Verbrauch: 2.914 kWh.\nSeite 1 von 3",
+        {"unreadable": true},
+        "Ihr neuer Abschlagsplan\nIhr monatlicher Abschlag beträgt künftig 96,00 EUR.\nBei Fragen erreichen Sie unseren Kundenservice werktags.\nMit freundlichen Grüßen\nStadtwerke Mühlenfurt GmbH\nSeite 3 von 3",
+        "Tischlerei Holzweg · Werkstattstraße 4 · 00000 Mühlenfurt\nHerrn Alex Tannert\nAngebot A-2026-0559   Datum: 11.02.2026\nEinbauschrank Flur, Eiche furniert, nach Aufmaß. Angebotssumme 3.480,00 EUR.\nDas Angebot ist vier Wochen gültig."
+      ],
+      "documents": [[1, 3], [4, 4]]
+    }
+  ]
+}

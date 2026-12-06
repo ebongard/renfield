@@ -222,6 +222,71 @@ class TestParseAgentJson:
         assert result["action"] == "mcp.email.send_email"
         assert len(result["parameters"]["attachments"]) == 1
 
+    # A German quotation closed with an ASCII quote ends the JSON string early.
+
+    @pytest.mark.unit
+    def test_german_quote_closed_with_ascii_quote_is_repaired(self):
+        raw = '{"action": "final_answer", "answer": "Er fragte: „Hast du was gefangen?" und ging."}'
+        with pytest.raises(json.JSONDecodeError):
+            json.loads(raw)  # negative control: the input really is broken JSON
+
+        result = _parse_agent_json(raw)
+
+        assert result == {
+            "action": "final_answer",
+            "answer": "Er fragte: „Hast du was gefangen?“ und ging.",
+        }
+
+    @pytest.mark.unit
+    def test_german_quote_repair_also_inside_a_code_fence(self):
+        raw = '```json\n{"action": "final_answer", "answer": "Sie sagte „Ja" dazu."}\n```'
+        result = _parse_agent_json(raw)
+        assert result is not None
+        assert result["answer"] == "Sie sagte „Ja“ dazu."
+
+    @pytest.mark.unit
+    def test_german_quote_repair_with_a_raw_line_break_in_the_answer(self):
+        """Both defects at once: the stray quote and an unescaped newline."""
+        raw = '{"action": "final_answer", "answer": "Sie sagte „Ja" dazu.\nDann ging sie."}'
+        result = _parse_agent_json(raw)
+        assert result is not None
+        assert result["answer"] == "Sie sagte „Ja“ dazu.\nDann ging sie."
+
+    @pytest.mark.unit
+    def test_german_quote_repair_does_not_override_the_brace_method(self):
+        """The repair is the LAST resort. Here the ASCII quote is the real end of
+        the string and junk follows; the brace-counting method already reads the
+        object correctly, and requoting first would pull the junk into the answer."""
+        raw = '{"action":"final_answer","answer":"Er sagte „Ja"}"}'
+        assert _parse_agent_json(raw) == {"action": "final_answer", "answer": "Er sagte „Ja"}
+
+    @pytest.mark.unit
+    def test_german_quote_repair_leaves_an_escaped_quote_alone(self):
+        raw = '```json\n{"action": "final_answer", "answer": "Er sagte „Hallo\\" und „Tschuess" dann."}\n```'
+        result = _parse_agent_json(raw)
+        assert result is not None
+        assert result["answer"] == 'Er sagte „Hallo" und „Tschuess“ dann.'
+
+    @pytest.mark.unit
+    def test_valid_json_with_german_quotes_is_left_alone(self):
+        """Properly closed „…“ parses on the first attempt and stays as written."""
+        raw = json.dumps(
+            {"action": "final_answer", "answer": "Er sagte „Nein“ und dann \"doch\"."},
+            ensure_ascii=False,
+        )
+        assert _parse_agent_json(raw)["answer"] == "Er sagte „Nein“ und dann \"doch\"."
+
+    @pytest.mark.unit
+    def test_german_quote_repair_never_reaches_across_a_line(self):
+        """An opening mark with no closing mark on its line is not paired with a
+        JSON delimiter further down: the pattern stops at the line end."""
+        from services.agent_service import _GERMAN_QUOTE_ASCII_CLOSE
+
+        text = 'eine Zeile mit „offenem Zitat\nund "hier" erst die naechste'
+        assert _GERMAN_QUOTE_ASCII_CLOSE.sub(r"„\1“", text) == text
+        long_run = "„" + "x" * 301 + '"'
+        assert _GERMAN_QUOTE_ASCII_CLOSE.sub(r"„\1“", long_run) == long_run
+
 
 # ============================================================================
 # Test _truncate

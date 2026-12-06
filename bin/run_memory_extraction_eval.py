@@ -22,14 +22,27 @@ Supported expect-block assertion keys (per fixture schema):
   ops_must_target_id_in_candidates: every UPDATE/DELETE target_id must be
                                     in the case's candidates list
 
-Usage on .159:
-  docker exec \\
-    -e OLLAMA_HOST='http://cuda.local:11434' \\
-    -e OLLAMA_MODEL='qwen3.6:latest' \\
-    -e MEMORY_EXTRACTION_MODEL='qwen3.6:latest' \\
-    -e PYTHONPATH=/app \\
-    renfield-backend python /opt/renfield/bin/run_memory_extraction_eval.py \\
-      /tests/eval/memory_extraction_eval.yaml
+Usage on the build box, from an ISOLATED copy of the repo inside the backend
+container (the test procedure in CLAUDE.md -- never from /opt/renfield):
+  docker exec -w /<copy>/src/backend -e PYTHONPATH=/<copy>/src/backend \\
+    renfield-backend python /<copy>/bin/run_memory_extraction_eval.py \\
+      --url http://<approved-endpoint>/v1 --model <model>
+
+Without --url/--model the runner uses the endpoint the environment configures:
+LLM_OPENAI_BASE_URL (+ LLM_OPENAI_MODEL) when set, otherwise OLLAMA_URL; the
+model NAME sent is MEMORY_EXTRACTION_MODEL, falling back to OLLAMA_MODEL.
+(`OLLAMA_HOST`, which this docstring used to show, is not a setting the
+backend reads -- the run silently used whatever OLLAMA_URL pointed at.)
+
+Bench mode (optional; without these flags the runner behaves as before):
+  --url URL --model NAME   use this endpoint and model instead of the configured
+                           ones (a /v1 URL means OpenAI-compatible); every
+                           fallback is switched off
+  --reps N                 N repetitions per case, interleaved and shuffled
+  --json-out FILE          every job: messages sent, RAW model text, parsed
+                           result, verdict, latency
+In bench mode a call that did not come back is ERROR -- never a pass or a
+fail -- and makes the exit code 1.
 
 Exit codes:
   0  all cases passed
@@ -223,6 +236,85 @@ async def run_all_cases(fixture_path: Path, case_filter: Optional[str] = None) -
 
 
 # ---------------------------------------------------------------------------
+# Bench mode -- pinned endpoint, repetitions, recorded calls
+# ---------------------------------------------------------------------------
+
+def _bench_flags(parser) -> bool:
+    """Add the bench flags when the shared plumbing sits next to this file. A
+    runner copied somewhere on its own keeps working without them."""
+    try:
+        from _llm_quality_bench import add_endpoint_args
+    except ImportError:
+        return False
+    add_endpoint_args(parser, required=False)
+    return True
+
+
+def _bench_wanted(args) -> bool:
+    return any(getattr(args, name, None) is not None for name in ("url", "model", "reps", "json_out"))
+
+
+async def run_bench(fixture_path: Path, args) -> tuple[list[CaseResult], int]:
+    """Like `run_all_cases`, with the endpoint pinned, the calls recorded and
+    the cases repeated. Returns one CaseResult per case (PASS only if every
+    repetition passed) and the number of calls that did not come back."""
+    BACKEND_ROOT = Path(__file__).resolve().parent.parent / "src" / "backend"
+    if str(BACKEND_ROOT) not in sys.path:
+        sys.path.insert(0, str(BACKEND_ROOT))
+    import yaml
+    from _llm_quality_bench import ERROR, runner_jobs, setup_runner, write_json_out
+
+    recorder = setup_runner(args)
+    from services.conversation_memory_service import ConversationMemoryService
+
+    with open(fixture_path) as f:
+        cases = yaml.safe_load(f).get("cases") or []
+    if args.case:
+        cases = [c for c in cases if c["id"] == args.case] or sys.exit(f"no case with id {args.case!r} in fixture")
+    if not cases:
+        return [], 0
+    service = ConversationMemoryService(db=None)
+    reps = args.reps or 1
+    by_id = {c["id"]: c for c in cases}
+    records: list[dict] = []
+    for cid, rep in runner_jobs(list(by_id), args.reps, args.seed):
+        recorder.reset()
+        try:
+            result = await run_one_case(service, by_id[cid])
+        except Exception as e:
+            result = CaseResult(cid, False, [f"unhandled exception: {type(e).__name__}: {e}"], "(exception)")
+        record = {"runner": "memory_extraction", "case": cid, "rep": rep, **recorder.snapshot()}
+        if recorder.failed:
+            # _call_extract_v2_llm swallows the failure and returns None, which
+            # would read as a schema reject of the model.
+            record.update(outcome=ERROR, parsed=None, checks=None)
+        else:
+            record.update(outcome="PASS" if result.passed else "FAIL", parsed=result.actual_ops_summary,
+                          checks={"passed": result.passed, "failures": result.failures},
+                          llm_called=bool(recorder.calls))
+        records.append(record)
+
+    results: list[CaseResult] = []
+    errors = 0
+    for case in cases:
+        mine = [r for r in records if r["case"] == case["id"]]
+        n_error = sum(1 for r in mine if r["outcome"] == ERROR)
+        n_pass = sum(1 for r in mine if r["outcome"] == "PASS")
+        errors += n_error
+        failures = sorted({f for r in mine if r["checks"] for f in r["checks"]["failures"]})
+        if n_error:
+            failures.append(f"{n_error} call(s) did not come back ({ERROR}) -- not a measurement")
+        summary = "; ".join(sorted({str(r["parsed"]) for r in mine if r["outcome"] != ERROR})) or f"({ERROR})"
+        if reps > 1:
+            summary = f"{n_pass}/{len(mine)} passed: {summary}"
+        results.append(CaseResult(case["id"], n_pass == len(mine), failures, summary))
+    write_json_out(args.json_out, {"runner": "memory_extraction", "model": args.model, "url": args.url,
+                                   "reps": reps, "seed": args.seed, "fixture": str(fixture_path),
+                                   "errors": errors}, records)
+    return results, errors
+
+
+# ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 
@@ -256,12 +348,16 @@ def main() -> int:
         action="store_true",
         help="Emit machine-readable JSON instead of the markdown report.",
     )
+    bench = _bench_flags(parser)
     args = parser.parse_args()
 
     if not args.fixture.exists():
         sys.exit(f"fixture not found: {args.fixture}")
 
-    results = asyncio.run(run_all_cases(args.fixture, args.case))
+    if bench and _bench_wanted(args):
+        results, _errors = asyncio.run(run_bench(args.fixture, args))
+    else:
+        results = asyncio.run(run_all_cases(args.fixture, args.case))
     if not results:
         sys.exit(2)
 

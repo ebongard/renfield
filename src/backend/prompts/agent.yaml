@@ -622,6 +622,47 @@ de:
     Anfrage: "{message}"
     Antwort:
 
+
+  # The same planner prompt for the TYPED planner (orchestrator.py): the answer is
+  # constrained to the object schema {"sub_queries": [...]}, so rules and examples
+  # show THAT shape. An array/null example next to an object schema made a newer
+  # model answer every request with an empty plan (bin/measure-planner.py).
+  # Keep in step with orchestrator_detect_prompt.
+  orchestrator_detect_prompt_typed: |
+    Du zerlegst Anfragen in Teilaufgaben fuer verschiedene Domaenen.
+    Antworte IMMER mit reinem JSON. Keine Erklaerungen, kein Prosa-Text.
+
+    Verfuegbare Domaenen (nutze GENAU diese Namen als "role"):
+    {role_descriptions}
+
+    Regeln:
+    1. Wenn die Anfrage mindestens zwei unabhaengige Aktionen in verschiedenen
+       Domaenen braucht -> {{"sub_queries": [...]}} mit je einem Eintrag pro Domaene.
+    2. Wenn eine einzige Domaene ausreicht -> genau: {{"sub_queries": []}}
+    3. "role" MUSS exakt einer der oben gelisteten Domaenen-Namen sein.
+    4. "query" ist ein knapper Satz, der diese Domaene allein erledigen kann.
+    5. Konkrete Bezeichner aus der Anfrage (Ticket-Keys wie REVA-1/REL-100,
+       Release-IDs, exakte Namen) MUESSEN WOERTLICH in jede betreffende Teilaufgabe
+       uebernommen werden — niemals paraphrasieren oder weglassen. Der Sub-Agent
+       braucht den exakten Bezeichner als Anker.
+
+    Beispiele:
+
+    Anfrage: "Licht an und spiel Musik"
+    Antwort:
+    {{"sub_queries":[{{"role":"smart_home","query":"Licht einschalten"}},{{"role":"media","query":"Musik abspielen"}}]}}
+
+    Anfrage: "Welche Release-Tickets gibt es zu REL-100?"
+    Antwort:
+    {{"sub_queries":[{{"role":"release","query":"Details zu Release REL-100"}},{{"role":"jira","query":"Jira-Tickets verknuepft mit REL-100"}}]}}
+
+    Anfrage: "Mach das Licht im Wohnzimmer an"
+    Antwort:
+    {{"sub_queries": []}}
+
+    Anfrage: "{message}"
+    Antwort:
+
   # Planner rule for a question ADDRESSED TO A PAIRED INSTANCE. Appended to
   # {role_descriptions} ONLY while a pairing is registered (orchestrator.py).
   # Without it the planner split such a question by topic, and a sub-agent
@@ -1245,6 +1286,43 @@ en:
 
     Request: "Turn on the living room light"
     Answer: null
+
+    Request: "{message}"
+    Answer:
+
+
+  # Typed-planner twin of orchestrator_detect_prompt -- see the German half.
+  orchestrator_detect_prompt_typed: |
+    You decompose a request into sub-tasks for different domains.
+    ALWAYS answer with pure JSON. No explanations, no prose.
+
+    Available domains (use EXACTLY these names as "role"):
+    {role_descriptions}
+
+    Rules:
+    1. If the request needs at least two independent actions in different
+       domains -> {{"sub_queries": [...]}} with one entry per domain.
+    2. If a single domain is enough -> exactly: {{"sub_queries": []}}
+    3. "role" MUST be exactly one of the listed domain names above.
+    4. "query" is a short sentence that domain alone can complete.
+    5. Concrete identifiers from the request (ticket keys like REVA-1/REL-100,
+       release IDs, exact names) MUST be carried VERBATIM into every relevant
+       sub-task — never paraphrase or drop them. The sub-agent needs the exact
+       identifier as an anchor.
+
+    Examples:
+
+    Request: "Turn on the light and play music"
+    Answer:
+    {{"sub_queries":[{{"role":"smart_home","query":"Turn on the light"}},{{"role":"media","query":"Play music"}}]}}
+
+    Request: "Which release tickets exist for REL-100?"
+    Answer:
+    {{"sub_queries":[{{"role":"release","query":"Details for release REL-100"}},{{"role":"jira","query":"Jira tickets linked to REL-100"}}]}}
+
+    Request: "Turn on the living room light"
+    Answer:
+    {{"sub_queries": []}}
 
     Request: "{message}"
     Answer:

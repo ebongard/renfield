@@ -45,6 +45,10 @@ a bench that silently measured the fallback model would be worse than none.
 
 `--dry-run` prints the three planner prompts and calls nothing.
 
+`--json-out FILE` additionally writes every job to FILE: variant, case, rep,
+the messages and options sent, the RAW model text, the parsed plan, the
+verdict and the latency. The printed report is the same with or without it.
+
 🛑 What it does NOT measure: the planner call alone. Whether the turn got to
 the planner (router), and what the sub-agents then do, is not in it.
 
@@ -60,6 +64,7 @@ import asyncio
 import json
 import random
 import sys
+import time
 from collections import Counter, defaultdict
 from pathlib import Path
 from types import SimpleNamespace
@@ -79,15 +84,22 @@ class _Recorder:
         self.client = client
         self.prompt = ""
         self.answered = False
+        self.sent: dict = {}
+        self.raw: str | None = None
 
     async def chat(self, **kwargs):
         self.answered = False
+        self.raw = None
         self.prompt = kwargs["messages"][0]["content"]
+        # Kept for --json-out: the request as sent (the typed plan schema
+        # travels as `format`) and the model text before the parser saw it.
+        self.sent = kwargs
         if self.client is None:
             response = SimpleNamespace(message=SimpleNamespace(content="null"))
         else:
             response = await self.client.chat(**kwargs)
         self.answered = True
+        self.raw = response.message.content
         return response
 
 
@@ -153,6 +165,9 @@ async def main() -> int:
     ap.add_argument("--timeout", type=float,
                     help="seconds per call (default: the configured router timeout)")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--json-out", metavar="FILE",
+                    help="also write every job (messages sent, RAW model text, parsed plan, "
+                         "verdict, latency) to FILE")
     args = ap.parse_args()
     if not args.dry_run and not (args.url and args.model):
         ap.error("--url and --model are both required (or use --dry-run)")
@@ -214,11 +229,15 @@ async def main() -> int:
     ]
     random.Random(args.seed).shuffle(jobs)
     seen: dict[tuple[str, int], Counter] = defaultdict(Counter)
-    for n, (label, index, _rep) in enumerate(jobs, start=1):
+    records: list[dict] = []
+    for n, (label, index, rep) in enumerate(jobs, start=1):
         case = cases[index]
         recorder.answered = False
+        recorder.raw = None
+        started = time.perf_counter()
         plan = await planners[label].detect_multi_domain(
             case["task"], ollama, lang=case.get("lang", "de"))
+        latency = round(time.perf_counter() - started, 3)
         if not recorder.answered:
             outcome = ERROR
         elif not plan:
@@ -226,6 +245,23 @@ async def main() -> int:
         else:
             outcome = "+".join(sq["role"] for sq in plan)
         seen[(label, index)][outcome] += 1
+        if args.json_out:
+            sent = recorder.sent
+            records.append({
+                "bench": "planner", "variant": label, "case": index, "kind": case["kind"],
+                "task": case["task"], "lang": case.get("lang", "de"), "rep": rep,
+                "model": sent.get("model"), "messages": sent.get("messages"),
+                "options": sent.get("options"),
+                "chat_kwargs": {k: v for k, v in sent.items()
+                                if k not in ("model", "messages", "options")},
+                "raw": recorder.raw, "parsed": plan, "outcome": outcome,
+                "checks": None if outcome == ERROR else {
+                    "hit": _hit(case, outcome, rule_role),
+                    # The name-free rule cannot know a bare instance name.
+                    "scored": not (label == "AFTER" and case.get("needs_name")),
+                },
+                "latency_s": latency,
+            })
         print(f"\r{n}/{len(jobs)}", end="", file=sys.stderr)
     print(file=sys.stderr)
 
@@ -256,6 +292,15 @@ async def main() -> int:
     errors = sum(c[ERROR] for c in seen.values())
     if errors:
         print(f"\n🛑 {errors} call(s) did not come back -- those rows are not a measurement")
+    if args.json_out:
+        Path(args.json_out).write_text(json.dumps({
+            "meta": {"bench": "planner", "model": args.model, "url": args.url,
+                     "url_style": "openai" if openai_style else "ollama", "reps": args.reps,
+                     "seed": args.seed, "cases_file": args.cases, "federation_role": rule_role,
+                     "errors": errors},
+            "jobs": records,
+        }, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+        print(f"json-out: {len(records)} job(s) -> {args.json_out}", file=sys.stderr)
     return 1 if errors else 0
 
 

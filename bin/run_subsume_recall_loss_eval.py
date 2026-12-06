@@ -23,6 +23,18 @@ Two layers (mirrors run_kg_extraction_eval.py):
 NOT a CI test. Run in a backend pod against the prod models:
     kubectl -n renfield exec deploy/backend -c backend -- \\
       python bin/run_subsume_recall_loss_eval.py /tests/eval/subsume_recall_loss_eval.yaml
+
+Bench mode (optional; without these flags the runner behaves as before):
+  --url URL --model NAME   use this endpoint and model instead of the configured
+                           ones (a /v1 URL means OpenAI-compatible); every
+                           fallback is switched off
+  --reps N                 N repetitions per case, interleaved and shuffled
+  --json-out FILE          every job: messages sent, RAW model text, parsed
+                           result, verdict, latency
+In bench mode a call that did not come back is ERROR -- never a pass or a
+fail -- and makes the exit code 1.
+With --reps every repetition is its own row of the report (`<case>#<rep>`);
+a job is the memory call AND the KG call of one case, both kept in --json-out.
 """
 from __future__ import annotations
 
@@ -211,18 +223,33 @@ async def run_case(case: dict, perfact: bool = False) -> dict:
     return classify_case(mem, ents, rels)
 
 
-async def _main_legacy(cases: list[dict]) -> int:
+async def _rows(cases: list[dict], perfact: bool, verdicts: list[tuple[dict, dict | None]] | None):
+    """The (case, verdict) rows a report prints: run inline, as always, or --
+    in bench mode -- the verdicts collected beforehand (None = ERROR)."""
+    if verdicts is not None:
+        for row in verdicts:
+            yield row
+        return
+    for case in cases:
+        yield case, await run_case(case, perfact=perfact)
+
+
+async def _main_legacy(cases: list[dict], verdicts: list[tuple[dict, dict | None]] | None = None) -> int:
     """Unguarded-surface report (classify_case): documents the loss surface.
 
     All cases run in ONE event loop (the shared async LLM client is a singleton;
     a per-case ``asyncio.run`` closes the loop under it and the next case's
     teardown raises 'Event loop is closed').
     """
-    n_subsumed = n_captured = n_lost = n_unexpected = 0
+    n_subsumed = n_captured = n_lost = n_unexpected = n_error = n_rows = 0
     print(f"{'CASE':28s} {'SUBSUMED':9s} {'CAPTURED':9s} {'LOST':6s} {'EXPECT':8s}")
     print("-" * 78)
-    for case in cases:
-        v = await run_case(case, perfact=False)
+    async for case, v in _rows(cases, False, verdicts):
+        n_rows += 1
+        if v is None:
+            n_error += 1
+            print(f"{case['id']:28s} ERROR -- a call did not come back; not a measurement")
+            continue
         n_subsumed += int(v["subsumed"])
         n_captured += int(v["captured"])
         n_lost += int(v["lost"])
@@ -242,17 +269,19 @@ async def _main_legacy(cases: list[dict]) -> int:
                   f"(kg rels={v['kg_relation_count']})")
 
     print("-" * 78)
-    total = len(cases)
+    total = n_rows
     print(f"[UNGUARDED SURFACE] cases={total}  subsumed={n_subsumed}  "
           f"captured={n_captured}  LOST={n_lost}")
     if n_subsumed:
         print(f"capture rate (of subsumed): {n_captured}/{n_subsumed} "
               f"= {100*n_captured/n_subsumed:.0f}%")
     print(f"unexpected losses (control cases): {n_unexpected}")
-    return 1 if n_unexpected else 0
+    if n_error:
+        print(f"ERROR rows (call did not come back, counted nowhere above): {n_error}")
+    return 1 if n_unexpected or n_error else 0
 
 
-async def _main_perfact(cases: list[dict]) -> int:
+async def _main_perfact(cases: list[dict], verdicts: list[tuple[dict, dict | None]] | None = None) -> int:
     """Per-(subject,turn) gate report (classify_case_perfact).
 
     What the gate guarantees + what it does NOT:
@@ -271,11 +300,15 @@ async def _main_perfact(cases: list[dict]) -> int:
         object). These losses are REPORTED, not failed — their count varies with
         what the extractor emits per run (see the live works-at-de / mixed case).
     """
-    n_subsumed = n_kept = n_lost = n_residual = n_invariant_violation = 0
+    n_subsumed = n_kept = n_lost = n_residual = n_invariant_violation = n_error = n_rows = 0
     print(f"{'CASE':28s} {'SUBSUMED':9s} {'KEPT_FLAT':10s} {'LOST':6s} {'EXPECT':8s}")
     print("-" * 78)
-    for case in cases:
-        v = await run_case(case, perfact=True)
+    async for case, v in _rows(cases, True, verdicts):
+        n_rows += 1
+        if v is None:
+            n_error += 1
+            print(f"{case['id']:28s} ERROR -- a call did not come back; not a measurement")
+            continue
         n_subsumed += int(v["subsumed"])
         n_kept += int(v["kept_flat"])
         n_lost += int(v["lost"])
@@ -308,14 +341,70 @@ async def _main_perfact(cases: list[dict]) -> int:
                   f"(kg rels={v['kg_relation_count']})")
 
     print("-" * 78)
-    total = len(cases)
+    total = n_rows
     print(f"[PER-(SUBJECT,TURN) GATE] cases={total}  subsumed(dropped)={n_subsumed}  "
           f"kept_flat={n_kept}  LOST={n_lost}")
     print(f"  cross-turn residual: CLOSED (danger-zone single-facts kept flat above)")
     print(f"  same-turn residual losses (reported, NOT closed by this gate): {n_residual}")
     print(f"  hard-invariant violations (loss with 0 captured relations — must be 0): "
           f"{n_invariant_violation}")
-    return 1 if n_invariant_violation else 0
+    if n_error:
+        print(f"  ERROR rows (call did not come back, counted nowhere above): {n_error}")
+    return 1 if n_invariant_violation or n_error else 0
+
+
+def _bench_flags(parser) -> bool:
+    """Add the bench flags when the shared plumbing sits next to this file. A
+    runner copied somewhere on its own keeps working without them."""
+    try:
+        from _llm_quality_bench import add_endpoint_args
+    except ImportError:
+        return False
+    add_endpoint_args(parser, required=False)
+    return True
+
+
+def _bench_wanted(args) -> bool:
+    return any(getattr(args, name, None) is not None for name in ("url", "model", "reps", "json_out"))
+
+
+async def _bench(cases: list[dict], args) -> int:
+    """Bench mode: collect the verdicts with the endpoint pinned and the calls
+    recorded, then hand them to the unchanged report."""
+    from _llm_quality_bench import ERROR, runner_jobs, setup_runner, write_json_out
+
+    recorder = setup_runner(args)
+    reps = args.reps or 1
+    by_id = {c["id"]: c for c in cases}
+    records: list[dict] = []
+    collected: dict[tuple[str, int], dict | None] = {}
+    for cid, rep in runner_jobs(list(by_id), args.reps, args.seed):
+        recorder.reset()
+        problem = None
+        try:
+            verdict = await run_case(by_id[cid], perfact=args.perfact)
+        except Exception as exc:
+            verdict, problem = None, f"{type(exc).__name__}: {exc}"
+        failed = verdict is None or recorder.failed or len(recorder.calls) < 2
+        collected[(cid, rep)] = None if failed else verdict
+        snapshot = recorder.snapshot()
+        snapshot.setdefault("calls", list(recorder.calls))  # memory call, then KG call
+        records.append({"runner": "subsume_recall_loss", "case": cid, "rep": rep, **snapshot,
+                        "outcome": ERROR if failed else "ok", "parsed": None if failed else verdict,
+                        "checks": None if failed else {
+                            "lost": verdict["lost"],
+                            "loss_expected": bool(by_id[cid].get("expect", {}).get("loss_expected", False))},
+                        "error": snapshot.get("error") or problem})
+    rows = [
+        ({**case, "id": f"{case['id']}#{rep}"} if reps > 1 else case, collected[(case["id"], rep)])
+        for case in cases for rep in range(reps)
+    ]
+    code = await (_main_perfact(cases, rows) if args.perfact else _main_legacy(cases, rows))
+    write_json_out(args.json_out, {"runner": "subsume_recall_loss", "model": args.model, "url": args.url,
+                                   "reps": reps, "seed": args.seed, "fixture": args.fixture,
+                                   "perfact": args.perfact,
+                                   "errors": sum(1 for v in collected.values() if v is None)}, records)
+    return code
 
 
 def main() -> int:
@@ -330,6 +419,7 @@ def main() -> int:
         help="report under the PER-FACT subsume gate (the real fix) instead of "
              "the unguarded loss surface — proves residual loss is closed.",
     )
+    bench = _bench_flags(parser)
     args = parser.parse_args()
 
     fixture = Path(args.fixture)
@@ -340,6 +430,8 @@ def main() -> int:
         cases = [c for c in cases if c.get("id") == args.case] or sys.exit(f"no case {args.case!r}")
 
     import asyncio
+    if bench and _bench_wanted(args):
+        return asyncio.run(_bench(cases, args))
     runner = _main_perfact(cases) if args.perfact else _main_legacy(cases)
     return asyncio.run(runner)
 

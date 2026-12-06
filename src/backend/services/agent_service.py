@@ -822,6 +822,18 @@ def _fix_json_control_chars(raw: str) -> str:
     return ''.join(out)
 
 
+#: „text" -- a German opening mark whose closing mark is a bare ASCII quote. Kept to
+#: one line and 300 characters so it cannot swallow a real JSON delimiter far away;
+#: an escaped quote (\") is a correct one and is left alone.
+_GERMAN_QUOTE_ASCII_CLOSE = re.compile(r'„([^"“”„\n]{1,300})(?<!\\)"')
+
+
+def _strip_code_fence(raw: str) -> str:
+    """The body of a ```json ... ``` block, or the text unchanged."""
+    match = re.search(r"```(?:json)?\s*(\{.*\})\s*```", raw, re.DOTALL)
+    return match.group(1) if match else raw
+
+
 def _parse_agent_json(raw: str) -> dict | None:
     """
     Robustly parse JSON from LLM output.
@@ -909,6 +921,24 @@ def _parse_agent_json(raw: str) -> dict | None:
                     return result
             except json.JSONDecodeError:
                 pass
+
+    # Method 5 (last resort): a German quotation closed with an ASCII quote inside
+    # a string value („Hast du was gefangen?" -- the closing mark ends the JSON
+    # string early). Tried only after every other method failed: run earlier it
+    # could replace a correct result of the brace-counting method with another
+    # dict. Requoted from the RAW text, because the control-character fix tracks
+    # string state by quote parity and the stray quote makes it escape the
+    # newlines around a code fence.
+    requoted = _GERMAN_QUOTE_ASCII_CLOSE.sub(r"„\1“", raw)
+    if requoted != raw:
+        for body in (requoted, _strip_code_fence(requoted)):
+            for candidate in (body, _fix_json_control_chars(body)):
+                try:
+                    result = json.loads(candidate)
+                    if isinstance(result, dict):
+                        return result
+                except json.JSONDecodeError:
+                    pass
 
     return None
 
