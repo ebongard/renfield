@@ -15,6 +15,8 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+from _llm_quality_bench import DEAD_URL, repetition_note  # noqa: F401  (re-exported to the benches)
+
 ROOT = Path(__file__).resolve().parent.parent
 ERROR = "ERROR"
 TOOLS_FIXTURE = ROOT / "bin" / "agent-step-tools.json"
@@ -141,6 +143,12 @@ def pin_endpoint(url: str | None, model: str | None, tiers: tuple[str, ...]) -> 
     else:
         settings.ollama_url = url or "http://dry-run.invalid"
     settings.agent_ollama_url = url or "http://dry-run.invalid"
+    # Tiers with an endpoint of their own, as in `_llm_quality_bench.pin_endpoint`:
+    # neither bench measures them, none may reach the environment's model.
+    settings.ollama_vision_url = DEAD_URL
+    settings.ollama_embed_url = DEAD_URL
+    settings.llm_openai_embed_base_url = None
+    settings.agent_router_url = DEAD_URL
     if model:
         settings.ollama_model = model
         settings.agent_model = model
@@ -286,6 +294,10 @@ def outside_json(raw: str) -> tuple[str, str]:
 def format_checks(raw: str) -> dict:
     """no_think_leak: no <think> tag and no prose before the JSON (a bare code
     fence is not prose). no_extra_text: nothing at all outside the object."""
+    if not raw.strip():
+        # An empty reply has no leak and no extra text because it has no text:
+        # not a pass, the checks do not apply.
+        return {"no_think_leak": None, "no_extra_text": None}
     before, after = outside_json(raw)
     return {
         "no_think_leak": "<think" not in raw.lower() and "</think" not in raw.lower()
@@ -296,21 +308,16 @@ def format_checks(raw: str) -> dict:
 
 def saved_on_failure(path: str | None, header: dict, jobs: list[dict]):
     """`with saved_on_failure(...)` around a job loop: a run that dies still
-    writes what it collected (see `_llm_quality_bench.saved_on_failure`)."""
+    writes what it collected -- `_llm_quality_bench.saved_on_failure` with the
+    file shape of this module."""
     from _llm_quality_bench import saved_on_failure as _saved
 
     return _saved(path, header, jobs, write=write_json_out)
-
-
-def repetition_note(reps: int, temperatures: list) -> str | None:
-    from _llm_quality_bench import repetition_note as _note
-
-    return _note(reps, temperatures)
 
 
 def write_json_out(path: str | None, header: dict, jobs: list[dict]) -> None:
     if not path:
         return
     Path(path).write_text(
-        json.dumps({"run": header, "jobs": jobs}, ensure_ascii=False, indent=1) + "\n",
+        json.dumps({"run": header, "jobs": jobs}, ensure_ascii=False, indent=1, default=str) + "\n",
         encoding="utf-8")

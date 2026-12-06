@@ -131,6 +131,13 @@ def _found(pattern: str, text: Any) -> bool:
     return re.search(pattern, str(text or ""), RX) is not None
 
 
+def _holds_a_list(payload: Any, keys: tuple[str, ...]) -> bool:
+    """Does the answer object carry at least one of the lists the job is about?
+    `{}`, `{"result": "none"}` and `{"decisions": {"a": 1}}` parse, and say as
+    little as an answer that does not."""
+    return isinstance(payload, dict) and any(isinstance(payload.get(k), list) for k in keys)
+
+
 def _recall(hits: int, total: int) -> tuple[int, int] | None:
     """(hits, possible), or None when the case expects nothing here."""
     return (hits, total) if total else None
@@ -148,6 +155,11 @@ class DocFacts:
               "facts_party", "facts_date", "facts_amount", "facts_reference",
               "excerpts_verbatim", "forbidden_absent")
     absence_checks = ("ob_no_extra", "forbidden_absent")
+
+    @staticmethod
+    def usable(payload: Any) -> bool:
+        return _holds_a_list(payload, ("obligations", "facts"))
+
     fact_groups = ("party", "date", "amount", "reference")
     fact_categories = ("party", "date", "amount", "identifier", "reference", "status", "other")
 
@@ -174,7 +186,8 @@ class DocFacts:
             # A failed call (the recorder knows) or an answer the extractor
             # could not parse (it raises ValueError and the payload below is
             # None). Anything else is a fault of the bench, not of the model.
-            if not recorder.failed and _parse_llm_json(recorder.raw) is not None:
+            # (Before any call -- no model configured, a fixture typo -- too.)
+            if not recorder.failed and (not recorder.calls or _parse_llm_json(recorder.raw) is not None):
                 raise
             facts = []
         return _parse_llm_json(recorder.raw), facts
@@ -526,6 +539,10 @@ class Minutes:
               "owners_named", "summary_present")
     absence_checks = ("no_extra", "nothing_invented")
 
+    @staticmethod
+    def usable(payload: Any) -> bool:
+        return _holds_a_list(payload, ("decisions", "action_items"))
+
     def __init__(self, directory: Path):
         self.cases = json.loads((directory / "minutes.json").read_text(encoding="utf-8"))["cases"]
 
@@ -628,10 +645,11 @@ class KgQuery:
         names = await retrieval._extract_query_entities(case["query"], lang=self.lang(case))
         # The method returns [] for "no names" AND for "could not parse", so
         # a parsed value exists for certain only when it is non-empty or the
-        # raw text is a JSON list as sent.
-        from _llm_quality_bench import strict_json
+        # raw text holds a JSON list -- bare, fenced or with prose around it,
+        # all of which the method reads.
+        from _llm_quality_bench import contains_json
 
-        parsed = names if (names or isinstance(strict_json(recorder.raw), list)) else None
+        parsed = names if (names or contains_json(recorder.raw, list)) else None
         return parsed, names
 
     def schema_ok(self, payload: Any) -> bool:
@@ -683,7 +701,8 @@ async def run_job(suite, case: dict, recorder) -> dict:
     bench or the fixture, or the backend choking on what the model sent, and
     which of the two is not for a silent "miss" to decide. An answer that came
     back and could not be parsed IS a measurement: `unparseable`, and it
-    passes none of the suite's absence checks."""
+    passes none of the suite's absence checks. Neither does `unusable`: an
+    object that parsed and carries none of the lists the job is about."""
     from _llm_quality_bench import ERROR, fail_unparsed, json_flags, no_think_leak
 
     recorder.reset(suite.dry_reply)
@@ -699,10 +718,11 @@ async def run_job(suite, case: dict, recorder) -> dict:
     if not answered:
         record.update(outcome=ERROR, parsed=None, payload=None, checks=None)
         return record
-    if payload is None:
+    usable = getattr(suite, "usable", lambda value: value is not None)(payload)
+    if not usable:
         checks = fail_unparsed(checks, getattr(suite, "absence_checks", ()))
     record.update(
-        outcome="ok" if payload is not None else "unparseable",
+        outcome="unparseable" if payload is None else ("ok" if usable else "unusable"),
         payload=payload,
         parsed=suite.dump(result),
         checks={**json_flags(recorder.raw, payload, suite.json_type),
@@ -740,6 +760,9 @@ def report(suite, cases: list[dict], records: list[dict], reps: int) -> None:
     truncated = sum(1 for r in mine if r.get("truncated"))
     if unparseable:
         print(f"  {unparseable} answer(s) the backend parser could not use at all")
+    unusable = sum(1 for r in mine if r["outcome"] == "unusable")
+    if unusable:
+        print(f"  {unusable} answer(s) that parsed and hold none of the lists asked for")
     if truncated:
         print(f"  {truncated} answer(s) cut off at the output-token cap (done_reason=length)")
 
@@ -817,6 +840,9 @@ async def main() -> int:
             records.append(record)
             print(f"\r{n}/{len(jobs)}", end="", file=sys.stderr)
     print(file=sys.stderr)
+    # Before the report: a fault in the printing must not cost a finished run.
+    write_json_out(args.json_out, {**meta, "complete": True,
+                                   "errors": sum(1 for r in records if r["outcome"] == ERROR)}, records)
 
     print(endpoint_banner(args.url, args.model, style))
     print("EXTRACTION CALLS ONLY -- one LLM call per job, with the real prompt, options and "
@@ -834,7 +860,6 @@ async def main() -> int:
               + (", or the code raised:" if raised else ""))
         for line in raised:
             print(f"   {line}")
-    write_json_out(args.json_out, {**meta, "errors": errors, "complete": True}, records)
     return 1 if errors else 0
 
 

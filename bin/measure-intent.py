@@ -80,6 +80,11 @@ says which cases have no intent on offer, and calls nothing.
 - the golden file's `expected_keywords`: they describe an answer text, and
   this call returns none
 
+An intent counts only when the MODEL named it in one of its replies. What
+`extract_intent` returns after a reply it could not read, or after one that
+made it raise, is its own fallback: such a job is a miss, and `got` reads
+`unparseable` or `fallback:<intent>`.
+
 A failed call is reported as ERROR and never counted as a hit or a miss --
 `extract_intent` swallows a failed call and returns `general.conversation`,
 which would read as a hit on every smalltalk case. The jobs are INTERLEAVED
@@ -208,6 +213,27 @@ def parse_reply(raw: str) -> dict | None:
     return parsed if isinstance(parsed, dict) else None
 
 
+def model_intents(calls: list[dict]) -> set[str]:
+    """Every intent the model itself named, over all replies of the job (the
+    function retries once): the top one and the ranked ones."""
+    named: set[str] = set()
+    for call in calls:
+        parsed = parse_reply(call.get("raw") or "")
+        for entry in [parsed, *((parsed or {}).get("_ranked_intents") or [])]:
+            if isinstance(entry, dict) and entry.get("intent"):
+                named.add(str(entry["intent"]))
+    return named
+
+
+def got_label(intent: str, named: set[str]) -> str:
+    """What the job's `got` column says. An intent the model did not name is
+    the function's own fallback -- `general.conversation` after an exception
+    in it, `general.unresolved` after a reply it could not read."""
+    if intent in named:
+        return intent
+    return f"fallback:{intent}" if named else "unparseable"
+
+
 def rate(pair: list[int]) -> str:
     return f"{pair[0]}/{pair[1]}" if pair[1] else "-"
 
@@ -323,11 +349,13 @@ async def main() -> int:
                 parsed = parse_reply(raw)
                 intent = str(result.get("intent", ""))
                 ranked = [str(r.get("intent", "")) for r in result.get("_ranked_intents", [])] or [intent]
-                # With no reply the parser could read, the intent is the
-                # function's own fallback (`general.conversation` after a
-                # parser exception, `general.unresolved` otherwise) -- not the
-                # model's, and a hit on every smalltalk case if it counted.
-                from_model = any(parse_reply(call.get("raw", "")) for call in recorder.calls)
+                # An intent the model did not name is the function's own
+                # fallback -- after a reply it could not read, or after a
+                # reply that parsed and then made it raise (`"parameters":
+                # null`). It is `general.conversation` in the second case: a
+                # hit on every smalltalk case if it counted.
+                named = model_intents(recorder.calls)
+                from_model = intent in named
                 intent_ok = from_model and accepts(roles_config, case, intent)
                 params_ok, failed_params = None, []
                 if case.get("expected_params") and intent_ok:
@@ -345,7 +373,7 @@ async def main() -> int:
                     outcome="hit" if hit else "miss", raw=raw, thinking=first["thinking"],
                     truncated=first["truncated"], parsed=parsed,
                     result={k: v for k, v in result.items() if k != "_ranked_intents"},
-                    ranked=ranked, got=intent if from_model else "unparsable", checks=checks,
+                    ranked=ranked, got=got_label(intent, named), checks=checks,
                     failed_params=failed_params)
             records.append(record)
             print(f"\r{n}/{len(jobs)}", end="", file=sys.stderr)

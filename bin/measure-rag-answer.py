@@ -341,6 +341,9 @@ async def main() -> int:
             records.append(record)
             print(f"\r{n}/{len(jobs)}", end="", file=sys.stderr)
     print(file=sys.stderr)
+    # Before the report: a fault in the printing must not cost a finished run.
+    write_json_out(args.json_out, {**meta, "complete": True,
+                                   "errors": sum(1 for r in records if r["outcome"] == ERROR)}, records)
 
     print(endpoint_banner(args.url, args.model, style))
     print(f"reps={args.reps} path={args.path} time-context={'off' if args.no_time_context else 'on'} "
@@ -390,7 +393,6 @@ async def main() -> int:
     errors = sum(1 for r in records if r["outcome"] == ERROR)
     if errors:
         print(f"\n🛑 {errors} call(s) did not come back -- those jobs are not a measurement")
-    write_json_out(args.json_out, {**meta, "errors": errors, "complete": True}, records)
     return 1 if errors else 0
 
 

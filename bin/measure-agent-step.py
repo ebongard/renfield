@@ -282,7 +282,7 @@ def is_hit(checks: dict) -> bool:
 
 def got_label(reply: dict) -> str:
     if reply["shape"] is None:
-        return "unparsable"
+        return "unparseable"
     names = [call["tool"].split(".")[-1] for call in reply["calls"]]
     if reply["answer"] is not None:
         names.append(FINAL)

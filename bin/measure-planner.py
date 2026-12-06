@@ -55,8 +55,9 @@ the planner (router), and what the sub-agents then do, is not in it.
 A failed call is reported as ERROR, never as "no plan": the planner swallows
 timeouts and connection errors and returns None, which would read as a hit.
 The same goes for an answer the planner could not read (empty, or no JSON in
-it): the planner returns None for it too, so it is reported as `unparsable`
-and is a miss for every kind of case.
+it): the planner returns None for it too, so it is reported as `unparseable`
+and is a miss for every kind of case. So is `rejected`: the model planned a
+split and the planner dropped it (invented roles, entries without a query).
 
 `--planner typed|free` pins `ORCHESTRATOR_TYPED_PLANNER` (default `typed`, the
 shipped default) instead of taking whatever the container's environment says.
@@ -71,6 +72,7 @@ import argparse
 import asyncio
 import json
 import random
+import re
 import sys
 import time
 from collections import Counter, defaultdict
@@ -81,20 +83,35 @@ from unittest.mock import AsyncMock, MagicMock
 ROOT = Path(__file__).resolve().parent.parent
 NO_PLAN = "none"
 ERROR = "ERROR"
-UNPARSED = "unparsable"
+UNPARSED = "unparseable"
+REJECTED = "rejected"
 
 
-def plan_parsed(raw: str | None) -> bool:
-    """Did the planner get a plan (or the explicit "one domain" answer) out of
-    the model text? Read with the planner's own parser. An empty answer is not
-    one: the planner treats "" like `null`, but a model that sent nothing has
-    not decided anything."""
+def outcome_of(answered: bool, plan: list | None, raw: str | None) -> str:
+    """What one planner call came to: the roles of the plan, `none` (the model
+    decided on one domain), or one of the three that are no decision --
+    ERROR (the call did not come back), `unparseable`, `rejected`.
+
+    The planner returns None for all of the last four; told apart here from
+    the model text, read with the planner's own parser. An empty answer is
+    `unparseable`: the planner treats "" like `null`, but a model that sent
+    nothing has decided nothing. A bare `null` may sit in a code fence or in
+    quotes -- that is still the model saying "one domain"."""
     from services.orchestrator import _parse_plan
 
-    text = (raw or "").strip()
-    if not text:
-        return False
-    return text.lower() in ("null", "none") or _parse_plan(text) is not None
+    if not answered:
+        return ERROR
+    if plan:
+        return "+".join(sq["role"] for sq in plan)
+    text = re.sub(r"^```\w*|```$", "", (raw or "").strip()).strip().strip("\"'`").strip()
+    if text.lower() in ("null", "none"):
+        return NO_PLAN
+    parsed = _parse_plan(text) if text else None
+    if not isinstance(parsed, list):
+        return UNPARSED
+    # Fewer than two entries is the model's "one domain". Two or more that the
+    # planner did not take is a split it could not use.
+    return REJECTED if len(parsed) >= 2 else NO_PLAN
 
 
 class _Recorder:
@@ -164,7 +181,7 @@ async def _planner(roles_config: dict, *, paired: bool, names: list[str], model:
 
 
 def _hit(case: dict, plan: str, rule_role: str | None) -> bool:
-    if plan in (ERROR, UNPARSED):
+    if plan in (ERROR, UNPARSED, REJECTED):
         return False
     roles = set() if plan == NO_PLAN else set(plan.split("+"))
     if case["kind"] == "peer":
@@ -257,8 +274,10 @@ async def main() -> int:
     random.Random(args.seed).shuffle(jobs)
     seen: dict[tuple[str, int], Counter] = defaultdict(Counter)
     records: list[dict] = []
+    temperatures: list = []
+
     def _write(**extra) -> None:
-        if not args.json_out:
+        if not args.json_out or not records:  # never replace an earlier file by an empty one
             return
         Path(args.json_out).write_text(json.dumps({
             "meta": {"bench": "planner", "model": args.model, "url": args.url,
@@ -276,18 +295,18 @@ async def main() -> int:
             recorder.answered = False
             recorder.raw = None
             started = time.perf_counter()
-            plan = await planners[label].detect_multi_domain(
-                case["task"], ollama, lang=case.get("lang", "de"))
+            failure = None
+            try:
+                plan = await planners[label].detect_multi_domain(
+                    case["task"], ollama, lang=case.get("lang", "de"))
+            except Exception as exc:
+                # The planner swallows timeouts and refused connections only;
+                # an HTTP error of the endpoint comes out of it.
+                plan, failure = None, f"{type(exc).__name__}: {exc}"
             latency = round(time.perf_counter() - started, 3)
-            if not recorder.answered:
-                outcome = ERROR
-            elif not plan and not plan_parsed(recorder.raw):
-                outcome = UNPARSED
-            elif not plan:
-                outcome = NO_PLAN
-            else:
-                outcome = "+".join(sq["role"] for sq in plan)
+            outcome = outcome_of(recorder.answered and failure is None, plan, recorder.raw)
             seen[(label, index)][outcome] += 1
+            temperatures.append((recorder.sent.get("options") or {}).get("temperature"))
             if args.json_out:
                 sent = recorder.sent
                 records.append({
@@ -298,7 +317,7 @@ async def main() -> int:
                     "chat_kwargs": {k: v for k, v in sent.items()
                                     if k not in ("model", "messages", "options")},
                     "raw": recorder.raw, "parsed": plan, "outcome": outcome,
-                    "plan_parsed": outcome not in (ERROR, UNPARSED),
+                    "plan_parsed": outcome not in (ERROR, UNPARSED), "error": failure,
                     "checks": None if outcome == ERROR else {
                         "hit": _hit(case, outcome, rule_role),
                         # The name-free rule cannot know a bare instance name.
@@ -340,16 +359,19 @@ async def main() -> int:
             f"{label} {totals[(label, kind)][0]}/{totals[(label, kind)][1]}"
             for label in planners))
     unparsed = sum(c[UNPARSED] for c in seen.values())
-    if unparsed:
-        print(f"\n{unparsed} answer(s) the planner could not read -- counted as misses")
-    if args.reps > 1:
-        # The planner always sends temperature 0.
-        print(f"every call ran at temperature 0: the {args.reps} repetitions of a case are the "
-              "same sample asked again (they show stability), not independent trials")
+    rejected = sum(c[REJECTED] for c in seen.values())
+    if unparsed or rejected:
+        print(f"\n{unparsed} answer(s) the planner could not read, {rejected} split(s) it "
+              "did not take -- counted as misses")
+    from _llm_quality_bench import repetition_note
+
+    note = repetition_note(args.reps, temperatures)
+    if note:
+        print(note)
     errors = sum(c[ERROR] for c in seen.values())
     if errors:
         print(f"\n🛑 {errors} call(s) did not come back -- those rows are not a measurement")
-    _write(complete=True, unparsed=unparsed, errors=errors)
+    _write(complete=True, unparsed=unparsed, rejected=rejected, errors=errors)
     return 1 if errors else 0
 
 

@@ -167,22 +167,36 @@ def load_cases(fixture: Path) -> list[dict]:
 class Unparseable(RuntimeError):
     """An extraction answer nobody could read. It says nothing about loss:
     an unreadable memory answer subsumes nothing and would read `lost=False`,
-    an unreadable KG answer captures nothing and would read as a loss."""
+    an unreadable KG answer captures nothing and would read as a loss.
+
+    So this runner reports such a case as an ERROR row, "not a measurement"
+    (the reason is in `error`) -- unlike `measure-extraction.py`, where an
+    unparseable answer is a scored miss: there the question is the answer's
+    quality, here it is what the two answers say about each other."""
 
 
 def _holds_json_array(raw: str) -> bool:
     """Is there a JSON array in the answer at all? The memory parser returns
-    [] for "nothing to remember" AND for "could not read it"."""
+    [] for "nothing to remember" AND for "could not read it".
+
+    The first position from which an array decodes counts, the way the parser
+    takes the first balanced bracket. A copy of `contains_json` in
+    `_llm_quality_bench.py` (and of its twin in `run_memory_subject_eval.py`): this runner
+    must work when copied without that file, so it cannot import it."""
     import json
 
     text = (raw or "").strip()
-    start, end = text.find("["), text.rfind("]")
-    if not 0 <= start < end:
-        return False
-    try:
-        return isinstance(json.loads(text[start:end + 1]), list)
-    except ValueError:
-        return False
+    decoder = json.JSONDecoder()
+    start = text.find("[")
+    while start >= 0:
+        try:
+            value, _end = decoder.raw_decode(text, start)
+        except ValueError:
+            value = None
+        if isinstance(value, list):
+            return True
+        start = text.find("[", start + 1)
+    return False
 
 
 async def _extract_memory(case: dict) -> list[dict]:
@@ -210,7 +224,7 @@ async def _extract_memory(case: dict) -> list[dict]:
     items = svc._parse_extraction_response(raw) or []
     if not items and not _holds_json_array(raw):
         raise Unparseable("memory answer could not be parsed")
-    return items
+    return [i for i in items if isinstance(i, dict)]
 
 
 async def _extract_kg(case: dict) -> tuple[list[dict], list[dict]]:
@@ -237,9 +251,11 @@ async def _extract_kg(case: dict) -> tuple[list[dict], list[dict]]:
         **get_classification_chat_kwargs(model),
     )
     parsed = svc._parse_extraction_response(extract_response_content(resp))
-    if parsed is None:
+    if parsed is None or not isinstance(parsed.get("entities"), list):
         raise Unparseable("KG answer could not be parsed")
-    return parsed.get("entities", []), parsed.get("relations", [])
+    relations = parsed.get("relations")
+    return ([e for e in parsed["entities"] if isinstance(e, dict)],
+            [r for r in relations if isinstance(r, dict)] if isinstance(relations, list) else [])
 
 
 async def run_case(case: dict, perfact: bool = False) -> dict:
@@ -251,8 +267,10 @@ async def run_case(case: dict, perfact: bool = False) -> dict:
 
 
 async def _rows(cases: list[dict], perfact: bool, verdicts: list[tuple[dict, dict | None]] | None):
-    """The (case, verdict) rows a report prints: run inline, as always, or --
-    in bench mode -- the verdicts collected beforehand (None = ERROR)."""
+    """The (case, verdict) rows a report prints: run inline, or -- in bench
+    mode -- the verdicts collected beforehand. None = no measurement: an
+    answer that could not be parsed (either mode) or a call that did not come
+    back (bench mode)."""
     if verdicts is not None:
         for row in verdicts:
             yield row
@@ -415,19 +433,17 @@ async def _bench(cases: list[dict], args) -> int:
     collected: dict[tuple[str, int], dict | None] = {}
     for cid, rep in runner_jobs(list(by_id), args.reps, args.seed):
         recorder.reset()
-        problem, unreadable = None, False
+        problem = None
         try:
             verdict = await run_case(by_id[cid], perfact=args.perfact)
         except Exception as exc:
             verdict, problem = None, f"{type(exc).__name__}: {exc}"
-            unreadable = isinstance(exc, Unparseable) and not recorder.failed
         failed = verdict is None or recorder.failed or len(recorder.calls) < 2
         collected[(cid, rep)] = None if failed else verdict
         snapshot = recorder.snapshot()
         snapshot.setdefault("calls", list(recorder.calls))  # memory call, then KG call
         records.append({"runner": "subsume_recall_loss", "case": cid, "rep": rep, **snapshot,
-                        "outcome": ("unparseable" if unreadable else ERROR) if failed else "ok",
-                        "parsed": None if failed else verdict,
+                        "outcome": ERROR if failed else "ok", "parsed": None if failed else verdict,
                         "checks": None if failed else {
                             "lost": verdict["lost"],
                             "loss_expected": bool(by_id[cid].get("expect", {}).get("loss_expected", False))},

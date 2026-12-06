@@ -143,9 +143,14 @@ async def _extract(case: dict) -> tuple[list[dict], list[dict], bool]:
         **get_classification_chat_kwargs(model),
     )
     parsed = svc._parse_extraction_response(extract_response_content(resp))
-    if parsed is None:
+    # An object without an entity list (`{}`, `{"entities": null}`) is as
+    # unreadable as no object: it holds nothing to forbid.
+    if parsed is None or not isinstance(parsed.get("entities"), list):
         return [], [], False
-    return parsed.get("entities", []), parsed.get("relations", []), True
+    relations = parsed.get("relations")
+    return ([e for e in parsed["entities"] if isinstance(e, dict)],
+            [r for r in relations if isinstance(r, dict)] if isinstance(relations, list) else [],
+            True)
 
 
 def _bench_flags(parser) -> bool:
@@ -177,16 +182,16 @@ async def _bench(cases: list[dict], args) -> int:
     for cid, rep in runner_jobs(list(by_id), args.reps, args.seed):
         case = by_id[cid]
         recorder.reset()
-        problem, readable = None, True
+        problem, entities, relations, passed, failures = None, [], [], False, []
         try:
             entities, relations, readable = await _extract(case)
+            passed, failures = check_expectations(entities, relations, case["expect"], parsed=readable)
         except Exception as exc:
-            entities, relations, problem = [], [], f"{type(exc).__name__}: {exc}"
+            problem = f"{type(exc).__name__}: {exc}"
         record = {"runner": "kg_extraction", "case": cid, "rep": rep, **recorder.snapshot()}
         if recorder.failed or not recorder.calls:
             record.update(outcome=ERROR, parsed=None, checks=None, error=record.get("error") or problem)
         else:
-            passed, failures = check_expectations(entities, relations, case["expect"], parsed=readable)
             if problem:
                 passed, failures = False, [*failures, f"unhandled exception: {problem}"]
             record.update(outcome="PASS" if passed else "FAIL",

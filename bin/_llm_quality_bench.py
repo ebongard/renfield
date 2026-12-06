@@ -34,6 +34,7 @@ import re
 import statistics
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -71,8 +72,12 @@ THINK_LEAK_RE = re.compile(
 )
 
 
-def no_think_leak(raw: str) -> bool:
-    return THINK_LEAK_RE.search(raw or "") is None
+def no_think_leak(raw: str) -> bool | None:
+    """None for an empty answer: it leaks nothing because it says nothing, and
+    a pass here would make this column better the more a model stays silent."""
+    if not (raw or "").strip():
+        return None
+    return THINK_LEAK_RE.search(raw) is None
 
 
 def strict_json(raw: str) -> Any:
@@ -151,8 +156,10 @@ def pin_endpoint(url: str | None, model: str | None) -> str:
     settings.ollama_url = url if (url and not openai_style) else DEAD_URL
     settings.agent_ollama_url = url or DEAD_URL
     # Tiers with an endpoint of their own. No bench using this module measures
-    # them, so a job that reaches for one fails instead of quietly calling the
-    # model the container's environment names.
+    # them, so a job that reaches for one cannot get an answer from the model
+    # the container's environment names. (The Recorder does not stand in front
+    # of these clients: where the backend swallows the failure, it stays
+    # invisible -- but it is a failure, not a foreign model's answer.)
     settings.ollama_vision_url = DEAD_URL
     settings.ollama_embed_url = DEAD_URL
     settings.llm_openai_embed_base_url = None
@@ -389,14 +396,30 @@ def median(values: list[float]) -> float:
 
 def contains_json(raw: str, expect_type: type) -> bool:
     """Is there a JSON value of this type in the text at all -- as sent, in a
-    code fence, or wrapped in prose? For the parsers that answer "nothing
-    found" and "could not read it" with the same empty value."""
+    code fence, or with prose around it? For the parsers that answer "nothing
+    found" and "could not read it" with the same empty value.
+
+    It takes the FIRST position from which a value of the type decodes, the
+    way the backend parsers take the first balanced bracket: `[] (see [1])`
+    holds an array, `[1, 2` does not. It is a reading aid, not the parser: a
+    reply whose first fence holds prose and whose array comes after it counts
+    here although the memory parser gives up on it.
+
+    `run_memory_subject_eval.py` and `run_subsume_recall_loss_eval.py` carry a
+    copy (`_holds_json_array`): they must run when copied without this file."""
     text = (raw or "").strip()
-    if isinstance(strict_json(text), expect_type):
-        return True
-    opener, closer = ("[", "]") if expect_type is list else ("{", "}")
-    start, end = text.find(opener), text.rfind(closer)
-    return 0 <= start < end and isinstance(strict_json(text[start:end + 1]), expect_type)
+    opener = "[" if expect_type is list else "{"
+    decoder = json.JSONDecoder()
+    start = text.find(opener)
+    while start >= 0:
+        try:
+            value, _end = decoder.raw_decode(text, start)
+        except ValueError:
+            value = None
+        if isinstance(value, expect_type):
+            return True
+        start = text.find(opener, start + 1)
+    return False
 
 
 def fail_unparsed(checks: dict, names: tuple[str, ...]) -> dict:
@@ -414,30 +437,30 @@ def repetition_note(reps: int, temperatures: list) -> str | None:
     """The line a report owes its reader when the repetitions are not
     independent samples: at temperature 0 a repetition re-asks for the same
     answer, so 3/3 is one observation of stability, not three of quality."""
+    temperatures = [t for t in temperatures if t is not None]  # a job without a call has none
     if reps < 2 or not temperatures or any(t != 0 for t in temperatures):
         return None
     return (f"every call ran at temperature 0: the {reps} repetitions of a case are the same "
             "sample asked again (they show stability), not independent trials")
 
 
-class saved_on_failure:
+@contextmanager
+def saved_on_failure(path: str | None, meta: dict, jobs: list[dict], write=None):
     """`with saved_on_failure(path, meta, jobs):` around a job loop -- when the
     loop dies (a bench bug, Ctrl-C), what was collected so far is still
     written, marked `complete: false`. Without it one bad answer in job 290
-    of 300 lost the other 289."""
+    of 300 lost the other 289. Nothing collected, nothing written: an earlier
+    complete file is not replaced by an empty one.
 
-    def __init__(self, path: str | None, meta: dict, jobs: list[dict], write=None):
-        self.path, self.meta, self.jobs = path, meta, jobs
-        self.write = write or write_json_out  # the other plumbing module has its own file shape
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, exc_type, exc, _tb) -> bool:
-        if exc_type is not None and self.jobs:
-            self.write(self.path, {**self.meta, "complete": False,
-                                   "aborted_by": f"{exc_type.__name__}: {exc}"}, self.jobs)
-        return False
+    `write`: the writer of the other plumbing module, which has its own file
+    shape."""
+    try:
+        yield
+    except BaseException as exc:
+        if jobs:
+            (write or write_json_out)(path, {**meta, "complete": False,
+                                             "aborted_by": f"{type(exc).__name__}: {exc}"}, jobs)
+        raise
 
 
 def write_json_out(path: str | None, meta: dict, jobs: list[dict]) -> None:
