@@ -35,7 +35,9 @@ What counts -- every check is reported on its own
 -------------------------------------------------
     json_valid      the real parser got a usable object out of the reply:
                     a tool call, an `actions` list or a final answer
-    loop_ok         the real loop TOOK the reply: no retry, no unknown tool
+    loop_ok         the real loop TOOK the reply as a JSON step: no retry, no
+                    unknown tool, and not as the raw-text answer it makes of
+                    a reply it could not parse
     action_ok       the expected action (or all the parallel ones), nothing
                     forbidden
     params_ok       the expected parameters, where the case names some
@@ -130,6 +132,8 @@ from _llm_bench import (
     params_match,
     pin_endpoint,
     quiet_backend_logs,
+    repetition_note,
+    saved_on_failure,
     standin_manager,
     write_json_out,
 )
@@ -259,7 +263,9 @@ def judge(case: dict, raw: str, reply: dict, loop: dict) -> dict:
 
     return {
         "json_valid": reply["shape"] is not None,
-        "loop_ok": loop["accepted"],
+        # The loop hands a reply it could not parse on as a raw-text final
+        # answer -- it "took" it, but not as the JSON step this check is about.
+        "loop_ok": loop["accepted"] and reply["shape"] is not None,
         "action_ok": action_ok,
         "params_ok": params_ok,
         "answer_ok": answer_ok,
@@ -528,45 +534,46 @@ async def main() -> int:
     jobs = [(index, rep) for index in range(len(cases)) for rep in range(args.reps)]
     random.Random(args.seed).shuffle(jobs)
     records: list[dict] = []
-    for n, (index, rep) in enumerate(jobs, start=1):
-        case = cases[index]
-        # A dead endpoint must show as ERROR on every job, not open the
-        # breaker and turn the rest into calls that were never made.
-        await agent_circuit_breaker.record_success()
-        result = await bench.run_step(case)
-        call = recorder.calls[0] if recorder.calls else {}
-        record = {
-            "case": case["id"], "category": case.get("category"), "role": case["role"],
-            "rep": rep, "lang": case.get("lang", "de"),
-            "tools_in_prompt": result["tools_in_prompt"],
-            "messages": call.get("messages"), "options": call.get("options"),
-            "chat_kwargs": call.get("kwargs"), "latency_s": call.get("latency_s"),
-        }
-        if not recorder.answered:
-            record.update(outcome=ERROR, error=call.get("error", "no call was made"))
-        else:
-            raw = call["raw"]
-            reply = read_reply(raw, result["registry"])
-            yielded = result["yielded"]
-            loop = {
-                "accepted": recorder.refused == 0 and yielded is not None
-                            and yielded.step_type in ("tool_call", "final_answer"),
-                "retry_wanted": recorder.refused > 0,
-                "step_type": getattr(yielded, "step_type", None),
-                "tool": getattr(yielded, "tool", None),
+    with saved_on_failure(args.json_out, header, records):
+        for n, (index, rep) in enumerate(jobs, start=1):
+            case = cases[index]
+            # A dead endpoint must show as ERROR on every job, not open the
+            # breaker and turn the rest into calls that were never made.
+            await agent_circuit_breaker.record_success()
+            result = await bench.run_step(case)
+            call = recorder.calls[0] if recorder.calls else {}
+            record = {
+                "case": case["id"], "category": case.get("category"), "role": case["role"],
+                "rep": rep, "lang": case.get("lang", "de"),
+                "tools_in_prompt": result["tools_in_prompt"],
+                "messages": call.get("messages"), "options": call.get("options"),
+                "chat_kwargs": call.get("kwargs"), "latency_s": call.get("latency_s"),
             }
-            checks = judge(case, raw, reply, loop)
-            failed_params = checks.pop("_failed_params")
-            record.update(
-                outcome="hit" if is_hit(checks) else "miss", raw=raw,
-                thinking=call["thinking"], truncated=call["truncated"],
-                parsed=reply["parsed"], shape=reply["shape"], calls=reply["calls"],
-                answer=reply["answer"], got=got_label(reply), loop=loop,
-                checks=checks, failed_params=failed_params)
-        records.append(record)
-        print(f"\r{n}/{len(jobs)}", end="", file=sys.stderr)
+            if not recorder.answered:
+                record.update(outcome=ERROR, error=call.get("error", "no call was made"))
+            else:
+                raw = call["raw"]
+                reply = read_reply(raw, result["registry"])
+                yielded = result["yielded"]
+                loop = {
+                    "accepted": recorder.refused == 0 and yielded is not None
+                                and yielded.step_type in ("tool_call", "final_answer"),
+                    "retry_wanted": recorder.refused > 0,
+                    "step_type": getattr(yielded, "step_type", None),
+                    "tool": getattr(yielded, "tool", None),
+                }
+                checks = judge(case, raw, reply, loop)
+                failed_params = checks.pop("_failed_params")
+                record.update(
+                    outcome="hit" if is_hit(checks) else "miss", raw=raw,
+                    thinking=call["thinking"], truncated=call["truncated"],
+                    parsed=reply["parsed"], shape=reply["shape"], calls=reply["calls"],
+                    answer=reply["answer"], got=got_label(reply), loop=loop,
+                    checks=checks, failed_params=failed_params)
+            records.append(record)
+            print(f"\r{n}/{len(jobs)}", end="", file=sys.stderr)
     print(file=sys.stderr)
-    write_json_out(args.json_out, header, records)
+    write_json_out(args.json_out, {**header, "complete": True}, records)
 
     by_case: dict[str, list[dict]] = defaultdict(list)
     for record in records:
@@ -624,6 +631,9 @@ async def main() -> int:
     print(f"retry_wanted: {retries}  (replies the loop would have answered with a second call)")
     print(f"reasoning text returned beside the answer: {thinking} job(s)   "
           f"cut off at the token cap: {truncated} job(s)")
+    note = repetition_note(args.reps, [(r.get("options") or {}).get("temperature") for r in records])
+    if note:
+        print(note)
     errors = len(records) - len(scored_all)
     if errors:
         print(f"\n🛑 {errors} call(s) did not come back -- those jobs are not a measurement")

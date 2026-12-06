@@ -54,6 +54,14 @@ the planner (router), and what the sub-agents then do, is not in it.
 
 A failed call is reported as ERROR, never as "no plan": the planner swallows
 timeouts and connection errors and returns None, which would read as a hit.
+The same goes for an answer the planner could not read (empty, or no JSON in
+it): the planner returns None for it too, so it is reported as `unparsable`
+and is a miss for every kind of case.
+
+`--planner typed|free` pins `ORCHESTRATOR_TYPED_PLANNER` (default `typed`, the
+shipped default) instead of taking whatever the container's environment says.
+Typed needs an OpenAI-compatible endpoint; on an Ollama endpoint the planner
+uses the free-text prompt either way, and the report says which one ran.
 
 The jobs are INTERLEAVED and shuffled across variants and repetitions.
 """
@@ -73,6 +81,20 @@ from unittest.mock import AsyncMock, MagicMock
 ROOT = Path(__file__).resolve().parent.parent
 NO_PLAN = "none"
 ERROR = "ERROR"
+UNPARSED = "unparsable"
+
+
+def plan_parsed(raw: str | None) -> bool:
+    """Did the planner get a plan (or the explicit "one domain" answer) out of
+    the model text? Read with the planner's own parser. An empty answer is not
+    one: the planner treats "" like `null`, but a model that sent nothing has
+    not decided anything."""
+    from services.orchestrator import _parse_plan
+
+    text = (raw or "").strip()
+    if not text:
+        return False
+    return text.lower() in ("null", "none") or _parse_plan(text) is not None
 
 
 class _Recorder:
@@ -142,7 +164,7 @@ async def _planner(roles_config: dict, *, paired: bool, names: list[str], model:
 
 
 def _hit(case: dict, plan: str, rule_role: str | None) -> bool:
-    if plan == ERROR:
+    if plan in (ERROR, UNPARSED):
         return False
     roles = set() if plan == NO_PLAN else set(plan.split("+"))
     if case["kind"] == "peer":
@@ -164,6 +186,9 @@ async def main() -> int:
     ap.add_argument("--seed", type=int, default=20261115)
     ap.add_argument("--timeout", type=float,
                     help="seconds per call (default: the configured router timeout)")
+    ap.add_argument("--planner", choices=("typed", "free"), default="typed",
+                    help="typed: the JSON-schema planner (needs a /v1 endpoint); free: the "
+                         "free-text prompt. Pinned, never taken from the environment")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--json-out", metavar="FILE",
                     help="also write every job (messages sent, RAW model text, parsed plan, "
@@ -188,6 +213,8 @@ async def main() -> int:
     # Truthy in both modes: without a planner URL the planner would use the
     # `ollama` object it is handed instead of resolving its own client.
     settings.agent_ollama_url = args.url or "http://dry-run.invalid"
+    settings.orchestrator_typed_planner = args.planner == "typed"
+    typed_ran = settings.orchestrator_typed_planner and openai_style
     if args.timeout:
         settings.agent_router_timeout = args.timeout
     llm_client.clear_client_cache()
@@ -230,44 +257,67 @@ async def main() -> int:
     random.Random(args.seed).shuffle(jobs)
     seen: dict[tuple[str, int], Counter] = defaultdict(Counter)
     records: list[dict] = []
-    for n, (label, index, rep) in enumerate(jobs, start=1):
-        case = cases[index]
-        recorder.answered = False
-        recorder.raw = None
-        started = time.perf_counter()
-        plan = await planners[label].detect_multi_domain(
-            case["task"], ollama, lang=case.get("lang", "de"))
-        latency = round(time.perf_counter() - started, 3)
-        if not recorder.answered:
-            outcome = ERROR
-        elif not plan:
-            outcome = NO_PLAN
-        else:
-            outcome = "+".join(sq["role"] for sq in plan)
-        seen[(label, index)][outcome] += 1
-        if args.json_out:
-            sent = recorder.sent
-            records.append({
-                "bench": "planner", "variant": label, "case": index, "kind": case["kind"],
-                "task": case["task"], "lang": case.get("lang", "de"), "rep": rep,
-                "model": sent.get("model"), "messages": sent.get("messages"),
-                "options": sent.get("options"),
-                "chat_kwargs": {k: v for k, v in sent.items()
-                                if k not in ("model", "messages", "options")},
-                "raw": recorder.raw, "parsed": plan, "outcome": outcome,
-                "checks": None if outcome == ERROR else {
-                    "hit": _hit(case, outcome, rule_role),
-                    # The name-free rule cannot know a bare instance name.
-                    "scored": not (label == "AFTER" and case.get("needs_name")),
-                },
-                "latency_s": latency,
-            })
-        print(f"\r{n}/{len(jobs)}", end="", file=sys.stderr)
+    def _write(**extra) -> None:
+        if not args.json_out:
+            return
+        Path(args.json_out).write_text(json.dumps({
+            "meta": {"bench": "planner", "model": args.model, "url": args.url,
+                     "url_style": "openai" if openai_style else "ollama", "reps": args.reps,
+                     "seed": args.seed, "cases_file": args.cases, "federation_role": rule_role,
+                     "orchestrator_typed_planner": settings.orchestrator_typed_planner,
+                     "typed_planner_ran": typed_ran, **extra},
+            "jobs": records,
+        }, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+        print(f"json-out: {len(records)} job(s) -> {args.json_out}", file=sys.stderr)
+
+    try:
+        for n, (label, index, rep) in enumerate(jobs, start=1):
+            case = cases[index]
+            recorder.answered = False
+            recorder.raw = None
+            started = time.perf_counter()
+            plan = await planners[label].detect_multi_domain(
+                case["task"], ollama, lang=case.get("lang", "de"))
+            latency = round(time.perf_counter() - started, 3)
+            if not recorder.answered:
+                outcome = ERROR
+            elif not plan and not plan_parsed(recorder.raw):
+                outcome = UNPARSED
+            elif not plan:
+                outcome = NO_PLAN
+            else:
+                outcome = "+".join(sq["role"] for sq in plan)
+            seen[(label, index)][outcome] += 1
+            if args.json_out:
+                sent = recorder.sent
+                records.append({
+                    "bench": "planner", "variant": label, "case": index, "kind": case["kind"],
+                    "task": case["task"], "lang": case.get("lang", "de"), "rep": rep,
+                    "model": sent.get("model"), "messages": sent.get("messages"),
+                    "options": sent.get("options"),
+                    "chat_kwargs": {k: v for k, v in sent.items()
+                                    if k not in ("model", "messages", "options")},
+                    "raw": recorder.raw, "parsed": plan, "outcome": outcome,
+                    "plan_parsed": outcome not in (ERROR, UNPARSED),
+                    "checks": None if outcome == ERROR else {
+                        "hit": _hit(case, outcome, rule_role),
+                        # The name-free rule cannot know a bare instance name.
+                        "scored": not (label == "AFTER" and case.get("needs_name")),
+                    },
+                    "latency_s": latency,
+                })
+            print(f"\r{n}/{len(jobs)}", end="", file=sys.stderr)
+    except BaseException as exc:
+        # A run that dies still writes what it collected.
+        _write(complete=False, aborted_by=f"{type(exc).__name__}: {exc}")
+        raise
     print(file=sys.stderr)
 
     totals: dict[tuple[str, str], list[int]] = defaultdict(lambda: [0, 0])
     print(f"model={args.model} url-style={'openai' if openai_style else 'ollama'} "
-          f"reps={args.reps} federation role={rule_role}")
+          f"reps={args.reps} federation role={rule_role} "
+          f"planner={'typed (JSON schema)' if typed_ran else 'free text'}"
+          + ("" if typed_ran or args.planner == "free" else " -- typed was asked for, but needs a /v1 endpoint"))
     print("PLANNER CALL ONLY -- not end to end: the router decides before it "
           "whether a turn gets here, the sub-agents act after it.\n")
     print(f"{'kind':7} " + " ".join(f"{label:34}" for label in planners) + " task")
@@ -289,18 +339,17 @@ async def main() -> int:
         print(f"{kind:7} " + "  ".join(
             f"{label} {totals[(label, kind)][0]}/{totals[(label, kind)][1]}"
             for label in planners))
+    unparsed = sum(c[UNPARSED] for c in seen.values())
+    if unparsed:
+        print(f"\n{unparsed} answer(s) the planner could not read -- counted as misses")
+    if args.reps > 1:
+        # The planner always sends temperature 0.
+        print(f"every call ran at temperature 0: the {args.reps} repetitions of a case are the "
+              "same sample asked again (they show stability), not independent trials")
     errors = sum(c[ERROR] for c in seen.values())
     if errors:
         print(f"\n🛑 {errors} call(s) did not come back -- those rows are not a measurement")
-    if args.json_out:
-        Path(args.json_out).write_text(json.dumps({
-            "meta": {"bench": "planner", "model": args.model, "url": args.url,
-                     "url_style": "openai" if openai_style else "ollama", "reps": args.reps,
-                     "seed": args.seed, "cases_file": args.cases, "federation_role": rule_role,
-                     "errors": errors},
-            "jobs": records,
-        }, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
-        print(f"json-out: {len(records)} job(s) -> {args.json_out}", file=sys.stderr)
+    _write(complete=True, unparsed=unparsed, errors=errors)
     return 1 if errors else 0
 
 

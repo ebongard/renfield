@@ -251,7 +251,9 @@ def _bench_flags(parser) -> bool:
 
 
 def _bench_wanted(args) -> bool:
-    return any(getattr(args, name, None) is not None for name in ("url", "model", "reps", "json_out"))
+    from _llm_quality_bench import runner_flags_used
+
+    return runner_flags_used(args)
 
 
 async def run_bench(fixture_path: Path, args) -> tuple[list[CaseResult], int]:

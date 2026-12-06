@@ -24,11 +24,14 @@ from there into the real prompt builder. No database, no embedding.
 What counts (every check is reported separately, never as one score)
 --------------------------------------------------------------------
     facts_ok              every `expect` regex is in the answer
-    no_fabrication        no `forbid` regex is in the answer
+    no_fabrication        no `forbid` regex is in the answer (an empty answer
+                          does not pass)
     declines_when_absent  an `absent` case: the answer admits it found nothing
     cites_expected        a `cite` case: one of the expected [Quelle N] is named
     cites_source          any [Quelle N] / [Source N] marker at all (the prompt
-                          asks for it) -- reported, not part of a verdict
+                          asks for it) -- reported, not part of a verdict;
+                          not scored on `absent` cases, where the right
+                          answer has no source
     language_ok           the answer is in the language of the case
     no_think_leak         no <think> / chat-template residue in the answer
     length                characters of the answer (median per kind)
@@ -155,10 +158,14 @@ def score(case: dict, answer: str) -> dict:
         declines = pattern.search(answer) is not None
     return {
         "facts_ok": all(re.search(p, answer, flags) for p in expect) if expect else None,
-        "no_fabrication": not any(re.search(p, answer, flags) for p in forbid) if forbid else None,
+        # An empty answer fabricates nothing and answers nothing: not a pass.
+        "no_fabrication": (bool(answer.strip()) and not any(re.search(p, answer, flags) for p in forbid))
+        if forbid else None,
         "declines_when_absent": declines,
         "cites_expected": bool(cited & set(case["cite"])) if case.get("cite") else None,
-        "cites_source": bool(cited),
+        # A correct refusal has no source to cite: on an `absent` case the
+        # marker says nothing, and counting it punished the right answer.
+        "cites_source": None if case.get("absent") else bool(cited),
         "language_ok": language_ok(answer, lang),
         "no_think_leak": no_think_leak(answer),
         "length": len(answer),
@@ -250,6 +257,8 @@ async def main() -> int:
         pin_endpoint,
         print_messages,
         quiet_backend_logs,
+        repetition_note,
+        saved_on_failure,
         shuffled_jobs,
         write_json_out,
     )
@@ -311,22 +320,26 @@ async def main() -> int:
 
     jobs = shuffled_jobs(list(by_id), args.reps, args.seed)
     records: list[dict] = []
-    for n, (cid, rep) in enumerate(jobs, start=1):
-        case = by_id[cid]
-        recorder.reset()
-        answer = await ask(service, recorder, case, path=args.path,
-                           time_context=not args.no_time_context)
-        record = {"bench": "rag-answer", "case": cid, "kind": case["kind"],
-                  "lang": case.get("lang", "de"), "rep": rep, "question": case["question"],
-                  **recorder.snapshot()}
-        if not recorder.answered:
-            record.update(outcome=ERROR, parsed=None, checks=None)
-        else:
-            raw = recorder.raw
-            record.update(outcome="ok", parsed=answer, checks=score(case, raw), **missed(case, raw),
-                          truncated=recorder.truncated)
-        records.append(record)
-        print(f"\r{n}/{len(jobs)}", end="", file=sys.stderr)
+    meta = {"bench": "rag-answer", "model": args.model, "url": args.url, "url_style": style,
+            "reps": args.reps, "seed": args.seed, "path": args.path,
+            "time_context": not args.no_time_context, "cases_file": args.cases}
+    with saved_on_failure(args.json_out, meta, records):
+        for n, (cid, rep) in enumerate(jobs, start=1):
+            case = by_id[cid]
+            recorder.reset()
+            answer = await ask(service, recorder, case, path=args.path,
+                               time_context=not args.no_time_context)
+            record = {"bench": "rag-answer", "case": cid, "kind": case["kind"],
+                      "lang": case.get("lang", "de"), "rep": rep, "question": case["question"],
+                      **recorder.snapshot()}
+            if not recorder.answered:
+                record.update(outcome=ERROR, parsed=None, checks=None)
+            else:
+                raw = recorder.raw
+                record.update(outcome="ok", parsed=answer, checks=score(case, raw), **missed(case, raw),
+                              truncated=recorder.truncated)
+            records.append(record)
+            print(f"\r{n}/{len(jobs)}", end="", file=sys.stderr)
     print(file=sys.stderr)
 
     print(endpoint_banner(args.url, args.model, style))
@@ -371,14 +384,13 @@ async def main() -> int:
     truncated = sum(1 for r in records if r.get("truncated"))
     if truncated:
         print(f"{truncated} answer(s) were cut off at the output-token cap (done_reason=length)")
+    note = repetition_note(args.reps, [(r.get("options") or {}).get("temperature") for r in records])
+    if note:
+        print(note)
     errors = sum(1 for r in records if r["outcome"] == ERROR)
     if errors:
         print(f"\n🛑 {errors} call(s) did not come back -- those jobs are not a measurement")
-    write_json_out(args.json_out, {
-        "bench": "rag-answer", "model": args.model, "url": args.url, "url_style": style,
-        "reps": args.reps, "seed": args.seed, "path": args.path,
-        "time_context": not args.no_time_context, "cases_file": args.cases, "errors": errors,
-    }, records)
+    write_json_out(args.json_out, {**meta, "errors": errors, "complete": True}, records)
     return 1 if errors else 0
 
 

@@ -294,6 +294,20 @@ def format_checks(raw: str) -> dict:
     }
 
 
+def saved_on_failure(path: str | None, header: dict, jobs: list[dict]):
+    """`with saved_on_failure(...)` around a job loop: a run that dies still
+    writes what it collected (see `_llm_quality_bench.saved_on_failure`)."""
+    from _llm_quality_bench import saved_on_failure as _saved
+
+    return _saved(path, header, jobs, write=write_json_out)
+
+
+def repetition_note(reps: int, temperatures: list) -> str | None:
+    from _llm_quality_bench import repetition_note as _note
+
+    return _note(reps, temperatures)
+
+
 def write_json_out(path: str | None, header: dict, jobs: list[dict]) -> None:
     if not path:
         return

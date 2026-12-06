@@ -194,8 +194,14 @@ dasjenige, das öfter leere oder unlesbare Antworten liefert.
 - Kleinere: `--timeout` oder `--seed` allein schaltet die alten Läufer nicht in den Messmodus;
   die Absichtsmessung bricht bei einer Antwort `null` ganz ab.
 
-Die Korrekturen stehen in #1723 aus. Das Urteil hängt nicht daran: es stützt sich auf Tempo,
-fehlende Bilder, fehlendes MTP und den Einrichtungsfehler.
+**Stand 2026-12-06:** Die Messskripte sind korrigiert (#1723): eine unlesbare Antwort besteht
+keine Abwesenheitsprüfung mehr und ist beim Planer ein Fehltreffer, die Schleifenprüfung verlangt
+eine gelesene Form, der Bildlauf erkennt gescheiterte Aufrufe selbst, „nennt Quelle" lässt die
+Fälle ohne Quelle aus, und jeder Bericht sagt, wenn seine Wiederholungen bei Temperatur 0 liefen.
+Die Zahlen in diesem Dokument stammen aus der ALTEN Zählweise und sind mit einem neuen Lauf nicht
+direkt vergleichbar: wer ein Modell gegen diese Tabellen hält, misst qwen3.6 mit denselben
+Skripten neu. Das Urteil hängt nicht daran: es stützt sich auf Tempo, fehlende Bilder, fehlendes
+MTP und den Einrichtungsfehler.
 
 ## 8. Rohdaten
 

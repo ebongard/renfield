@@ -111,6 +111,8 @@ from _llm_bench import (
     params_match,
     pin_endpoint,
     quiet_backend_logs,
+    repetition_note,
+    saved_on_failure,
     standin_manager,
     write_json_out,
 )
@@ -190,6 +192,20 @@ def offered_intents(lang: str) -> set[str]:
     from services.intent_registry import intent_registry
 
     return set(re.findall(r"(?m)^- ([\w.]+):", intent_registry.build_intent_prompt(lang=lang)))
+
+
+def parse_reply(raw: str) -> dict | None:
+    """The reply read with the backend's own parser; None when it holds no
+    intent object. The parser is written for an object: on a reply that is
+    valid JSON of another kind (`null`, `42`, a list) it raises instead of
+    returning None, and that reply is a miss, not the end of the run."""
+    from services.ollama_service import OllamaService
+
+    try:
+        parsed = OllamaService._parse_intent_json(raw)
+    except (TypeError, AttributeError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
 
 
 def rate(pair: list[int]) -> str:
@@ -279,55 +295,62 @@ async def main() -> int:
     jobs = [(index, rep) for index in range(len(cases)) for rep in range(args.reps)]
     random.Random(args.seed).shuffle(jobs)
     records: list[dict] = []
-    for n, (index, rep) in enumerate(jobs, start=1):
-        case = cases[index]
-        await llm_circuit_breaker.record_success()
-        if args.timeout:
-            try:
-                result = await asyncio.wait_for(run(case), timeout=args.timeout)
-            except TimeoutError:
-                result = None
-        else:
-            result = await run(case)
-        first = recorder.calls[0] if recorder.calls else {}
-        record = {
-            "case": case["id"], "category": case.get("category"), "rep": rep,
-            "lang": case.get("lang", "de"), "reachable": case["_reachable"],
-            "messages": first.get("messages"), "options": first.get("options"),
-            "chat_kwargs": first.get("kwargs"), "latency_s": first.get("latency_s"),
-            "calls": [{k: call.get(k) for k in ("raw", "thinking", "truncated", "latency_s", "error")}
-                      for call in recorder.calls],
-        }
-        if result is None or not recorder.answered or recorder.failed:
-            errors = [call["error"] for call in recorder.calls if "error" in call]
-            record.update(outcome=ERROR, error=errors[0] if errors else "no answer")
-        else:
-            raw = first["raw"]
-            parsed = ollama_module.OllamaService._parse_intent_json(raw)
-            intent = str(result.get("intent", ""))
-            ranked = [str(r.get("intent", "")) for r in result.get("_ranked_intents", [])] or [intent]
-            intent_ok = accepts(roles_config, case, intent)
-            params_ok, failed_params = None, []
-            if case.get("expected_params") and intent_ok:
-                params_ok, failed_params = params_match(
-                    case["expected_params"], result.get("parameters"))
-            checks = {
-                "intent_ok": intent_ok,
-                "params_ok": params_ok,
-                "ranked_ok": any(accepts(roles_config, case, name) for name in ranked),
-                "json_valid": isinstance(parsed, dict) and bool(parsed.get("intent")),
-                **format_checks(raw),
+    with saved_on_failure(args.json_out, header, records):
+        for n, (index, rep) in enumerate(jobs, start=1):
+            case = cases[index]
+            await llm_circuit_breaker.record_success()
+            if args.timeout:
+                try:
+                    result = await asyncio.wait_for(run(case), timeout=args.timeout)
+                except TimeoutError:
+                    result = None
+            else:
+                result = await run(case)
+            first = recorder.calls[0] if recorder.calls else {}
+            record = {
+                "case": case["id"], "category": case.get("category"), "rep": rep,
+                "lang": case.get("lang", "de"), "reachable": case["_reachable"],
+                "messages": first.get("messages"), "options": first.get("options"),
+                "chat_kwargs": first.get("kwargs"), "latency_s": first.get("latency_s"),
+                "calls": [{k: call.get(k) for k in ("raw", "thinking", "truncated", "latency_s", "error")}
+                          for call in recorder.calls],
             }
-            hit = intent_ok and params_ok is not False
-            record.update(
-                outcome="hit" if hit else "miss", raw=raw, thinking=first["thinking"],
-                truncated=first["truncated"], parsed=parsed,
-                result={k: v for k, v in result.items() if k != "_ranked_intents"},
-                ranked=ranked, got=intent, checks=checks, failed_params=failed_params)
-        records.append(record)
-        print(f"\r{n}/{len(jobs)}", end="", file=sys.stderr)
+            if result is None or not recorder.answered or recorder.failed:
+                errors = [call["error"] for call in recorder.calls if "error" in call]
+                record.update(outcome=ERROR, error=errors[0] if errors else "no answer")
+            else:
+                raw = first["raw"]
+                parsed = parse_reply(raw)
+                intent = str(result.get("intent", ""))
+                ranked = [str(r.get("intent", "")) for r in result.get("_ranked_intents", [])] or [intent]
+                # With no reply the parser could read, the intent is the
+                # function's own fallback (`general.conversation` after a
+                # parser exception, `general.unresolved` otherwise) -- not the
+                # model's, and a hit on every smalltalk case if it counted.
+                from_model = any(parse_reply(call.get("raw", "")) for call in recorder.calls)
+                intent_ok = from_model and accepts(roles_config, case, intent)
+                params_ok, failed_params = None, []
+                if case.get("expected_params") and intent_ok:
+                    params_ok, failed_params = params_match(
+                        case["expected_params"], result.get("parameters"))
+                checks = {
+                    "intent_ok": intent_ok,
+                    "params_ok": params_ok,
+                    "ranked_ok": from_model and any(accepts(roles_config, case, name) for name in ranked),
+                    "json_valid": isinstance(parsed, dict) and bool(parsed.get("intent")),
+                    **format_checks(raw),
+                }
+                hit = intent_ok and params_ok is not False
+                record.update(
+                    outcome="hit" if hit else "miss", raw=raw, thinking=first["thinking"],
+                    truncated=first["truncated"], parsed=parsed,
+                    result={k: v for k, v in result.items() if k != "_ranked_intents"},
+                    ranked=ranked, got=intent if from_model else "unparsable", checks=checks,
+                    failed_params=failed_params)
+            records.append(record)
+            print(f"\r{n}/{len(jobs)}", end="", file=sys.stderr)
     print(file=sys.stderr)
-    write_json_out(args.json_out, header, records)
+    write_json_out(args.json_out, {**header, "complete": True}, records)
 
     by_case: dict[str, list[dict]] = defaultdict(list)
     for record in records:
@@ -386,6 +409,9 @@ async def main() -> int:
     print(f"second calls (the function's own retry): {sum(len(r['calls']) > 1 for r in scored_all)}   "
           f"reasoning text returned beside the answer: {sum(bool(r['thinking']) for r in scored_all)}   "
           f"cut off at the token cap: {sum(bool(r['truncated']) for r in scored_all)}")
+    note = repetition_note(args.reps, [(r.get("options") or {}).get("temperature") for r in records])
+    if note:
+        print(note)
     errors = len(records) - len(scored_all)
     if errors:
         print(f"\n🛑 {errors} call(s) did not come back -- those jobs are not a measurement")

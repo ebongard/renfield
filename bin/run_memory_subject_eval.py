@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import sys
 from pathlib import Path
 
@@ -42,7 +43,22 @@ from utils.config import settings  # noqa: E402
 from utils.llm_client import extract_response_content, get_classification_chat_kwargs  # noqa: E402
 
 
-async def _subjects_for(svc, client, model, lang, user, assistant) -> list:
+def _holds_json_array(raw: str) -> bool:
+    """Is there a JSON array in the answer at all? The memory parser returns
+    [] for "nothing to remember" AND for "could not read it"."""
+    text = (raw or "").strip()
+    start, end = text.find("["), text.rfind("]")
+    if not 0 <= start < end:
+        return False
+    try:
+        return isinstance(json.loads(text[start:end + 1]), list)
+    except ValueError:
+        return False
+
+
+async def _subjects_for(svc, client, model, lang, user, assistant) -> tuple[list, bool]:
+    """The subjects of the extracted items, and whether the answer could be
+    parsed at all."""
     prompt = prompt_manager.get("memory", "extraction_prompt", lang=lang,
                                 user_message=user, assistant_response=assistant)
     system = prompt_manager.get("memory", "extraction_system", lang=lang)
@@ -51,12 +67,15 @@ async def _subjects_for(svc, client, model, lang, user, assistant) -> list:
         messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}],
         options={}, **get_classification_chat_kwargs(model),
     )
-    items = svc._parse_extraction_response(extract_response_content(resp))
-    return [i.get("subject") for i in items]
+    raw = extract_response_content(resp)
+    items = svc._parse_extraction_response(raw)
+    return [i.get("subject") for i in items], bool(items) or _holds_json_array(raw)
 
 
-def _check(case: dict, subjects: list, forbidden: set) -> list[str]:
-    fails = []
+def _check(case: dict, subjects: list, forbidden: set, *, parsed: bool = True) -> list[str]:
+    """`parsed=False` FAILS the case whatever it expects: an unreadable answer
+    has no subject, so the leak guard and `all_null` would pass on it."""
+    fails = [] if parsed else ["answer could not be parsed"]
     norm = [(s or "").strip() for s in subjects]
     # leak guard (always on unless explicitly disabled)
     if case.get("expect", {}).get("forbid_role_pronoun", True):
@@ -83,9 +102,9 @@ async def main(path: str) -> int:
         model = settings.memory_extraction_model or settings.ollama_model
         passed = 0
         for c in cases:
-            subs = await _subjects_for(svc, client, model, c.get("lang", "de"),
-                                       c["user"], c.get("assistant", "Ok."))
-            fails = _check(c, subs, forbidden)
+            subs, readable = await _subjects_for(svc, client, model, c.get("lang", "de"),
+                                                 c["user"], c.get("assistant", "Ok."))
+            fails = _check(c, subs, forbidden, parsed=readable)
             status = "PASS" if not fails else "FAIL"
             if not fails:
                 passed += 1
@@ -108,7 +127,9 @@ def _bench_flags(parser) -> bool:
 
 
 def _bench_wanted(args) -> bool:
-    return any(getattr(args, name, None) is not None for name in ("url", "model", "reps", "json_out"))
+    from _llm_quality_bench import runner_flags_used
+
+    return runner_flags_used(args)
 
 
 async def _bench(path: str, args) -> int:
@@ -130,17 +151,17 @@ async def _bench(path: str, args) -> int:
         for cid, rep in runner_jobs(list(by_id), args.reps, args.seed):
             c = by_id[cid]
             recorder.reset()
-            problem = None
+            problem, readable = None, True
             try:
-                subs = await _subjects_for(svc, client, model, c.get("lang", "de"),
-                                           c["user"], c.get("assistant", "Ok."))
+                subs, readable = await _subjects_for(svc, client, model, c.get("lang", "de"),
+                                                     c["user"], c.get("assistant", "Ok."))
             except Exception as exc:
                 subs, problem = [], f"{type(exc).__name__}: {exc}"
             record = {"runner": "memory_subject", "case": cid, "rep": rep, **recorder.snapshot()}
             if recorder.failed or not recorder.calls:
                 record.update(outcome=ERROR, parsed=None, checks=None, error=record.get("error") or problem)
             else:
-                fails = _check(c, subs, forbidden)
+                fails = _check(c, subs, forbidden, parsed=readable)
                 if problem:
                     fails = [*fails, f"unhandled exception: {problem}"]
                 record.update(outcome="FAIL" if fails else "PASS", parsed=subs,

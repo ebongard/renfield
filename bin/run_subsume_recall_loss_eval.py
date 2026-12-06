@@ -164,6 +164,27 @@ def load_cases(fixture: Path) -> list[dict]:
     return data.get("cases", [])
 
 
+class Unparseable(RuntimeError):
+    """An extraction answer nobody could read. It says nothing about loss:
+    an unreadable memory answer subsumes nothing and would read `lost=False`,
+    an unreadable KG answer captures nothing and would read as a loss."""
+
+
+def _holds_json_array(raw: str) -> bool:
+    """Is there a JSON array in the answer at all? The memory parser returns
+    [] for "nothing to remember" AND for "could not read it"."""
+    import json
+
+    text = (raw or "").strip()
+    start, end = text.find("["), text.rfind("]")
+    if not 0 <= start < end:
+        return False
+    try:
+        return isinstance(json.loads(text[start:end + 1]), list)
+    except ValueError:
+        return False
+
+
 async def _extract_memory(case: dict) -> list[dict]:
     from services.conversation_memory_service import ConversationMemoryService
     from services.prompt_manager import prompt_manager
@@ -185,7 +206,11 @@ async def _extract_memory(case: dict) -> list[dict]:
         options=prompt_manager.get_config("memory", "llm_options") or {},
         **get_classification_chat_kwargs(model),
     )
-    return svc._parse_extraction_response(extract_response_content(resp)) or []
+    raw = extract_response_content(resp)
+    items = svc._parse_extraction_response(raw) or []
+    if not items and not _holds_json_array(raw):
+        raise Unparseable("memory answer could not be parsed")
+    return items
 
 
 async def _extract_kg(case: dict) -> tuple[list[dict], list[dict]]:
@@ -211,7 +236,9 @@ async def _extract_kg(case: dict) -> tuple[list[dict], list[dict]]:
         options=prompt_manager.get_config("knowledge_graph", "llm_options") or {},
         **get_classification_chat_kwargs(model),
     )
-    parsed = svc._parse_extraction_response(extract_response_content(resp)) or {}
+    parsed = svc._parse_extraction_response(extract_response_content(resp))
+    if parsed is None:
+        raise Unparseable("KG answer could not be parsed")
     return parsed.get("entities", []), parsed.get("relations", [])
 
 
@@ -231,7 +258,10 @@ async def _rows(cases: list[dict], perfact: bool, verdicts: list[tuple[dict, dic
             yield row
         return
     for case in cases:
-        yield case, await run_case(case, perfact=perfact)
+        try:
+            yield case, await run_case(case, perfact=perfact)
+        except Unparseable:
+            yield case, None
 
 
 async def _main_legacy(cases: list[dict], verdicts: list[tuple[dict, dict | None]] | None = None) -> int:
@@ -248,7 +278,8 @@ async def _main_legacy(cases: list[dict], verdicts: list[tuple[dict, dict | None
         n_rows += 1
         if v is None:
             n_error += 1
-            print(f"{case['id']:28s} ERROR -- a call did not come back; not a measurement")
+            print(f"{case['id']:28s} ERROR -- a call did not come back or its answer "
+                  "could not be parsed; not a measurement")
             continue
         n_subsumed += int(v["subsumed"])
         n_captured += int(v["captured"])
@@ -277,7 +308,7 @@ async def _main_legacy(cases: list[dict], verdicts: list[tuple[dict, dict | None
               f"= {100*n_captured/n_subsumed:.0f}%")
     print(f"unexpected losses (control cases): {n_unexpected}")
     if n_error:
-        print(f"ERROR rows (call did not come back, counted nowhere above): {n_error}")
+        print(f"ERROR rows (call did not come back or answer unparseable, counted nowhere above): {n_error}")
     return 1 if n_unexpected or n_error else 0
 
 
@@ -307,7 +338,8 @@ async def _main_perfact(cases: list[dict], verdicts: list[tuple[dict, dict | Non
         n_rows += 1
         if v is None:
             n_error += 1
-            print(f"{case['id']:28s} ERROR -- a call did not come back; not a measurement")
+            print(f"{case['id']:28s} ERROR -- a call did not come back or its answer "
+                  "could not be parsed; not a measurement")
             continue
         n_subsumed += int(v["subsumed"])
         n_kept += int(v["kept_flat"])
@@ -349,7 +381,8 @@ async def _main_perfact(cases: list[dict], verdicts: list[tuple[dict, dict | Non
     print(f"  hard-invariant violations (loss with 0 captured relations — must be 0): "
           f"{n_invariant_violation}")
     if n_error:
-        print(f"  ERROR rows (call did not come back, counted nowhere above): {n_error}")
+        print("  ERROR rows (call did not come back or answer unparseable, "
+              f"counted nowhere above): {n_error}")
     return 1 if n_invariant_violation or n_error else 0
 
 
@@ -365,7 +398,9 @@ def _bench_flags(parser) -> bool:
 
 
 def _bench_wanted(args) -> bool:
-    return any(getattr(args, name, None) is not None for name in ("url", "model", "reps", "json_out"))
+    from _llm_quality_bench import runner_flags_used
+
+    return runner_flags_used(args)
 
 
 async def _bench(cases: list[dict], args) -> int:
@@ -380,17 +415,19 @@ async def _bench(cases: list[dict], args) -> int:
     collected: dict[tuple[str, int], dict | None] = {}
     for cid, rep in runner_jobs(list(by_id), args.reps, args.seed):
         recorder.reset()
-        problem = None
+        problem, unreadable = None, False
         try:
             verdict = await run_case(by_id[cid], perfact=args.perfact)
         except Exception as exc:
             verdict, problem = None, f"{type(exc).__name__}: {exc}"
+            unreadable = isinstance(exc, Unparseable) and not recorder.failed
         failed = verdict is None or recorder.failed or len(recorder.calls) < 2
         collected[(cid, rep)] = None if failed else verdict
         snapshot = recorder.snapshot()
         snapshot.setdefault("calls", list(recorder.calls))  # memory call, then KG call
         records.append({"runner": "subsume_recall_loss", "case": cid, "rep": rep, **snapshot,
-                        "outcome": ERROR if failed else "ok", "parsed": None if failed else verdict,
+                        "outcome": ("unparseable" if unreadable else ERROR) if failed else "ok",
+                        "parsed": None if failed else verdict,
                         "checks": None if failed else {
                             "lost": verdict["lost"],
                             "loss_expected": bool(by_id[cid].get("expect", {}).get("loss_expected", False))},

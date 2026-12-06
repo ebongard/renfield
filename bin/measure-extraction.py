@@ -53,6 +53,11 @@ plus the checks of the suite, each reported separately as hits/possible:
     kgquery    entities (expected names found), exact (those and no others),
                no_generic (no generic term extracted), empty_when_none
 
+An answer the backend parser could not use at all is `unparseable`: it stays in
+the table, and it FAILS the checks that ask for the absence of something
+(`no_extra`, `nothing_invented`, `forbidden_absent`, `empty_when_none`, ...) --
+an answer nobody could read contains nothing and would pass each of them.
+
 The checks are regexes and comparisons against a fixture -- blunt on purpose.
 `--json-out` keeps the raw text of every job; read it before believing a
 number.
@@ -142,6 +147,7 @@ class DocFacts:
     checks = ("ob_found", "ob_kind", "ob_amount", "ob_legal_gate", "ob_no_extra",
               "facts_party", "facts_date", "facts_amount", "facts_reference",
               "excerpts_verbatim", "forbidden_absent")
+    absence_checks = ("ob_no_extra", "forbidden_absent")
     fact_groups = ("party", "date", "amount", "reference")
     fact_categories = ("party", "date", "amount", "identifier", "reference", "status", "other")
 
@@ -165,7 +171,11 @@ class DocFacts:
         try:
             facts = await extractor._extract_llm(self.documents[case["doc"]]["text"], lang=self.lang(case))
         except Exception:
-            # A failed call (the recorder knows) or an unparseable answer.
+            # A failed call (the recorder knows) or an answer the extractor
+            # could not parse (it raises ValueError and the payload below is
+            # None). Anything else is a fault of the bench, not of the model.
+            if not recorder.failed and _parse_llm_json(recorder.raw) is not None:
+                raise
             facts = []
         return _parse_llm_json(recorder.raw), facts
 
@@ -462,7 +472,9 @@ class PdfSplit:
                 self._lines(case), start_page=1, end_page=len(case["pages"]),
                 carry_start=None, llm_client=recorder, lang=self.lang(case))
         except Exception:
-            raw = None  # the call failed; the recorder knows
+            if not recorder.failed:
+                raise  # not the call: a fault of the bench, not a model miss
+            raw = None
         return raw, raw
 
     def schema_ok(self, payload: Any) -> bool:
@@ -512,6 +524,7 @@ class Minutes:
     dry_reply = '{"summary": "", "decisions": [], "action_items": []}'
     checks = ("decisions", "actions", "owners", "due", "no_extra", "nothing_invented",
               "owners_named", "summary_present")
+    absence_checks = ("no_extra", "nothing_invented")
 
     def __init__(self, directory: Path):
         self.cases = json.loads((directory / "minutes.json").read_text(encoding="utf-8"))["cases"]
@@ -597,6 +610,9 @@ class KgQuery:
     json_type = list
     dry_reply = "[]"
     checks = ("entities", "exact", "no_generic", "empty_when_none")
+    # `exact` too: with nothing expected it is "nothing extra", which holds
+    # for an answer that could not be read.
+    absence_checks = ("exact", "no_generic", "empty_when_none")
 
     def __init__(self, directory: Path):
         self.cases = json.loads((directory / "kgquery.json").read_text(encoding="utf-8"))["cases"]
@@ -659,16 +675,32 @@ def _cell(pair: list[int]) -> str:
 
 
 async def run_job(suite, case: dict, recorder) -> dict:
-    """One job: the real function, then the common and the suite checks."""
-    from _llm_quality_bench import ERROR, json_flags, no_think_leak
+    """One job: the real function, then the common and the suite checks.
+
+    `ERROR` is a job that is no measurement: the call did not come back, or
+    the function under test or the scoring raised. The second kind carries the
+    exception in `error` and is printed with the report -- it is a fault of the
+    bench or the fixture, or the backend choking on what the model sent, and
+    which of the two is not for a silent "miss" to decide. An answer that came
+    back and could not be parsed IS a measurement: `unparseable`, and it
+    passes none of the suite's absence checks."""
+    from _llm_quality_bench import ERROR, fail_unparsed, json_flags, no_think_leak
 
     recorder.reset(suite.dry_reply)
-    payload, result = await suite.run(case, recorder)
-    record = {"suite": suite.name, "case": case["id"], "lang": suite.lang(case), **recorder.snapshot()}
-    if not recorder.answered:
+    base = {"suite": suite.name, "case": case["id"], "lang": suite.lang(case)}
+    try:
+        payload, result = await suite.run(case, recorder)
+        answered = recorder.answered
+        checks, detail = suite.score(case, payload, result) if answered else (None, None)
+    except Exception as exc:
+        return {**base, **recorder.snapshot(), "outcome": ERROR, "parsed": None, "payload": None,
+                "checks": None, "raised": True, "error": f"{type(exc).__name__}: {exc}"}
+    record = {**base, **recorder.snapshot()}
+    if not answered:
         record.update(outcome=ERROR, parsed=None, payload=None, checks=None)
         return record
-    checks, detail = suite.score(case, payload, result)
+    if payload is None:
+        checks = fail_unparsed(checks, getattr(suite, "absence_checks", ()))
     record.update(
         outcome="ok" if payload is not None else "unparseable",
         payload=payload,
@@ -721,6 +753,8 @@ async def main() -> int:
         pin_endpoint,
         print_messages,
         quiet_backend_logs,
+        repetition_note,
+        saved_on_failure,
         shuffled_jobs,
         write_json_out,
     )
@@ -774,11 +808,14 @@ async def main() -> int:
     by_key = {(name, case["id"]): case for name in suites for case in selected[name]}
     jobs = shuffled_jobs(list(by_key), args.reps, args.seed)
     records: list[dict] = []
-    for n, ((name, cid), rep) in enumerate(jobs, start=1):
-        record = await run_job(suites[name], by_key[(name, cid)], recorder)
-        record["rep"] = rep
-        records.append(record)
-        print(f"\r{n}/{len(jobs)}", end="", file=sys.stderr)
+    meta = {"bench": "extraction", "suites": wanted, "model": args.model, "url": args.url,
+            "url_style": style, "reps": args.reps, "seed": args.seed, "cases_dir": args.cases}
+    with saved_on_failure(args.json_out, meta, records):
+        for n, ((name, cid), rep) in enumerate(jobs, start=1):
+            record = await run_job(suites[name], by_key[(name, cid)], recorder)
+            record["rep"] = rep
+            records.append(record)
+            print(f"\r{n}/{len(jobs)}", end="", file=sys.stderr)
     print(file=sys.stderr)
 
     print(endpoint_banner(args.url, args.model, style))
@@ -787,14 +824,17 @@ async def main() -> int:
     for name, suite in suites.items():
         if selected[name]:
             report(suite, selected[name], records, args.reps)
+    note = repetition_note(args.reps, [(r.get("options") or {}).get("temperature") for r in records])
+    if note:
+        print(f"\n{note}")
     errors = sum(1 for r in records if r["outcome"] == ERROR)
+    raised = sorted({f"{r['suite']}/{r['case']}: {r['error']}" for r in records if r.get("raised")})
     if errors:
-        print(f"\n🛑 {errors} call(s) did not come back -- those jobs are not a measurement")
-    write_json_out(args.json_out, {
-        "bench": "extraction", "suites": wanted, "model": args.model, "url": args.url,
-        "url_style": style, "reps": args.reps, "seed": args.seed, "cases_dir": args.cases,
-        "errors": errors,
-    }, records)
+        print(f"\n🛑 {errors} job(s) are not a measurement: the call did not come back"
+              + (", or the code raised:" if raised else ""))
+        for line in raised:
+            print(f"   {line}")
+    write_json_out(args.json_out, {**meta, "errors": errors, "complete": True}, records)
     return 1 if errors else 0
 
 

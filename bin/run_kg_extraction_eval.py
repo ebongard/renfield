@@ -64,13 +64,22 @@ def _relation_matches(rel: dict, spec: dict) -> bool:
     return True
 
 
+UNPARSED = "answer could not be parsed"
+
+
 def check_expectations(
     entities: list[dict],
     relations: list[dict],
     expect: dict,
+    *,
+    parsed: bool = True,
 ) -> tuple[bool, list[str]]:
-    """Apply a case's expect-block to extracted entities/relations. Pure."""
-    failures: list[str] = []
+    """Apply a case's expect-block to extracted entities/relations. Pure.
+
+    `parsed=False`: the model's answer could not be read. Such a case FAILS
+    whatever it expects -- an unreadable answer holds no entity, so every
+    `*_must_not_include` and `entity_count_at_most` would pass on it."""
+    failures: list[str] = [] if parsed else [UNPARSED]
 
     for spec in expect.get("entities_must_include", []):
         if not any(_entity_matches(e, spec) for e in entities):
@@ -107,8 +116,9 @@ def load_cases(fixture: Path) -> list[dict]:
     return data.get("cases", [])
 
 
-async def _extract(case: dict) -> tuple[list[dict], list[dict]]:
-    """Run the real extraction prompt+LLM+parse for one case (needs Ollama)."""
+async def _extract(case: dict) -> tuple[list[dict], list[dict], bool]:
+    """Run the real extraction prompt+LLM+parse for one case (needs Ollama).
+    The third value says whether the answer could be parsed at all."""
     from services.knowledge_graph_service import KnowledgeGraphService
     from services.prompt_manager import prompt_manager
     from utils.config import settings
@@ -132,8 +142,10 @@ async def _extract(case: dict) -> tuple[list[dict], list[dict]]:
         options=prompt_manager.get_config("knowledge_graph", "llm_options") or {},
         **get_classification_chat_kwargs(model),
     )
-    parsed = svc._parse_extraction_response(extract_response_content(resp)) or {}
-    return parsed.get("entities", []), parsed.get("relations", [])
+    parsed = svc._parse_extraction_response(extract_response_content(resp))
+    if parsed is None:
+        return [], [], False
+    return parsed.get("entities", []), parsed.get("relations", []), True
 
 
 def _bench_flags(parser) -> bool:
@@ -148,7 +160,9 @@ def _bench_flags(parser) -> bool:
 
 
 def _bench_wanted(args) -> bool:
-    return any(getattr(args, name, None) is not None for name in ("url", "model", "reps", "json_out"))
+    from _llm_quality_bench import runner_flags_used
+
+    return runner_flags_used(args)
 
 
 async def _bench(cases: list[dict], args) -> int:
@@ -163,16 +177,16 @@ async def _bench(cases: list[dict], args) -> int:
     for cid, rep in runner_jobs(list(by_id), args.reps, args.seed):
         case = by_id[cid]
         recorder.reset()
-        problem = None
+        problem, readable = None, True
         try:
-            entities, relations = await _extract(case)
+            entities, relations, readable = await _extract(case)
         except Exception as exc:
             entities, relations, problem = [], [], f"{type(exc).__name__}: {exc}"
         record = {"runner": "kg_extraction", "case": cid, "rep": rep, **recorder.snapshot()}
         if recorder.failed or not recorder.calls:
             record.update(outcome=ERROR, parsed=None, checks=None, error=record.get("error") or problem)
         else:
-            passed, failures = check_expectations(entities, relations, case["expect"])
+            passed, failures = check_expectations(entities, relations, case["expect"], parsed=readable)
             if problem:
                 passed, failures = False, [*failures, f"unhandled exception: {problem}"]
             record.update(outcome="PASS" if passed else "FAIL",
@@ -224,8 +238,8 @@ def main() -> int:
 
     failed = 0
     for case in cases:
-        entities, relations = asyncio.run(_extract(case))
-        passed, failures = check_expectations(entities, relations, case["expect"])
+        entities, relations, readable = asyncio.run(_extract(case))
+        passed, failures = check_expectations(entities, relations, case["expect"], parsed=readable)
         status = "PASS" if passed else "FAIL"
         print(f"[{status}] {case['id']}")
         for f in failures:
