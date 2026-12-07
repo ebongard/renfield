@@ -561,6 +561,24 @@ def _collect_tool_artifacts(tool_results: list) -> list:
     return artifacts
 
 
+def _note_agent_step(step, outcomes: list, aborted_tools: set, tool_results: list) -> None:
+    """What one step of the agent loop adds to the verdict on the turn.
+
+    🛑 The abort reason is read from ANY step. The loop sets it on the `error`
+    step that announces the abort; read only from `tool_result` steps -- as it
+    was -- it was never seen, and `_failed_agent_actions` got an empty set in
+    every turn.
+    """
+    if step.abort_reason and step.tool:
+        # The loop stopped ITSELF -- the repetitions before that are its own,
+        # not the tool's.
+        aborted_tools.add(step.tool)
+    if step.step_type == "tool_result":
+        outcomes.append((step.tool, step.success))
+        if step.success and step.data:
+            tool_results.append((step.tool, step.data))
+
+
 def _failed_agent_actions(outcomes: list, aborted_tools: set | None = None) -> list:
     """Which ACTIONS of this agent turn ended in failure.
 
@@ -2401,14 +2419,8 @@ async def websocket_endpoint(
                                 deferred_paperless_confirm = step.data
                             else:
                                 await websocket.send_json(step_to_ws_message(step))
-                            if step.step_type == "tool_result":
-                                agent_tool_outcomes.append((step.tool, step.success))
-                                if step.abort_reason and step.tool:
-                                    # The loop stopped ITSELF -- the repetitions
-                                    # before that are its own, not the tool's.
-                                    agent_aborted_tools.add(step.tool)
-                                if step.success and step.data:
-                                    agent_tool_results.append((step.tool, step.data))
+                            _note_agent_step(
+                                step, agent_tool_outcomes, agent_aborted_tools, agent_tool_results)
                             if step.step_type in ("tool_call", "tool_result"):
                                 agent_steps_count += 1
 
@@ -2623,14 +2635,8 @@ async def websocket_endpoint(
 
                         ws_msg = step_to_ws_message(step)
                         await websocket.send_json(ws_msg)
-                        if step.step_type == "tool_result":
-                            agent_tool_outcomes.append((step.tool, step.success))
-                            if step.abort_reason and step.tool:
-                                # The loop stopped ITSELF -- the repetitions
-                                # before that are its own, not the tool's.
-                                agent_aborted_tools.add(step.tool)
-                            if step.success and step.data:
-                                agent_tool_results.append((step.tool, step.data))
+                        _note_agent_step(
+                            step, agent_tool_outcomes, agent_aborted_tools, agent_tool_results)
                         if step.step_type in ("tool_call", "tool_result"):
                             agent_steps_count += 1
                         # Track last media room from agent tool call parameters

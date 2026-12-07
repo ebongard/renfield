@@ -544,6 +544,7 @@ de:
 
   # Summary system message
   summary_system_message: "Du bist ein hilfreicher Assistent. Antworte natürlich auf Deutsch."
+  summary_preview_follows: "(Eine Vorschau zur Bestätigung wird dem Nutzer direkt danach wörtlich gezeigt. Gib sie nicht wieder und behaupte nicht, der Vorgang sei abgeschlossen.)"
 
   # Retry nudge prompt (appended when LLM returns empty)
   retry_nudge: "\n\nDu MUSST jetzt mit einem JSON-Objekt antworten. Was ist der nächste Schritt?"
@@ -1228,6 +1229,7 @@ en:
 
   # Summary system message
   summary_system_message: "You are a helpful assistant. Answer naturally in English."
+  summary_preview_follows: "(A preview for confirmation is shown to the user verbatim right after this. Do not repeat it and do not claim the operation is finished.)"
 
   # Retry nudge prompt (appended when LLM returns empty)
   retry_nudge: "\n\nYou MUST now respond with a JSON object. What is the next step?"

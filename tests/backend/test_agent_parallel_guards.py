@@ -24,6 +24,8 @@ SEARCH = "mcp.paperless.search_documents"
 MAIL = "mcp.email.send_email"
 ANSWER = json.dumps({"action": "final_answer", "answer": "Fertig.", "reason": "r"})
 OK = {"success": True, "message": "erledigt", "action_taken": True}
+PREVIEW = {"success": True, "message": "Vorschau: Titel A / Titel B", "action_taken": False,
+           "data": {"action_required": "paperless_confirm", "confirm": {"fields": []}}}
 
 
 def _registry(*names: str) -> AgentToolRegistry:
@@ -93,6 +95,8 @@ def run(monkeypatch):
         async def _execute(intent_data, **_kw):
             executed.append(intent_data)
             outcome = (results or {}).get(intent_data["intent"], OK)
+            if isinstance(outcome, list):  # one outcome per call, the last one stays
+                outcome = outcome.pop(0) if len(outcome) > 1 else outcome[0]
             if isinstance(outcome, Exception):
                 raise outcome
             return dict(outcome)
@@ -334,14 +338,64 @@ class TestLoopGuards:
         assert len(executed) == 5
         assert steps[-1].content == "Fertig."
 
-    def test_step_signatures_ignore_the_order_inside_a_list(self):
+    def test_the_repeat_guard_compares_steps_and_ignores_the_order_inside_a_list(self):
         context = AgentContext(original_message="x")
         for number, tools in enumerate([[LIGHT, SEARCH], [SEARCH, LIGHT], [LIGHT, SEARCH]], start=1):
             for tool in tools:
                 context.steps.append(AgentStep(step_number=number, step_type="tool_call", tool=tool, parameters={}))
-        assert context.detect_repeated_step(3)
-        assert not context.detect_infinite_loop(3)  # the call-wise guard never saw it
+        # The calls end on SEARCH, LIGHT, SEARCH: no call three times running.
+        assert context.looping_tool(3) == LIGHT and context.detect_infinite_loop(3)
         assert context.count_tool_steps(LIGHT) == 3
+
+    async def test_a_call_repeated_across_single_and_parallel_steps_is_stopped(self, run):
+        """Alternating between the two shapes used to slip past both guards
+        and ran on to the five-step limit."""
+        single = json.dumps({**_call(SEARCH, query="a"), "reason": "r"})
+        steps, executed, _llm = await run(
+            [single, _parallel(_call(SEARCH, query="a"), _call(LIGHT)), single, ANSWER], [SEARCH, LIGHT])
+        assert len(executed) == 4
+        assert [(s.tool, s.abort_reason) for s in steps if s.step_type == "error"] == [(SEARCH, "loop_detected")]
+
+    async def test_a_call_repeated_next_to_changing_siblings_is_stopped_and_named(self, run):
+        lists = [_parallel(_call(LIGHT), _call(SEARCH, query=str(n))) for n in range(6)]
+        steps, executed, _llm = await run(lists, [SEARCH, LIGHT])
+        assert len(executed) == 6
+        assert [(s.tool, s.abort_reason) for s in steps if s.step_type == "error"] == [(LIGHT, "loop_detected")]
+
+    async def test_NEGATIVE_the_same_tool_with_other_arguments_in_between_is_no_loop(self, run):
+        single = json.dumps({**_call(SEARCH, query="a"), "reason": "r"})
+        steps, executed, _llm = await run(
+            [single, _parallel(_call(SEARCH, query="b"), _call(LIGHT)), single, ANSWER], [SEARCH, LIGHT])
+        assert len(executed) == 4 and steps[-1].content == "Fertig."
+        assert not [s for s in steps if s.step_type == "error"]
+
+
+class TestTheVerdictOnTheTurn:
+    """`chat_handler` reads the loop's own abort off the steps (#1426)."""
+
+    @staticmethod
+    def _verdict(steps):
+        from api.websocket.chat_handler import _failed_agent_actions, _note_agent_step
+
+        outcomes, aborted, results = [], set(), []
+        for step in steps:
+            _note_agent_step(step, outcomes, aborted, results)
+        return _failed_agent_actions(outcomes, aborted), aborted
+
+    async def test_a_tool_that_worked_before_the_loop_abort_is_not_a_failed_action(self, run):
+        """The abort reason sits on the `error` step. Read only from
+        `tool_result` steps, it was never seen."""
+        failed = {"success": False, "message": "kaputt", "action_taken": False}
+        single = json.dumps({**_call(LIGHT), "reason": "r"})
+        steps, executed, _llm = await run([single], [LIGHT], {LIGHT: [OK, failed]})
+        assert len(executed) == 3 and _results(steps) == [(LIGHT, True), (LIGHT, False), (LIGHT, False)]
+        assert self._verdict(steps) == ([], {LIGHT})
+
+    async def test_NEGATIVE_a_tool_that_failed_without_an_abort_is_a_failed_action(self, run):
+        failed = {"success": False, "message": "kaputt", "action_taken": False}
+        steps, _executed, _llm = await run(
+            [json.dumps({**_call(LIGHT), "reason": "r"}), ANSWER], [LIGHT], {LIGHT: failed})
+        assert self._verdict(steps) == ([LIGHT], set())
 
 
 class TestWhatTheListMayHold:
@@ -425,13 +479,40 @@ class TestWhatTheListMayHold:
         assert executed == [] and steps[-1].content == "Fertig."
 
     async def test_a_preview_in_a_parallel_step_is_relayed_verbatim_and_ends_the_turn(self, run):
-        preview = {"success": True, "message": "Vorschau: Titel A / Titel B", "action_taken": False,
-                   "data": {"action_required": "paperless_confirm", "confirm": {"fields": []}}}
         steps, executed, llm = await run(
-            [_parallel(_call(SEARCH), _call(LIGHT)), ANSWER], [SEARCH, LIGHT], {SEARCH: preview})
+            [_parallel(_call(SEARCH), _call(LIGHT)), ANSWER], [SEARCH, LIGHT],
+            {SEARCH: PREVIEW, LIGHT: ConnectionError("down")})
+        # Nothing a sibling found: no call beyond the step itself.
         assert len(executed) == 2 and llm.calls == 1
         assert [s.step_type for s in steps][-2:] == ["final_answer", "paperless_confirm"]
-        assert steps[-2].content == "Vorschau: Titel A / Titel B"
+        assert steps[-2].content == PREVIEW["message"]
+
+    async def test_what_the_siblings_of_a_preview_found_is_told_before_it(self, run):
+        """The turn ends on the preview, and a sibling is a request of its
+        own: its result used to be dropped without a word."""
+        found = {"success": True, "message": "3 Termine morgen", "action_taken": False}
+        steps, _executed, llm = await run(
+            [_parallel(_call(SEARCH), _call(LIGHT)), "Morgen stehen drei Termine an."], [SEARCH, LIGHT],
+            {SEARCH: PREVIEW, LIGHT: found})
+        assert llm.calls == 2
+        assert steps[-2].content == "Morgen stehen drei Termine an.\n\n" + PREVIEW["message"]
+        assert steps[-1].step_type == "paperless_confirm"
+        # The model words the sibling; the preview itself never passes through it.
+        assert "3 Termine morgen" in llm.prompts[-1] and PREVIEW["message"] not in llm.prompts[-1]
+        assert prompt_manager.get("agent", "summary_preview_follows", lang="de") in llm.prompts[-1]
+
+    async def test_a_preview_stands_alone_when_wording_the_siblings_fails(self, run):
+        steps, _executed, _llm = await run(
+            [_parallel(_call(SEARCH), _call(LIGHT)), ""], [SEARCH, LIGHT], {SEARCH: PREVIEW})
+        assert steps[-2].content == PREVIEW["message"]
+
+    async def test_every_preview_of_a_step_is_shown(self, run):
+        other = {**PREVIEW, "message": "Vorschau: Titel C"}
+        steps, _executed, llm = await run(
+            [_parallel(_call(SEARCH), _call(LIGHT)), ANSWER], [SEARCH, LIGHT], {SEARCH: PREVIEW, LIGHT: other})
+        assert llm.calls == 1
+        assert steps[-2].content == PREVIEW["message"] + "\n\nVorschau: Titel C"
+        assert [s.step_type for s in steps].count("paperless_confirm") == 1
 
     async def test_a_wrapped_final_answer_is_the_answer(self, run):
         steps, executed, _llm = await run(

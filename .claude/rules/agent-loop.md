@@ -185,8 +185,11 @@ nicht mehr aus: Ergebnis `success=True` mit `background_job_already_started` aus
   Antwort `action` UND `actions` trug.
 - Ein neuer Riegel im Einzelpfad gehört auch in den Parallelzweig. Geteilt sind `_prepare_tool_call` (Anhänge,
   `$blob:`), `_summarize_tool_result` (Dateien in den Blob-Speicher, je Aufruf ein eigener Schlüssel) und
-  `_tool_error_result`. Die Schleifenriegel zählen je SCHRITT, auch im Einzelpfad (`count_tool_steps`): dreimal
-  `[A, B]` endet auf `B, A, B`; leer ist ein Werkzeug in einem Schritt nur, wenn ALLE seine Aufrufe leer waren.
+  `_tool_error_result`. Die Schleifenriegel zählen je SCHRITT (`count_tool_steps`); leer ist ein Werkzeug in
+  einem Schritt nur, wenn ALLE seine Aufrufe leer waren.
+- EIN Wiederholungsriegel für beide Pfade: `looping_tool` — derselbe Aufruf in JEDEM der letzten drei Schritte.
+  Ein Vergleich je Aufruf übersah `[A, B]` dreimal (endet auf `B, A, B`), einer je Schritt den Wechsel
+  `A`, `[A, B]`, `A`.
 - 🛑 Hintergrundjob: das Geschwister in derselben Liste läuft nicht, übernimmt aber den AUSGANG des ersten Starts.
   Ein vorab gemeldetes „läuft bereits" nach gescheitertem Start sperrte den Scan für den ganzen Zug.
 - 🛑 `AGENT_MAX_PARALLEL_CALLS` (5): eine längere Liste führt NICHTS aus. Derselbe Aufruf zweimal in einer Liste
@@ -196,5 +199,8 @@ nicht mehr aus: Ergebnis `success=True` mit `background_job_already_started` aus
 - Ein Eintrag läuft als Einzelaufruf; Unbekanntes wird beim Namen bzw. nach FORM gemeldet (nie der Inhalt eines
   Eintrags); eine eingewickelte `final_answer` ist die Antwort; `action` auf oberster Ebene gilt, wenn in der
   Liste nichts lauffähig ist. Parameter, die kein Objekt sind, führen das Werkzeug NICHT mit Vorgaben aus.
-- Offen: eine `action_required`-Vorschau im Parallelschritt beendet den Zug, ohne die Geschwister zu nennen;
-  ein Wechsel Einzel-/Parallelaufruf desselben Werkzeugs läuft bis zur Fünf-Schritte-Grenze.
+- Vorschau (`action_required`) im Parallelschritt: JEDE Vorschau des Schritts wird wörtlich gezeigt (jede hat
+  eine offene Anfrage hinterlassen), eine Bestätigungskarte. Was die Geschwister ergaben, steht davor — in einer
+  Liste ist kein Eintrag Mittel für einen anderen, und der Zug endet hier. Die Vorschau selbst geht nie durchs Modell.
+- 🛑 `abort_reason` steht am `error`-Schritt des Abbruchs. `chat_handler._note_agent_step` liest ihn von JEDEM
+  Schritt; nur an `tool_result` gelesen, griff die Ausnahme aus #1426 nie.

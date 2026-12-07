@@ -319,48 +319,29 @@ class AgentContext:
         self.invalid_tool_attempts[tool] = self.invalid_tool_attempts.get(tool, 0) + 1
         return sum(self.invalid_tool_attempts.values())
 
-    def detect_infinite_loop(self, min_repetitions: int = 3) -> bool:
-        """
-        Detect if the agent is stuck in an infinite loop.
+    def looping_tool(self, min_repetitions: int = 3) -> str | None:
+        """The tool of a call the agent made in EACH of its last N steps --
+        same tool, same parameters --, or None.
 
-        Checks if the last N tool calls are identical (same tool + same parameters).
-
-        Args:
-            min_repetitions: Minimum number of identical calls to trigger detection
-
-        Returns:
-            True if infinite loop detected, False otherwise
-        """
-        # Get recent tool calls
-        tool_calls = [
-            (s.tool, json.dumps(s.parameters or {}, sort_keys=True))
-            for s in self.steps
-            if s.step_type == "tool_call"
-        ]
-
-        if len(tool_calls) < min_repetitions:
-            return False
-
-        # Check if last N calls are identical
-        recent = tool_calls[-min_repetitions:]
-        return len(set(recent)) == 1
-
-    def detect_repeated_step(self, min_repetitions: int = 3) -> bool:
-        """Whether the last N STEPS made the same tool calls.
-
-        The step-wise form of `detect_infinite_loop`, which compares single
-        calls: three times `[A, B]` in parallel ends on `B, A, B` and never
-        looks identical to it. The calls of a step compare as a set -- the
-        order inside a parallel list carries no meaning."""
-        per_step: dict[int, list[tuple[str, str]]] = {}
+        One guard for the single and the parallel path, and so for a turn
+        that alternates between them: compared are the steps, and a call
+        repeats when every one of them contains it. Three times `[A, B]` ends
+        on the calls `B, A, B`; `A`, `[A, B]`, `A` is no step repeated. Both
+        are the same call made three times running."""
+        per_step: dict[int, set[tuple[str, str]]] = {}
         for s in self.steps:
             if s.step_type == "tool_call":
-                per_step.setdefault(s.step_number, []).append(
+                per_step.setdefault(s.step_number, set()).add(
                     (s.tool or "", json.dumps(s.parameters or {}, sort_keys=True, default=str)))
-        signatures = [tuple(sorted(calls)) for calls in per_step.values()]
-        if len(signatures) < min_repetitions:
-            return False
-        return len(set(signatures[-min_repetitions:])) == 1
+        recent = list(per_step.values())[-min_repetitions:]
+        if len(recent) < min_repetitions:
+            return None
+        repeated = set.intersection(*recent)
+        return min(repeated)[0] if repeated else None
+
+    def detect_infinite_loop(self, min_repetitions: int = 3) -> bool:
+        """Whether the agent repeats a call step after step (see `looping_tool`)."""
+        return self.looping_tool(min_repetitions) is not None
 
     def count_tool_steps(self, tool: str) -> int:
         """In how many STEPS ``tool`` was called this turn. A parallel step
@@ -2968,8 +2949,8 @@ class AgentService:
                 # short-circuit below never runs in the parallel path, so
                 # capture it here and relay it instead of letting the LLM
                 # summarise (which drops the per-field choices).
-                parallel_preview: tuple[str, Any] | None = None
-                parallel_confirm_data: dict | None = None
+                previews: list[tuple[str, dict]] = []
+                told_nowhere: list[str] = []  # what the siblings of a preview found
                 for index, (act, res) in enumerate(zip(valid_actions, exec_results, strict=True)):
                     if isinstance(res, BaseException):
                         logger.error(f"❌ Parallel tool '{act['action']}' failed: {error_text_without_content(res)}")
@@ -3011,38 +2992,46 @@ class AgentService:
                     yield result_step
 
                     _rd = res.get("data")
-                    if (
-                        parallel_preview is None
-                        and isinstance(_rd, dict)
-                        and _rd.get("action_required")
-                    ):
-                        parallel_preview = (
-                            res.get("message") or "", _rd["action_required"],
-                        )
-                        parallel_confirm_data = _rd
+                    if isinstance(_rd, dict) and _rd.get("action_required") and res.get("message"):
+                        previews.append((res["message"], _rd))
+                    elif result_step.success:
+                        told_nowhere.append(result_step.content)
 
                 # Relay an action_required preview verbatim + stop the loop
-                # (mirrors the single-tool short-circuit below).
-                if parallel_preview is not None and parallel_preview[0]:
+                # (mirrors the single-tool short-circuit below). EVERY preview
+                # of the step: each one left a pending request behind.
+                if previews:
+                    answer = "\n\n".join(text for text, _ in previews)
+                    if told_nowhere:
+                        # The siblings are requests of their own -- nothing in
+                        # one list can be a means to another entry -- and the
+                        # turn ends here: without this the user never hears
+                        # what they came to. (On the single path the steps
+                        # before a preview led up to it.)
+                        told = await self._summarize_results(
+                            [*told_nowhere, prompt_manager.get("agent", "summary_preview_follows", lang=lang)],
+                            context, message, ollama, agent_model, lang, agent_client)
+                        if told:
+                            answer = f"{told}\n\n{answer}"
                     yield AgentStep(
                         step_number=step_num,
                         step_type="final_answer",
-                        content=parallel_preview[0],
+                        content=answer,
                         reason=(
                             "Relaying tool preview verbatim — "
-                            f"action_required={parallel_preview[1]}"
+                            f"action_required={previews[0][1]['action_required']}"
                         ),
                     )
-                    # Interactive confirm card (see single-tool path).
-                    if (
-                        isinstance(parallel_confirm_data, dict)
-                        and parallel_confirm_data.get("action_required") == "paperless_confirm"
-                        and parallel_confirm_data.get("confirm")
-                    ):
+                    # Interactive confirm card (see single-tool path). The
+                    # client attaches ONE card to the answer.
+                    confirm_data = next(
+                        (d for _, d in previews
+                         if d.get("action_required") == "paperless_confirm" and d.get("confirm")), None)
+                    if confirm_data is not None:
                         yield AgentStep(
                             step_number=step_num,
                             step_type="paperless_confirm",
-                            data=parallel_confirm_data,
+                            data=confirm_data,
                         )
                     return
 
@@ -3062,8 +3051,9 @@ class AgentService:
                         stop = (tool, "error_loop_detected", "same_tool", "same_tool_threshold")
                     if stop:
                         break
-                if stop is None and context.detect_repeated_step(min_repetitions=3):
-                    stop = (valid_actions[0]["action"], "error_loop_detected", "loop_detected", "loop_detected")
+                looping = context.looping_tool(min_repetitions=3)
+                if stop is None and looping:
+                    stop = (looping, "error_loop_detected", "loop_detected", "loop_detected")
                 if stop is not None:
                     tool, prompt_key, trigger, abort_reason = stop
                     logger.warning(f"🔄 Agent parallel step {step_num} stopped: {trigger} (tool: {tool})")
@@ -3384,15 +3374,45 @@ class AgentService:
                 data={"incomplete": True},
             )
 
-        # Build a summary prompt from externalized template
-        results_text = "\n".join(f"- {c}" for c in collected)
+        summary = await self._summarize_results(
+            collected, context, original_message, ollama, agent_model, lang, agent_client)
+        if summary:
+            reason_text = "LLM summary of collected results" if lang == "en" else "LLM-Zusammenfassung der gesammelten Ergebnisse"
+            return AgentStep(
+                step_number=step_num,
+                step_type="final_answer",
+                content=summary,
+                reason=reason_text,
+            )
+
+        # Fallback: static message (should rarely happen)
+        reason_text = "Summary failed" if lang == "en" else "Zusammenfassung fehlgeschlagen"
+        return AgentStep(
+            step_number=step_num,
+            step_type="final_answer",
+            content=prompt_manager.get("agent", "error_summary_failed", lang=lang),
+            reason=reason_text,
+        )
+
+    async def _summarize_results(
+        self,
+        results: list[str],
+        context: AgentContext,
+        original_message: str,
+        ollama: "OllamaService",
+        agent_model: str,
+        lang: str,
+        agent_client=None,
+    ) -> str | None:
+        """One LLM call that words ``results`` as an answer to the user's
+        message. None when the call fails or returns nothing -- what stands
+        in for it is the caller's decision."""
         summary_prompt_text = prompt_manager.get(
             "agent", "summary_prompt", lang=lang,
             message=original_message,
-            results=results_text
+            results="\n".join(f"- {r}" for r in results),
         )
-
-        # Get LLM options for summary (YAML wins; module-level constant is fallback)
+        # YAML wins; the module-level constant is the fallback.
         llm_options_summary = _llm_options_or_default(
             "llm_options_summary", _DEFAULT_LLM_OPTIONS_SUMMARY,
         )
@@ -3416,30 +3436,13 @@ class AgentService:
                 )
             _warn_if_truncated(raw_response, agent_model, "agent_summary")
             summary = (extract_response_content(raw_response) or "").strip()
-
-            # Track tokens for summary call
             context.track_tokens(summary_prompt_text, summary)
-
             if summary:
                 logger.info(f"✅ Agent summary generated ({len(summary)} chars)")
-                reason_text = "LLM summary of collected results" if lang == "en" else "LLM-Zusammenfassung der gesammelten Ergebnisse"
-                return AgentStep(
-                    step_number=step_num,
-                    step_type="final_answer",
-                    content=summary,
-                    reason=reason_text,
-                )
+                return summary
         except Exception as e:
-            logger.warning(f"⚠️ Agent summary LLM call failed: {e}")
-
-        # Fallback: static message (should rarely happen)
-        reason_text = "Summary failed" if lang == "en" else "Zusammenfassung fehlgeschlagen"
-        return AgentStep(
-            step_number=step_num,
-            step_type="final_answer",
-            content=prompt_manager.get("agent", "error_summary_failed", lang=lang),
-            reason=reason_text,
-        )
+            logger.warning(f"⚠️ Agent summary LLM call failed: {error_text_without_content(e)}")
+        return None
 
     def _build_fallback_answer(
         self, context: AgentContext, step_num: int, error: str, lang: str = "de",
