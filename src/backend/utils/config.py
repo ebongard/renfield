@@ -585,6 +585,10 @@ class Settings(BaseSettings):
     # are governed by tool_result_budget_chars / the token budget instead.
     agent_tool_result_text_max_chars: int = Field(default=8000, ge=500, le=500000)
     agent_parallel_tools: bool = True                                       # Allow multi-action in single step
+    # Calls one reply may run at once. A longer list runs NOTHING and the model
+    # is told. Keep it at or below agent_history_limit / 4: a step is two
+    # history entries per call, and the model must still see the step before.
+    agent_max_parallel_calls: int = Field(default=5, ge=2, le=20)
     agent_orchestrator_parallel: bool = True                                # Run orchestrator sub-agents in parallel
 
     # Embeddings

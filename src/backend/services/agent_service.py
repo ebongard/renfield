@@ -13,7 +13,7 @@ import hashlib
 import json
 import re
 import time
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Optional
@@ -319,47 +319,42 @@ class AgentContext:
         self.invalid_tool_attempts[tool] = self.invalid_tool_attempts.get(tool, 0) + 1
         return sum(self.invalid_tool_attempts.values())
 
+    def looping_tool(self, min_repetitions: int = 3) -> str | None:
+        """The tool of a call the agent made in EACH of its last N steps --
+        same tool, same parameters --, or None.
+
+        One guard for the single and the parallel path, and so for a turn
+        that alternates between them: compared are the steps, and a call
+        repeats when every one of them contains it. Three times `[A, B]` ends
+        on the calls `B, A, B`; `A`, `[A, B]`, `A` is no step repeated. Both
+        are the same call made three times running."""
+        per_step: dict[int, set[tuple[str, str]]] = {}
+        for s in self.steps:
+            if s.step_type == "tool_call":
+                per_step.setdefault(s.step_number, set()).add(
+                    (s.tool or "", json.dumps(s.parameters or {}, sort_keys=True, default=str)))
+        recent = list(per_step.values())[-min_repetitions:]
+        if len(recent) < min_repetitions:
+            return None
+        repeated = set.intersection(*recent)
+        return min(repeated)[0] if repeated else None
+
     def detect_infinite_loop(self, min_repetitions: int = 3) -> bool:
-        """
-        Detect if the agent is stuck in an infinite loop.
+        """Whether the agent repeats a call step after step (see `looping_tool`)."""
+        return self.looping_tool(min_repetitions) is not None
 
-        Checks if the last N tool calls are identical (same tool + same parameters).
-
-        Args:
-            min_repetitions: Minimum number of identical calls to trigger detection
-
-        Returns:
-            True if infinite loop detected, False otherwise
-        """
-        # Get recent tool calls
-        tool_calls = [
-            (s.tool, json.dumps(s.parameters or {}, sort_keys=True))
-            for s in self.steps
-            if s.step_type == "tool_call"
-        ]
-
-        if len(tool_calls) < min_repetitions:
-            return False
-
-        # Check if last N calls are identical
-        recent = tool_calls[-min_repetitions:]
-        return len(set(recent)) == 1
+    def count_tool_steps(self, tool: str) -> int:
+        """In how many STEPS ``tool`` was called this turn. A parallel step
+        that looks five things up with one tool is one step, not five retries
+        (see _SAME_TOOL_ABORT_THRESHOLD)."""
+        return len({s.step_number for s in self.steps
+                    if s.step_type == "tool_call" and s.tool == tool})
 
     def job_already_started(self, tool: str) -> bool:
         """Whether ``tool`` already succeeded this turn (see _STARTS_BACKGROUND_JOB)."""
         return any(
             s.step_type == "tool_result" and s.tool == tool and s.success
             for s in self.steps
-        )
-
-    def count_tool_calls(self, tool: str) -> int:
-        """How many times ``tool`` has been called this turn (any parameters).
-
-        Backs the same-tool loop guard for agents that retry one tool with
-        varied args — which detect_infinite_loop (identical-only) misses."""
-        return sum(
-            1 for s in self.steps
-            if s.step_type == "tool_call" and s.tool == tool
         )
 
 
@@ -471,7 +466,7 @@ def _serialize_for_prompt(data: any, budget_chars: int = 0) -> str:
 # give the LLM a couple of chances to self-correct off the error, then summarize.
 _INVALID_TOOL_ABORT_THRESHOLD = 3
 
-# Abort the ReAct loop after this many calls to the SAME tool in a turn,
+# Abort the ReAct loop after this many STEPS that call the SAME tool in a turn,
 # REGARDLESS of parameters. detect_infinite_loop only catches identical
 # (tool + params) calls, so an agent that keeps re-calling one tool with
 # slightly-varied args — e.g. a jira sub-agent retrying jira_search with
@@ -488,6 +483,10 @@ _SAME_TOOL_ABORT_THRESHOLD = 5
 # Neither the prompt hint nor loop detection (needs 3 identical calls) stopped
 # the double call, so the loop does not execute it.
 _STARTS_BACKGROUND_JOB = frozenset({SCAN_START_TOOL})
+
+# Blob keys of a parallel step: step * base + position in the list (1-based).
+# The single path uses the bare step number, so the two cannot meet.
+_PARALLEL_BLOB_KEY_BASE = 1000
 
 
 # LLM option defaults — used as fallback if prompts/agent.yaml lacks the key.
@@ -950,6 +949,142 @@ _AGENT_SCHEMA_KEYS = ("action", "actions", "answer", "parameters", "reason", "th
 
 #: The only keys a final answer without ``action`` may carry (#1381).
 _BARE_ANSWER_KEYS = frozenset({"answer", "reason"})
+
+
+def _is_parallel_shape(parsed: dict) -> bool:
+    """`{"actions": [...]}` -- the shape the agent prompts teach for several
+    independent tools at once. It has no top-level ``action`` by design, so
+    the missing-action retry must not discard it (#1722)."""
+    actions = parsed.get("actions")
+    return settings.agent_parallel_tools and isinstance(actions, list) and bool(actions)
+
+
+def _entry_shape(entry: Any) -> str:
+    """What a malformed entry looks like -- its keys or its type, never its
+    content: the parameters of a call are the user's text, and this goes to
+    the log, to the client and back into the prompt."""
+    if isinstance(entry, dict):
+        return "{" + ", ".join(sorted(str(k)[:20] for k in entry)[:6]) + "}"
+    return type(entry).__name__
+
+
+_TOOL_NAME_SHOWN = 80  # an unknown name is echoed; cap what a model can make us echo
+
+
+def _split_parallel_actions(
+    actions: list, resolve: Callable[[str], str | None],
+) -> tuple[list[dict], list[str], dict | None]:
+    """Sort the entries of an ``actions`` list (#1722).
+
+    Returns ``(calls, unknown, final)``: the entries naming a registered tool
+    (name resolved, parameters a dict), what cannot be called -- for an error
+    the model can read, not an empty name --, and the first entry that is a
+    final answer wrapped into the list.
+
+    An entry that is no object, whose ``action`` is not a string or whose
+    ``parameters`` are not an object is reported by its SHAPE: `resolve`
+    hashes the name (a list there raises), and a call with parameters the
+    loop had to throw away must not run on the tool's defaults. The same
+    call twice in one list is one call: the single path would have shown the
+    model the first result before it could ask again.
+    """
+    calls: list[dict] = []
+    unknown: list[str] = []
+    final: dict | None = None
+    seen: set[tuple[str, str]] = set()
+    for entry in actions:
+        name = entry.get("action") if isinstance(entry, dict) else None
+        if not isinstance(name, str) or not name.strip():
+            unknown.append(_entry_shape(entry))
+            continue
+        if name == "final_answer":
+            final = final or entry
+            continue
+        resolved = resolve(name)
+        parameters = entry.get("parameters")
+        if parameters is None:
+            parameters = {}
+        if not resolved or not isinstance(parameters, dict):
+            unknown.append(name[:_TOOL_NAME_SHOWN] if not resolved
+                           else f"{resolved} (parameters: {type(parameters).__name__})")
+            continue
+        key = (resolved, json.dumps(parameters, sort_keys=True, default=str))
+        if key in seen:
+            continue
+        seen.add(key)
+        calls.append({"action": resolved, "parameters": parameters})
+    return calls, unknown, final
+
+
+def _prepare_tool_call(action: str, parameters: dict, context: "AgentContext") -> tuple[dict, dict, dict]:
+    """A tool call as the plugin hooks see it, as it is executed, and as it
+    is shown: e-mail attachments attached, then ``$blob:`` references
+    resolved, and for the display everything long replaced by its length.
+    One helper for the single and the parallel path -- the parallel one used
+    to send the references unresolved (#1722)."""
+    if "send_email" in action and context.blob_store:
+        parameters = _auto_attach_blobs(parameters, context)
+    resolved = _resolve_blobs(parameters, context.blob_store)
+
+    display = {
+        k: (f"[{len(v)} chars]" if isinstance(v, str) and len(v) > 200 else v)
+        for k, v in parameters.items()
+    } if parameters else parameters
+    if "attachments" in (display or {}):
+        attachments = display.get("attachments")
+        display["attachments"] = [
+            {k: (f"[{len(v)} chars]" if k == "content_base64" and isinstance(v, str) else v)
+             for k, v in att.items()}
+            for att in (attachments if isinstance(attachments, list) else [])
+            if isinstance(att, dict)
+        ]
+    return parameters, resolved, display
+
+
+def _summarize_tool_result(result: dict, blob_key: int, context: "AgentContext", lang: str) -> str:
+    """The text of a tool result for the history, with its files moved out.
+
+    Large binary fields go to the blob store (from the data and from a JSON
+    message) and the model sees a note instead -- a later e-mail picks them
+    up by itself. One helper for both paths: a download in a parallel step
+    used to leave the store empty, and the mail went out without the file.
+
+    ``blob_key``: the key the files are stored under. The step number on the
+    single path; one key per call in a parallel step, or two downloads of one
+    step would overwrite each other.
+    """
+    blobs_before = len(context.blob_store)
+    data = result.get("data")
+    data_for_llm = _extract_blobs(data, blob_key, context.blob_store, context.blob_meta) if data else data
+
+    message = result.get("message", "")
+    if "content_base64" in message:
+        try:
+            cleaned = _extract_blobs(json.loads(message), blob_key, context.blob_store, context.blob_meta)
+            message = json.dumps(cleaned, ensure_ascii=False)
+        except (json.JSONDecodeError, TypeError):
+            pass
+    message = message or ("No result" if lang == "en" else "Kein Ergebnis")
+
+    if len(context.blob_store) > blobs_before:
+        # The model does not need the blob mechanics -- auto-attach handles it.
+        meta = context.blob_meta.get(blob_key, {})
+        note = "Will be auto-attached to email." if lang == "en" else "Wird automatisch an E-Mail angehängt."
+        summary = (f"Document downloaded: {meta.get('filename', 'document.pdf')} "
+                   f"({meta.get('mime_type', 'unknown')}). {note}")
+        logger.info(f"📎 Stored {len(context.blob_store) - blobs_before} blob(s) under key {blob_key}")
+        return summary
+    if data_for_llm:
+        label = "Data" if lang == "en" else "Daten"
+        return _truncate(f"{message} | {label}: {json.dumps(data_for_llm, ensure_ascii=False)}",
+                         max_length=settings.agent_response_truncation)
+    return _truncate(message, max_length=settings.agent_response_truncation)
+
+
+def _tool_error_result(error: BaseException, lang: str) -> dict:
+    """What a tool that raised came to -- the same on both paths."""
+    return {"success": False, "action_taken": False,
+            "message": f"Tool error: {error!s}" if lang == "en" else f"Tool-Fehler: {error!s}"}
 
 
 def _answer_without_action(parsed: dict) -> dict | None:
@@ -2542,7 +2677,7 @@ class AgentService:
             # JSON without "action": a bare final answer is accepted as one
             # (#1381); any other shape (typically just the parameters) is
             # malformed and goes to the retry below.
-            if parsed and "action" not in parsed:
+            if parsed and "action" not in parsed and not _is_parallel_shape(parsed):
                 repaired = _answer_without_action(parsed)
                 if repaired is not None:
                     logger.info(
@@ -2660,143 +2795,290 @@ class AgentService:
             # ==================================================================
             # PARALLEL TOOL EXECUTION (multi-action in single step)
             # ==================================================================
-            if settings.agent_parallel_tools and "actions" in parsed and isinstance(parsed.get("actions"), list):
-                actions_list = parsed["actions"]
+            valid_actions: list[dict] = []
+            if _is_parallel_shape(parsed):
                 parallel_reason = parsed.get("reason", "")
-                valid_actions = []
-                for act in actions_list:
-                    if not isinstance(act, dict) or "action" not in act:
-                        continue
-                    resolved_name = self.tool_registry.resolve_tool_name(act["action"])
-                    if resolved_name:
-                        act["action"] = resolved_name
-                        valid_actions.append(act)
-                    else:
-                        logger.warning(f"⚠️ Agent step {step_num}: Skipping invalid parallel tool '{act.get('action')}'")
+                if not isinstance(parallel_reason, str):
+                    parallel_reason = ""
+                valid_actions, unknown_tools, wrapped_final = _split_parallel_actions(
+                    parsed["actions"], self.tool_registry.resolve_tool_name)
 
-                if valid_actions:
-                    logger.info(f"⚡ Agent step {step_num}: Parallel execution of {len(valid_actions)} tools: {[a['action'] for a in valid_actions]}")
+                too_many = len(valid_actions) > settings.agent_max_parallel_calls
+                if too_many:
+                    # Nothing of an oversized list runs: which part of it the
+                    # model meant first is not for the loop to guess, and one
+                    # reply must not fan out into dozens of state changes.
+                    logger.warning(
+                        f"⚠️ Agent step {step_num}: {len(valid_actions)} parallel calls, "
+                        f"limit {settings.agent_max_parallel_calls} — none executed"
+                    )
+                    valid_actions = []
+                    limit_step = AgentStep(
+                        step_number=step_num,
+                        step_type="error",
+                        content=prompt_manager.get(
+                            "agent", "error_too_many_parallel", lang=lang,
+                            limit=settings.agent_max_parallel_calls),
+                    )
+                    context.steps.append(limit_step)
+                    yield limit_step
 
-                    # Yield tool_call for each action
-                    for act in valid_actions:
-                        call_step = AgentStep(
-                            step_number=step_num,
-                            step_type="tool_call",
-                            tool=act["action"],
-                            parameters=act.get("parameters", {}),
-                            reason=parallel_reason,
+                # What cannot be called is told to the model -- also when the
+                # other entries run. One invalid ATTEMPT per step, as on the
+                # single path, however many entries of the list are wrong.
+                total_invalid = 0
+                for name in unknown_tools[:settings.agent_max_parallel_calls]:
+                    logger.warning(f"⚠️ Agent step {step_num}: Invalid parallel tool '{name}'")
+                    error_step = AgentStep(
+                        step_number=step_num,
+                        step_type="error",
+                        content=f"Unknown tool: {name}" if lang == "en" else f"Unbekanntes Tool: {name}",
+                        tool=name,
+                    )
+                    context.steps.append(error_step)
+                    yield error_step
+                if unknown_tools:
+                    total_invalid = context.record_invalid_tool(unknown_tools[0])
+
+                top_level = parsed.get("action")
+                if valid_actions and len(valid_actions) > 1:
+                    pass  # the parallel step below
+                elif len(valid_actions) == 1:
+                    # One call is the single path, with everything it does.
+                    parsed = {**valid_actions[0], "reason": parallel_reason}
+                    valid_actions = []
+                elif too_many:
+                    continue  # the model sees the limit in the history
+                elif isinstance(top_level, str) and top_level.strip():
+                    # Nothing in the list can run and the reply ALSO carries a
+                    # top-level action: that one is the reply (a final answer
+                    # with a stray list used to work, and still does).
+                    parsed = {k: v for k, v in parsed.items() if k != "actions"}
+                elif wrapped_final is not None:
+                    # A final answer wrapped into the list: answer it. (Next
+                    # to tool calls it is dropped -- the model answers once it
+                    # has seen their results.)
+                    answer = wrapped_final.get("answer") or parsed.get("answer")
+                    if not isinstance(answer, str) or not answer.strip():
+                        answer = prompt_manager.get("agent", "error_incomplete", lang=lang)
+                    parsed = {"action": "final_answer", "answer": answer,
+                              "reason": wrapped_final.get("reason") or parallel_reason}
+                else:
+                    # The abort is looked at only here, where nothing ran.
+                    if total_invalid >= _INVALID_TOOL_ABORT_THRESHOLD:
+                        logger.warning(
+                            f"🔄 Agent gave up: {total_invalid} invalid-tool attempts at step {step_num}"
                         )
-                        context.steps.append(call_step)
-                        yield call_step
+                        yield await self._build_summary_answer(
+                            context, step_num, message, ollama, agent_model,
+                            lang=lang, agent_client=agent_client, trigger="invalid_tools",
+                        )
+                        return
+                    continue  # the model sees the errors in the history
 
-                    # Execute all tools in parallel
-                    async def _exec_parallel(act_data):
-                        intent_data = {
-                            "intent": act_data["action"],
-                            "parameters": act_data.get("parameters", {}),
-                            "confidence": 1.0,
-                        }
-                        return await executor.execute(
-                            intent_data,
+            if valid_actions:
+                logger.info(f"⚡ Agent step {step_num}: Parallel execution of {len(valid_actions)} tools: {[a['action'] for a in valid_actions]}")
+
+                # A tool that starts a background job runs once per turn
+                # (#1508) -- also against its own siblings in this list. A
+                # sibling does not run; what it is told depends on how the
+                # first one ended, so it waits for it (`leader`).
+                job_leader: dict[str, int] = {}
+                call_steps: list[AgentStep] = []
+                for index, act in enumerate(valid_actions):
+                    tool = act["action"]
+                    act["skip"], act["leader"] = False, None
+                    if tool in _STARTS_BACKGROUND_JOB:
+                        if context.job_already_started(tool):
+                            act["skip"] = True
+                        elif tool in job_leader:
+                            act["skip"], act["leader"] = True, job_leader[tool]
+                        else:
+                            job_leader[tool] = index
+                    if act["skip"]:
+                        logger.info(f"🤖 Agent step {step_num}: '{tool}' is started once per turn — not executed again")
+                    act["hook_parameters"], act["resolved"], act["display"] = _prepare_tool_call(
+                        tool, act["parameters"], context)
+                    call_step = AgentStep(
+                        step_number=step_num,
+                        step_type="tool_call",
+                        tool=tool,
+                        parameters=act["display"],
+                        reason=parallel_reason,
+                    )
+                    call_steps.append(call_step)
+                    yield call_step
+
+                already_started = {
+                    "success": True,
+                    "message": prompt_manager.get("agent", "background_job_already_started", lang=lang),
+                    "action_taken": False,
+                }
+                exec_results = await asyncio.gather(
+                    *[
+                        executor.execute(
+                            {"intent": a["action"], "parameters": a["resolved"], "confidence": 1.0},
                             user_permissions=user_permissions,
                             user_id=user_id,
                             progress_sink=progress_sink,
                         )
+                        for a in valid_actions if not a["skip"]
+                    ],
+                    return_exceptions=True,
+                )
+                ran = iter(exec_results)
+                exec_results = [None if a["skip"] else next(ran) for a in valid_actions]
+                for res in exec_results:
+                    if isinstance(res, asyncio.CancelledError):
+                        raise res  # a cancelled child is the turn being cancelled
+                for index, act in enumerate(valid_actions):
+                    if not act["skip"]:
+                        continue
+                    first = exec_results[act["leader"]] if act["leader"] is not None else already_started
+                    if isinstance(first, BaseException):
+                        first = _tool_error_result(first, lang)
+                    # Only a start that WORKED makes the second one "already
+                    # started"; after a failed one it shares the failure, and
+                    # the tool stays startable for the rest of the turn.
+                    exec_results[index] = dict(already_started) if first.get("success") else {
+                        "success": False, "message": first.get("message", ""), "action_taken": False}
 
-                    exec_results = await asyncio.gather(
-                        *[_exec_parallel(a) for a in valid_actions],
-                        return_exceptions=True,
+                empty_calls: dict[str, list[bool]] = {}
+                # An action_required tool (e.g. paperless confirm) returns a
+                # preview the user MUST see verbatim. The single-tool
+                # short-circuit below never runs in the parallel path, so
+                # capture it here and relay it instead of letting the LLM
+                # summarise (which drops the per-field choices).
+                previews: list[tuple[str, dict]] = []
+                told_nowhere: list[str] = []  # what the siblings of a preview found
+                for index, (act, res) in enumerate(zip(valid_actions, exec_results, strict=True)):
+                    if isinstance(res, BaseException):
+                        logger.error(f"❌ Parallel tool '{act['action']}' failed: {error_text_without_content(res)}")
+                        res = _tool_error_result(res, lang)
+
+                    from services.mcp_compact import compact_mcp_result as _compact
+                    res = _compact(act["action"], res)
+
+                    # Run plugin hooks (same as sequential path)
+                    from utils.hooks import run_hooks as _run_hooks_p
+                    _hook_res = await _run_hooks_p(
+                        "compact_mcp_result", tool=act["action"], result=res,
+                        parameters=act["hook_parameters"], executor=executor,
                     )
+                    if _hook_res:
+                        res = _hook_res[0]
+                    empty_calls.setdefault(act["action"], []).append(_is_empty_result(res))
 
-                    # Yield results and add to context
-                    no_result = "No result" if lang == "en" else "Kein Ergebnis"
-                    # An action_required tool (e.g. paperless confirm) returns a
-                    # preview the user MUST see verbatim. The single-tool
-                    # short-circuit below never runs in the parallel path, so
-                    # capture it here and relay it instead of letting the LLM
-                    # summarise (which drops the per-field choices).
-                    parallel_preview: tuple[str, Any] | None = None
-                    parallel_confirm_data: dict | None = None
-                    for act, res in zip(valid_actions, exec_results, strict=True):
-                        if isinstance(res, Exception):
-                            logger.error(f"❌ Parallel tool '{act['action']}' failed: {error_text_without_content(res)}")
-                            res = {"success": False, "message": str(res), "action_taken": False}
+                    # Context variables, as in the sequential path — a
+                    # parallel step used to skip this, so a lookup run
+                    # alongside another tool was never remembered.
+                    _record_context_vars(context, act["action"], res)
 
-                        from services.mcp_compact import compact_mcp_result as _compact
-                        res = _compact(act["action"], res)
+                    result_step = AgentStep(
+                        step_number=step_num,
+                        step_type="tool_result",
+                        # One blob key per call: see _summarize_tool_result.
+                        content=_summarize_tool_result(
+                            res, step_num * _PARALLEL_BLOB_KEY_BASE + index + 1, context, lang),
+                        tool=act["action"],
+                        success=res.get("success", False),
+                        data=res.get("data"),
+                    )
+                    # Call and result side by side: whoever pairs a call with
+                    # the step after it (tool health, the history) would read
+                    # "call, call, result, result" as a call that never came back.
+                    context.steps.extend([call_steps[index], result_step])
+                    context.tool_results.append(res)
+                    yield result_step
 
-                        # Run plugin hooks (same as sequential path)
-                        from utils.hooks import run_hooks as _run_hooks_p
-                        _hook_res = await _run_hooks_p(
-                            "compact_mcp_result", tool=act["action"], result=res,
-                            parameters=act.get("parameters", {}), executor=executor,
-                        )
-                        if _hook_res:
-                            res = _hook_res[0]
+                    _rd = res.get("data")
+                    if isinstance(_rd, dict) and _rd.get("action_required") and res.get("message"):
+                        previews.append((res["message"], _rd))
+                    elif result_step.success:
+                        told_nowhere.append(result_step.content)
 
-                        # Context variables, as in the sequential path — a
-                        # parallel step used to skip this, so a lookup run
-                        # alongside another tool was never remembered.
-                        _record_context_vars(context, act["action"], res)
-
-                        result_msg = _truncate(
-                            res.get("message", no_result),
-                            max_length=settings.agent_response_truncation,
-                        )
-                        result_step = AgentStep(
-                            step_number=step_num,
-                            step_type="tool_result",
-                            content=result_msg,
-                            tool=act["action"],
-                            success=res.get("success", False),
-                            data=res.get("data"),
-                        )
-                        context.steps.append(result_step)
-                        context.tool_results.append(res)
-                        yield result_step
-
-                        _rd = res.get("data")
-                        if (
-                            parallel_preview is None
-                            and isinstance(_rd, dict)
-                            and _rd.get("action_required")
-                        ):
-                            parallel_preview = (
-                                res.get("message") or "", _rd["action_required"],
-                            )
-                            parallel_confirm_data = _rd
-
-                    # Relay an action_required preview verbatim + stop the loop
-                    # (mirrors the single-tool short-circuit below).
-                    if parallel_preview is not None and parallel_preview[0]:
+                # Relay an action_required preview verbatim + stop the loop
+                # (mirrors the single-tool short-circuit below). EVERY preview
+                # of the step: each one left a pending request behind.
+                if previews:
+                    answer = "\n\n".join(text for text, _ in previews)
+                    if told_nowhere:
+                        # The siblings are requests of their own -- nothing in
+                        # one list can be a means to another entry -- and the
+                        # turn ends here: without this the user never hears
+                        # what they came to. (On the single path the steps
+                        # before a preview led up to it.)
+                        told = await self._summarize_results(
+                            [*told_nowhere, prompt_manager.get("agent", "summary_preview_follows", lang=lang)],
+                            context, message, ollama, agent_model, lang, agent_client)
+                        if told:
+                            answer = f"{told}\n\n{answer}"
+                    yield AgentStep(
+                        step_number=step_num,
+                        step_type="final_answer",
+                        content=answer,
+                        reason=(
+                            "Relaying tool preview verbatim — "
+                            f"action_required={previews[0][1]['action_required']}"
+                        ),
+                    )
+                    # Interactive confirm card (see single-tool path). The
+                    # client attaches ONE card to the answer.
+                    confirm_data = next(
+                        (d for _, d in previews
+                         if d.get("action_required") == "paperless_confirm" and d.get("confirm")), None)
+                    if confirm_data is not None:
                         yield AgentStep(
                             step_number=step_num,
-                            step_type="final_answer",
-                            content=parallel_preview[0],
-                            reason=(
-                                "Relaying tool preview verbatim — "
-                                f"action_required={parallel_preview[1]}"
-                            ),
+                            step_type="paperless_confirm",
+                            data=confirm_data,
                         )
-                        # Interactive confirm card (see single-tool path).
-                        if (
-                            isinstance(parallel_confirm_data, dict)
-                            and parallel_confirm_data.get("action_required") == "paperless_confirm"
-                            and parallel_confirm_data.get("confirm")
-                        ):
-                            yield AgentStep(
-                                step_number=step_num,
-                                step_type="paperless_confirm",
-                                data=parallel_confirm_data,
-                            )
-                        return
+                    return
 
-                    continue  # Next iteration of ReAct loop
+                # The loop guards of the single path, per step: a model
+                # that repeats its list would otherwise re-run every
+                # state-changing tool in it until max_steps.
+                stop: tuple[str, str, str, str | None] | None = None
+                for tool, empties in empty_calls.items():
+                    # Per step, like the other guards: a tool came back empty
+                    # in this step when ALL its calls here did.
+                    came_back_empty = all(empties)
+                    if came_back_empty:
+                        context.record_empty_result(tool)
+                    if came_back_empty and context.has_repeated_empty(tool, threshold=2):
+                        stop = (tool, "error_empty_results", "repeated_empty", None)
+                    elif context.count_tool_steps(tool) >= _SAME_TOOL_ABORT_THRESHOLD:
+                        stop = (tool, "error_loop_detected", "same_tool", "same_tool_threshold")
+                    if stop:
+                        break
+                looping = context.looping_tool(min_repetitions=3)
+                if stop is None and looping:
+                    stop = (looping, "error_loop_detected", "loop_detected", "loop_detected")
+                if stop is not None:
+                    tool, prompt_key, trigger, abort_reason = stop
+                    logger.warning(f"🔄 Agent parallel step {step_num} stopped: {trigger} (tool: {tool})")
+                    yield AgentStep(
+                        step_number=step_num,
+                        step_type="error",
+                        content=prompt_manager.get("agent", prompt_key, lang=lang, tool=tool),
+                        tool=tool,
+                        abort_reason=abort_reason,
+                    )
+                    yield await self._build_summary_answer(
+                        context, step_num, message, ollama, agent_model,
+                        lang=lang, agent_client=agent_client, trigger=trigger,
+                    )
+                    return
+
+                continue  # Next iteration of ReAct loop
 
             # ==================================================================
             # SINGLE TOOL EXECUTION (standard path)
             # ==================================================================
             action = parsed.get("action", "")
+            if not isinstance(action, str):
+                # Reported by shape; the tool lookup hashes the name.
+                action = _entry_shape(action)
 
             # Handle final_answer
             if action == "final_answer":
@@ -2820,6 +3102,7 @@ class AgentService:
             # Validate and resolve tool name (supports short names from small LLMs)
             resolved = self.tool_registry.resolve_tool_name(action)
             if not resolved:
+                action = action[:_TOOL_NAME_SHOWN]
                 logger.warning(f"⚠️ Agent step {step_num}: Invalid tool '{action}'")
                 total_invalid = context.record_invalid_tool(action)
                 error_content = f"Unknown tool: {action}" if lang == "en" else f"Unbekanntes Tool: {action}"
@@ -2858,26 +3141,31 @@ class AgentService:
             parameters = parsed.get("parameters", {})
             reason = parsed.get("reason", "")
 
-            # Auto-attach downloaded documents to email calls
-            if "send_email" in action and context.blob_store:
-                parameters = _auto_attach_blobs(parameters, context)
-
-            # Resolve any $blob: references from previous tool results
-            resolved_parameters = _resolve_blobs(parameters, context.blob_store)
-
-            # Yield tool_call step (with display-safe params — no base64 content)
-            display_params = {
-                k: (f"[{len(v)} chars]" if isinstance(v, str) and len(v) > 200 else v)
-                for k, v in parameters.items()
-            } if parameters else parameters
-            # Truncate attachment content in display
-            if "attachments" in (display_params or {}):
-                display_params["attachments"] = [
-                    {k: (f"[{len(v)} chars]" if k == "content_base64" and isinstance(v, str) else v)
-                     for k, v in att.items()}
-                    for att in display_params.get("attachments", [])
-                    if isinstance(att, dict)
-                ]
+            if parameters is None:
+                parameters = {}
+            if not isinstance(parameters, dict):
+                # Parameters the loop cannot read are not thrown away and the
+                # tool run on its defaults; the model is told and asks again.
+                logger.warning(f"⚠️ Agent step {step_num}: '{action}' with parameters of type {type(parameters).__name__}")
+                total_invalid = context.record_invalid_tool(action)
+                bad_step = AgentStep(
+                    step_number=step_num,
+                    step_type="error",
+                    content=prompt_manager.get("agent", "error_parameters_not_object", lang=lang, tool=action),
+                    tool=action,
+                )
+                context.steps.append(bad_step)
+                yield bad_step
+                if total_invalid >= _INVALID_TOOL_ABORT_THRESHOLD:
+                    yield await self._build_summary_answer(
+                        context, step_num, message, ollama, agent_model,
+                        lang=lang, agent_client=agent_client, trigger="invalid_tools",
+                    )
+                    return
+                continue
+            # E-mail attachments attached, $blob: references resolved; the
+            # display copy carries no base64 content.
+            parameters, resolved_parameters, display_params = _prepare_tool_call(action, parameters, context)
             tool_call_step = AgentStep(
                 step_number=step_num,
                 step_type="tool_call",
@@ -2909,12 +3197,7 @@ class AgentService:
                     )
                 except Exception as e:
                     logger.error(f"❌ Agent tool execution failed: {action} — {error_text_without_content(e)}")
-                    error_msg = f"Tool error: {e!s}" if lang == "en" else f"Tool-Fehler: {e!s}"
-                    result = {
-                        "success": False,
-                        "message": error_msg,
-                        "action_taken": False,
-                    }
+                    result = _tool_error_result(e, lang)
 
             logger.info(f"🤖 Agent step {step_num} tool result: success={result.get('success')}, has_data={result.get('data') is not None}, message_len={len(result.get('message', ''))}")
 
@@ -2935,51 +3218,8 @@ class AgentService:
             # Extract context variables from tool results (for follow-up queries)
             _record_context_vars(context, action, result)
 
-            # Extract large binary blobs before building LLM summary
-            result_data = result.get("data")
-            blob_count_before = len(context.blob_store)
-            if result_data:
-                result_data_for_llm = _extract_blobs(result_data, step_num, context.blob_store, context.blob_meta)
-            else:
-                result_data_for_llm = result_data
-            blob_count_after = len(context.blob_store)
-            if blob_count_after > blob_count_before:
-                logger.info(f"🗄️ Step {step_num}: Extracted {blob_count_after - blob_count_before} blob(s) from data")
-
-            # Also extract blobs from the message text (may contain JSON with content_base64)
-            raw_message = result.get("message", "")
-            if "content_base64" in raw_message:
-                logger.info(f"🗄️ Step {step_num}: Found content_base64 in message ({len(raw_message)} chars)")
-                try:
-                    parsed_msg = json.loads(raw_message)
-                    cleaned_msg = _extract_blobs(parsed_msg, step_num, context.blob_store, context.blob_meta)
-                    result_message = json.dumps(cleaned_msg, ensure_ascii=False)
-                    blob_count_after = len(context.blob_store)  # update after message extraction
-                except (json.JSONDecodeError, TypeError):
-                    result_message = raw_message
-            else:
-                result_message = raw_message
-
-            # Build result summary for the LLM history prompt.
-            # For download results with blobs: show clean metadata only (no blob refs).
-            # The LLM doesn't need to know about blob mechanics — auto-attach handles it.
-            no_result = "No result" if lang == "en" else "Kein Ergebnis"
-            result_message = result_message or no_result
-
-            if blob_count_after > blob_count_before:
-                # This step produced blobs — show clean metadata summary
-                meta = context.blob_meta.get(step_num, {})
-                fname = meta.get("filename", "document.pdf")
-                mtype = meta.get("mime_type", "unknown")
-                attach_note = "Will be auto-attached to email." if lang == "en" else "Wird automatisch an E-Mail angehängt."
-                result_summary = f"Document downloaded: {fname} ({mtype}). {attach_note}"
-                logger.info(f"📎 Step {step_num} summary: {result_summary}")
-            elif result_data_for_llm:
-                data_label = "Data" if lang == "en" else "Daten"
-                data_str = json.dumps(result_data_for_llm, ensure_ascii=False)
-                result_summary = _truncate(f"{result_message} | {data_label}: {data_str}", max_length=settings.agent_response_truncation)
-            else:
-                result_summary = _truncate(result_message, max_length=settings.agent_response_truncation)
+            # The text for the history; files go to the blob store.
+            result_summary = _summarize_tool_result(result, step_num, context, lang)
 
             # Yield tool_result step
             tool_result_step = AgentStep(
@@ -3070,9 +3310,9 @@ class AgentService:
             # Same tool called too many times with VARYING args — a "retry for
             # better data" loop the identical-only guard above misses. Abort to a
             # summary of what was already gathered so the domain still answers.
-            if context.count_tool_calls(action) >= _SAME_TOOL_ABORT_THRESHOLD:
+            if context.count_tool_steps(action) >= _SAME_TOOL_ABORT_THRESHOLD:
                 logger.warning(
-                    f"🔄 Agent called '{action}' {context.count_tool_calls(action)}× "
+                    f"🔄 Agent called '{action}' in {context.count_tool_steps(action)} steps "
                     f"(varied args) at step {step_num} — aborting to summary"
                 )
                 yield AgentStep(
@@ -3134,15 +3374,45 @@ class AgentService:
                 data={"incomplete": True},
             )
 
-        # Build a summary prompt from externalized template
-        results_text = "\n".join(f"- {c}" for c in collected)
+        summary = await self._summarize_results(
+            collected, context, original_message, ollama, agent_model, lang, agent_client)
+        if summary:
+            reason_text = "LLM summary of collected results" if lang == "en" else "LLM-Zusammenfassung der gesammelten Ergebnisse"
+            return AgentStep(
+                step_number=step_num,
+                step_type="final_answer",
+                content=summary,
+                reason=reason_text,
+            )
+
+        # Fallback: static message (should rarely happen)
+        reason_text = "Summary failed" if lang == "en" else "Zusammenfassung fehlgeschlagen"
+        return AgentStep(
+            step_number=step_num,
+            step_type="final_answer",
+            content=prompt_manager.get("agent", "error_summary_failed", lang=lang),
+            reason=reason_text,
+        )
+
+    async def _summarize_results(
+        self,
+        results: list[str],
+        context: AgentContext,
+        original_message: str,
+        ollama: "OllamaService",
+        agent_model: str,
+        lang: str,
+        agent_client=None,
+    ) -> str | None:
+        """One LLM call that words ``results`` as an answer to the user's
+        message. None when the call fails or returns nothing -- what stands
+        in for it is the caller's decision."""
         summary_prompt_text = prompt_manager.get(
             "agent", "summary_prompt", lang=lang,
             message=original_message,
-            results=results_text
+            results="\n".join(f"- {r}" for r in results),
         )
-
-        # Get LLM options for summary (YAML wins; module-level constant is fallback)
+        # YAML wins; the module-level constant is the fallback.
         llm_options_summary = _llm_options_or_default(
             "llm_options_summary", _DEFAULT_LLM_OPTIONS_SUMMARY,
         )
@@ -3166,30 +3436,13 @@ class AgentService:
                 )
             _warn_if_truncated(raw_response, agent_model, "agent_summary")
             summary = (extract_response_content(raw_response) or "").strip()
-
-            # Track tokens for summary call
             context.track_tokens(summary_prompt_text, summary)
-
             if summary:
                 logger.info(f"✅ Agent summary generated ({len(summary)} chars)")
-                reason_text = "LLM summary of collected results" if lang == "en" else "LLM-Zusammenfassung der gesammelten Ergebnisse"
-                return AgentStep(
-                    step_number=step_num,
-                    step_type="final_answer",
-                    content=summary,
-                    reason=reason_text,
-                )
+                return summary
         except Exception as e:
-            logger.warning(f"⚠️ Agent summary LLM call failed: {e}")
-
-        # Fallback: static message (should rarely happen)
-        reason_text = "Summary failed" if lang == "en" else "Zusammenfassung fehlgeschlagen"
-        return AgentStep(
-            step_number=step_num,
-            step_type="final_answer",
-            content=prompt_manager.get("agent", "error_summary_failed", lang=lang),
-            reason=reason_text,
-        )
+            logger.warning(f"⚠️ Agent summary LLM call failed: {error_text_without_content(e)}")
+        return None
 
     def _build_fallback_answer(
         self, context: AgentContext, step_num: int, error: str, lang: str = "de",
