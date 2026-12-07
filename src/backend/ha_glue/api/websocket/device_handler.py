@@ -21,6 +21,7 @@ from ha_glue.services.voice_empty_turn import record_empty_turn, recorded_second
 from models.database import DEFAULT_CAPABILITIES, DEVICE_TYPE_SATELLITE, DEVICE_TYPE_WEB_BROWSER, DEVICE_TYPES
 from models.websocket_messages import WSAudioMessage, WSErrorCode, WSRegisterMessage
 from services.database import AsyncSessionLocal
+from services.intent_registry import intent_registry
 from services.wakeword_config_manager import get_wakeword_config_manager
 from services.websocket_auth import WSAuthError, authenticate_websocket
 from services.websocket_rate_limiter import get_connection_limiter, get_rate_limiter
@@ -94,11 +95,101 @@ async def _route_tts_output(
             await device_manager.send_tts_audio(session_id, tts_audio, is_final=True)
 
 
+# Spoken/shown when a turn is refused before any tool ran. The device path
+# answers in German throughout (see the prompts below).
+_REFUSED = {
+    "identity": "dafür musst du angemeldet sein. Bitte melde dich neu an.",
+    "intent": "das steht an diesem Gerät nicht zur Verfügung.",
+}
+
+
+async def _load_user_permissions(user_id: int) -> list[str] | None:
+    """The permissions of an ACTIVE user, or None when there is none."""
+    from sqlalchemy import select
+    from sqlalchemy.orm import selectinload
+
+    from models.database import User
+
+    async with AsyncSessionLocal() as db:
+        # `role` eager: get_permissions() reads the relationship, and an async
+        # session raises MissingGreenlet on a lazy load.
+        user = (await db.execute(
+            select(User).options(selectinload(User.role)).where(User.id == user_id)
+        )).scalar_one_or_none()
+    if user is None or not user.is_active:
+        return None
+    return user.get_permissions()
+
+
+async def _turn_identity(auth_result: dict | None) -> tuple[int | None, list[str] | None] | None:
+    """Who a turn on this socket acts as and what it may do -- or None when
+    the turn must not run a tool at all.
+
+    * auth off -> ``(None, None)``: no permission model, as before.
+    * auth on -> the user of the handshake token with their role's permissions.
+    * auth on and no such user -- the token names none, the user is gone or
+      disabled, the lookup failed -> ``None``: refuse.
+
+    🛑 Why refuse instead of running with an empty permission list: the MCP
+    gate denies ``[]``, but several internal tools never look at the list, and
+    some read ``user_id=None`` as "the first user" (the owner fallback). A
+    user disabled while their panel stays connected would have READ MORE than
+    before. This handler used to pass ``None`` for both, which every gate
+    reads as "no permission model in effect".
+
+    Read per turn, not once per connection: a role changed or a user disabled
+    takes effect with the next turn.
+    """
+    if not settings.auth_enabled:
+        return None, None
+    raw = auth_result.get("user_id") if isinstance(auth_result, dict) else None
+    if isinstance(raw, bool):  # int(True) is 1, a real user id
+        return None
+    try:
+        user_id = int(raw)
+    except (TypeError, ValueError):
+        return None
+    try:
+        permissions = await _load_user_permissions(user_id)
+    except Exception as e:
+        logger.warning(f"⚠️ Failed to load device user permissions: {error_text_without_content(e)}")
+        return None
+    if permissions is None:
+        return None
+    return user_id, permissions
+
+
+def _is_offered_intent(intent_name: object) -> bool:
+    """Whether the classifier was OFFERED this intent.
+
+    Its reply is model output: the name comes back unchecked, and the
+    executor runs any ``internal.*`` name it is handed -- tools meant for the
+    agent's roles or for one server-side route, several of which carry no
+    permission check of their own. So only what the intent prompt lists runs
+    here. ``mcp.*`` passes without the registry: its list there is a snapshot
+    from startup, and the MCP gate checks the permission per call.
+    """
+    if not isinstance(intent_name, str):
+        return False
+    return intent_name.startswith("mcp.") or intent_registry.is_intent_available(intent_name)
+
+
+def _owns_session(device_manager: DeviceManager, session_id: object, device_id: str | None) -> bool:
+    """Whether ``session_id`` -- taken from the client's frame -- is a session
+    of THIS socket's device. Another device's session would run its buffered
+    speech under this socket's identity and answer into that device's room."""
+    if not isinstance(session_id, str) or not device_id:
+        return False
+    session = device_manager.get_session(session_id)
+    return session is not None and session.device_id == device_id
+
+
 async def _process_device_session(
     app: FastAPI,
     device_manager: DeviceManager,
     session_id: str,
     turn_end_reason: str | None = None,
+    auth_result: dict | None = None,
 ):
     """Process audio from a device session (STT → Intent → Action → Response → TTS)"""
 
@@ -210,7 +301,10 @@ async def _process_device_session(
         await device_manager.send_transcription(session_id, text, speaker_name, speaker_alias)
 
         # Process the transcribed text
-        await _process_text_input(app, device_manager, session_id, text, speaker_name, speaker_alias)
+        await _process_text_input(
+            app, device_manager, session_id, text, speaker_name, speaker_alias,
+            auth_result=auth_result,
+        )
 
     except Exception as e:
         logger.error(f"❌ Audio processing failed: {type(e).__name__}: {error_text_without_content(e)}")
@@ -226,7 +320,8 @@ async def _process_text_input(
     session_id: str,
     text: str,
     speaker_name: str | None = None,
-    speaker_alias: str | None = None
+    speaker_alias: str | None = None,
+    auth_result: dict | None = None,
 ):
     """Process text input (from transcription or direct text) through intent → action → response"""
 
@@ -265,10 +360,19 @@ async def _process_text_input(
             from services.action_executor import ActionExecutor
             mcp_mgr = getattr(app.state, 'mcp_manager', None)
             executor = ActionExecutor(mcp_manager=mcp_mgr)
-            # Note: device handler currently has no user context for permissions.
-            # When auth is enabled, the device WebSocket token could carry user_id
-            # for permission loading. For now, pass None (allow all).
-            action_result = await executor.execute(intent)
+            # The turn acts as the user of the handshake token (see
+            # _turn_identity); the identity is never taken from the model.
+            identity = await _turn_identity(auth_result)
+            if identity is None:
+                logger.warning(f"🔒 Device turn refused: no active user behind the socket ({intent.get('intent')})")
+                action_result = {"success": False, "permission_denied": True, "message": _REFUSED["identity"]}
+            elif not _is_offered_intent(intent.get("intent")):
+                logger.warning("🔒 Device turn refused: the classifier named an intent it was not offered")
+                action_result = {"success": False, "message": _REFUSED["intent"]}
+            else:
+                action_result = await executor.execute(
+                    intent, user_permissions=identity[1], user_id=identity[0],
+                )
             logger.info(f"⚡ Action result: {action_result.get('success')}")
             await device_manager.send_action_result(session_id, intent, action_result.get("success", False))
 
@@ -524,6 +628,9 @@ async def device_websocket(
                 keyword = data.get("keyword", "unknown")
                 confidence = data.get("confidence", 0.0)
                 client_session_id = data.get("session_id")
+                if client_session_id and device_manager.get_session(client_session_id):
+                    # A client may name its session, never one that exists.
+                    client_session_id = None
 
                 session_id = await device_manager.start_session(
                     device_id=device_id,
@@ -569,6 +676,10 @@ async def device_websocket(
                     await send_ws_error(websocket, WSErrorCode.INVALID_MESSAGE, f"Invalid audio message: {e}")
                     continue
 
+                if session_id and not _owns_session(device_manager, session_id, device_id):
+                    await send_ws_error(websocket, WSErrorCode.SESSION_ERROR, "Unknown session")
+                    continue
+
                 if session_id and chunk_b64:
                     success, error = device_manager.buffer_audio(session_id, chunk_b64, sequence)
                     if not success:
@@ -584,10 +695,14 @@ async def device_websocket(
 
                 if not session_id:
                     continue
+                if not _owns_session(device_manager, session_id, device_id):
+                    await send_ws_error(websocket, WSErrorCode.SESSION_ERROR, "Unknown session")
+                    continue
 
                 logger.info(f"🔚 Audio ended for session {session_id} (reason: {reason})")
                 await _process_device_session(
                     app, device_manager, session_id, turn_end_reason=reason,
+                    auth_result=auth_result,
                 )
 
             # === TEXT INPUT (web clients) ===
@@ -602,13 +717,17 @@ async def device_websocket(
                 if not session_id:
                     session_id = await device_manager.start_session(device_id=device_id)
 
-                if not session_id:
+                if not session_id or not _owns_session(device_manager, session_id, device_id):
+                    if session_id:
+                        await send_ws_error(websocket, WSErrorCode.SESSION_ERROR, "Unknown session")
                     continue
 
                 logger.info(f"📝 Text input from {device_id}: {logged_content(content)}")
 
                 # Process text directly (no STT needed)
-                await _process_text_input(app, device_manager, session_id, content)
+                await _process_text_input(
+                    app, device_manager, session_id, content, auth_result=auth_result,
+                )
 
             # === NOTIFICATION ACK ===
             elif msg_type == "notification_ack":
