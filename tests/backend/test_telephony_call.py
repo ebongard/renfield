@@ -84,7 +84,8 @@ class FakeLine:
 
     async def handler(self, ws):
         await ws.send(json.dumps(self.ready))
-        # Audio before Renfield listens is never part of a turn
+        # Audio from before the call starts. It reaches a turn only while it is younger than CARRY_S
+        # when Renfield first listens (the session knows the age of audio, not what it belongs to).
         for f in frames(0.2, loud=True):
             await ws.send(f)
         try:
@@ -246,9 +247,9 @@ async def test_speech_that_started_during_our_prompt_is_kept():
         assert w.getnframes() / RATE >= 0.65  # the first word is in the turn
 
 
-async def test_audio_from_just_before_a_short_prompt_ended_is_carried(monkeypatch):
-    """The counterpart of the stale case above: the same audio, but the prompt was over within
-    CARRY_S -- the caller is still speaking, so it belongs to the turn."""
+async def test_audio_younger_than_the_carry_window_is_carried(monkeypatch):
+    """The counterpart of the stale case in test_echo_call_turn_taking_and_hangup: the same audio,
+    but still inside CARRY_S when Renfield listens and the caller speaks -- it joins the turn."""
     monkeypatch.setattr(tcall, "CARRY_S", 5.0)  # far above what connecting + an instant greeting take
     line = FakeLine([frames(0.4, loud=True)])
     _reason, session, _heard = await run_call(line, max_turns=1)
