@@ -63,8 +63,11 @@ class AmplitudeVad:
 class FakeLine:
     """The gateway end of one call's audio connection."""
 
-    def __init__(self, script, *, ready=None, hang_up_after=None, keepalive=True):
+    def __init__(self, script, *, ready=None, hang_up_after=None, keepalive=True, greeting_plays_s=0.0):
         self.keepalive = keepalive  # False: no frames while the caller is silent (as the live line does)
+        # How long the FIRST prompt takes to play. Instant by default; a test about the age of
+        # earlier audio sets it, because "old" is measured against CARRY_S in real time.
+        self.greeting_plays_s = greeting_plays_s
         self.script = list(script)  # caller turns, each a list of frames (None = say nothing)
         self.ready = ready or {"type": "ready", "rate": 16000, "frame_bytes": 640}
         self.hang_up_after = hang_up_after  # close after this many marks
@@ -93,6 +96,8 @@ class FakeLine:
                 if ev.get("type") != "mark":
                     continue
                 self.marks.append(ev["id"])
+                if len(self.marks) == 1:
+                    await asyncio.sleep(self.greeting_plays_s)
                 await ws.send(json.dumps({"type": "mark_played", "id": ev["id"]}))
                 if self.hang_up_after is not None and len(self.marks) >= self.hang_up_after:
                     await ws.close()
@@ -164,7 +169,10 @@ class ListRecorder(tcall.CallRecorder):
 
 
 async def test_echo_call_turn_taking_and_hangup():
-    line = FakeLine([frames(0.4, loud=True)])
+    # The line sends 0.2 s of audio on connect. The greeting plays longer than CARRY_S, so by the
+    # time Renfield listens that audio is stale. (With an instant greeting it was ~0.5 s old --
+    # inside CARRY_S, and rightly carried: the assertion below then held only on a slow machine.)
+    line = FakeLine([frames(0.4, loud=True)], greeting_plays_s=tcall.CARRY_S + 0.2)
     rec = ListRecorder()
     reason, session, heard = await run_call(line, recorder=rec, max_turns=1)
     assert reason == "max_turns"
@@ -236,6 +244,15 @@ async def test_speech_that_started_during_our_prompt_is_kept():
     assert 0.25 <= t.carried_s <= 0.35
     with wave.open(io.BytesIO(heard[0])) as w:
         assert w.getnframes() / RATE >= 0.65  # the first word is in the turn
+
+
+async def test_audio_from_just_before_a_short_prompt_ended_is_carried(monkeypatch):
+    """The counterpart of the stale case above: the same audio, but the prompt was over within
+    CARRY_S -- the caller is still speaking, so it belongs to the turn."""
+    monkeypatch.setattr(tcall, "CARRY_S", 5.0)  # far above what connecting + an instant greeting take
+    line = FakeLine([frames(0.4, loud=True)])
+    _reason, session, _heard = await run_call(line, max_turns=1)
+    assert session.timings[0].carried_s == pytest.approx(0.2)
 
 
 async def test_speech_long_after_listening_does_not_get_the_old_audio(monkeypatch):
