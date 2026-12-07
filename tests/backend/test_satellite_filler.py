@@ -285,7 +285,7 @@ class _Ollama:
     save_message = OllamaService.save_message
 
     async def extract_ranked_intents(self, _text, room_context=None, conversation_history=None):
-        return [{"intent": "homeassistant.turn_on", "parameters": {"entity_id": "light.x"}, "confidence": 0.9}]
+        return [{"intent": "mcp.homeassistant.turn_on", "parameters": {"entity_id": "light.x"}, "confidence": 0.9}]
 
     async def chat_stream(self, _prompt, history=None):
         yield ANSWER

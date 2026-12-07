@@ -35,9 +35,10 @@ from loguru import logger
 from sqlalchemy import func, select, text
 
 from models.database import SETTING_EMAIL_INGEST_TOKEN, SETTING_FOLDER_INGEST_TOKEN, Document
-from models.permissions import Permission, has_permission
+from models.permissions import Permission
 from services.database import AsyncSessionLocal
 from services.ingest_common import get_ingest_token
+from services.tool_gate import lacks
 from utils.config import settings
 from utils.log_safety import error_text_without_content
 
@@ -195,13 +196,12 @@ async def system_health(
     user_permissions: list[str] | None = None,
 ) -> dict:
     """Read-only aggregate health report. ADMIN-gated (auth-off/unidentified allowed)."""
-    if settings.auth_enabled and user_permissions is not None:
-        if not has_permission(user_permissions, Permission.ADMIN):
-            return {
-                "success": False,
-                "message": "Für die Systemdiagnose fehlt die Berechtigung (admin).",
-                "action_taken": False,
-            }
+    if lacks(user_permissions, Permission.ADMIN):
+        return {
+            "success": False,
+            "message": "Für die Systemdiagnose fehlt die Berechtigung (admin).",
+            "action_taken": False,
+        }
 
     problems: list[str] = []
     data: dict = {}

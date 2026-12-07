@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 import services.paperless_reextract_tool as rt
+from services import tool_gate
 
 pytestmark = [pytest.mark.unit]
 
@@ -22,7 +23,7 @@ def test_cap_defaults_and_clamps():
 
 
 async def test_permission_denied_for_low_privilege(monkeypatch):
-    monkeypatch.setattr(rt.settings, "auth_enabled", True)
+    monkeypatch.setattr(tool_gate.settings, "auth_enabled", True)
     out = await rt.reextract_paperless_metadata(
         {}, mcp_manager=MagicMock(), user_id=2, user_permissions=["rag.read"]
     )
@@ -45,7 +46,7 @@ async def test_gapfill_skips_already_complete_and_patches_empty(monkeypatch):
     """A doc whose Paperless fields are already set is left alone; a doc with an
     empty document_type gets it re-extracted + patched (gap-fill only)."""
     # Two filed docs with stored text.
-    monkeypatch.setattr(rt.settings, "auth_enabled", False)
+    monkeypatch.setattr(tool_gate.settings, "auth_enabled", False)
     monkeypatch.setattr(
         rt, "_gather_worklist",
         AsyncMock(return_value=[
@@ -92,7 +93,7 @@ async def test_gapfill_skips_already_complete_and_patches_empty(monkeypatch):
 async def test_no_docling_only_extract_from_doc_text(monkeypatch):
     """Regression guard: the tool must NEVER call extract_from_file (Docling OCR in
     the backend = OOM). It uses extract_from_doc_text on stored text only."""
-    monkeypatch.setattr(rt.settings, "auth_enabled", False)
+    monkeypatch.setattr(tool_gate.settings, "auth_enabled", False)
     monkeypatch.setattr(
         rt, "_gather_worklist",
         AsyncMock(return_value=[{"id": 1, "filename": "a.pdf", "paperless_id": 11, "user_id": None, "text": "x"}]),

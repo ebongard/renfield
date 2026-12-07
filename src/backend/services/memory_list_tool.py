@@ -22,6 +22,7 @@ from __future__ import annotations
 from loguru import logger
 
 from models.database import MEMORY_CATEGORIES
+from services.tool_gate import anonymous_under_auth
 from utils.log_safety import error_text_without_content
 
 MEMORY_LIST_DEFAULT_LIMIT = 100
@@ -80,7 +81,11 @@ async def list_my_memories(params: dict, user_id: int | None = None) -> dict:
             service = ConversationMemoryService(db)
             # Resolve the owner the same way save()/list do — handles single-user
             # mode (user_id is None → the sole user) so we never read across users.
-            owner_id = await service._resolve_owner_user_id(user_id)
+            # 🛑 Under auth a turn without a user has NO memories. The resolver's
+            # fallback is the write-time owner (the first user): an unrecognised
+            # voice would be read the admin's memories.
+            owner_id = None if anonymous_under_auth(user_id) else (
+                await service._resolve_owner_user_id(user_id))
             if owner_id is None:
                 return {
                     "success": True,

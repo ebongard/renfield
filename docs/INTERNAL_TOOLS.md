@@ -41,8 +41,14 @@ Source paths are relative to `src/backend/`.
 
 `AUTH_ENABLED=false` skips every permission gate, and with auth on an authenticated low-privilege user is always
 refused. An UNIDENTIFIED turn (`user_permissions=None` — a device/satellite token or an unrecognized voice) is handled
-per tool: the `RAG_MANAGE` maintenance tools and the `HA_CONTROL` announce tools ALLOW it (so spoken commands keep
-working), while `internal.paperless_dedupe` (`ADMIN`, bulk archive delete) and the `device_action` frame DENY it.
+per tool: the `HA_CONTROL` tools (announce, broadcast, `device_action` through the tool hook) ALLOW it (so spoken
+commands keep working). Every `ADMIN` / `RAG_MANAGE` tool DENIES it — an unidentified person is not an administrator
+(`services/tool_gate.lacks()`): `system_health`, `reindex_documents`, `refile_to_paperless`,
+`reextract_paperless_metadata`, `paperless_dedupe`; so does the `device_action` frame. Tools that read the caller's
+own data (`list_my_memories`, `ingest_file`, `list_chunkless_documents`, an attachment without a session) refuse a
+turn without a user under auth instead of falling back to an owner; so do `list_unfiled_documents` and
+`find_duplicate_documents`. Known asymmetry: a non-admin lists only their OWN chunkless documents, while
+`reindex_documents` (`RAG_MANAGE`) still acts on all of them.
 (The former CLAUDE.md claimed "`None` allowed" for `paperless_dedupe` too; the code — `paperless_dedupe_tool.py`,
 "an unidentified turn is DENIED" — says otherwise, and the code is right.)
 
@@ -207,8 +213,8 @@ Source: `services/kb_maintenance_tool.py`
   chunks but lost them out-of-band REPAIRABLE.
 - Reports `skipped_unindexable`; `force=true` reindexes them anyway.
 - Filters unindexable in SQL so the cap applies to repairable docs (no cap-starvation).
-- **Gated on `Permission.RAG_MANAGE`** when auth is on (auth-off / `user_permissions=None` allowed; an authenticated
-  low-privilege user is refused).
+- **Gated on `Permission.RAG_MANAGE`** when auth is on (auth off allowed; an authenticated low-privilege user and an
+  unidentified turn are refused).
 - Backs "Dokumente ohne Chunks neu indexieren".
 
 ### `internal.list_chunkless_documents`

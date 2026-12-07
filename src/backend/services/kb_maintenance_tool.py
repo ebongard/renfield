@@ -48,10 +48,11 @@ from models.database import (
     DocumentChunk,
     DocumentProcessingHistory,
 )
-from models.permissions import Permission, has_permission
+from models.permissions import Permission
 from services.database import AsyncSessionLocal
 from services.document_processing_history import ProcessingTrigger
 from services.paperless_visibility import paperless_visible
+from services.tool_gate import lacks
 from utils.config import settings
 from utils.log_safety import error_text_without_content
 
@@ -607,16 +608,15 @@ async def reindex_documents(
     so auto-classifying these as unindexable would need a schema change (deferred);
     surfacing + retrying them is still strictly better than the prior silent invisibility.
     """
-    if settings.auth_enabled and user_permissions is not None:
-        if not has_permission(user_permissions, Permission.RAG_MANAGE):
-            return {
-                "success": False,
-                "message": (
-                    "Zum Neu-Indexieren fehlt die Berechtigung "
-                    "(rag.manage / Dokumentenverwaltung)."
-                ),
-                "action_taken": False,
-            }
+    if lacks(user_permissions, Permission.RAG_MANAGE):
+        return {
+            "success": False,
+            "message": (
+                "Zum Neu-Indexieren fehlt die Berechtigung "
+                "(rag.manage / Dokumentenverwaltung)."
+            ),
+            "action_taken": False,
+        }
 
     cap = REINDEX_DEFAULT_CAP
     if params.get("limit"):
@@ -776,8 +776,28 @@ async def reindex_documents(
         }
 
 
-async def list_chunkless_documents(params: dict, user_id: int | None = None) -> dict:
-    """List completed docs with no chunk rows, by display name (newest first)."""
+async def list_chunkless_documents(
+    params: dict, user_id: int | None = None, user_permissions: list[str] | None = None,
+) -> dict:
+    """List completed docs with no chunk rows, by display name (newest first).
+
+    Under auth an admin sees all, anyone else their own documents, and a turn
+    without a user none -- the names are document titles.
+    """
+    own_only = settings.auth_enabled and lacks(user_permissions, Permission.ADMIN)
+    if own_only and user_id is None:
+        return {
+            "success": False,
+            "message": "Dafür musst du angemeldet sein.",
+            "action_taken": False,
+        }
+
+    def _scoped(stmt):
+        # INNER join: a document without an owner is invisible to a non-admin.
+        if not own_only:
+            return stmt
+        return stmt.join(Atom, Document.atom_id == Atom.atom_id).where(Atom.owner_user_id == user_id)
+
     limit = LIST_DEFAULT_LIMIT
     if params.get("limit"):
         try:
@@ -793,7 +813,7 @@ async def list_chunkless_documents(params: dict, user_id: int | None = None) -> 
         # no SEARCHABLE (embedded) chunk — zero-chunk AND parent-only docs
         chunk_sub = _searchable_chunk_subquery()
         unindexable_col = _unindexable_exists().label("unindexable")
-        base = (
+        base = _scoped(
             select(Document.id, display_name, unindexable_col)
             .select_from(Document)
             .outerjoin(chunk_sub, chunk_sub.c.document_id == Document.id)
@@ -802,7 +822,7 @@ async def list_chunkless_documents(params: dict, user_id: int | None = None) -> 
                 chunk_sub.c.document_id.is_(None),
             )
         )
-        count_base = (
+        count_base = _scoped(
             select(Document.id)
             .select_from(Document)
             .outerjoin(chunk_sub, chunk_sub.c.document_id == Document.id)
@@ -946,12 +966,15 @@ async def list_unfiled_documents(
     # (`in_paperless`, the label) stays for everyone in scope.
     show_paperless_id = paperless_visible(user_permissions)
 
-    # Owner scope: auth on + a known non-admin caller → own documents only.
-    apply_scope = (
-        settings.auth_enabled
-        and user_id is not None
-        and not has_permission(user_permissions or [], Permission.ADMIN)
-    )
+    # Owner scope: auth on + a non-admin caller → own documents only. A turn
+    # without a user has no documents of its own and is not an administrator.
+    apply_scope = settings.auth_enabled and lacks(user_permissions, Permission.ADMIN)
+    if apply_scope and user_id is None:
+        return {
+            "success": False,
+            "message": "Dafür musst du angemeldet sein.",
+            "action_taken": False,
+        }
 
     def _scoped(stmt):
         """Restrict a Document select to the caller's own docs (atom owner).
@@ -1126,16 +1149,15 @@ async def refile_to_paperless(
     Gated on ``Permission.RAG_MANAGE`` when auth is enabled (auth-off / unidentified
     turn allowed; an authenticated low-privilege user is refused).
     """
-    if settings.auth_enabled and user_permissions is not None:
-        if not has_permission(user_permissions, Permission.RAG_MANAGE):
-            return {
-                "success": False,
-                "message": (
-                    "Zum erneuten Ablegen in Paperless fehlt die Berechtigung "
-                    "(rag.manage / Dokumentenverwaltung)."
-                ),
-                "action_taken": False,
-            }
+    if lacks(user_permissions, Permission.RAG_MANAGE):
+        return {
+            "success": False,
+            "message": (
+                "Zum erneuten Ablegen in Paperless fehlt die Berechtigung "
+                "(rag.manage / Dokumentenverwaltung)."
+            ),
+            "action_taken": False,
+        }
 
     cap = REINDEX_DEFAULT_CAP
     if params.get("limit"):

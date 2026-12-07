@@ -28,6 +28,7 @@ from models.database import (
 )
 from services.database import AsyncSessionLocal
 from services.document_dedupe_service import DocumentDedupeService
+from services.tool_gate import anonymous_under_auth
 from utils.config import settings
 from utils.log_safety import error_text_without_content
 
@@ -69,6 +70,15 @@ async def find_duplicate_documents(parameters: dict, user_id: int | None = None)
                 "separate Aufräum-Funktion."
             ),
             "data": {"enabled": False, "pairs": []},
+        }
+
+    if anonymous_under_auth(user_id):
+        # "The caller's" duplicates: nobody to run the detector for.
+        return {
+            "success": False,
+            "action_taken": False,
+            "message": "Dafür musst du angemeldet sein.",
+            "data": {"pairs": []},
         }
 
     try:

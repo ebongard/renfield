@@ -195,8 +195,10 @@ async def forward_attachment_to_paperless(
             attachment_id = None
 
     # Nothing to resolve from: no usable id AND no session to fall back on.
-    # Return without touching the DB.
-    if attachment_id is None and session_id is None:
+    # Return without touching the DB. Under auth a turn WITHOUT a session has
+    # nothing either: the session is what ties an upload to its owner, and an
+    # id alone (a running number) would reach anyone's file.
+    if session_id is None and (attachment_id is None or settings.auth_enabled):
         return {
             "success": False,
             "message": (
