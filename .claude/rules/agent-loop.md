@@ -181,9 +181,20 @@ nicht mehr aus: Ergebnis `success=True` mit `background_job_already_started` aus
 
 ## Der Parallelzweig trägt dieselben Riegel wie der Einzelpfad (#1722)
 - `{"actions": [...]}` hat absichtlich kein `action` auf oberster Ebene; `_is_parallel_shape` nimmt die Form vom
-  „missing action"-Retry aus. 🛑 Wer dort etwas öffnet, schaltet den Zweig ein — vorher lief er praktisch nie.
-- Ein neuer Riegel im Einzelpfad gehört auch in den Parallelzweig: Hintergrundjob (auch gegen Geschwister in
-  derselben Liste), `_prepare_tool_call` (Anhänge, `$blob:`), leere Ergebnisse, Schleifen. Die Schleifenriegel
-  zählen dort je SCHRITT (`detect_repeated_step`, `count_tool_steps`): dreimal `[A, B]` endet auf `B, A, B`.
-- Ein Eintrag läuft als Einzelaufruf; unbekannte Namen werden dem Modell beim Namen genannt; eine eingewickelte
-  `final_answer` ist die Antwort. Offen: ein Download IM Parallelschritt füllt den Blob-Speicher nicht.
+  „missing action"-Retry aus. 🛑 Wer dort etwas öffnet, schaltet den Zweig ein — vorher lief er nur, wenn eine
+  Antwort `action` UND `actions` trug.
+- Ein neuer Riegel im Einzelpfad gehört auch in den Parallelzweig. Geteilt sind `_prepare_tool_call` (Anhänge,
+  `$blob:`), `_summarize_tool_result` (Dateien in den Blob-Speicher, je Aufruf ein eigener Schlüssel) und
+  `_tool_error_result`. Die Schleifenriegel zählen je SCHRITT, auch im Einzelpfad (`count_tool_steps`): dreimal
+  `[A, B]` endet auf `B, A, B`; leer ist ein Werkzeug in einem Schritt nur, wenn ALLE seine Aufrufe leer waren.
+- 🛑 Hintergrundjob: das Geschwister in derselben Liste läuft nicht, übernimmt aber den AUSGANG des ersten Starts.
+  Ein vorab gemeldetes „läuft bereits" nach gescheitertem Start sperrte den Scan für den ganzen Zug.
+- 🛑 `AGENT_MAX_PARALLEL_CALLS` (5): eine längere Liste führt NICHTS aus. Derselbe Aufruf zweimal in einer Liste
+  ist ein Aufruf. Ohne beides fächert EINE Antwort beliebig viele Mails oder Ansagen auf.
+- Schritte stehen in `context.steps` als Aufruf/Ergebnis-PAARE, auch wenn erst alle Aufrufe hinausgehen:
+  `ToolOutcomeService.record_from_steps` paart einen Aufruf mit dem Schritt danach.
+- Ein Eintrag läuft als Einzelaufruf; Unbekanntes wird beim Namen bzw. nach FORM gemeldet (nie der Inhalt eines
+  Eintrags); eine eingewickelte `final_answer` ist die Antwort; `action` auf oberster Ebene gilt, wenn in der
+  Liste nichts lauffähig ist. Parameter, die kein Objekt sind, führen das Werkzeug NICHT mit Vorgaben aus.
+- Offen: eine `action_required`-Vorschau im Parallelschritt beendet den Zug, ohne die Geschwister zu nennen;
+  ein Wechsel Einzel-/Parallelaufruf desselben Werkzeugs läuft bis zur Fünf-Schritte-Grenze.

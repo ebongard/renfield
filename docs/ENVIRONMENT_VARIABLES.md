@@ -381,6 +381,14 @@ AGENT_STEP_TIMEOUT=30.0
 # Gesamt-Timeout für gesamten Agent-Run (Sekunden)
 AGENT_TOTAL_TIMEOUT=120.0
 
+# Mehrere unabhängige Tools in EINEM Schritt (`{"actions": [...]}`)
+AGENT_PARALLEL_TOOLS=true
+
+# Höchstzahl der Aufrufe in einem solchen Schritt (2–20). Eine längere Liste
+# führt NICHTS aus; das Modell bekommt die Grenze gemeldet. Nicht über
+# AGENT_HISTORY_LIMIT / 4 setzen: ein Schritt belegt zwei Verlaufseinträge je Aufruf.
+AGENT_MAX_PARALLEL_CALLS=5
+
 # Optionales separates Modell für Agent (Standard: OLLAMA_MODEL)
 # AGENT_MODEL=qwen3:14b
 
