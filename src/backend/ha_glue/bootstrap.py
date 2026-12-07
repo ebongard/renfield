@@ -584,13 +584,14 @@ async def ha_glue_execute_tool(
                 f"🔒 Denied {intent}: user lacks HA_CONTROL "
                 f"(has {len(user_permissions)} permission(s))"
             )
+            what = "zum Steuern von Geräten" if intent == "internal.device_action" else "für Durchsagen/Ansagen"
             return {
                 "success": False,
                 "action_taken": False,
-                "message": (
-                    "Keine Berechtigung für Durchsagen/Ansagen "
-                    "(HA_CONTROL erforderlich)."
-                ),
+                # Without this flag the ranked-intent loops try the next
+                # candidate instead of saying it was refused.
+                "permission_denied": True,
+                "message": f"Keine Berechtigung {what} (HA_CONTROL erforderlich).",
             }
 
     from ha_glue.services.internal_tools import InternalToolService

@@ -621,7 +621,6 @@ async def test_list_unfiled_owner_scoped_for_non_admin(monkeypatch):
     cm, session = _session([_all_result([])])
     monkeypatch.setattr(kb, "AsyncSessionLocal", cm)
     monkeypatch.setattr(kb.settings, "auth_enabled", True)
-    monkeypatch.setattr(kb, "has_permission", lambda *_a: False)  # non-admin
 
     await kb.list_unfiled_documents({"query": "x"}, user_id=5, user_permissions=[])
     sql = _compiled(session)
@@ -633,7 +632,6 @@ async def test_list_unfiled_admin_sees_all(monkeypatch):
     cm, session = _session([_all_result([])])
     monkeypatch.setattr(kb, "AsyncSessionLocal", cm)
     monkeypatch.setattr(kb.settings, "auth_enabled", True)
-    monkeypatch.setattr(kb, "has_permission", lambda *_a: True)  # admin
 
     await kb.list_unfiled_documents({"query": "x"}, user_id=5, user_permissions=["admin"])
     sql = _compiled(session)
@@ -669,7 +667,7 @@ async def test_list_unfiled_withholds_the_paperless_id_without_the_permission(
     monkeypatch.setattr(kb, "AsyncSessionLocal", cm)
 
     out = await kb.list_unfiled_documents(
-        {"query": "Taxon"}, user_id=None, user_permissions=permissions,
+        {"query": "Taxon"}, user_id=5, user_permissions=permissions,
     )
 
     doc = out["data"]["documents"][0]
@@ -688,7 +686,7 @@ async def test_list_unfiled_shows_the_paperless_id_with_the_permission(monkeypat
     monkeypatch.setattr(kb, "AsyncSessionLocal", cm)
 
     out = await kb.list_unfiled_documents(
-        {"query": "Taxon"}, user_id=None, user_permissions=permissions,
+        {"query": "Taxon"}, user_id=5, user_permissions=permissions,
     )
 
     assert out["data"]["documents"][0]["paperless_document_id"] == 50

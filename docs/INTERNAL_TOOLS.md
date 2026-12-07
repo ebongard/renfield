@@ -46,7 +46,9 @@ commands keep working). Every `ADMIN` / `RAG_MANAGE` tool DENIES it — an unide
 (`services/tool_gate.lacks()`): `system_health`, `reindex_documents`, `refile_to_paperless`,
 `reextract_paperless_metadata`, `paperless_dedupe`; so does the `device_action` frame. Tools that read the caller's
 own data (`list_my_memories`, `ingest_file`, `list_chunkless_documents`, an attachment without a session) refuse a
-turn without a user under auth instead of falling back to an owner.
+turn without a user under auth instead of falling back to an owner; so do `list_unfiled_documents` and
+`find_duplicate_documents`. Known asymmetry: a non-admin lists only their OWN chunkless documents, while
+`reindex_documents` (`RAG_MANAGE`) still acts on all of them.
 (The former CLAUDE.md claimed "`None` allowed" for `paperless_dedupe` too; the code — `paperless_dedupe_tool.py`,
 "an unidentified turn is DENIED" — says otherwise, and the code is right.)
 

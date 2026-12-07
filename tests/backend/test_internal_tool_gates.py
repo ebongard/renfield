@@ -75,17 +75,23 @@ class TestAdminToolsRefuseAnUnidentifiedTurn:
     @pytest.mark.parametrize("name", ["system_health", "reextract", "reindex", "refile"])
     async def test_NEGATIVE_auth_off_passes_the_gate(self, auth, monkeypatch, name):
         auth(False)
+        monkeypatch.setattr(tool_gate, "lacks", MagicMock(wraps=tool_gate.lacks))
+        for mod in ("system_health_tool", "paperless_reextract_tool", "kb_maintenance_tool"):
+            monkeypatch.setattr(f"services.{mod}.lacks", tool_gate.lacks)
         try:
             out = await self._call(name, None, monkeypatch)
-        except AssertionError:
-            return  # past the gate, at the (stubbed) database
-        assert "Berechtigung" not in out.get("message", "")
+        except AssertionError as e:
+            assert "must not reach the database" in str(e)  # past the gate
+        else:
+            assert "Berechtigung" not in out.get("message", "")
+        tool_gate.lacks.assert_called_once()
 
 
 class TestOnlyOfferedIntentsRun:
-    def test_what_the_classifier_was_offered(self):
+    def test_what_the_classifier_was_offered(self, monkeypatch):
         from services.intent_registry import intent_registry as reg
 
+        monkeypatch.setattr(reg, "is_intent_available", lambda name: name == "knowledge.search")
         assert reg.is_offered("knowledge.search")
         assert reg.is_offered("mcp.paperless.search_documents")   # gated per call
         for name in ("internal.device_action", "internal.list_my_memories",
@@ -116,14 +122,31 @@ class TestOnlyOfferedIntentsRun:
             return bool(call.args) and isinstance(call.args[0], ast.Name) and call.args[0].id in (
                 "intent_candidate", "intent")
 
-        scopes = [n for n in ast.walk(tree) if isinstance(n, (ast.For, ast.AsyncFor))
-                  and any(classified(c) for c in calls(n, "execute"))]
         if function:
-            scopes = [n for n in ast.walk(tree)
-                      if isinstance(n, ast.AsyncFunctionDef) and n.name == function]
-        assert scopes, "no classified-intent execution found -- the test lost its subject"
-        for scope in scopes:
-            assert calls(scope, "is_offered"), f"{module_name}: executes a classified intent unchecked"
+            # No loop: the check is an `elif` and the execution its `else`.
+            scope = next(n for n in ast.walk(tree)
+                         if isinstance(n, ast.AsyncFunctionDef) and n.name == function)
+            guards = [n for n in ast.walk(scope) if isinstance(n, ast.If) and calls(n.test, "is_offered")]
+            assert len(guards) == 1
+            assert not [c for c in calls(ast.Module(body=guards[0].body, type_ignores=[]), "execute")]
+            assert [c for c in calls(ast.Module(body=guards[0].orelse, type_ignores=[]), "execute") if classified(c)]
+            return
+
+        # The INNERMOST loop that executes a classified intent: before that
+        # statement stands `if not is_offered(...): continue`.
+        loops = [n for n in ast.walk(tree) if isinstance(n, (ast.For, ast.AsyncFor))
+                 and any(classified(c) for stmt in n.body
+                         if not isinstance(stmt, (ast.For, ast.AsyncFor, ast.While))
+                         for c in calls(stmt, "execute"))
+                 and isinstance(n.target, ast.Name) and n.target.id == "intent_candidate"]
+        assert loops, "no classified-intent execution found -- the test lost its subject"
+        for loop in loops:
+            run_at = next(i for i, stmt in enumerate(loop.body)
+                          if any(classified(c) for c in calls(stmt, "execute")))
+            guards = [stmt for stmt in loop.body[:run_at]
+                      if isinstance(stmt, ast.If) and calls(stmt.test, "is_offered")
+                      and any(isinstance(b, ast.Continue) for b in stmt.body)]
+            assert guards, f"{module_name}: executes a classified intent unchecked"
 
 
 class TestDeviceActionNeedsHaControl:
@@ -144,12 +167,16 @@ class TestDeviceActionNeedsHaControl:
     @pytest.mark.parametrize("permissions", [[], ["ha.read"]])
     async def test_a_user_without_ha_control_switches_nothing(self, monkeypatch, permissions):
         out, ran = await self._hook(permissions, monkeypatch)
-        assert out["success"] is False
+        assert out["success"] is False and out["permission_denied"] is True
+        assert "Geräte" in out["message"]   # not the announcement wording
         ran.assert_not_awaited()
 
     @pytest.mark.parametrize("permissions", [["ha.control"], None])
-    async def test_NEGATIVE_ha_control_or_no_permission_model_switches(self, monkeypatch, permissions):
-        # None: auth off, or the `device_action` frame route, which checks itself.
+    async def test_NEGATIVE_ha_control_or_no_list_switches(self, monkeypatch, permissions):
+        # None stays open at this hook ON PURPOSE, also under auth: a spoken
+        # announcement by an unrecognised voice must work, and the
+        # `device_action` frame route checks HA_CONTROL itself and passes no
+        # list. `device_action` is in no tool list, so only that route gets here.
         out, ran = await self._hook(permissions, monkeypatch)
         assert out["success"] is True
         ran.assert_awaited_once()
@@ -230,6 +257,31 @@ class TestToolsThatReadTheCallersOwnData:
         monkeypatch.setattr(mod, "AsyncSessionLocal", NO_QUERY)
         out = await mod.list_chunkless_documents({}, user_id=None, user_permissions=None)
         assert out["success"] is False
+
+    @pytest.mark.parametrize("auth_on, ran", [(True, False), (False, True)])
+    async def test_the_duplicate_detector_runs_for_nobody_under_auth(self, auth, monkeypatch, auth_on, ran):
+        from services import document_dedupe_tool as mod
+
+        auth(auth_on)
+        monkeypatch.setattr(mod.settings, "document_dedupe_enabled", True)
+        opened = MagicMock(side_effect=RuntimeError("stop at the detector"))
+        monkeypatch.setattr(mod, "AsyncSessionLocal", opened)
+        try:
+            await mod.find_duplicate_documents({}, user_id=None)
+        except RuntimeError:
+            pass
+        assert opened.called is ran
+
+    async def test_filing_status_needs_a_user_under_auth(self, auth, monkeypatch):
+        """`list_unfiled_documents` scoped only a KNOWN non-admin; a turn
+        without a user saw the whole corpus, name search included."""
+        from services import kb_maintenance_tool as mod
+
+        auth(True)
+        opened = MagicMock(side_effect=RuntimeError("stop at the query"))
+        monkeypatch.setattr(mod, "AsyncSessionLocal", opened)
+        out = await mod.list_unfiled_documents({"query": "rechnung"}, user_id=None, user_permissions=None)
+        assert out["success"] is False and not opened.called
 
     @pytest.mark.parametrize("permissions, scoped", [(["rag.use"], True), (["admin"], False)])
     async def test_a_non_admin_lists_only_their_own_documents(self, auth, monkeypatch, permissions, scoped):

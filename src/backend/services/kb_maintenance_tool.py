@@ -48,7 +48,7 @@ from models.database import (
     DocumentChunk,
     DocumentProcessingHistory,
 )
-from models.permissions import Permission, has_permission
+from models.permissions import Permission
 from services.database import AsyncSessionLocal
 from services.document_processing_history import ProcessingTrigger
 from services.paperless_visibility import paperless_visible
@@ -966,12 +966,15 @@ async def list_unfiled_documents(
     # (`in_paperless`, the label) stays for everyone in scope.
     show_paperless_id = paperless_visible(user_permissions)
 
-    # Owner scope: auth on + a known non-admin caller → own documents only.
-    apply_scope = (
-        settings.auth_enabled
-        and user_id is not None
-        and not has_permission(user_permissions or [], Permission.ADMIN)
-    )
+    # Owner scope: auth on + a non-admin caller → own documents only. A turn
+    # without a user has no documents of its own and is not an administrator.
+    apply_scope = settings.auth_enabled and lacks(user_permissions, Permission.ADMIN)
+    if apply_scope and user_id is None:
+        return {
+            "success": False,
+            "message": "Dafür musst du angemeldet sein.",
+            "action_taken": False,
+        }
 
     def _scoped(stmt):
         """Restrict a Document select to the caller's own docs (atom owner).
