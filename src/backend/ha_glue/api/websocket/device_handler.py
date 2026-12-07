@@ -94,11 +94,62 @@ async def _route_tts_output(
             await device_manager.send_tts_audio(session_id, tts_audio, is_final=True)
 
 
+async def _load_user_permissions(user_id: int) -> list[str] | None:
+    """The permissions of an ACTIVE user, or None when there is none."""
+    from sqlalchemy import select
+    from sqlalchemy.orm import selectinload
+
+    from models.database import User
+
+    async with AsyncSessionLocal() as db:
+        # `role` eager: get_permissions() reads the relationship, and an async
+        # session raises MissingGreenlet on a lazy load.
+        user = (await db.execute(
+            select(User).options(selectinload(User.role)).where(User.id == user_id)
+        )).scalar_one_or_none()
+    if user is None or not user.is_active:
+        return None
+    return user.get_permissions()
+
+
+async def _turn_identity(auth_result: dict | None) -> tuple[int | None, list[str] | None]:
+    """Who a turn on this socket acts as, and what it may do.
+
+    * auth off -> ``(None, None)``: no permission model, as before.
+    * auth on -> the user of the handshake token with their role's permissions.
+
+    🛑 Under auth everything else -- a token that names no user, a user who is
+    gone or disabled, a lookup that failed -- is NO permissions (``[]``),
+    never ``None``: every MCP and internal-tool gate reads ``None`` as "no
+    permission model in effect". This handler used to pass exactly that, so
+    any token that opened the socket could run every tool.
+
+    Read per turn, not once per connection: a role changed or a user disabled
+    while the panel stays connected takes effect with the next turn.
+    """
+    if not settings.auth_enabled:
+        return None, None
+    raw = auth_result.get("user_id") if isinstance(auth_result, dict) else None
+    try:
+        user_id = int(raw)
+    except (TypeError, ValueError):
+        return None, []
+    try:
+        permissions = await _load_user_permissions(user_id)
+    except Exception as e:
+        logger.warning(f"⚠️ Failed to load device user permissions: {error_text_without_content(e)}")
+        return user_id, []
+    if permissions is None:
+        return None, []
+    return user_id, permissions
+
+
 async def _process_device_session(
     app: FastAPI,
     device_manager: DeviceManager,
     session_id: str,
     turn_end_reason: str | None = None,
+    auth_result: dict | None = None,
 ):
     """Process audio from a device session (STT → Intent → Action → Response → TTS)"""
 
@@ -210,7 +261,10 @@ async def _process_device_session(
         await device_manager.send_transcription(session_id, text, speaker_name, speaker_alias)
 
         # Process the transcribed text
-        await _process_text_input(app, device_manager, session_id, text, speaker_name, speaker_alias)
+        await _process_text_input(
+            app, device_manager, session_id, text, speaker_name, speaker_alias,
+            auth_result=auth_result,
+        )
 
     except Exception as e:
         logger.error(f"❌ Audio processing failed: {type(e).__name__}: {error_text_without_content(e)}")
@@ -226,7 +280,8 @@ async def _process_text_input(
     session_id: str,
     text: str,
     speaker_name: str | None = None,
-    speaker_alias: str | None = None
+    speaker_alias: str | None = None,
+    auth_result: dict | None = None,
 ):
     """Process text input (from transcription or direct text) through intent → action → response"""
 
@@ -265,10 +320,12 @@ async def _process_text_input(
             from services.action_executor import ActionExecutor
             mcp_mgr = getattr(app.state, 'mcp_manager', None)
             executor = ActionExecutor(mcp_manager=mcp_mgr)
-            # Note: device handler currently has no user context for permissions.
-            # When auth is enabled, the device WebSocket token could carry user_id
-            # for permission loading. For now, pass None (allow all).
-            action_result = await executor.execute(intent)
+            # The turn acts as the user of the handshake token (see
+            # _turn_identity); the identity is never taken from the model.
+            turn_user_id, turn_permissions = await _turn_identity(auth_result)
+            action_result = await executor.execute(
+                intent, user_permissions=turn_permissions, user_id=turn_user_id,
+            )
             logger.info(f"⚡ Action result: {action_result.get('success')}")
             await device_manager.send_action_result(session_id, intent, action_result.get("success", False))
 
@@ -588,6 +645,7 @@ async def device_websocket(
                 logger.info(f"🔚 Audio ended for session {session_id} (reason: {reason})")
                 await _process_device_session(
                     app, device_manager, session_id, turn_end_reason=reason,
+                    auth_result=auth_result,
                 )
 
             # === TEXT INPUT (web clients) ===
@@ -608,7 +666,9 @@ async def device_websocket(
                 logger.info(f"📝 Text input from {device_id}: {logged_content(content)}")
 
                 # Process text directly (no STT needed)
-                await _process_text_input(app, device_manager, session_id, content)
+                await _process_text_input(
+                    app, device_manager, session_id, content, auth_result=auth_result,
+                )
 
             # === NOTIFICATION ACK ===
             elif msg_type == "notification_ack":

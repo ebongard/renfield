@@ -108,6 +108,13 @@ Was hier zählt: `/auth/login` gibt für ein Konto mit `users.voice_second_facto
 **keine Token**, sondern ein Einmalticket — die Vorbedingungen dafür stehen NUR in
 `services/voice_factor_preconditions`, nie daneben im Login.
 
+## Ein Zug auf einem WebSocket braucht die Rechte seines Nutzers
+- Die Anmeldung am Handshake ist nur die Tür. Jeder Zug reicht `user_permissions` + `user_id` an den
+  `ActionExecutor` — 🛑 `None` heißt an jedem MCP- und internen Tor „kein Rechtemodell“, also alles erlaubt.
+- `/ws/device` reichte `None` (`device_handler._turn_identity` seit dem Fix): Nutzer des Tokens mit den Rechten
+  seiner Rolle; unter Auth ist alles andere (kein Nutzer im Token, Nutzer weg, Abfrage gescheitert) `[]`.
+- Ein neuer Handler, der Werkzeuge ausführt, löst die Identität je ZUG auf, nicht je Verbindung.
+
 ## Tokens never in logs
 Bearer mode carries the (~90 s, ws-scoped) JWT as `/ws?token=`; uvicorn logs that URL (access line AND `WebSocket … [accepted]`,
 which `--no-access-log` leaves on). `utils/log_safety.install_uvicorn_url_redaction()` (in `main.py`) redacts credential
