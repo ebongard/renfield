@@ -623,7 +623,7 @@ RAG_CONTEXT_WINDOW=1              # Benachbarte Chunks (0=deaktiviert)
 
 Stapelscans enthalten oft 10+ unabhängige Einzeldokumente in EINER PDF-Datei.
 Renfield erkennt das **selbstständig an den bestehenden Entry-Points** (Watch-
-Folder, E-Mail-Ingest, `internal.ingest_file` — alle laufen über den
+Folder, E-Mail-Ingest — alle laufen über den
 document-worker, wo die Erkennung als Pre-Stage VOR Docling läuft), trennt die
 Datei und ingestiert jedes Teilstück einzeln in KB + Paperless. Das kombinierte
 Original wird archiviert (`status='split_archived'`, keine Chunks, nie in

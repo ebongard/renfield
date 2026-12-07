@@ -8,8 +8,7 @@ This page is the reference for the platform-core tools (moved out of `CLAUDE.md`
 code are in `.claude/rules/internal-tools.md`.
 
 Related docs: `docs/FEATURES.md` (user-facing description, incl. "Duplikate selbst finden und löschen
-(`internal.paperless_dedupe`)" and "Duplikat-Erkennung"), `docs/FOLDER_INGEST.md` (`internal.ingest_file`),
-`docs/design/scheduled-tasks.md` (the autonomous dedupe built-ins), `docs/MESSAGE_RELAY.md` (the announce tools),
+(`internal.paperless_dedupe`)" and "Duplikat-Erkennung"), `docs/design/scheduled-tasks.md` (the autonomous dedupe built-ins), `docs/MESSAGE_RELAY.md` (the announce tools),
 `docs/ENVIRONMENT_VARIABLES.md` (all flags named here).
 
 ## Index
@@ -24,7 +23,6 @@ Source paths are relative to `src/backend/`.
 | `internal.list_reminders` / `internal.cancel_reminder` | List / cancel the asker's own pending reminders by voice (#264) | `services/reminder_tool.py` | own reminders only (admins too); H4 like create |
 | `internal.phone_call` | Call the asker on their OWN confirmed number and speak a message (#1683) | `services/phone_call_tool.py` | `TELEPHONY_OUTBOUND_ENABLED` (registered only while on, H4); `telephony.call`; unidentified turn DENIED |
 | `internal.forward_attachment_to_paperless` | Forward a chat attachment to Paperless from server-stored bytes | `services/chat_upload_tool.py` | — |
-| `internal.ingest_file` | Interactive folder-ingest of a file on a watched share | `services/folder_ingest_tool.py` | `FOLDER_INGEST_ENABLED` |
 | `internal.render_table` / `internal.render_list` | Gen-UI: render an answer as a typed `table`/`list` widget | `services/widget_tools.py` | `ARTIFACTS_TYPED_ENABLED` (widget emit) |
 | `internal.weather_widget` | Gen-UI: weather MCP → `weather` artifact | `services/widget_tools.py` | `WEATHER_ENABLED` |
 | `internal.device_controls` | Gen-UI INTERACTIVE: `device_control` widget from fresh HA states | `ha_glue/services/internal_tools.py` | interactions gated on `HA_CONTROL` |
@@ -45,7 +43,7 @@ per tool: the `HA_CONTROL` tools (announce, broadcast, `device_action` through t
 commands keep working). Every `ADMIN` / `RAG_MANAGE` tool DENIES it — an unidentified person is not an administrator
 (`services/tool_gate.lacks()`): `system_health`, `reindex_documents`, `refile_to_paperless`,
 `reextract_paperless_metadata`, `paperless_dedupe`; so does the `device_action` frame. Tools that read the caller's
-own data (`list_my_memories`, `ingest_file`, `list_chunkless_documents`, an attachment without a session) refuse a
+own data (`list_my_memories`, `list_chunkless_documents`, an attachment without a session) refuse a
 turn without a user under auth instead of falling back to an owner; so do `list_unfiled_documents` and
 `find_duplicate_documents`. Known asymmetry: a non-admin lists only their OWN chunkless documents, while
 `reindex_documents` (`RAG_MANAGE`) still acts on all of them.
@@ -144,16 +142,6 @@ Source: `services/chat_upload_tool.py`
 
 - Forwards a chat-attached file to Paperless using real server-stored bytes — prevents the LLM from handling base64
   payloads it can't actually see.
-
-### `internal.ingest_file`
-
-Source: `services/folder_ingest_tool.py`
-
-- Interactive folder-ingest: the agent points at a file `path` on a watched share.
-- Pulls the bytes through the filesystem MCP (`mcp.files.read_file`, `truncate=False` — no 128 KB cap corruption) and
-  runs them through the same `folder_ingest.ingest_document` bridge as the REST push (dedup / owner+tier / Paperless
-  filing identical — the async reconciler files it).
-- Gated by `FOLDER_INGEST_ENABLED`. See `docs/FOLDER_INGEST.md`.
 
 ### `internal.render_table` / `internal.render_list`
 
@@ -399,7 +387,7 @@ Identifier pass:
 Dispatch for these tools is a special case in `services/action_executor.py` that injects dependencies the generic
 `intent.startswith("internal.")` hook path cannot provide:
 
-- `mcp_manager`, `session_id`, and the authenticated `user_id` for `knowledge_search` / `list_my_memories` / `ingest_file` /
+- `mcp_manager`, `session_id`, and the authenticated `user_id` for `knowledge_search` / `list_my_memories` /
   `ingest_status` / `reindex_documents` / `list_chunkless_documents` / `list_unfiled_documents` /
   `refile_to_paperless` / `find_duplicate_documents` / `find_contact` / `create_reminder`;
 - `session_id` for `create_reminder`;

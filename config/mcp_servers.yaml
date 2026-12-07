@@ -487,11 +487,10 @@ servers:
     refresh_interval: 300
     example_intent: mcp.files.list_watch_folders
     # read_file + move_file are intentionally NOT in the agent prompt: read_file
-    # returns base64 the LLM can't usefully handle (it is used UNDER THE HOOD by
-    # the platform tool internal.ingest_file, which pulls real bytes with
-    # truncate=False), and move_file is a destructive op the watcher drives. Both
-    # remain executable for those internal paths — prompt_tools only filters the
-    # agent-visible list (mirrors the paperless upload_document exclusion).
+    # returns base64 the LLM can't usefully handle, and move_file is a
+    # destructive op the watcher drives. Both remain executable — prompt_tools
+    # only filters the agent-visible list (mirrors the paperless
+    # upload_document exclusion).
     prompt_tools:
       - list_watch_folders
       - list_files

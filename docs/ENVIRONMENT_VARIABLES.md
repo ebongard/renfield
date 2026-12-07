@@ -1916,7 +1916,7 @@ Das Backend mountet die Shares NICHT — die Bytes reisen im Multipart-Body. Sie
 `docs/FOLDER_INGEST.md`. Off by default; flag-aus = byte-identisch.
 
 ```bash
-FOLDER_INGEST_ENABLED=false           # Feature-Schalter (Push-Route + internal.ingest_file)
+FOLDER_INGEST_ENABLED=false           # Feature-Schalter (Push-Route)
 SCANNER_INGEST_CLIENT_IDS=            # Ingest-Client-IDs (kommagetrennt), die Scan-Job-Ergebnisse an /api/scanner/job-event melden dürfen — das Folder-Ingest-Credential des Scanners; leer → keine (fail-closed)
 SCANNER_UNATTENDED_RECIPIENT_<CLIENT_ID>=  # #1390: Empfänger der Fertigmeldung eines KNOPF-Scans, Form `<user_id>:<session_id>`; <CLIENT_ID> = Ingest-Client-ID in Großbuchstaben, `-` → `_` (rfi-scanner → ..._RFI_SCANNER). Nutzer MUSS der Eigentümer sein, für den der Mandant ablegt, und die Konversation besitzen, die privat ist (Stufe 0, kein Grant) — sonst endgültig `refused`. Leer → 409 `no_recipient_for_caller` + WARNING wie bisher
 SCANNER_UNATTENDED_ROOM_<CLIENT_ID>=  # #1390: Raum-ID für die Ansage „Der Scan ist fertig, N Seite(n).“ (kein Titel, kein Dokumentdetail); leer oder ungültig → keine Ansage, die Meldung selbst wird trotzdem zugestellt
@@ -2083,7 +2083,7 @@ Erkennt beim Ingest (document-worker Pre-Stage, VOR Docling), ob ein PDF mehrere
 unabhängige Einzeldokumente enthält (Stapelscan), trennt es und ingestiert jedes
 Teilstück einzeln in KB + Paperless; das kombinierte Original wird archiviert
 (`status='split_archived'`, keine Chunks, nie in Paperless). Greift an ALLEN
-bestehenden Entry-Points (folder-ingest, email-ingest, `internal.ingest_file`),
+bestehenden Entry-Points (folder-ingest, email-ingest),
 da alle über die Worker-Queue laufen. Design: `docs/design/pdf-split.md`.
 
 **Bewusst KEINE Seitenzahl-Einstellungen** (kein Min/Max-Gate, kein Seiten-Cap):

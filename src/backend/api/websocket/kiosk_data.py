@@ -105,7 +105,6 @@ INTERNAL_SUBSYSTEM_LABELS: dict[str, str] = {
     "internal.list_my_memories": "knowledge",
     "internal.forward_attachment_to_paperless": "knowledge",
     "internal.paperless_commit_upload": "knowledge",
-    "internal.ingest_file": "knowledge",
     "internal.ingest_status": "knowledge",
     "internal.reindex_documents": "knowledge",
     "internal.list_chunkless_documents": "knowledge",
