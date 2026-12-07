@@ -10,6 +10,25 @@ For earlier history (v1.2.0 - v2.5.0), see [CHANGELOG.md](CHANGELOG.md) (German 
 
 ## [Unreleased]
 
+## [v2.25.0] — 2026-12-07
+
+Collects the work since `v2.24.0` (2026-08-31): 491 commits, 39 new migrations (head `pc20261203_telephony_calls`; migrate before the rollout). The sections below come from the former "Unreleased" and reach back past `v2.16.0` — the releases `v2.17.0` to `v2.24.0` were never separated here; their notes are with the GitHub releases.
+
+### Highlights
+- **Telephony (#1650, #1683, #1696).** Calls, voicemail and fax from the telephony gateway by push; Renfield answers, takes a message in a spoken dialogue and shows call notes under "Calls"; speech recognition starts in the pause, the answer is spoken sentence by sentence, the caller can speak over it; calls to the user's own confirmed number and reminders by call; registration monitoring.
+- **Authentication on for the household (#1305–#1323).** Both instances run with authentication and the HttpOnly cookie session; satellites authenticate in the handshake, an unrecognised voice gets an anonymous permission set; the wall display uses `kiosk.view`; login lockout, `SECRET_KEY` rotation, SSO provider buttons and IdP logout.
+- **Voice as a second factor.** With per-person consent under "My account".
+- **Contact points in the knowledge graph (#1240).** On people and companies, filled from documents, with the tool `internal.scan_document_contacts`; telephony uses them to resolve callers.
+- **Presence placement v2 (#1549, #1551).** With a reject option, calibration tables and a guided measurement; it now drives the presence state.
+- **Self-detection and alerting (#1230).** Alarm on failing tasks, functional probes for MCP servers, a watchdog for the neighbour instance, a dead room reports itself.
+
+### Permission corrections
+- Turns on `/ws/device` run with the rights of the signed-in user (#1727).
+- Internal tools refuse a turn without a person behind it; on the paths without the agent only offered intents run (#1728).
+
+### Removed
+- `internal.ingest_file` (#1729) — the tool had no caller left.
+
 ### Added
 - **KG edges get a validity interval — stage 1 (#875).** `kg_relations` carries `valid_from`/`valid_to` and `invalidated_by_relation_id` (FK, `ON DELETE SET NULL`), plus the partial index `idx_kg_relations_live` (migration `pc20260929_kg_validity`, `CREATE INDEX CONCURRENTLY`). **No backfill from `created_at`** — existing edges keep `valid_from = NULL` ("holds, start unknown"), because extraction time is not when a fact began to hold. One shared filter module `services/kg_validity_sql.py` (the `circle_sql` pattern) sits in every live-edge read path — agent context, atom retrieval, `graph_expansion` per hop, 3D graph, relation list, stats, backlinks, merge-proposal counts, `save_relation` dedup (an expired identical edge no longer swallows a re-assertion). Switch `KG_VALIDITY_FILTER_ENABLED` (off = byte-identical SQL). Exemptions with reasons: merge dedup, by-id admin edit/delete, wikilink sync, cascades. `tests/backend/test_kg_validity_sites.py` fails when a new read path forgets the filter. Stage 1 never sets `valid_to`; stage 2 (the detector) needs its own go.
 - **Alerting + functional probes (A1–A3, #1230/#1231/#1232)** — closes the gap from the 2026-09-11 21.5h outage: alerting was *on* yet silent because only the MCP process connection was checked. **A1 functional probes** (`MCP_HEALTH_PROBE_ENABLED`): a cheap read-only per-server probe that MUST succeed — its failure IS a health signal (`health_probe:` stanza, verdict `probe_failed`; paperless/n8n/homeassistant; `search` keeps its own). **A2 failure-streak alerts** (`SCHEDULED_TASK_FAILURE_ALERT_ENABLED`, migration `pc20260912_taskalert`): one alert after 3 consecutive failures plus a recovery notice. **A3 mutual watchdog** (`WATCHDOG_ENABLED`/`WATCHDOG_TARGETS`): each instance probes the other's `/health/ready`, reusing A2. Shared path `services/ops_alert.py`. LIVE both instances.
