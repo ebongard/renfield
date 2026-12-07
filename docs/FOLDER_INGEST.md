@@ -3,12 +3,10 @@
 Drop a file into a watched folder → it is ingested into the knowledge base **and**
 Paperless automatically, for local, SMB, and NFS shares.
 
-> **Status.** SHIPPED + DEPLOYED. Backend push/health/token routes, the interactive
-> `internal.ingest_file` agent tool, completion-aware dedup, owner/tier filing, and
+> **Status.** SHIPPED + DEPLOYED. Backend push/health/token routes, completion-aware dedup, owner/tier filing, and
 > the **async Paperless reconciler** are live; the dedicated `renfield-mcp-filesystem`
 > server that watches the shares and pushes files runs as its own deployment
-> (`filesystem-mcp` image). Files also still reach the backend via the interactive
-> `internal.ingest_file` tool or a manual `POST`.
+> (`filesystem-mcp` image). Files also still reach the backend via a manual `POST`.
 
 ## Architecture
 
@@ -115,13 +113,11 @@ down, retry-exhausted). Point `FILES_NOTIFY_WEBHOOK_URL` at
 side is gated `MCP_HEALTH_MONITOR_ENABLED`; unset URL = legacy log-only.
 See `docs/design/mcp-self-detection.md`.
 
-## Interactive path (`internal.ingest_file`)
+## No interactive path
 
-Besides the auto push, the agent can ingest a file the user points at:
-`internal.ingest_file({path})` pulls the bytes through the filesystem MCP
-(`mcp.files.read_file`, `truncate=False`) and runs them through the **same** bridge —
-dedup / owner+tier / Paperless filing are identical. The asking user owns what they
-ingest (falling back to `FOLDER_INGEST_TARGET_USER` in single-user mode).
+An agent tool `internal.ingest_file({path})` existed from #743 until 2026-12 but was never registered with the agent
+or any role, so nothing could call it; it was removed. A file the watcher skipped is taken in with a manual `POST` or
+repaired with `internal.reindex_documents`.
 
 ## Chat maintenance tools (`internal.ingest_status` / `internal.reindex_documents`)
 
@@ -161,8 +157,7 @@ the role descriptions in `config/agent_roles.yaml`.
   document in the KB (`circle_sql` owner branch on `kb.owner_id`), and every client
   defaults to the same name `Eingang`. So the target KB is resolved by **(name, owner)**
   and created for exactly the document's owner (`ingest_common.get_or_create_owned_kb`):
-  credential owner → `FOLDER_INGEST_TARGET_USER`; `internal.ingest_file` → the ASKER
-  (the document is theirs, so it must not land in the target user's KB). No resolvable
+  credential owner → `FOLDER_INGEST_TARGET_USER`. No resolvable
   owner → the shared ownerless KB of that name. Invariant: an ingest path never files
   into a KB whose owner differs from the document's owner. A pre-existing shared
   `Eingang` is left as it is (not moved, not re-owned); new documents go to the
@@ -382,7 +377,6 @@ file once the title is known.
 - Paperless leg: `services/folder_ingest_paperless.py`
 - Processed-file rename (#881): `services/folder_ingest_rename.py` + `services/files_worker_client.py` + the `rename_processed` tool in `renfield-mcp-filesystem`
 - Routes: `api/routes/folder_ingest.py` (`POST /document`, `GET /health`, `POST /token`)
-- Interactive tool: `services/folder_ingest_tool.py` (+ dispatch in `services/action_executor.py`)
 - Worker terminal-failure handling: `workers/document_processor_worker.py`
 - Metadata backfill (created-date / correspondent): `bin/backfill_paperless_metadata.py` + `services/paperless_metadata_backfill.py`
 - Search-index self-heal: `services/paperless_index_health.py` (built-in `paperless_index_health`) + `search_index_health` in `renfield-mcp-paperless`

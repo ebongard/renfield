@@ -42,7 +42,7 @@ UNIDENTIFIED turn (`user_permissions=None`: device/satellite token, unrecognized
   `if auth_enabled and user_permissions is not None`. Covers `system_health`, `reindex_documents`,
   `refile_to_paperless`, `reextract_paperless_metadata`.
 - 🛑 A tool that reads "the caller's own" data refuses a turn without a user under auth (`anonymous_under_auth`) —
-  the owner resolver's fallback is the FIRST user (`list_my_memories`, `ingest_file`, `list_chunkless_documents`,
+  the owner resolver's fallback is the FIRST user (`list_my_memories`, `list_chunkless_documents`,
   an attachment id without a session).
 - **`None` DENIED** (larger blast radius): `Permission.ADMIN` on `internal.paperless_dedupe` (bulk archive delete) and
   `HA_CONTROL` on the `device_action` frame (`chat_handler`: `auth_enabled and user_id is None` → refuse), which also
@@ -58,7 +58,7 @@ UNIDENTIFIED turn (`user_permissions=None`: device/satellite token, unrecognized
 
 ## H4 — handlers re-assert their runtime flag
 A tool re-checks its feature flag in-handler and refuses rather than persist something nothing will ever act on:
-`internal.create_reminder` / `list_reminders` / `cancel_reminder` → `settings.proactive_reminders_enabled`; `internal.ingest_file` → `FOLDER_INGEST_ENABLED`;
+`internal.create_reminder` / `list_reminders` / `cancel_reminder` → `settings.proactive_reminders_enabled`;
 `internal.find_duplicate_documents` → `DOCUMENT_DEDUPE_ENABLED` (dark); `internal.find_contact` and
 `internal.scan_document_contacts` → `CONTACT_POINTS_ENABLED` (dark, also only REGISTERED while on). The scan is a
 WRITE: `kg.manage`, unidentified turn DENIED, owner-scoped to the injected `user_id`.

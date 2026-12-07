@@ -18,7 +18,7 @@ Long form: `docs/FOLDER_INGEST.md`, `docs/EMAIL_INGEST.md`.
   polling** (mail is detected via IMAP IDLE). SMB/local and IMAP credentials live in the dedicated MCP deployments,
   never in the backend.
 - Both routes converge on the `folder_ingest.ingest_document` bridge (dedup / owner+tier / Paperless / enqueue). The
-  scanner, PDF-split children, meeting transcripts and `internal.ingest_file` re-enter through the same seam — do not
+  scanner, PDF-split children and meeting transcripts re-enter through the same seam — do not
   add a second ingest path.
 - The push route uses the higher `API_RATE_LIMIT_INGEST`. The filesystem MCP bounds its own fan-out
   (`FILES_MAX_CONCURRENT_PUSHES`) and re-reconciles on backend recovery (`FILES_HEALTH_POLL_SECONDS`).
@@ -43,7 +43,7 @@ Long form: `docs/FOLDER_INGEST.md`, `docs/EMAIL_INGEST.md`.
 ## One inbox per person
 - The KB owner reaches EVERY document in the KB (`circle_sql` owner branch), and all clients default to `Eingang`.
   So ingest resolves its KB by (name, owner) via `ingest_common.get_or_create_owned_kb` and creates it for exactly
-  the document's owner — never file into a KB owned by someone else. `internal.ingest_file`: the ASKER's inbox.
+  the document's owner — never file into a KB owned by someone else.
 - `knowledge_bases` is unique on (name, owner_id) NULLS NOT DISTINCT (`pc20261031_kb_name_per_owner`): a name can
   repeat, so a by-name lookup with `scalar_one_or_none()` now raises — scope it by owner, never "take the oldest".
 - The helper is race-safe: INSERT in a SAVEPOINT, a violation of exactly `uq_knowledge_bases_name_owner` → re-select

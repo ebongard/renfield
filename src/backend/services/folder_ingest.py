@@ -2,10 +2,8 @@
 
 The dedicated ``renfield-mcp-filesystem`` server pushes a settled new file to
 ``POST /api/folder-ingest/document`` (Bearer); the route reads the bytes
-(stream-hash, early size abort) and hands them here. This module is also the
-target of the interactive ``internal.ingest_file`` agent tool, which pulls the
-bytes via the filesystem MCP. Either way the backend never mounts the share —
-bytes arrive as a parameter.
+(stream-hash, early size abort) and hands them here. The backend never mounts
+the share — bytes arrive as a parameter.
 
 The load-bearing seam is the **4-state result** (D9). The MCP keys its move
 decision off it, and ``ingested`` means *enqueued*, not OCR'd:
@@ -442,8 +440,7 @@ async def resolve_folder_ingest_client(db: AsyncSession, token: str):
 
 
 # ---------------------------------------------------------------------------
-# Target KB + owner resolution (shared by the push route and the
-# internal.ingest_file agent tool). Both file into the inbox called
+# Target KB + owner resolution for the push route: the inbox called
 # folder_ingest_kb_name (or the credential's kb_name) OF THE DOCUMENT'S OWNER.
 # ---------------------------------------------------------------------------
 

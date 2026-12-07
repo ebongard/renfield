@@ -95,7 +95,7 @@ class TestOnlyOfferedIntentsRun:
         assert reg.is_offered("knowledge.search")
         assert reg.is_offered("mcp.paperless.search_documents")   # gated per call
         for name in ("internal.device_action", "internal.list_my_memories",
-                     "internal.forward_attachment_to_paperless", "internal.ingest_file",
+                     "internal.forward_attachment_to_paperless",
                      "internal.nope", None, ["knowledge.search"]):
             assert not reg.is_offered(name), name
 
@@ -224,31 +224,6 @@ class TestToolsThatReadTheCallersOwnData:
             {"attachment_id": 3}, mcp_manager=MagicMock(), session_id=None, user_id=7)
         assert out["success"] is False
         assert opened.called is looked_up
-
-    @pytest.mark.parametrize("user_id, permissions", [(None, None), (None, ["mcp.*"]), (7, None)])
-    async def test_ingest_needs_a_user_and_their_permissions_under_auth(self, auth, monkeypatch, user_id, permissions):
-        from services import folder_ingest_tool as mod
-
-        auth(True)
-        monkeypatch.setattr(mod.settings, "folder_ingest_enabled", True)
-        mcp = MagicMock()
-        mcp.execute_tool = AsyncMock()
-        out = await mod.ingest_file({"path": "/scans/a.pdf"}, mcp_manager=mcp,
-                                    user_id=user_id, user_permissions=permissions)
-        assert out["success"] is False
-        mcp.execute_tool.assert_not_awaited()
-
-    async def test_ingest_reads_the_file_with_the_callers_permissions(self, auth, monkeypatch):
-        from services import folder_ingest_tool as mod
-
-        auth(True)
-        monkeypatch.setattr(mod.settings, "folder_ingest_enabled", True)
-        mcp = MagicMock()
-        mcp.execute_tool = AsyncMock(return_value={"success": False, "message": "Permission denied"})
-        out = await mod.ingest_file({"path": "/scans/a.pdf"}, mcp_manager=mcp,
-                                    user_id=7, user_permissions=["rag.use"])
-        assert out["success"] is False
-        assert mcp.execute_tool.await_args.kwargs == {"user_permissions": ["rag.use"], "user_id": 7}
 
     async def test_document_names_need_a_user_under_auth(self, auth, monkeypatch):
         from services import kb_maintenance_tool as mod

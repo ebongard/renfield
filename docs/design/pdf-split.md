@@ -34,7 +34,7 @@ per-document facts.
 ### Insertion point: document-worker pre-stage
 
 All batch entry points (folder-ingest MCP push, email ingest,
-`internal.ingest_file`, meeting pipeline) converge on
+meeting pipeline) converge on
 `services/folder_ingest.py::ingest_document` → `DocumentTaskQueue` →
 `workers/document_processor_worker.py::_process_entry`. Detection runs there,
 **before Docling**, so one seam covers every entry point and the API pod never
