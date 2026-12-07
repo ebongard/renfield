@@ -111,8 +111,15 @@ Was hier zählt: `/auth/login` gibt für ein Konto mit `users.voice_second_facto
 ## Ein Zug auf einem WebSocket braucht die Rechte seines Nutzers
 - Die Anmeldung am Handshake ist nur die Tür. Jeder Zug reicht `user_permissions` + `user_id` an den
   `ActionExecutor` — 🛑 `None` heißt an jedem MCP- und internen Tor „kein Rechtemodell“, also alles erlaubt.
-- `/ws/device` reichte `None` (`device_handler._turn_identity` seit dem Fix): Nutzer des Tokens mit den Rechten
-  seiner Rolle; unter Auth ist alles andere (kein Nutzer im Token, Nutzer weg, Abfrage gescheitert) `[]`.
+- `/ws/device` reichte `None`. Jetzt (`device_handler._turn_identity`): Nutzer des Tokens mit den Rechten seiner
+  Rolle; ohne aktiven Nutzer läuft unter Auth KEIN Werkzeug (nicht `[]` + `user_id=None`).
+- 🛑 `[]` verweigert am MCP-Tor, aber NICHT überall: manche `internal.*`-Werkzeuge prüfen keine Rechte, und
+  `user_id=None` heißt beim Besitzer-Rückfall „erster Nutzer“. Ein gesperrter Nutzer las damit MEHR als vorher.
+- 🛑 Der Intent-Name ist Modellausgabe. Die Einstufung prüft ihn nicht, der `ActionExecutor` führt jedes
+  `internal.*` aus. Ein Pfad ohne Agent führt nur aus, was der Einstufung ANGEBOTEN wurde
+  (`_is_offered_intent`: Registry oder `mcp.*`). Offen für Satellit, REST-Chat und den Altpfad im Chat.
+- Eine `session_id` aus einem Frame gehört zum Gerät des Sockets (`_owns_session`), sonst läuft fremde Sprache
+  unter der eigenen Identität.
 - Ein neuer Handler, der Werkzeuge ausführt, löst die Identität je ZUG auf, nicht je Verbindung.
 
 ## Tokens never in logs
