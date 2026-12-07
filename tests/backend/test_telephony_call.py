@@ -60,6 +60,25 @@ class AmplitudeVad:
         return probs
 
 
+class Listening:
+    """Set while a call session is inside ``_listen`` (the ``fast`` fixture wires it up).
+
+    A fake line that plays a caller turn "after the prompt" waits for this instead of a fixed
+    delay: frames that arrive before the session listens are carried over, not heard, so a
+    stalled event loop used to change what a test measured."""
+
+    def __init__(self):
+        self.event = asyncio.Event()
+
+    async def wait(self, limit: float = 1.0) -> None:
+        """Returns once the session listens -- or after ``limit``, for a prompt no turn follows."""
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(self.event.wait(), limit)
+
+
+LISTENING = Listening()
+
+
 class FakeLine:
     """The gateway end of one call's audio connection."""
 
@@ -106,6 +125,7 @@ class FakeLine:
                 if self.script:
                     turn = self.script.pop(0)
                     await asyncio.sleep(0.05)
+                    await LISTENING.wait()
                     for f in turn or []:
                         await ws.send(f)
                     # keep the line alive with silence (keepalive) or send nothing, like the live line
@@ -117,6 +137,17 @@ class FakeLine:
 
 @pytest.fixture(autouse=True)
 def fast(monkeypatch):
+    LISTENING.event = asyncio.Event()
+    real_listen = tcall.CallSession._listen
+
+    async def listen(self, *args, **kwargs):
+        LISTENING.event.set()  # no await before _listen sets _listening: nothing is read in between
+        try:
+            return await real_listen(self, *args, **kwargs)
+        finally:
+            LISTENING.event.clear()
+
+    monkeypatch.setattr(tcall.CallSession, "_listen", listen)
     monkeypatch.setattr(tcall, "NO_INPUT_S", 0.4)
     monkeypatch.setattr(tcall, "END_SILENCE_S", 0.1)
     monkeypatch.setattr(tcall, "END_SILENCE_NUMBER_S", 0.2)
@@ -229,6 +260,7 @@ class OverlapLine(FakeLine):
                     await ws.send(f)
                 await asyncio.sleep(0.05)
                 await ws.send(json.dumps({"type": "mark_played", "id": ev["id"]}))
+                await LISTENING.wait()
                 await asyncio.sleep(self.pause)
                 for f in frames(self.after, loud=True):  # in real time, like the line
                     await ws.send(f)
@@ -1032,6 +1064,7 @@ async def test_a_gap_after_speech_drops_the_early_text_when_speech_resumes(early
                 if self.script:
                     self.script.pop(0)
                     await asyncio.sleep(0.05)
+                    await LISTENING.wait()
                     for f in frames(0.4, loud=True):
                         await ws.send(f)
                     await asyncio.sleep(0.2)  # > early mark (0.1 s), < end of turn (0.3 s)
@@ -1301,6 +1334,7 @@ class BargeLine:
             nonlocal turn_sent
             turn_sent = True
             await asyncio.sleep(0.05)
+            await LISTENING.wait()
             for f in frames(0.4, loud=True) + frames(0.3, loud=False):
                 await ws.send(f)
 
