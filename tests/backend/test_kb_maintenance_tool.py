@@ -234,14 +234,13 @@ async def test_reindex_allowed_with_rag_manage(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_reindex_allowed_when_permissions_none(monkeypatch):
-    # auth on but user_permissions None (auth-off context / unidentified voice) → allowed
-    cm, _ = _session([_scalar_result(0), _scalars_result([1]), MagicMock()])
-    monkeypatch.setattr(kb, "AsyncSessionLocal", cm)
+async def test_reindex_refused_when_permissions_absent_under_auth(monkeypatch):
+    # auth on and no permission list = a turn nobody is behind (an unrecognised
+    # voice). That is not an administrator.
     monkeypatch.setattr(kb.settings, "auth_enabled", True)
-    _patch_queue(monkeypatch)
+    monkeypatch.setattr(kb, "AsyncSessionLocal", MagicMock(side_effect=AssertionError("must not query")))
     out = await kb.reindex_documents({}, user_id=None, user_permissions=None)
-    assert out["success"] and out["data"]["reindexed"] == 1
+    assert out["success"] is False and out["action_taken"] is False
 
 
 @pytest.mark.asyncio

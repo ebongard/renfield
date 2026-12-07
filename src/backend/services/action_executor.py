@@ -197,7 +197,9 @@ class ActionExecutor:
         # Read-only: list completed docs that have no chunks, BY NAME.
         if intent == "internal.list_chunkless_documents":
             from services.kb_maintenance_tool import list_chunkless_documents
-            return await list_chunkless_documents(parameters, user_id=user_id)
+            return await list_chunkless_documents(
+                parameters, user_id=user_id, user_permissions=user_permissions
+            )
 
         # Read-only: Paperless filing status BY NAME — list unfiled/failed docs, or
         # (with a query) check whether a specific document is in Paperless.
@@ -281,6 +283,7 @@ class ActionExecutor:
                 parameters,
                 mcp_manager=self.mcp_manager,
                 user_id=user_id,
+                user_permissions=user_permissions,
             )
 
         # Paperless commit (second half of the two-tool confirm flow).

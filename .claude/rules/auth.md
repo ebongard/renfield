@@ -117,7 +117,7 @@ Was hier zählt: `/auth/login` gibt für ein Konto mit `users.voice_second_facto
   `user_id=None` heißt beim Besitzer-Rückfall „erster Nutzer“. Ein gesperrter Nutzer las damit MEHR als vorher.
 - 🛑 Der Intent-Name ist Modellausgabe. Die Einstufung prüft ihn nicht, der `ActionExecutor` führt jedes
   `internal.*` aus. Ein Pfad ohne Agent führt nur aus, was der Einstufung ANGEBOTEN wurde
-  (`_is_offered_intent`: Registry oder `mcp.*`). Offen für Satellit, REST-Chat und den Altpfad im Chat.
+  (`intent_registry.is_offered`: Registry oder `mcp.*`) — Gerät, Satellit, REST-Chat, Altpfad im Chat.
 - Eine `session_id` aus einem Frame gehört zum Gerät des Sockets (`_owns_session`), sonst läuft fremde Sprache
   unter der eigenen Identität.
 - Ein neuer Handler, der Werkzeuge ausführt, löst die Identität je ZUG auf, nicht je Verbindung.

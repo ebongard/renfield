@@ -35,6 +35,7 @@ from ha_glue.utils.config import ha_glue_settings
 from models.websocket_messages import WSErrorCode
 from services.conversation_service import record_asker
 from services.database import AsyncSessionLocal
+from services.intent_registry import intent_registry
 from services.turn_extraction import (
     TurnExtractionSpawn,
     spawn_memory_extraction,
@@ -1596,6 +1597,10 @@ async def satellite_websocket(
                         if intent_name == "general.conversation":
                             intent = intent_candidate
                             break
+
+                        if not intent_registry.is_offered(intent_name):
+                            logger.warning("🔒 Classified intent was not offered to the classifier — not executed")
+                            continue
 
                         # The filler's window opens with the first action and
                         # closes once the answer text is ready (#1576).

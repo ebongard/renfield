@@ -217,6 +217,22 @@ class IntentRegistry:
         # Check MCP tools
         return any(tool.get("intent") == intent_name for tool in self._mcp_tools)
 
+    def is_offered(self, intent_name: object) -> bool:
+        """Whether the intent classifier was OFFERED this intent.
+
+        Its reply is model output: the name comes back unchecked, and
+        `ActionExecutor` runs any ``internal.*`` name it is handed -- tools
+        meant for an agent role or for one server-side route, some without a
+        permission check of their own. Every path that executes a CLASSIFIED
+        intent (no agent, so no tool registry in between) asks here first.
+
+        ``mcp.*`` passes without the list: the list here is a snapshot from
+        startup, and the MCP gate checks the permission per call.
+        """
+        if not isinstance(intent_name, str):
+            return False
+        return intent_name.startswith("mcp.") or self.is_intent_available(intent_name)
+
     def get_intent_definition(self, intent_name: str) -> IntentDef | None:
         """Get definition of an intent by name."""
         for integration in self.get_enabled_integrations():

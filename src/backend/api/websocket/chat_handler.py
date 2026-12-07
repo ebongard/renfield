@@ -22,6 +22,7 @@ from models.websocket_messages import WSChatMessage, WSErrorCode
 from services.conversation_service import ConversationNotOwnedError, record_asker
 from services.database import AsyncSessionLocal
 from services.input_guard import detect_injection
+from services.intent_registry import intent_registry
 from services.turn_extraction import (
     # Re-exported under their historical private names: these two coroutines
     # used to live here, and moved to services/turn_extraction.py so the
@@ -1417,8 +1418,11 @@ async def websocket_endpoint(
                             _u = (await _db.execute(
                                 _select(_User).options(_sel(_User.role)).where(_User.id == int(da_user_id))
                             )).scalar_one_or_none()
-                            if _u:
-                                da_perms = _u.get_permissions()
+                            # Gone or disabled: no permissions, not "no
+                            # permission model" (None passes the gate below).
+                            da_perms = _u.get_permissions() if _u and _u.is_active else []
+                    if da_perms is None and settings.auth_enabled:
+                        da_perms = []  # auth on and nobody behind the frame
                     if da_perms is not None and not has_permission(da_perms, Permission.HA_CONTROL):
                         await websocket.send_json({
                             "type": "device_action_result",
@@ -2695,6 +2699,10 @@ async def websocket_endpoint(
                         intent = intent_candidate
                         intent_used = intent_candidate
                         break
+
+                    if not intent_registry.is_offered(intent_name):
+                        logger.warning("🔒 Classified intent was not offered to the classifier — not executed")
+                        continue
 
                     executor = ActionExecutor(mcp_manager=mcp_mgr, session_id=msg_session_id)
                     candidate_result = await executor.execute(

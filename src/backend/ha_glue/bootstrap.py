@@ -532,6 +532,11 @@ async def ha_glue_register_tools(*, registry: Any, **_: Any) -> None:
 _HA_CONTROL_GATED_TOOLS = frozenset({
     "internal.announce_in_room",
     "internal.broadcast_announcement",
+    # Switches lights, scenes and climate through the HA client directly, past
+    # the MCP gate. Its one intended caller, the `device_action` frame route
+    # in chat_handler, checks HA_CONTROL itself and passes no list; anyone
+    # else reaching it with a list is checked here.
+    "internal.device_action",
 })
 
 

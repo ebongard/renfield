@@ -27,6 +27,7 @@ from services.folder_ingest import (
     resolve_owner_user_id,
     resolve_target_kb,
 )
+from services.tool_gate import anonymous_under_auth
 from utils.config import settings
 from utils.log_safety import logged_content
 
@@ -52,7 +53,10 @@ def _unwrap_mcp(raw: dict | None) -> dict:
     return {"error": "unparseable_read_file_response"}
 
 
-async def ingest_file(parameters: dict, *, mcp_manager, user_id: int | None = None) -> dict:
+async def ingest_file(
+    parameters: dict, *, mcp_manager, user_id: int | None = None,
+    user_permissions: list[str] | None = None,
+) -> dict:
     """Ingest a file the agent points at (``{path}``) via the filesystem MCP.
 
     Returns the standard internal-tool envelope. The 4-state ingest result is
@@ -66,11 +70,17 @@ async def ingest_file(parameters: dict, *, mcp_manager, user_id: int | None = No
         return _fail("Folder ingest is disabled (set FOLDER_INGEST_ENABLED).")
     if mcp_manager is None:
         return _fail("The filesystem MCP is unavailable; cannot read the file.")
+    if anonymous_under_auth(user_id) or (settings.auth_enabled and user_permissions is None):
+        # The document gets an owner and is read with a caller's permissions;
+        # without a caller it would be the first user's, read with all of them.
+        return _fail("Ingesting a file needs a signed-in user.")
 
-    # 1. Pull the full file through the filesystem MCP (truncate=False).
+    # 1. Pull the full file through the filesystem MCP (truncate=False) -- with
+    # the caller's permissions, so the MCP gate decides who may read the share.
     body = _unwrap_mcp(
         await mcp_manager.execute_tool(
-            "mcp.files.read_file", {"path": path, "truncate": False}
+            "mcp.files.read_file", {"path": path, "truncate": False},
+            user_permissions=user_permissions, user_id=user_id,
         )
     )
     b64 = body.get("content_base64") or body.get("content")

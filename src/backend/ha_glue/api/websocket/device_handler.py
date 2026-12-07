@@ -159,21 +159,6 @@ async def _turn_identity(auth_result: dict | None) -> tuple[int | None, list[str
     return user_id, permissions
 
 
-def _is_offered_intent(intent_name: object) -> bool:
-    """Whether the classifier was OFFERED this intent.
-
-    Its reply is model output: the name comes back unchecked, and the
-    executor runs any ``internal.*`` name it is handed -- tools meant for the
-    agent's roles or for one server-side route, several of which carry no
-    permission check of their own. So only what the intent prompt lists runs
-    here. ``mcp.*`` passes without the registry: its list there is a snapshot
-    from startup, and the MCP gate checks the permission per call.
-    """
-    if not isinstance(intent_name, str):
-        return False
-    return intent_name.startswith("mcp.") or intent_registry.is_intent_available(intent_name)
-
-
 def _owns_session(device_manager: DeviceManager, session_id: object, device_id: str | None) -> bool:
     """Whether ``session_id`` -- taken from the client's frame -- is a session
     of THIS socket's device. Another device's session would run its buffered
@@ -366,7 +351,7 @@ async def _process_text_input(
             if identity is None:
                 logger.warning(f"🔒 Device turn refused: no active user behind the socket ({intent.get('intent')})")
                 action_result = {"success": False, "permission_denied": True, "message": _REFUSED["identity"]}
-            elif not _is_offered_intent(intent.get("intent")):
+            elif not intent_registry.is_offered(intent.get("intent")):
                 logger.warning("🔒 Device turn refused: the classifier named an intent it was not offered")
                 action_result = {"success": False, "message": _REFUSED["intent"]}
             else:

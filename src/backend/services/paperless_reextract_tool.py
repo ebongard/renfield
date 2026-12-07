@@ -36,7 +36,7 @@ from models.database import (
     Document,
     DocumentChunk,
 )
-from models.permissions import Permission, has_permission
+from models.permissions import Permission
 from services.database import AsyncSessionLocal
 from services.folder_ingest_paperless import (
     _fetch_correspondent_names,
@@ -46,7 +46,7 @@ from services.folder_ingest_paperless import (
     resolve_document_type_from_metadata,
     resolve_tags_from_metadata,
 )
-from utils.config import settings
+from services.tool_gate import lacks
 from utils.log_safety import error_text_without_content
 
 REEXTRACT_DEFAULT_CAP = 50
@@ -140,13 +140,12 @@ async def reextract_paperless_metadata(
     user_permissions: list[str] | None = None,
 ) -> dict:
     """Gap-fill Paperless metadata (correspondent/document_type/tags) on filed docs."""
-    if settings.auth_enabled and user_permissions is not None:
-        if not has_permission(user_permissions, Permission.RAG_MANAGE):
-            return {
-                "success": False,
-                "message": "Zum Nachziehen der Paperless-Metadaten fehlt die Berechtigung (RAG-Verwaltung).",
-                "action_taken": False,
-            }
+    if lacks(user_permissions, Permission.RAG_MANAGE):
+        return {
+            "success": False,
+            "message": "Zum Nachziehen der Paperless-Metadaten fehlt die Berechtigung (RAG-Verwaltung).",
+            "action_taken": False,
+        }
     if mcp_manager is None:
         return {"success": False, "message": "Paperless nicht verfügbar (kein MCP).", "action_taken": False}
 

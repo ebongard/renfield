@@ -34,9 +34,16 @@ Full table (every tool, purpose, source, gate): `docs/INTERNAL_TOOLS.md`.
 ## Permission gates (fail-closed)
 `AUTH_ENABLED=false` skips every gate. With auth ON an authenticated low-privilege user is always refused — but an
 UNIDENTIFIED turn (`user_permissions=None`: device/satellite token, unrecognized voice) is NOT treated the same everywhere:
-- **`None` allowed** (so spoken commands keep working): `Permission.RAG_MANAGE` on `internal.reindex_documents` +
-  `internal.refile_to_paperless`; `HA_CONTROL` on `internal.announce_in_room` + `internal.broadcast_announcement`
-  (`_HA_CONTROL_GATED_TOOLS`, `ha_glue/bootstrap.py`).
+- **`None` allowed** (so spoken commands keep working): ONLY `HA_CONTROL` on `internal.announce_in_room`,
+  `internal.broadcast_announcement` and `internal.device_action` (`_HA_CONTROL_GATED_TOOLS`, `ha_glue/bootstrap.py`),
+  and `internal.find_contact` (public values via the circle filter).
+- 🛑 **An unidentified person gets no admin tool** (owner decision 2026-12-07): `ADMIN` / `RAG_MANAGE` gates use
+  `services/tool_gate.lacks()` — under auth an absent list lacks everything. Never write
+  `if auth_enabled and user_permissions is not None`. Covers `system_health`, `reindex_documents`,
+  `refile_to_paperless`, `reextract_paperless_metadata`.
+- 🛑 A tool that reads "the caller's own" data refuses a turn without a user under auth (`anonymous_under_auth`) —
+  the owner resolver's fallback is the FIRST user (`list_my_memories`, `ingest_file`, `list_chunkless_documents`,
+  an attachment id without a session).
 - **`None` DENIED** (larger blast radius): `Permission.ADMIN` on `internal.paperless_dedupe` (bulk archive delete) and
   `HA_CONTROL` on the `device_action` frame (`chat_handler`: `auth_enabled and user_id is None` → refuse), which also
   re-validates domain, action and entity; `internal.phone_call` (`telephony.call`, rings a real phone, #1683).
