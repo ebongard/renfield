@@ -60,11 +60,33 @@ class AmplitudeVad:
         return probs
 
 
+class Listening:
+    """Set while a call session is inside ``_listen`` (the ``fast`` fixture wires it up).
+
+    A fake line that plays a caller turn "after the prompt" waits for this instead of a fixed
+    delay: frames that arrive before the session listens are carried over, not heard, so a
+    stalled event loop used to change what a test measured."""
+
+    def __init__(self):
+        self.event = asyncio.Event()
+
+    async def wait(self, limit: float = 1.0) -> None:
+        """Returns once the session listens -- or after ``limit``, for a prompt no turn follows."""
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(self.event.wait(), limit)
+
+
+LISTENING = Listening()
+
+
 class FakeLine:
     """The gateway end of one call's audio connection."""
 
-    def __init__(self, script, *, ready=None, hang_up_after=None, keepalive=True):
+    def __init__(self, script, *, ready=None, hang_up_after=None, keepalive=True, greeting_plays_s=0.0):
         self.keepalive = keepalive  # False: no frames while the caller is silent (as the live line does)
+        # How long the FIRST prompt takes to play. Instant by default; a test about the age of
+        # earlier audio sets it, because "old" is measured against CARRY_S in real time.
+        self.greeting_plays_s = greeting_plays_s
         self.script = list(script)  # caller turns, each a list of frames (None = say nothing)
         self.ready = ready or {"type": "ready", "rate": 16000, "frame_bytes": 640}
         self.hang_up_after = hang_up_after  # close after this many marks
@@ -81,7 +103,8 @@ class FakeLine:
 
     async def handler(self, ws):
         await ws.send(json.dumps(self.ready))
-        # Audio before Renfield listens is never part of a turn
+        # Audio from before the call starts. It reaches a turn only while it is younger than CARRY_S
+        # when Renfield first listens (the session knows the age of audio, not what it belongs to).
         for f in frames(0.2, loud=True):
             await ws.send(f)
         try:
@@ -93,6 +116,8 @@ class FakeLine:
                 if ev.get("type") != "mark":
                     continue
                 self.marks.append(ev["id"])
+                if len(self.marks) == 1:
+                    await asyncio.sleep(self.greeting_plays_s)
                 await ws.send(json.dumps({"type": "mark_played", "id": ev["id"]}))
                 if self.hang_up_after is not None and len(self.marks) >= self.hang_up_after:
                     await ws.close()
@@ -100,6 +125,7 @@ class FakeLine:
                 if self.script:
                     turn = self.script.pop(0)
                     await asyncio.sleep(0.05)
+                    await LISTENING.wait()
                     for f in turn or []:
                         await ws.send(f)
                     # keep the line alive with silence (keepalive) or send nothing, like the live line
@@ -111,6 +137,17 @@ class FakeLine:
 
 @pytest.fixture(autouse=True)
 def fast(monkeypatch):
+    LISTENING.event = asyncio.Event()
+    real_listen = tcall.CallSession._listen
+
+    async def listen(self, *args, **kwargs):
+        LISTENING.event.set()  # no await before _listen sets _listening: nothing is read in between
+        try:
+            return await real_listen(self, *args, **kwargs)
+        finally:
+            LISTENING.event.clear()
+
+    monkeypatch.setattr(tcall.CallSession, "_listen", listen)
     monkeypatch.setattr(tcall, "NO_INPUT_S", 0.4)
     monkeypatch.setattr(tcall, "END_SILENCE_S", 0.1)
     monkeypatch.setattr(tcall, "END_SILENCE_NUMBER_S", 0.2)
@@ -164,7 +201,10 @@ class ListRecorder(tcall.CallRecorder):
 
 
 async def test_echo_call_turn_taking_and_hangup():
-    line = FakeLine([frames(0.4, loud=True)])
+    # The line sends 0.2 s of audio on connect. The greeting plays longer than CARRY_S, so by the
+    # time Renfield listens that audio is stale. (With an instant greeting it was ~0.5 s old --
+    # inside CARRY_S, and rightly carried: the assertion below then held only on a slow machine.)
+    line = FakeLine([frames(0.4, loud=True)], greeting_plays_s=tcall.CARRY_S + 0.2)
     rec = ListRecorder()
     reason, session, heard = await run_call(line, recorder=rec, max_turns=1)
     assert reason == "max_turns"
@@ -220,6 +260,7 @@ class OverlapLine(FakeLine):
                     await ws.send(f)
                 await asyncio.sleep(0.05)
                 await ws.send(json.dumps({"type": "mark_played", "id": ev["id"]}))
+                await LISTENING.wait()
                 await asyncio.sleep(self.pause)
                 for f in frames(self.after, loud=True):  # in real time, like the line
                     await ws.send(f)
@@ -236,6 +277,15 @@ async def test_speech_that_started_during_our_prompt_is_kept():
     assert 0.25 <= t.carried_s <= 0.35
     with wave.open(io.BytesIO(heard[0])) as w:
         assert w.getnframes() / RATE >= 0.65  # the first word is in the turn
+
+
+async def test_audio_younger_than_the_carry_window_is_carried(monkeypatch):
+    """The counterpart of the stale case in test_echo_call_turn_taking_and_hangup: the same audio,
+    but still inside CARRY_S when Renfield listens and the caller speaks -- it joins the turn."""
+    monkeypatch.setattr(tcall, "CARRY_S", 5.0)  # far above what connecting + an instant greeting take
+    line = FakeLine([frames(0.4, loud=True)])
+    _reason, session, _heard = await run_call(line, max_turns=1)
+    assert session.timings[0].carried_s == pytest.approx(0.2)
 
 
 async def test_speech_long_after_listening_does_not_get_the_old_audio(monkeypatch):
@@ -1014,6 +1064,7 @@ async def test_a_gap_after_speech_drops_the_early_text_when_speech_resumes(early
                 if self.script:
                     self.script.pop(0)
                     await asyncio.sleep(0.05)
+                    await LISTENING.wait()
                     for f in frames(0.4, loud=True):
                         await ws.send(f)
                     await asyncio.sleep(0.2)  # > early mark (0.1 s), < end of turn (0.3 s)
@@ -1283,6 +1334,7 @@ class BargeLine:
             nonlocal turn_sent
             turn_sent = True
             await asyncio.sleep(0.05)
+            await LISTENING.wait()
             for f in frames(0.4, loud=True) + frames(0.3, loud=False):
                 await ws.send(f)
 
