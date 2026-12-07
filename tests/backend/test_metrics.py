@@ -443,9 +443,11 @@ class TestAgentOutcomeCounter:
         monkeypatch.setattr(metrics_module.settings, "metrics_enabled", True)
         monkeypatch.setattr(metrics_module, "_init_metrics", lambda: None)
         monkeypatch.setattr(metrics_module, "_metrics_initialized", True)
-        monkeypatch.setattr(metrics_module, "_prime_llm_response_truncated", lambda: None)
-        monkeypatch.setattr(metrics_module, "_prime_agent_schema_repairs", lambda: None)
-        monkeypatch.setattr(metrics_module, "_prime_voice_empty_turn", lambda: None)
+        # EVERY other primer, not a list of them: the metrics are not built here
+        # (`_init_metrics` is stubbed), so a primer added later and missing
+        # from a list fails on None -- unless an earlier test built them.
+        for name in [n for n in vars(metrics_module) if n.startswith("_prime_")]:
+            monkeypatch.setattr(metrics_module, name, lambda: None)
         monkeypatch.setattr(
             metrics_module, "_prime_agent_outcome", lambda: calls.append("outcome"),
         )
