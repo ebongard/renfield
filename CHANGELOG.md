@@ -8,6 +8,25 @@ Alle markanten Änderungen an Renfield, seit Release `v1.2.0`. Format lehnt sich
 
 ## [Unreleased]
 
+## [v2.25.0] — 2026-12-07
+
+Sammelt die Arbeit seit `v2.24.0` (2026-08-31): 491 Commits, 39 neue Migrationen (Kopf `pc20261203_telephony_calls`; Migration vor dem Rollout). Die Abschnitte darunter stammen aus dem bisherigen „Unreleased" und reichen bis hinter `v2.16.0` zurück — die Releases `v2.17.0` bis `v2.24.0` wurden hier nie einzeln abgegrenzt; ihre Notizen stehen bei den GitHub-Releases.
+
+### Schwerpunkte
+- **Telefonie (#1650, #1683, #1696).** Anrufe, AB-Nachrichten und Fax vom Telephony-Gateway per Push; Renfield nimmt an, nimmt eine Nachricht im gesprochenen Dialog auf und zeigt Gesprächsnotizen unter „Anrufe"; Spracherkennung schon in der Pause, Antwort Satz für Satz, Dazwischensprechen; Anruf auf die eigene bestätigte Nummer und Erinnerung per Anruf; Registrierungs-Überwachung.
+- **Anmeldung im Haushalt eingeschaltet (#1305–#1323).** Beide Instanzen laufen mit Anmeldung und HttpOnly-Cookie-Sitzung; Satelliten weisen sich im Handshake aus, eine unerkannte Stimme bekommt einen Anonym-Rechtesatz; das Wanddisplay nutzt `kiosk.view`; Anmeldesperre, `SECRET_KEY`-Rotation, SSO-Schaltflächen und IdP-Abmeldung.
+- **Stimme als zweiter Faktor.** Mit Einwilligung je Person unter „Mein Konto".
+- **Kontaktpunkte im Wissensgraphen (#1240).** An Personen und Firmen, aus Dokumenten gefüllt, mit dem Werkzeug `internal.scan_document_contacts`; die Telefonie löst damit Anrufer auf.
+- **Präsenz-Platzierung v2 (#1549, #1551).** Mit Ablehn-Option, Kalibrier-Tabellen und geführter Messung; steuert jetzt den Präsenz-Zustand.
+- **Selbsterkennung und Alarmierung (#1230).** Alarm bei scheiternden Aufgaben, Funktionssonden für MCP-Server, Wächter für die Nachbarinstanz, ein toter Raum meldet sich selbst.
+
+### Rechte-Korrekturen
+- Züge auf `/ws/device` laufen mit den Rechten des angemeldeten Nutzers (#1727).
+- Interne Werkzeuge verweigern einen Zug ohne Person dahinter; auf den Pfaden ohne Agent laufen nur angebotene Intents (#1728).
+
+### Entfernt
+- `internal.ingest_file` (#1729) — das Werkzeug hatte keinen Aufrufer mehr.
+
 ### Sicherheit
 - **Pentest-Fixes (x-ren.local, autorisiert)** (#1037). Drei Low-Findings behoben: **(F1)** `/api/notes`, `/api/meetings`, `/api/projects` erzwingen jetzt **401** für unauthentifizierte Requests bei aktivierter Auth (vorher `200 + []` — empirisch KEIN Datenabfluss, da Owner-Filter + owner-gated 404 greifen, aber fehlende Auth-Durchsetzung; auth-off/Single-User unverändert). **(F3)** **HSTS** (`Strict-Transport-Security`, `max-age=15768000`) in `nginx.conf`. **(F5)** Prompt-Guard (DE+EN) gegen halluzinierte Aktions-Bestätigungen im `general.conversation`-Pfad. Gehärtet bestätigt: Login-Break-in, IDOR, Circle-Isolation, Mass-Assignment, Prompt-Injection. Report: `docs/private/security/pentest-report-x-ren-local-2026-07-23.md`.
 
