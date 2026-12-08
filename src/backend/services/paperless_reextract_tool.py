@@ -22,7 +22,9 @@ Backend-safe by construction (this runs in the always-on backend, not the worker
     filename index, matching the backfill script.
 
 Gap-fill only (never overwrites a human-set field). Bounded batch. Write/maintenance
-— gated on ``Permission.RAG_MANAGE`` (auth-off / unidentified-voice turns allowed).
+— gated on ``Permission.RAG_MANAGE``. With authentication on, a turn that carries
+no permissions is refused (#1728); with authentication off there is no permission
+model and the tool runs.
 """
 from __future__ import annotations
 
