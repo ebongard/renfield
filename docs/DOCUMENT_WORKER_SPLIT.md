@@ -62,6 +62,14 @@ Still open:
   chat UI needs the change for other reasons. The background
   auto-index path (the hot one) is on the worker.
 
+*As of 2026-12-08:* the backend memory limit in `k8s/backend.yaml` is
+**6 GiB** (it leaves room for one concurrent sync `/index`, which is still
+inline); the document worker runs with a 2 GiB request / 10 GiB limit
+(`k8s/document-worker.yaml`). The frontend page is now
+`src/frontend/src/pages/KnowledgePage.tsx`. The same Redis-Streams worker
+pattern is also used by `workers/pdf_split_worker.py` and
+`workers/meeting_worker.py`.
+
 ## Why a separate deployment
 
 - Isolates a heavyweight, spiky memory consumer from the steady-state API path.
@@ -85,23 +93,25 @@ Still open:
                     ┌───────────────┐              ┌────────────────┐
                     │     Redis     │              │   Doc-Worker   │
                     │ stream+group: │◄──XREADGROUP─│  (1 replica)   │
-                    │ renfield:doc  │──XACK──      │                │
-                    │ heartbeat key │              │   Docling      │
-                    │ stage key     │              │   EasyOCR      │
-                    │ progress key  │──SET─────────│   → embedder   │
+                    │ renfield:tasks│──XACK──      │                │
+                    │ :document     │              │   Docling      │
+                    │ heartbeat key │              │   OCR (Tess./  │
+                    │ stage+progress│──SET─────────│   EasyOCR)     │
+                    │ keys          │              │   → embedder   │
                     └───────┬───────┘              │     (Ollama)   │
                             │ heartbeat            └────────┬───────┘
-                            │ SET renfield:                 │
-                            │ worker:hb EX 90s              │
+                            │ SET renfield:worker:          │
+                            │ document:heartbeat EX 90      │
                             │  ◄─────────────────── every 30s
                             │
                             │  read/write PDFs
                             ▼
                     ┌──────────────────────┐         ┌──────────────┐
                     │ RWX PVC via NFS-CSI  │         │ Postgres DB  │
-                    │ renfield-uploads     │         │ chunks +     │
-                    │ NFS: 192.168.1.9:    │         │ embeddings   │
-                    │ /mnt/data/k8s/       │         └──────────────┘
+                    │ renfield-uploads-    │         │ chunks +     │
+                    │ shared               │         │ embeddings   │
+                    │ NFS: 192.0.2.9:      │         └──────────────┘
+                    │ /mnt/data/k8s/       │
                     │ renfield/uploads     │
                     └──────────────────────┘
 ```
@@ -154,7 +164,7 @@ driver mounts pod-local on-demand. Node replacement is transparent.
 
 **Server-side state** (already verified 2026-04-19):
 
-- `/mnt/data/k8s` is exported `*` from `192.168.1.9` and world-writable
+- `/mnt/data/k8s` is exported `*` from `192.0.2.9` and world-writable
   (`drwxrwxrwx`). Subdirectories created by the CSI provisioner land as
   `nobody:root 755`, which backend + worker (both container-root) can
   read/write through root_squash.
@@ -170,7 +180,7 @@ driver mounts pod-local on-demand. Node replacement is transparent.
    # nfs-csi-renfield-uploads
    provisioner: nfs.csi.k8s.io
    parameters:
-     server: 192.168.1.9
+     server: 192.0.2.9
      share: /mnt/data/k8s/renfield/uploads
    reclaimPolicy: Retain
    mountOptions: [nfsvers=4.2, hard, timeo=600]

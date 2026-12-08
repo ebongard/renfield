@@ -23,6 +23,7 @@ Source paths are relative to `src/backend/`.
 | `internal.list_reminders` / `internal.cancel_reminder` | List / cancel the asker's own pending reminders by voice (#264) | `services/reminder_tool.py` | own reminders only (admins too); H4 like create |
 | `internal.phone_call` | Call the asker on their OWN confirmed number and speak a message (#1683) | `services/phone_call_tool.py` | `TELEPHONY_OUTBOUND_ENABLED` (registered only while on, H4); `telephony.call`; unidentified turn DENIED |
 | `internal.forward_attachment_to_paperless` | Forward a chat attachment to Paperless from server-stored bytes | `services/chat_upload_tool.py` | — |
+| `internal.paperless_commit_upload` | Second half of the cold-start confirm flow: finalise the upload after the user's answer | `services/paperless_commit_tool.py` | pending row session-scoped; under auth also the uploader's |
 | `internal.render_table` / `internal.render_list` | Gen-UI: render an answer as a typed `table`/`list` widget | `services/widget_tools.py` | `ARTIFACTS_TYPED_ENABLED` (widget emit) |
 | `internal.weather_widget` | Gen-UI: weather MCP → `weather` artifact | `services/widget_tools.py` | `WEATHER_ENABLED` |
 | `internal.device_controls` | Gen-UI INTERACTIVE: `device_control` widget from fresh HA states | `ha_glue/services/internal_tools.py` | interactions gated on `HA_CONTROL` |
@@ -32,10 +33,18 @@ Source paths are relative to `src/backend/`.
 | `internal.list_chunkless_documents` | List chunkless docs by name, REPAIRABLE vs UNINDEXABLE | `services/kb_maintenance_tool.py` | — |
 | `internal.list_unfiled_documents` | Paperless filing status by name | `services/kb_maintenance_tool.py` | owner-scoped when auth is on |
 | `internal.refile_to_paperless` | Re-file `failed` documents to Paperless | `services/kb_maintenance_tool.py` | `Permission.RAG_MANAGE` |
+| `internal.reextract_paperless_metadata` | Gap-fill Paperless metadata of filed documents from the stored text | `services/paperless_reextract_tool.py` | `Permission.RAG_MANAGE` |
+| `internal.system_health` | Read-only self-diagnosis: config↔state, Paperless backlog, MCP fleet, subsystems, worker, DB/Redis, failing scheduled tasks | `services/system_health_tool.py` | `Permission.ADMIN` |
 | `internal.paperless_dedupe` | Destructive: find + delete duplicate Paperless documents | `services/paperless_dedupe_tool.py` | `Permission.ADMIN` |
 | `internal.find_duplicate_documents` | KB near-duplicate detection, propose-only | `services/document_dedupe_tool.py` | `DOCUMENT_DEDUPE_ENABLED` (dark) |
 | `internal.find_contact` | Phone/mobile/fax of a KG person or organization, or whose number it is (read-only) | `services/contact_point_tool.py` | `CONTACT_POINTS_ENABLED` (dark) |
 | `internal.scan_document_contacts` | Write: add the issuers' numbers from the asker's own documents to the KG (counts only) | `services/contact_point_tool.py` | `CONTACT_POINTS_ENABLED` + `Permission.KG_MANAGE`, unidentified turn denied |
+
+The ha_glue tools in `InternalToolService.TOOLS` (registered through the `register_tools` hook): `resolve_room_player`,
+`play_in_room`, `get_user_location`, `announce_in_room`, `broadcast_announcement`, `get_all_presence`, `media_control`,
+`play_album_on_dlna`, `play_video_on_dlna`, `play_from_server`, `play_radio`, `save_radio_favorite`,
+`list_radio_favorites`, `remove_radio_favorite`, `bluetooth_scan`, `device_controls`, `presence_map`,
+`smart_home_overview`, `presence_history` (all `internal.*`); `internal.device_action` is in `_HANDLERS` only.
 
 `AUTH_ENABLED=false` skips every permission gate, and with auth on an authenticated low-privilege user is always
 refused. An UNIDENTIFIED turn (`user_permissions=None` — a device/satellite token or an unrecognized voice) is handled
@@ -47,6 +56,10 @@ own data (`list_my_memories`, `list_chunkless_documents`, an attachment without 
 turn without a user under auth instead of falling back to an owner; so do `list_unfiled_documents` and
 `find_duplicate_documents`. Known asymmetry: a non-admin lists only their OWN chunkless documents, while
 `reindex_documents` (`RAG_MANAGE`) still acts on all of them.
+On the paths without the agent loop (device socket, satellite, REST chat, the legacy path in the chat) the intent
+name is model output: those paths execute an intent only if it was offered to the classifier
+(`intent_registry.is_offered`: the intent registry or `mcp.*`). On `/ws/device` each turn runs with the user of the
+handshake token and that user's role permissions; under auth a turn without an active user runs no tool.
 (The former CLAUDE.md claimed "`None` allowed" for `paperless_dedupe` too; the code — `paperless_dedupe_tool.py`,
 "an unidentified turn is DENIED" — says otherwise, and the code is right.)
 
@@ -117,7 +130,8 @@ Source: `services/reminder_tool.py` (#264)
   the asker's OWN pending list — one ownership rule for both paths. More than one hit cancels nothing and returns
   the candidates; the agent asks which one.
 - Times are local, like the create confirmation. Both re-assert `settings.proactive_reminders_enabled` (H4).
-- Routed via the `general` role (`internal_tools: null`); the role description names listing and cancelling.
+- Routed via the `reminders` role (with `create_reminder` and `phone_call`) and the `general` fallback
+  (`internal_tools: null`).
 - Not yet: named timers ("Nudel-Timer" as a name, not a text match) — the open rest of #264.
 
 ### `internal.phone_call`
@@ -392,7 +406,8 @@ Dispatch for these tools is a special case in `services/action_executor.py` that
   `refile_to_paperless` / `find_duplicate_documents` / `find_contact` / `create_reminder`;
 - `session_id` for `create_reminder`;
 - `user_permissions` for `reindex_documents`'s + `refile_to_paperless`'s `RAG_MANAGE` gate,
-  `list_unfiled_documents`'s owner-scope admin check, and `paperless_dedupe`'s `ADMIN` gate;
+  `list_unfiled_documents`'s owner-scope admin check, `paperless_dedupe`'s and `system_health`'s `ADMIN` gate,
+  `reextract_paperless_metadata`'s `RAG_MANAGE` gate and the `find_contact` / `scan_document_contacts` gates;
 - `mcp_manager` for `weather_widget` / `paperless_dedupe`.
 
 **Identity never comes from the parameter dict.** For every `internal.*` / `knowledge.*` intent the executor drops

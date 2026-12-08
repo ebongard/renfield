@@ -1,6 +1,11 @@
 # Chat Artifacts — Sandbox & Sanitization Boundary (Design)
 
-Status: **Design / decision-lock** — DESIGN PASS ONLY. No renderer or backend
+**Status (2026-12-08): Lane A (typed artifacts) SHIPPED** — `services/artifact_service.py`,
+`components/chat/artifacts/artifactSchema.ts`; flag `ARTIFACTS_TYPED_ENABLED` (default `false`, on in the household,
+`k8s/configmap.yaml`). **Lane B (sandboxed HTML/SVG iframe) not built and not planned** (decision 2026-09-20, see the
+end of this doc). Current invariants: `.claude/rules/chat-ui.md`. The text below is the original design pass.
+
+Status (original): **Design / decision-lock** — DESIGN PASS ONLY. No renderer or backend
 is built by this doc. Its single job is to lock the **trust boundary** for
 chat-UI roadmap **item 5 (Artifacts / canvas)** before anyone writes a line of
 rendering code. See `docs/design/chat-ui-modernization.md` §Tier 2 item 5 and

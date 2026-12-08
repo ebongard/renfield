@@ -55,10 +55,10 @@ SEARCH_TESTS = [
     ),
     # === PRIVAT (KB 2) ===
     (
-        "Mietvertrag Am Stirkenbend",
+        "Mietvertrag Am Birkenhain",
         2,
-        ["mietvertrag_stirkenbend"],
-        ["Stirkenbend", "950"],
+        ["mietvertrag_birkenhain"],
+        ["Birkenhain", "950"],
     ),
     (
         "Stromrechnung Stadtwerke 2024",
@@ -98,10 +98,10 @@ SEARCH_TESTS = [
     ),
     # === VEREINSARBEIT (KB 3) ===
     (
-        "TV Angermund Satzung Verein",
+        "TV Lindental Satzung Verein",
         3,
-        ["satzung_tv_angermund"],
-        ["Angermund", "1904"],
+        ["satzung_tv_lindental"],
+        ["Lindental", "1904"],
     ),
     (
         "Michael Schröder Vorsitzender Jahreshauptversammlung",

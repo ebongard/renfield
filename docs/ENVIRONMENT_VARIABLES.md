@@ -37,7 +37,7 @@ Vollständige Referenz aller Umgebungsvariablen für Renfield.
 
 ```bash
 # Der Name DIESER Instanz, wie die Gegenstellen ihn fuehren.
-# Haushalt: household · x-idra: xidra
+# Haushalt: household · xidra: xidra
 INSTANCE_ID=household
 ```
 
@@ -60,6 +60,30 @@ umbenennt, zieht diesen Wert mit. Hergang:
 
 ---
 
+### Edition & Feature-Flags
+
+```bash
+# Edition: "community" (Haushalt, alle Bereiche an) oder "pro" (Business, ohne Smart Home)
+RENFIELD_EDITION=community
+
+# Einzelne Bereiche gegen die Vorgabe der Edition übersteuern (leer = Vorgabe)
+# FEATURE_SMART_HOME=
+# FEATURE_CAMERAS=
+# FEATURE_SATELLITES=
+# FEATURE_VOICE=
+# FEATURE_TASKS=
+# FEATURE_KNOWLEDGE=
+# FEATURE_KNOWLEDGE_GRAPH=
+```
+
+**Defaults:** `RENFIELD_EDITION`: `community` · alle `FEATURE_*`: leer (Vorgabe der Edition).
+`community` schaltet alle sieben Bereiche ein, `pro` alle aus; ein unbekannter Editionsname
+bekommt die `pro`-Vorgabe. Ein gesetztes `FEATURE_*` gewinnt gegen die Vorgabe
+(`Settings.features`). Die aufgelösten Flags schalten Backend-Teile (z. B. lädt erst
+`smart_home` die Home-Assistant-Anbindung) und gehen ans Frontend.
+
+---
+
 ### Datenbank
 
 ```bash
@@ -69,6 +93,27 @@ POSTGRES_PASSWORD=changeme_secure_password
 
 **Default:** `changeme`
 **Hinweis:** In Produktion IMMER ändern!
+
+```bash
+# Entweder die vollständige URL setzen …
+# DATABASE_URL=postgresql://<user>:<passwort>@<host>:5432/<db>
+# … oder die Einzelteile, aus denen sie gebaut wird, wenn DATABASE_URL leer ist
+POSTGRES_USER=renfield
+POSTGRES_HOST=postgres
+POSTGRES_PORT=5432
+POSTGRES_DB=renfield
+
+# Connection-Pool je Prozess (SQLAlchemy)
+DB_POOL_SIZE=10
+DB_MAX_OVERFLOW=20
+DB_POOL_RECYCLE=3600      # Sekunden, nach denen eine Pool-Verbindung erneuert wird
+```
+
+**Defaults:** `DATABASE_URL`: leer (aus `POSTGRES_*` zusammengesetzt) · `POSTGRES_USER`: `renfield` ·
+`POSTGRES_HOST`: `postgres` · `POSTGRES_PORT`: `5432` · `POSTGRES_DB`: `renfield` ·
+`DB_POOL_SIZE`: `10` (1–100) · `DB_MAX_OVERFLOW`: `20` (0–200) · `DB_POOL_RECYCLE`: `3600` (60–86400)
+**Hinweis:** Die Pool-Summe je Prozess nicht über ~45 heben, solange `max_connections=100`
+gilt und zwei Prozesse sie teilen — sonst tauscht man Pool-Timeouts gegen „too many connections".
 
 ---
 
@@ -89,7 +134,7 @@ REDIS_URL=redis://redis:6379
 ```bash
 # Ollama URL (intern oder extern)
 OLLAMA_URL=http://ollama:11434
-OLLAMA_URL=http://cuda.local:11434  # Externe GPU-Instanz
+OLLAMA_URL=http://gpu-server.local:11434  # Externe GPU-Instanz
 
 # Optional: Fallback-URL wenn OLLAMA_URL nicht erreichbar (z.B. GPU-Host offline)
 # Empfohlen wenn OLLAMA_URL auf ein externes Gerät zeigt.
@@ -145,7 +190,7 @@ OLLAMA_VISION_MODEL=qwen3-vl:8b
 # Separate URL für den Vision-Tier. Die URL bestimmt das PROTOKOLL:
 #   …/v1        → OpenAI-kompatibler Adapter (llama-server, multimodal)
 #   Host:Port   → nativer Ollama-Client
-OLLAMA_VISION_URL=http://cuda.local:8081/v1
+OLLAMA_VISION_URL=http://gpu-server.local:8081/v1
 ```
 
 **Defaults:**
@@ -217,6 +262,91 @@ PIPER_DEFAULT_VOICE=de_DE-thorsten-high
 - `de_DE-eva_k-medium` - Deutsch, weiblich, mittlere Qualität
 - `en_US-amy-medium` - Englisch (US), weiblich, mittlere Qualität
 - `en_GB-cori-medium` - Englisch (UK), weiblich, mittlere Qualität
+
+#### Lokaler STT/TTS-Pfad im Backend
+
+Ohne `VOICE_SERVER_URL` laufen Whisper und Piper im Backend-Prozess
+(`services/whisper_service.py`, `services/piper_service.py`) — der Fallback für
+Umgebungen ohne voice-server. Nur dieser Pfad liest:
+
+```bash
+WHISPER_DEVICE=cpu                 # cpu | cuda
+WHISPER_COMPUTE_TYPE=int8          # CPU-Vorgabe; float16 mit cuda, int8_float16 = GPU-Sparmodus
+WHISPER_BEAM_SIZE=5
+WHISPER_INITIAL_PROMPT=            # leer = kein Kontext-Bias
+WHISPER_MAX_CONCURRENT=2           # gleichzeitige STT-Aufrufe (Semaphore gegen OOM bei vielen Satelliten)
+TTS_MAX_CONCURRENT=4               # gleichzeitige TTS-Aufrufe
+TTS_CACHE_SIZE=256                 # LRU-Cache synthetisierter WAVs je (Stimme, Text); 0 = aus
+
+# Audio-Vorverarbeitung vor Whisper
+WHISPER_PREPROCESS_ENABLED=true
+WHISPER_PREPROCESS_NOISE_REDUCE=true   # Rauschunterdrückung
+WHISPER_PREPROCESS_NORMALIZE=true      # Lautstärke-Normalisierung
+WHISPER_PREPROCESS_TARGET_DB=-20.0     # Ziel-Pegel der Normalisierung
+```
+
+#### Sprechererkennung
+
+```bash
+SPEAKER_RECOGNITION_THRESHOLD=0.25        # Mindest-Ähnlichkeit für eine Zuordnung (0–1)
+SPEAKER_RECOGNITION_DEVICE=cpu            # cpu | cuda, für die Einbettung im Backend-Prozess
+SPEAKER_AUTO_ENROLL=true                  # unbekannte Sprecher automatisch anlegen
+SPEAKER_CONTINUOUS_LEARNING=true          # bekannte Profile bei jedem Zug ergänzen
+
+# Qualitäts-Tor (dunkel): Einbettungen vor dem Mitteln normieren, zu kurze Züge
+# nicht anlernen, ein Profil nur bei starkem Treffer verstärken
+SPEAKER_QUALITY_GATING_ENABLED=false
+SPEAKER_CONTINUOUS_LEARNING_MIN_CONFIDENCE=0.45
+
+# Gezielte Anmeldung: Mindestlänge je Probe, Mindestzahl Proben, die untereinander
+# zusammenpassen müssen (mittlerer paarweiser Cosinus), sonst wird abgelehnt
+SPEAKER_ENROLL_MIN_DURATION_S=2.0
+SPEAKER_ENROLL_MIN_SAMPLES=3
+SPEAKER_ENROLL_MIN_COHESION=0.5
+
+# Kontrollierte Erkennung (dunkel): nur gegen angemeldete Referenzprofile, der beste
+# Treffer muss den zweitbesten um die Marge schlagen, kein Auto-Anlegen (unbekannte
+# Stimmen landen im Prüf-Eimer), Referenzen werden nie aus passiven Zügen verändert
+SPEAKER_CONTROLLED_ENROLLMENT_ENABLED=false
+SPEAKER_MATCH_MIN_MARGIN=0.1
+SPEAKER_REVIEW_BUCKET_CAP=200             # höchstens so viele Kandidaten im Prüf-Eimer
+
+# Wortschatz je Nutzer: Transkripte erkannter Sprecher sammeln, täglicher Neuaufbau
+# der Vokabeltabelle für den STT-Bias
+SPEAKER_VOCAB_CAPTURE_ENABLED=true
+SPEAKER_VOCAB_REBUILD_INTERVAL_SECONDS=86400
+```
+
+Design: `docs/design/speaker-enrollment-redesign.md`.
+
+#### voice-server (eigene Config, NICHT diese Backend-`.env`)
+
+Gelesen von `voice-server/voice_server/config.py`. Gleichnamige Variablen
+(`WHISPER_DEVICE`, `WHISPER_COMPUTE_TYPE`, `SECRET_KEY`, `LOG_LEVEL`) haben dort
+eigene Vorgaben.
+
+| Variable | Default | Bedeutung |
+|---|---|---|
+| `HOST` / `PORT` | `0.0.0.0` / `8080` | Haupt-Listener |
+| `AUTH_REQUIRED` | `true` | `false` = Anfragen ohne Token gelten als anonym (nur clusterintern) |
+| `AUTH_MODE` | `local` | `local` (eigenes JWT), `callback` (Prüfung per POST), `registry` (je Client) |
+| `JWT_ALGORITHM` | `HS256` | für `AUTH_MODE=local` |
+| `AUTH_CALLBACK_URL` / `AUTH_CALLBACK_SECRET` | leer | für `AUTH_MODE=callback`; das Secret geht als `X-Verify-Secret` mit |
+| `AUTH_CLIENTS` | `{}` | JSON-Objekt Client-ID → `{"verify_url": …}` oder `{"anonymous": true}` für `AUTH_MODE=registry`; leer = Startabbruch |
+| `ANON_PORT` | `8081` | zweiter Listener, nur dort gelten `anonymous`-Zeilen; muss von `PORT` abweichen |
+| `ANON_DEFAULT_CLIENT` | leer | Client-ID für Anfragen ohne `X-Voice-Client` am Anon-Port; leer = aus |
+| `WHISPER_DEVICE` / `WHISPER_COMPUTE_TYPE` | `cuda` / `int8_float16` | STT-Gerät und Rechentyp |
+| `WHISPER_LANGUAGE_DEFAULT` | `de` | STT-Sprache, wenn die Anfrage keine nennt (auch Meetings) |
+| `WHISPER_VAD_MIN_SILENCE_MS` | `500` | Mindest-Stille, ab der der Whisper-VAD-Filter trennt |
+| `SPEAKER_MODEL_PATH` | `/mnt/llm/voice/ecapa_tdnn.onnx` | ECAPA-Modell |
+| `SPEAKER_PROVIDERS` | `["CUDAExecutionProvider", "CPUExecutionProvider"]` | onnxruntime-Provider |
+| `MEETING_DIARIZATION_MODEL` | `pyannote/speaker-diarization-3.1` | nur mit `MEETING_ENABLED=true` geladen |
+| `HF_TOKEN` | leer | für das pyannote-Modell bei kaltem Cache |
+| `PIPER_VOICES_DIR` | `/mnt/llm/voice/piper` | Verzeichnis der Piper-Stimmen (`<stimme>.onnx`) |
+| `PIPER_DEFAULT_VOICE_DE` / `PIPER_DEFAULT_VOICE_EN` | `de_DE-thorsten-medium` / `en_US-amy-medium` | Stimme für `de*`; jede andere Sprache bekommt die englische |
+| `PIPER_USE_CUDA` | `true` | Piper-Stimmen auf der GPU laden |
+| `MAX_CONCURRENT_SESSIONS` | `16` | gleichzeitige `/ws/voice`-Sitzungen |
+| `OPUS_MAX_DECODED_SECONDS` | `1800` | Schutz gegen Dekodier-Verstärkung auf `/stt-opus`; keine Aufnahmegrenze |
 
 **Hinweis:** Die Frontend-Sprache wird unabhängig im Browser gespeichert (`localStorage`) und kann über das Globus-Symbol im Header geändert werden.
 
@@ -393,7 +523,7 @@ AGENT_MAX_PARALLEL_CALLS=5
 # AGENT_MODEL=qwen3:14b
 
 # Optionale separate Ollama-Instanz für Agent
-# AGENT_OLLAMA_URL=http://cuda.local:11434
+# AGENT_OLLAMA_URL=http://gpu-server.local:11434
 
 # 🛑 DIAGNOSE, dunkel: protokolliert den VOLLSTÄNDIGEN Vorauswahl-Prompt auf
 # INFO. Der Prompt trägt die Nachricht des Nutzers UNGEKÜRZT — die reguläre
@@ -411,7 +541,7 @@ AGENT_PRESELECT_PROMPT_DUMP=false
 # Warum es das gibt: ohne Bindung ist eine unparsbare Antwort bauartbedingt
 # moeglich, und sie kostet nicht die Genauigkeit der Vorauswahl, sondern ihre
 # ganze Wirkung — der Fehlerzweig gibt `None` zurueck und ALLE Werkzeuge landen
-# im Agent-Prompt. Am 2026-10-28 live beobachtet: auf „scanne nach x-idra"
+# im Agent-Prompt. Am 2026-10-28 live beobachtet: auf „scanne nach xidra"
 # antwortete das Modell in der Form eines Werkzeug-AUFRUFS statt mit der Liste.
 # Dieselbe Eingabe traf am Pruefstand 5/5 richtig — die freie Form war das
 # Problem, nicht der Prompt.
@@ -488,6 +618,37 @@ AGENT_ROUTER_TIMEOUT=30.0
 - `AGENT_DEFAULT_NUM_PREDICT`: `2048`
 - `AGENT_ROUTER_TIMEOUT`: `30.0`
 
+```bash
+AGENT_ROLES_PATH=config/agent_roles.yaml   # Rollen-Definitionen
+AGENT_ROUTER_MODEL=                        # leer => OLLAMA_INTENT_MODEL, sonst OLLAMA_MODEL
+AGENT_PRESELECT_TIMEOUT=10.0               # Werkzeug-Vorauswahl (1–60 s)
+AGENT_BUDGET_THRESHOLD=0.85                # Anteil des Token-Budgets, ab dem gekürzt wird (0,5–0,99)
+
+# Cross-MCP-Orchestrator (opt-in): zerlegt eine Anfrage über mehrere Domänen
+AGENT_ORCHESTRATOR_ENABLED=false
+AGENT_ORCHESTRATOR_PARALLEL=true           # Teil-Agenten parallel
+ORCHESTRATOR_SYNTHESIS_TIMEOUT=30.0        # Zusammenführungs-Aufruf (5–300 s)
+# Kill-Switches der Typed-Contracts-Phasen (docs/architecture/orchestrator-typed-contracts-plan.md):
+ORCHESTRATOR_DETERMINISTIC_MERGE=true      # Teilantworten unter Rollen-Überschrift aneinanderreihen statt LLM-Synthese
+ORCHESTRATOR_TYPED_PLANNER=true            # Planer per JSON-Schema (Rollen als Enum) binden
+ORCHESTRATOR_TYPED_CONTRACTS=true          # Domänen mit DomainContract aus Werkzeugdaten rendern
+
+# Zusammenfassung einer Konversation, sobald sie mehr Nachrichten hat (0 = aus)
+CONVERSATION_SUMMARY_THRESHOLD=10
+
+# Abgleich mit früheren Intent-Korrekturen
+INTENT_FEEDBACK_CACHE_TTL=300                 # Sekunden
+INTENT_FEEDBACK_SIMILARITY_THRESHOLD=0.75     # ähnliche frühere Korrekturen zeigen
+INTENT_FEEDBACK_COMPLEXITY_THRESHOLD=0.80     # strengere Schwelle für „einfach oder komplex?"
+
+# Antwortkarte inline vor dem done-Frame senden (Hook build_assistant_card); aus = Karte
+# wie bisher über den post_message-Hook nach done
+CARD_EMIT_INLINE=false
+
+# Derzeit von keinem Code gelesen:
+# AGENT_DEFAULT_TEMPERATURE=0.1
+```
+
 ### OpenAI-kompatibler LLM-Endpoint (llama-server / vLLM / OpenRouter)
 
 ```bash
@@ -495,7 +656,7 @@ AGENT_ROUTER_TIMEOUT=30.0
 # Agent-Tier (und standardmäßig chat + intent) diesen Endpoint statt Ollama.
 # Per-Tier abschaltbar: LLM_OPENAI_FOR_{AGENT,CHAT,INTENT}=false — RAG/KG/MEMORY
 # existieren als Flags, werden aber NICHT gelesen (s. Abschnitt unten).
-# LLM_OPENAI_BASE_URL=http://cuda.local:8081/v1
+# LLM_OPENAI_BASE_URL=http://gpu-server.local:8081/v1
 
 # Bearer-Key für externe APIs (OpenRouter, vLLM mit Auth). llama-server
 # ignoriert den Wert; ohne Key wird "no-key" gesendet.
@@ -505,7 +666,7 @@ AGENT_ROUTER_TIMEOUT=30.0
 # LLM_OPENAI_MODEL=qwen3.6
 
 # Kontextfenster des externen Servers (MUSS dessen --ctx-size entsprechen,
-# z. B. 262144 auf cuda.local:8081). Weitet NUR das backendseitige
+# z. B. 262144 auf gpu-server.local:8081). Weitet NUR das backendseitige
 # Token-Budget des Agent-Loops (_enforce_token_budget) — der Server selbst
 # ignoriert client-seitiges num_ctx, sein --ctx-size gilt. Ungesetzt =>
 # Budget gegen OLLAMA_NUM_CTX (Legacy). Um das Fenster real zu füllen,
@@ -528,7 +689,7 @@ AGENT_ROUTER_TIMEOUT=30.0
 # LLM_OPENAI_REASONING_EFFORT=low
 
 # In-Cluster-Fallback (Resilienz). Der OpenAI-compat-Primary
-# (LLM_OPENAI_BASE_URL, z. B. die externe cuda.local-llama-server-Box) ist ein
+# (LLM_OPENAI_BASE_URL, z. B. die externe gpu-server.local-llama-server-Box) ist ein
 # Single-Point-of-Failure: kann er nicht liefern, scheitert der ganze Turn
 # ("Connection error", Ausfall 2026-08-08). Ist dies an, wird auf das
 # In-Cluster-Ollama (OLLAMA_URL) umgeleitet, wenn der Primary NICHT LIEFERN KANN:
@@ -552,7 +713,7 @@ AGENT_ROUTER_TIMEOUT=30.0
 
 # Boot-Gate (k8s wait-for-deps Init-Container, backend + document-worker):
 # Ist LLM_OPENAI_FALLBACK_ENABLED=true, wartet der Init NICHT unbegrenzt auf
-# cuda.local, sondern höchstens WAIT_CUDA_MAX_SECONDS (Default 180) und bootet
+# gpu-server.local, sondern höchstens WAIT_CUDA_MAX_SECONDS (Default 180) und bootet
 # dann trotzdem — der Runtime-Fallback deckt LLM-Aufrufe, bis cuda zurück ist.
 # So kommt das Backend auch dann hoch, wenn cuda beim Deploy weg ist (Ausfall
 # 2026-08-08). Bei =false bleibt das strikte Warten (kein 503 beim ersten Call).
@@ -741,6 +902,35 @@ Privacy-Reichweite wie der bestehende Info-Toast) **und** der Frontend-Renderer
 der Historie). Umschalten braucht **kein** Backend-Redeploy. (Der „conversation
 continued in {Raum}"-Fall läuft als Frame-Kind `continued`, gesendet aus beiden
 Übergabepfaden: `services/conversation_handoff.py::emit_continued_handoff_frame`.)
+
+---
+
+### Chat-Oberfläche: Starter, Rollen-Badge, Wissen-Arbeitsbereich
+
+```bash
+# Starter-Vorschläge auf der leeren Chat-Seite als JSON-Array; leer => die
+# Haushalts-Beispiele aus i18n. Laufzeit-Konfiguration über /api/config/features.
+CHAT_STARTERS='["Fasse die letzte Besprechung zusammen","Welche Fristen stehen an?"]'
+
+# Rollen-Badge im Chat: zeigt, welche Agent-Rolle geantwortet hat, und lässt eine
+# Rolle für den nächsten Zug anheften. Reines Frontend-Gate.
+ROLE_SURFACING_ENABLED=false
+
+# Ein /wissen-Arbeitsbereich statt der sechs Korpus-Menüpunkte; die alten Routen leiten um.
+WISSEN_WORKSPACE_ENABLED=false
+```
+
+**Defaults:** `CHAT_STARTERS`: `[]` · `ROLE_SURFACING_ENABLED`: `false` · `WISSEN_WORKSPACE_ENABLED`: `false`
+
+### Chat-Anhänge
+
+```bash
+CHAT_UPLOAD_MAX_CONTEXT_CHARS=50000      # Zeichen eines Anhangs im Chat-Kontext (1000–200000)
+CHAT_UPLOAD_AUTO_INDEX=true              # Anhänge in die Wissensbasis indexieren
+CHAT_UPLOAD_DEFAULT_KB_NAME="Chat Uploads"   # Name der Wissensbasis für Anhänge; je Hochladendem eine eigene
+CHAT_UPLOAD_RETENTION_DAYS=30            # Aufbewahrung, wirkt mit CHAT_UPLOAD_CLEANUP_ENABLED (1–365)
+CHAT_UPLOAD_EMAIL_ACCOUNT=primary        # Mail-Konto für den Versand eines Anhangs
+```
 
 ---
 
@@ -1306,6 +1496,22 @@ Siehe `docs/PROACTIVE_SCHEDULING_TEMPLATES.md` für fertige Templates.
 
 ---
 
+### Geplante Aufgaben (Scheduled Tasks, #1137)
+
+```bash
+# Die Engine läuft immer; jede eingebaute Aufgabe hat ihren eigenen Schalter.
+SCHEDULED_TASKS_ENGINE_TICK_SECONDS=10   # Takt und zugleich kleinstes erlaubtes Intervall (1–300)
+SCHEDULED_TASKS_RUN_HISTORY_LIMIT=50     # gespeicherte Läufe je Aufgabe (1–1000)
+SCHEDULED_TASKS_MAX_CONCURRENT=3         # gleichzeitige Aufgaben je Tick (1–20); bewusst klein,
+                                         # jede Aufgabe hält eigene DB-Verbindungen
+SCHEDULED_TASKS_ENABLED=false            # Frontend-Flag der Admin-Seite „Geplante Aufgaben"
+PLACEHOLDER_ATOM_REAPER_INTERVAL=3600    # Aufräumer für verwaiste __pending__-Atome (>= 60)
+```
+
+Design: `docs/design/scheduled-tasks.md`.
+
+---
+
 ### Benachrichtigungs-Glocke (#1653)
 
 Eine Glocke mit Badge im Header jeder Seite (nicht auf `/kiosk`). Bei Auth an zählt und listet sie **nur
@@ -1323,6 +1529,8 @@ NOTIFICATION_BELL_ENABLED=false
 - Live-Aktualisierung über `/ws/user` (Ereignis `notifications_changed`, ohne Inhalt). Braucht
   `USER_EVENTS_ENABLED=true` (Standard). Nach einem Reconnect und beim Zurückkehren in den Tab lädt die
   Glocke den Zähler neu (Ereignisse werden nicht nachgeliefert).
+  Gleiche Ereignisse eines Nutzers fasst der Server innerhalb von
+  `USER_EVENTS_COALESCE_WINDOW_SECONDS` (Default `1.0`, 0–30; `<= 0` = aus) zu einem zusammen.
 - Ungelesen = Status `pending` oder `delivered`, nicht abgelaufen.
 
 ### Kontaktpunkte im Wissensgraphen (#1240)
@@ -1422,6 +1630,7 @@ PRESENCE_VOICE_HOLD_SECONDS=60.0        # Sekunden, in denen eine Sprach-/Auth-S
 PRESENCE_VOICE_RELEASE_MARGIN_DB=10.0   # dB über PRESENCE_RSSI_THRESHOLD, die der GEFILTERTE Wert eines Raums braucht, um jemanden aus einem Sprach-/Auth-Raum zu holen, in dem das Telefon nie gehört wurde (0 = aus). Nur im RSSI-Filter-Pfad
 PRESENCE_HOUSEHOLD_ROLES="Admin,Familie" # Rollen die als Haushaltsmitglieder gelten (für Privacy-TTS)
 PRESENCE_ANALYTICS_TIMEZONE="Europe/Berlin" # Lokale Zeitzone für Heatmap-/Prognose-Stunden+Tage (Events werden UTC gespeichert); ungültiger Wert => UTC
+PRESENCE_ANALYTICS_RETENTION_DAYS=90       # Tage, die Präsenz-Ereignisse für die Auswertung bleiben
 
 # Raumentscheidung v2, Stufe 1 = NUR Schattenbetrieb (docs/design/ble-presence-improvement.md → "Placement v2").
 # Eine zweite Entscheidung mit Ablehnungsoption ("zu Hause, Raum unbekannt") läuft NEBEN der bisherigen auf
@@ -1837,7 +2046,7 @@ RAG_ENABLED=true
 # Chunking
 RAG_CHUNK_SIZE=512               # Token-Limit pro Chunk
 RAG_CHUNK_OVERLAP=50             # Überlappung zwischen Chunks
-RAG_TOP_K=5                      # Anzahl der relevantesten Chunks
+RAG_TOP_K=20                     # Anzahl der relevantesten Chunks
 RAG_SIMILARITY_THRESHOLD=0.4     # Minimum Similarity für Dense-only (0-1)
 KNOWLEDGE_CONTEXT_CHUNK_CHARS=500  # Zeichen-Cap pro Chunk im Kontext-Block von
                                  # internal.knowledge_search. Zusammen mit
@@ -1846,10 +2055,10 @@ KNOWLEDGE_CONTEXT_CHUNK_CHARS=500  # Zeichen-Cap pro Chunk im Kontext-Block von
 
 # Hybrid Search (Dense + BM25 via Reciprocal Rank Fusion)
 RAG_HYBRID_ENABLED=true          # Hybrid Search aktivieren
-RAG_HYBRID_BM25_WEIGHT=0.3      # BM25-Gewicht im RRF (0.0-1.0)
-RAG_HYBRID_DENSE_WEIGHT=0.7     # Dense-Gewicht im RRF (0.0-1.0)
+RAG_HYBRID_BM25_WEIGHT=0.5      # BM25-Gewicht im RRF (0.0-1.0)
+RAG_HYBRID_DENSE_WEIGHT=0.5     # Dense-Gewicht im RRF (0.0-1.0)
 RAG_HYBRID_RRF_K=60             # RRF-Konstante k (Standard: 60)
-RAG_HYBRID_FTS_CONFIG=simple    # PostgreSQL FTS: simple/german/english
+RAG_HYBRID_FTS_CONFIG=german    # PostgreSQL FTS: simple/german/english
 
 # Context Window (benachbarte Chunks zum Treffer hinzufügen)
 RAG_CONTEXT_WINDOW=1             # Chunks pro Richtung (0=deaktiviert)
@@ -1880,16 +2089,66 @@ OCR_VLM_GIBBERISH_GATE_ENABLED=false  # Schneller LM-Check (is_ocr_gibberish, In
 - `RAG_ENABLED`: `true`
 - `RAG_CHUNK_SIZE`: `512`
 - `RAG_CHUNK_OVERLAP`: `50`
-- `RAG_TOP_K`: `5`
+- `RAG_TOP_K`: `20`
 - `RAG_SIMILARITY_THRESHOLD`: `0.4`
 - `KNOWLEDGE_CONTEXT_CHUNK_CHARS`: `500`
 - `RAG_HYBRID_ENABLED`: `true`
-- `RAG_HYBRID_BM25_WEIGHT`: `0.3`
-- `RAG_HYBRID_DENSE_WEIGHT`: `0.7`
+- `RAG_HYBRID_BM25_WEIGHT`: `0.5`
+- `RAG_HYBRID_DENSE_WEIGHT`: `0.5`
 - `RAG_HYBRID_RRF_K`: `60`
-- `RAG_HYBRID_FTS_CONFIG`: `simple`
+- `RAG_HYBRID_FTS_CONFIG`: `german`
 - `RAG_CONTEXT_WINDOW`: `1`
 - `RAG_CONTEXT_WINDOW_MAX`: `3`
+
+**Weitere RAG-Einstellungen:**
+
+```bash
+RAG_EMBEDDING_TIMEOUT=60.0         # ein Embedding-Aufruf; großzügig, weil ein zu knapper Wert den Chunk still verwirft
+RAG_CONTEXTUAL_RETRIEVAL=true      # beim Ingest einen LLM-Kontextvorspann je Chunk erzeugen
+RAG_CONTEXTUAL_MODEL=              # leer => OLLAMA_CHAT_MODEL
+RAG_PARENT_CHILD_ENABLED=true      # kleine Chunks zum Finden, große als Kontext
+RAG_CHILD_CHUNK_SIZE=256           # 64–2048
+RAG_PARENT_CHUNK_SIZE=1024         # 256–4096
+RAG_RERANK_ENABLED=true
+RAG_RERANK_MODEL=mxbai-rerank-base-v1   # über den Embedding-Client angesprochen
+RAG_RERANK_TOP_K=5                 # Ergebnisse nach dem Rerank (1–50)
+RAG_EVAL_ANSWER_TIMEOUT=60.0       # RAG-Evaluation: Antwort-Aufruf (10–300 s)
+RAG_EVAL_SCORE_TIMEOUT=30.0        # RAG-Evaluation: Bewertungs-Aufruf (5–180 s)
+
+# OCR
+RAG_FORCE_OCR=false                # immer Volltext-OCR, eingebetteten Text ignorieren
+RAG_OCR_AUTO_DETECT=true           # verstümmelten eingebetteten Text erkennen und mit OCR wiederholen
+RAG_OCR_SPACE_THRESHOLD=0.03       # Leerzeichen-Anteil darunter => OCR
+RAG_CHUNK_QUALITY_DROP_THRESHOLD=0.30  # verwirft der Chunker mehr als diesen Anteil, Neu-Konvertierung mit OCR;
+                                   # schlägt auch die fehl: status=failed, error_message=ocr_quality_low
+OCR_VLM_COVERAGE_DROP_THRESHOLD=0.7    # hat der Chunker mehr als diesen Anteil verworfen, VLM-Fallback auch bei
+                                   # gutem Rest-Score (0 = nur das Score-Tor)
+OCR_VLM_COVERAGE_MIN_OVERLAP=0.5   # so viel der Tokens der verbliebenen Chunks muss der VLM-Text enthalten,
+                                   # bevor er sie ersetzt (Schutz gegen Halluzination)
+
+# Textebene für die Feldextraktion (Schicht A): pdftotext-Pass, mit OCR vereinigt,
+# wenn die Textebene diese Tore besteht
+RAG_TEXT_LAYER_MIN_CHARS_PER_PAGE=50      # darunter: Scan ohne Textebene, nur OCR
+RAG_TEXT_LAYER_MIN_SPACE_RATIO=0.05       # darunter: Zeichensalat ohne Leerzeichen, Textebene verworfen
+RAG_TEXT_LAYER_MAX_REPLACEMENT_RATIO=0.02 # darüber: kaputte Kodierung, verworfen
+RAG_TEXT_LAYER_MIN_VOWEL_RATIO=0.55       # darunter: verstümmelte Glyphen, verworfen
+RAG_TEXT_LAYER_MAX_CHARS=1000000          # Deckel gegen OOM bei pathologischen PDFs
+
+# Schicht-A-Feldextraktor (Kennungen deterministisch, Fristen per LLM), opt-in
+SCHICHT_A_EXTRACTION_ENABLED=false
+SCHICHT_A_EXTRACTION_MODEL=        # leer => OLLAMA_CHAT_MODEL, sonst OLLAMA_MODEL
+SCHICHT_A_EXTRACTION_NUM_PREDICT=0 # Ausgabe-Token-Deckel; 0 = keiner
+
+# Selbstheilung: Dokumente, deren letzter Lauf den Großteil des Inhalts verlor, erneut
+# einreihen, damit der VLM-Abdeckungs-Trigger sie rettet (eingebaute geplante Aufgabe)
+LOW_COVERAGE_REINDEX_ENABLED=false
+LOW_COVERAGE_REINDEX_INTERVAL=3600 # >= 60
+LOW_COVERAGE_REINDEX_CAP=50        # Dokumente je Lauf (1–500)
+
+# Dokument-Worker (Redis-Stream)
+WORKER_RECLAIM_INTERVAL_SECONDS=120   # verwaiste, nicht bestätigte Einträge regelmäßig zurückholen
+WORKER_MAX_DELIVERIES=3               # danach Quarantäne (Dokument failed) statt Endlosschleife nach OOM
+```
 
 **Hybrid Search:**
 Kombiniert Dense-Embeddings (pgvector Cosine Similarity) mit BM25 Full-Text Search (PostgreSQL tsvector) via Reciprocal Rank Fusion (RRF). Dense findet semantisch ähnliche Chunks, BM25 findet exakte Keyword-Matches. RRF kombiniert beide Rankings robust und score-unabhängig.
@@ -2075,6 +2334,33 @@ FILES_HEALTH_POLL_SECONDS=30          # Backend-Health-Poll; bei down→up wird 
 - `PAPERLESS_INDEX_CHECK_ENABLED`: `false` · `PAPERLESS_INDEX_HEAL_ENABLED`: `false` · `PAPERLESS_INDEX_HEAL_ALLOW_WORKFLOWS`: `false` · `PAPERLESS_INDEX_HEAL_MAX_ATTEMPTS`: `3` · `PAPERLESS_INDEX_CHECK_INTERVAL`: `3600` · `PAPERLESS_INDEX_CHECK_SAMPLE_SIZE`: `50` · `PAPERLESS_INDEX_HEAL_MAX_TOUCH`: `25` · `PAPERLESS_INDEX_CHECK_MIN_AGE_SECONDS`: `900` · `PAPERLESS_INDEX_CHECK_CALL_TIMEOUT_S`: `180`
 - `FILES_MAX_CONCURRENT_PUSHES`: `4` · `FILES_HEALTH_POLL_SECONDS`: `30`
 
+**Weitere Ingest- und Paperless-Einstellungen:**
+
+```bash
+# Je eine Ingest-Zugangsdaten pro pushendem Client statt des geteilten Tokens
+# (einzeln rotier- und widerrufbar). Aus = nur der geteilte Token, unverändert.
+INGEST_CREDENTIALS_ENABLED=false
+# Derzeit von keinem Code gelesen:
+# INGEST_CREDENTIAL_ROTATION_GRACE_SECONDS=300
+
+# Metadaten-Extraktion für Paperless; leer => OLLAMA_VISION_MODEL, dann OLLAMA_CHAT_MODEL
+PAPERLESS_EXTRACTION_MODEL=
+# Die ersten N Ablagen aus dem Chat zeigen eine Metadaten-Bestätigung; 0 = nie
+PAPERLESS_COLD_START_CONFIRM_N=3
+
+# Paperless-Dedupe als eingebaute geplante Aufgabe (mcp.paperless.dedupe_documents)
+PAPERLESS_DEDUPE_RECONCILER_ENABLED=false
+PAPERLESS_DEDUPE_RECONCILER_INTERVAL=3600   # Saat-Intervall neuer Aufgaben-Zeilen (30–86400)
+PAPERLESS_DEDUPE_RECONCILER_MAX_DELETE=200  # Löschungen je Lauf (1–1000)
+PAPERLESS_DEDUPE_CALL_TIMEOUT_S=180.0       # MCP-Timeout des Dedupe-Aufrufs (30–600)
+
+# Textähnlichkeits-Pass der Dokument-Dubletten
+DOCUMENT_DEDUPE_TEXT_MAX_PAIRS=100          # Paare je Nutzer und Lauf (1–1000)
+DOCUMENT_DEDUPE_TEXT_NEIGHBORS=5            # HNSW-Nachbarn je Anker (1–50)
+```
+
+Design Zugangsdaten: `docs/design/ingest-credentials.md`.
+
 ---
 
 ### PDF-Split (Multi-Dokument-PDFs beim Ingest erkennen + trennen)
@@ -2130,7 +2416,7 @@ EMAIL_INGEST_ENABLED=false            # Feature-Schalter (Push-Route)
 # Routing-Tabelle (server-autoritativ), JSON-String, ein Eintrag pro Mailbox.
 # id=Routing-Key (KEIN Credential), owner=Username/ID (leer → ownerless),
 # tier=Circle-Tier 0-4, kb=Ziel-Knowledge-Base (wird bei Bedarf angelegt).
-EMAIL_INGEST_MAILBOXES_JSON=          # z.B. [{"id":"buchhaltung","owner":"evdb","tier":0,"kb":"xidra"}]
+EMAIL_INGEST_MAILBOXES_JSON=          # z.B. [{"id":"buchhaltung","owner":"alice","tier":0,"kb":"xidra"}]
 EMAIL_INGEST_TO_PAPERLESS=true        # Anhänge zusätzlich in Paperless ablegen
 ```
 
@@ -2202,6 +2488,8 @@ MEETING_RETENTION_DAYS=365           # 0-3650
 - `MEETING_FINGERPRINTS_ENABLED`: `false` · `MEETING_FINGERPRINT_MATCH_THRESHOLD`: `0.60` · `MEETING_FINGERPRINT_MATCH_MARGIN`: `0.05` · `MEETING_FINGERPRINT_AUTONAME`: `false`
 - `MEETING_WHISPER_MODEL`: `""` · `MEETING_MAX_DURATION_H`: `4`
 - `MEETING_KEEP_AUDIO`: `false` · `MEETING_AUDIO_GRACE_DAYS`: `7` · `MEETING_RETENTION_DAYS`: `365`
+- `MEETING_WORKER_MAX_TRANSIENT_RETRIES`: `10` (danach wird eine Aufnahme, die immer wieder
+  vorübergehend scheitert, als `failed` in Quarantäne genommen)
 
 ---
 
@@ -2213,7 +2501,7 @@ MEMORY_ENABLED=false
 
 # Retrieval-Einstellungen
 MEMORY_RETRIEVAL_LIMIT=3             # Max Memories pro Query
-MEMORY_RETRIEVAL_THRESHOLD=0.7      # Cosine-Similarity Schwellwert (0-1)
+MEMORY_RETRIEVAL_THRESHOLD=0.5      # Cosine-Similarity Schwellwert (0-1)
 MEMORY_MAX_PER_USER=500             # Max aktive Memories pro User
 MEMORY_CONTEXT_DECAY_DAYS=30        # Tage bis Context-Memories verfallen
 MEMORY_DEDUP_THRESHOLD=0.9          # Deduplizierungs-Schwellwert (0.5-1.0)
@@ -2230,6 +2518,39 @@ MEMORY_CONTRADICTION_TOP_K=5            # Max bestehende Erinnerungen zum Vergle
 MEMORY_KG_BRIDGE_ENABLED=false              # Memory-Subjekte an kanonische KG-Entitaeten binden (save-time + entity-augmentiertes Retrieval)
 MEMORY_RETRIEVAL_SUBJECT_UNION_LIMIT=5      # Max deterministische subjekt-verlinkte Memories pro Turn (1-50)
 MEMORY_SUBSUME_TO_KG=false                  # Phase 3-subsume: zerlegbare Fakten (category=fact + Subjekt) NUR im KG, kein flaches Duplikat. Aggressiv, opt-in.
+```
+
+**Weitere Gedächtnis-Einstellungen:**
+
+```bash
+MEMORY_EXTRACTION_MODEL=                  # leer => OLLAMA_MODEL
+MEMORY_CLEANUP_INTERVAL=3600              # Sekunden (60–86400)
+MEMORY_ESSENTIAL_THRESHOLD=0.9            # ab dieser Wichtigkeit immer in den Prompt
+MEMORY_RETRIEVAL_BUDGET_CHARS=2000        # Zeichen des Gedächtnis-Blocks im Prompt (500–10000)
+
+# Gebündelte Extraktion v2
+MEMORY_EXTRACTION_RETRIEVE_K=5            # Kandidaten im Extraktions-Prompt (1–50)
+MEMORY_EXTRACTION_V2_SHADOW=false         # v2 im Schatten neben v1
+MEMORY_EXTRACTION_V2_AUTHORITATIVE=false  # v2 führt, v1 nur noch Rückfall
+MEMORY_EXTRACT_RETRIEVAL_THRESHOLD=0.0    # Abruf-Schwelle der Extraktion; nicht über 0.5 ohne neuen Korpuslauf
+
+# Zweistufiger Abruf mit Aktualitäts-Rerank
+MEMORY_RETRIEVAL_RECALL_K=50              # Stufe-1-Fenster (10–500)
+MEMORY_RETRIEVAL_RECENCY_WEIGHT=0.2       # 0 = Aktualität egal, 1 = stark
+MEMORY_RETRIEVAL_RECENCY_HALF_LIFE_DAYS=30
+
+# Episodisches Gedächtnis (opt-in)
+MEMORY_EPISODIC_ENABLED=false
+MEMORY_EPISODIC_MAX_PER_USER=100
+MEMORY_EPISODIC_DECAY_DAYS=90
+MEMORY_EPISODIC_SUMMARIZE_THRESHOLD=50
+
+# Subsume nur, wenn die Personen-Entität des Subjekts schon >= 1 Relation hat
+# (Verlustminderung auf Subjekt-Ebene, keine Garantie je Fakt; macht Subsume nicht mehrnutzerfähig)
+MEMORY_SUBSUME_REQUIRE_KG_RELATION=true
+
+# Derzeit von keinem Code gelesen:
+# MEMORY_RELEVANCE_FILTER_ENABLED=true
 ```
 
 **Memory→KG Bridge (Phase 3):** Wenn `MEMORY_KG_BRIDGE_ENABLED=true`, verlinkt der
@@ -2262,7 +2583,7 @@ dem Cutover bewusst wieder einschalten. Das Tor ist datiert, keine Invariante.
 **Defaults:**
 - `MEMORY_ENABLED`: `false`
 - `MEMORY_RETRIEVAL_LIMIT`: `3`
-- `MEMORY_RETRIEVAL_THRESHOLD`: `0.7`
+- `MEMORY_RETRIEVAL_THRESHOLD`: `0.5`
 - `MEMORY_MAX_PER_USER`: `500`
 - `MEMORY_CONTEXT_DECAY_DAYS`: `30`
 - `MEMORY_DEDUP_THRESHOLD`: `0.9`
@@ -2308,6 +2629,15 @@ SKILL_SEED_DIRECTORY=seed_skills          # Relativ zu src/backend/
 Wenn `SKILLS_ENABLED=true`, laeuft nach jedem Agent-Turn ein Background-Task: er prueft die Trace-Heuristik (>= `SKILL_EXTRACT_MIN_TOOL_CALLS` erfolgreiche Tool-Calls, mehrere unterschiedliche Tools, sauberer final_answer) und schickt erfolgreiche Traces an den `SkillExtractor`-LLM-Call. Liefert dieser ein JSON-Objekt mit `{title, body_md, trigger_examples, tool_sequence}`, wird die Skill in `procedural_skills` (Atom-Typ `procedural_skill`, Owner-Tier `self`) gespeichert.
 
 Bei zukuenftigen Anfragen sucht der Agent vor dem LLM-Call mit dem User-Message-Embedding nach den Top-K aktiven Skills (eigene + public seeds) und injiziert sie als `{learned_skills}`-Block in den Prompt — analog zur bestehenden `{tool_corrections}`-Injection. Bei jedem Turn der eine Skill nutzt, wird `success_count` oder `failure_count` aktualisiert; Skills mit ueberwiegend Fehlschlaegen werden automatisch deaktiviert (ausser `pinned=true`).
+
+```bash
+# Schatten-Log des Entwurfs-Tors: protokolliert, was ohne die Freigabe-Pflicht
+# injiziert worden wäre (misst den Recall-Preis des Tors). Nach dem Rollout abschalten.
+SKILL_SHADOW_LOG_ENABLED=true
+SKILL_SHADOW_LOG_TOP_K=10                 # Zeilen je Abfrage (1–50)
+SKILL_SHADOW_LOG_RETENTION_DAYS=30
+SKILL_SHADOW_LOG_CLEANUP_INTERVAL=86400   # Sekunden (300–604800); die Bereinigung läuft nur mit SKILLS_ENABLED=true
+```
 
 Owner-Sichtbarkeit ueber `/api/skills` (CRUD + pin/unpin + Tier-Aenderung).
 
@@ -2434,6 +2764,9 @@ Wenn `TRAJECTORY_CAPTURE_ENABLED=true` und `SKILLS_ENABLED=true`, persistiert de
 Nur Outcomes aus `TRAJECTORY_CAPTURE_OUTCOMES` werden erfasst.
 
 Wenn der Turn eine neue Skill extrahiert hat, wird die Trajectory automatisch mit `flagged_for_retention=True` markiert — der Cleanup-Scheduler ueberspringt sie. Gold-Beispiele fuer spaeteres Fine-Tuning.
+
+`TRAJECTORY_CAP_CHECK_EVERY` (Default `50`, 1–1000): die Obergrenze je Nutzer wird nur bei jedem
+N-ten Speichern geprüft; eine Überschreitung um bis zu N Zeilen räumt die Retention-Bereinigung ab.
 
 Admin-only Export-Endpunkt: `GET /api/trajectories/export.jsonl` streamt das gesamte Corpus als Line-Delimited-JSON. Filter via Query-Parametern (`outcome`, `since_days`, `flagged_only`, `require_redacted`).
 
@@ -2671,12 +3004,16 @@ WAKE_WORD_THRESHOLD=0.5
 # Zeroconf Service Advertisement
 ADVERTISE_HOST=renfield
 # Oder:
-ADVERTISE_IP=192.168.1.100
+ADVERTISE_IP=192.0.2.100
 ```
 
 **Defaults:**
 - `WAKE_WORD_DEFAULT`: `hey_renfield`
 - `WAKE_WORD_THRESHOLD`: `0.5`
+- `WAKE_WORD_COOLDOWN_MS`: `2000` (Mindestabstand zweier Erkennungen)
+- `ROOMS_AUTO_CREATE_FROM_SATELLITE`: `true` (Raum beim Registrieren eines Satelliten anlegen)
+- `SATELLITE_LATEST_VERSION`: `1.4.0` (nur Rückfall: maßgeblich ist `__version__` der mitgelieferten Satelliten-Quelle)
+- `SATELLITE_PACKAGE_CACHE_TTL`: `300` Sekunden (10–86400)
 
 **Wake Word Optionen:**
 - `alexa` - "Alexa" (empfohlen, funktioniert auf 32-bit)
@@ -2687,6 +3024,19 @@ ADVERTISE_IP=192.168.1.100
 - Satellites finden das Backend automatisch über mDNS
 - Setze `ADVERTISE_HOST` auf den Hostnamen deines Servers
 - Alternativ `ADVERTISE_IP` für eine feste IP-Adresse
+
+**Satellit selbst** (Umgebung des Satelliten-Dienstes, `src/satellite/renfield_satellite/config.py`):
+jede gesetzte Variable überschreibt den Wert aus der YAML-Konfiguration.
+
+| Variable | überschreibt |
+|---|---|
+| `RENFIELD_SATELLITE_ID` / `RENFIELD_SATELLITE_ROOM` / `RENFIELD_SATELLITE_LANGUAGE` | `satellite.id` / `.room` / `.language` |
+| `RENFIELD_SERVER_URL` | `server.url` |
+| `RENFIELD_AUTO_DISCOVER` | `server.auto_discover` (`true`/`1`/`yes`) |
+| `RENFIELD_WAKEWORD_THRESHOLD` | `wakeword.threshold` |
+| `RENFIELD_AUTH_ENABLED` / `RENFIELD_AUTH_TOKEN` | `server.auth_enabled` / `server.auth_token` |
+| `RENFIELD_VERIFY_TLS` | `server.verify_tls` |
+| `RENFIELD_BLE_ENABLED` | `ble.enabled` |
 
 ---
 
@@ -2740,7 +3090,7 @@ verursachte; eine Verzweigung je Renderer verkompliziert den Auslieferungspfad.
   `renfield.local` per Router-DNS auf, kein Geräte-Setup. (Samsung erst nach dem
   DLNA-Compliance-Fix: HEAD-Support + `audio/x-wav` + `.wav` — vorher UPnP 716.)
 - **HiFiBerry (gmediarender/gstreamer):** braucht nur den `/etc/hosts`-Eintrag
-  `192.168.1.230 renfield.local` (systemd-resolved fängt `.local` als mDNS ab) —
+  `192.0.2.230 renfield.local` (systemd-resolved fängt `.local` als mDNS ab) —
   via `provision-hifiberry.yml`. **Über http keine CA nötig** (die war nur für die
   https-Episode da).
 - **55" Signage Flip:** eigener Quirk (404 im dlna-mcp-Confirm), separat.
@@ -2750,6 +3100,17 @@ Details + Messungen: `docs/MESSAGE_RELAY.md` → „TTS-Audio-Auslieferung an Re
 **Ohne ADVERTISE_HOST:**
 - TTS wird nur auf Renfield-Geräten (Satellites, Web Panels) abgespielt
 - HA Media Player und DLNA Renderer können keine TTS-Dateien abrufen
+
+```bash
+# Rückfall-URL, wenn ADVERTISE_HOST leer ist (Docker-Netz)
+BACKEND_INTERNAL_URL=http://backend:8000
+
+# Duck-on-listen (dunkel): hört der Satellit eines Raums zu, wird dort laufende
+# DLNA-Wiedergabe leiser gestellt und am Zugende zurückgesetzt
+DUCK_ON_LISTEN_ENABLED=false
+DUCK_ON_LISTEN_VOLUME=20          # Ziel-Lautstärke 0–100
+DUCK_ON_LISTEN_MAX_SECONDS=30.0   # spätestens dann zurücksetzen
+```
 
 **Dokumentation:** Siehe `OUTPUT_ROUTING.md` für Details zum Output Routing System.
 
@@ -2905,6 +3266,15 @@ EMBEDDING_DIMENSION=768
 ```
 
 **Default:** `768` (Code-Default, passend für `nomic-embed-text`). Produktion nutzt `2560` für `qwen3-embedding:4b` — siehe `k8s/configmap.yaml`. Bei Modellwechsel muss der Vektor-Index neu angelegt werden.
+
+```bash
+# Eigener OpenAI-kompatibler Embedding-Endpoint (llama-server mit --embedding).
+# Gesetzt => Embeddings gehen dorthin statt an Ollama.
+# LLM_OPENAI_EMBED_BASE_URL=http://<host>:<port>/v1
+LLM_OPENAI_EMBED_MODEL=qwen3-embedding   # Modellname am Embedding-Endpoint
+```
+
+**Defaults:** `LLM_OPENAI_EMBED_BASE_URL`: leer (Ollama) · `LLM_OPENAI_EMBED_MODEL`: `qwen3-embedding`
 
 ---
 
@@ -3091,6 +3461,7 @@ OAUTH_APPLE_REDIRECT_URI=
 # Emitter (Reva) auf ?code= migriert ist. Aktiviert POST /api/auth/sso/exchange
 # (404 wenn aus). Design: docs/design/sso-token-handoff-hardening.md.
 SSO_HANDOFF_ENABLED=false
+SSO_HANDOFF_TTL_SECONDS=60       # Lebensdauer des einmaligen Codes
 
 # Frontend-Build-Flag (Vite, VITE_*). Der Legacy-OIDC-Fragment-Handler in
 # main.tsx (#access_token=<JWT> → localStorage) ist eine Token-Injection-Senke.
@@ -3117,6 +3488,7 @@ VITE_SSO_LEGACY_FRAGMENT=true
 - `OAUTH_{GOOGLE,GITHUB,APPLE}_ENABLED`: `false` (all social providers disabled by default — enabling is a config-only change)
 - `LOGIN_PASSWORD_FORM`: `visible` (`collapsed` wirkt nur mit mindestens einem nutzbaren Anbieter)
 - `SSO_HANDOFF_ENABLED`: `false` (dark bis der Reva-Emitter auf `?code=` cutovert; Legacy-Fragment-Handler bleibt bis dahin)
+- `SSO_HANDOFF_TTL_SECONDS`: `60`
 - `VITE_SSO_LEGACY_FRAGMENT`: `true` (Build-Flag; Legacy-`#access_token=`-Handler aktiv bis zum `?code=`-Cutover, dann auf `false` und entfernen)
 
 **Produktion:**
@@ -3267,6 +3639,30 @@ renfields eigene `/ws/*`. Der Voice-Server prüft im Modus `registry` über
 `voice_server/auth.py::_validate_local` weder `type` noch `scope`. Einen Scope
 auch dort zu verlangen ist ein eigener Schritt im Voice-Server-Code und gatet
 das Umlegen hier nicht.
+
+---
+
+### Föderation: Identitätsschlüssel, Tiefe, Ratenlimits
+
+```bash
+# Ed25519-Identitätsschlüssel dieser Instanz. MUSS auf persistentem Speicher liegen:
+# der Default ist flüchtiges Container-Dateisystem, der Schlüssel entstünde bei jedem
+# Neustart neu und jede Kopplung bräche.
+FEDERATION_IDENTITY_KEY_PATH=/app/secrets/federation_identity_key
+# Nur-lesend gemounteter Schlüssel (Secret `federation-identity`); existiert die Datei,
+# wird sie bevorzugt. Leer = kein Mount.
+FEDERATION_IDENTITY_PERSISTED_KEY_PATH=
+# Boot-Abbruch, wenn der Schlüssel frisch erzeugt statt geladen wurde. Auf jeder
+# koppelnden Instanz einschalten.
+FEDERATION_REQUIRE_PERSISTENT_IDENTITY=false
+
+FEDERATION_MAX_DEPTH=3                    # Hops einer Anfrage (1 = nur direkt; 1–10)
+FEDERATION_ASKER_RATE_PER_MINUTE=60       # ausgehende Anfragen je gekoppeltem Peer (1–600)
+FEDERATION_RESPONDER_RATE_PER_MINUTE=30   # eingehende Anfragen je Absender-Schlüssel (1–600)
+FEDERATION_PENDING_USE_REDIS=false        # offene Anfragen + Nonce-Dedupe in Redis (für mehrere Worker)
+```
+
+Design: `docs/design/federation-identity-mapping.md`.
 
 ### Föderation: Aufbewahrung der Widerrufs-Einträge
 
@@ -3588,6 +3984,9 @@ HOME_ASSISTANT_URL=http://homeassistant.local:8123
 
 # Long-Lived Access Token
 HOME_ASSISTANT_TOKEN=eyJhbGci...
+
+HA_TIMEOUT=10.0          # Sekunden (1–120)
+HA_CACHE_TTL=300         # Sekunden (10–86400)
 ```
 
 **Erforderlich:** Ja
@@ -3601,8 +4000,11 @@ HOME_ASSISTANT_TOKEN=eyJhbGci...
 ### n8n
 
 ```bash
-# n8n Base URL (für MCP-Server)
-N8N_BASE_URL=http://192.168.1.78:5678
+# n8n-API-Adresse, die der n8n-MCP bekommt (mcp_servers.yaml)
+N8N_API_URL=http://<n8n-host>:5678/api/v1
+
+# n8n Base URL — Settings-Feld, derzeit von keinem Code gelesen
+N8N_BASE_URL=http://192.0.2.78:5678
 
 # n8n API Key (für MCP stdio-Server)
 N8N_API_KEY=your_n8n_api_key
@@ -3612,9 +4014,9 @@ N8N_MCP_ENABLED=true
 ```
 
 **Erforderlich:** Optional
-**Hinweis:** n8n wird über einen MCP stdio-Server angebunden (`npx @anthropic/n8n-mcp`). `N8N_BASE_URL` und `N8N_API_KEY` werden als Umgebungsvariablen an den Subprocess übergeben.
+**Hinweis:** n8n wird über einen MCP stdio-Server angebunden (`npx -y n8n-mcp`). `N8N_API_URL` und `N8N_API_KEY` werden als Umgebungsvariablen an den Subprocess übergeben. `N8N_TIMEOUT` (Default `30.0`) existiert als Settings-Feld, wird aber derzeit von keinem Code gelesen.
 
-> ⚠️ **n8n läuft LAN-only — NIE ein öffentlicher Name.** Bis 2026-09-13 stand hier `n8n.home.example.dev`: ein Wildcard-A-Record-Rest beim Hoster, der auf eine Hostpoint-IP (`*.web.hostpoint.ch`) zeigte. Der TLS-Handschlag scheiterte, der API-Schlüssel wurde nie übertragen — und der MCP-Status meldete trotzdem grün (bis die A1-Funktionssonde es aufdeckte). Immer die LAN-IP verwenden: `http://192.168.1.78:5678`. Die n8n-Instanz ist **LXC-Container 102 auf Proxmox `192.168.1.7`**; Zugriff über `ssh root@192.168.1.7` → `pct exec 102 -- …`.
+> ⚠️ **n8n läuft LAN-only — NIE ein öffentlicher Name.** Bis 2026-09-13 stand hier `n8n.home.example.dev`: ein Wildcard-A-Record-Rest beim Hoster, der auf eine fremde IP zeigte. Der TLS-Handschlag scheiterte, der API-Schlüssel wurde nie übertragen — und der MCP-Status meldete trotzdem grün (bis die A1-Funktionssonde es aufdeckte). Immer die LAN-IP verwenden: `http://192.0.2.78:5678`. Die n8n-Instanz ist **LXC-Container 102 auf Proxmox `192.0.2.7`**; Zugriff über `ssh root@192.0.2.7` → `pct exec 102 -- …`.
 >
 > **Der Schlüssel im Haushalt liegt NICHT in `renfield-env`/`renfield-env-private`**, sondern im Secret `renfield-secrets` unter `n8n-api-key` (expliziter `secretKeyRef` am Backend-Deploy). Neuer Schlüssel: `kubectl -n renfield patch secret renfield-secrets` + `rollout restart deploy/backend`.
 
@@ -3637,6 +4039,7 @@ FRIGATE_MQTT_PORT=1883
 **Defaults:**
 - `FRIGATE_MQTT_BROKER`: `localhost`
 - `FRIGATE_MQTT_PORT`: `1883`
+- `FRIGATE_TIMEOUT`: `10.0` Sekunden (1–120)
 
 ---
 
@@ -3701,12 +4104,23 @@ MCP_ENABLED=true
 
 **Default:** `false`
 
+```bash
+MCP_CALL_TIMEOUT=30.0              # Werkzeugaufruf (Sekunden); einzelne Aufrufer übersteuern ihn
+MCP_MAX_RESPONSE_SIZE=131072       # Bytes je Antwort (1024–524288)
+# Exponentielles Backoff für Reconnects und vorübergehende Fehler
+MCP_BACKOFF_INITIAL_DELAY=1.0
+MCP_BACKOFF_MAX_DELAY=300.0
+MCP_BACKOFF_MULTIPLIER=2.0
+MCP_BACKOFF_JITTER=0.1
+GEOCODE_HTTP_TIMEOUT=8.0           # Nominatim-Geocoding im MCP-Client (1–30 s)
+```
+
 ---
 
 ### MCP-Server aktivieren
 
 ```bash
-# Weather (OpenWeatherMap)
+# Weather (Open-Meteo)
 WEATHER_ENABLED=true
 
 # Home location for the fullscreen kiosk weather tile (/kiosk). City or postal
@@ -3722,6 +4136,8 @@ NEWS_ENABLED=true
 
 # Jellyfin (Media Server)
 JELLYFIN_ENABLED=true
+JELLYFIN_URL=                          # an den Jellyfin-MCP durchgereicht
+JELLYFIN_API_KEY=
 
 # Radio (TuneIn)
 RADIO_ENABLED=true
@@ -3770,6 +4186,15 @@ PAPERLESS_AUDIT_REDERIVE_METADATA_AFTER_REOCR=true  # Nach erfolgreichem Re-OCR 
 
 # Email (IMAP/SMTP)
 EMAIL_MCP_ENABLED=true
+MAIL_ACCOUNTS_CONFIG=/config/mail_accounts.yaml   # Konten-YAML des Mail-MCP (Vorgabe in mcp_servers.yaml)
+
+# Dateien / Watch-Folder (eigenes Image renfield-mcp-filesystem, streamable_http)
+FILES_MCP_ENABLED=false
+FILES_MCP_URL=http://renfield-mcp-filesystem:8080/mcp
+
+# Scanner (renfield-mcp-scanner, streamable_http)
+SCANNER_MCP_ENABLED=false
+SCANNER_MCP_URL=http://127.0.0.1:9093/mcp
 
 # Calendar (Google Calendar via n8n)
 CALENDAR_ENABLED=true
@@ -3827,16 +4252,19 @@ DLNA_MCP_URL=http://host.docker.internal:9091/mcp
 # Default: http://host.docker.internal:9092/mcp ; in k8s: http://samsung-mcp:9092/mcp
 SAMSUNG_MCP_URL=http://host.docker.internal:9092/mcp
 # Optional: feste TV-IP (überspringt SSDP) + Identität im Pairing-Popup
-# SAMSUNG_TV_HOST=192.168.1.47
+# SAMSUNG_TV_HOST=192.0.2.47
 # SAMSUNG_CLIENT_NAME=Renfield
 # Pairing-Token-Persistenz (in k8s: PVC samsung-mcp-state an /state gemountet)
 # RENFIELD_STATE_DIR=/state
 
 # n8n Base URL
-N8N_BASE_URL=http://192.168.1.78:5678
+N8N_BASE_URL=http://192.0.2.78:5678
 
 # SearXNG URL
-SEARXNG_API_URL=http://cuda.local:3002
+SEARXNG_API_URL=http://gpu-server.local:3002
+# Instanzliste (kommagetrennt, in Reihenfolge versucht) für den searxng-MCP-Server;
+# Vorgabe in mcp_servers.yaml: http://localhost:8080
+SEARXNG_INSTANCES=http://searxng:8080
 # #1162, dark: funktionale Health-Probe für den `search`-MCP. Ohne sie zeigt eine
 # erreichbare SearXNG-Instanz, deren Scraper-Engines alle CAPTCHA-blockiert sind
 # (0 echte Ergebnisse), grün. Die Probe fragt SearXNG direkt per JSON ab und meldet
@@ -4055,6 +4483,30 @@ BT_SCAN_ENABLED=false
 
 ---
 
+## Frontend-Build-Variablen (Vite)
+
+Werden beim Bauen des Frontend-Images als `--build-arg` gesetzt (`src/frontend/Dockerfile`)
+und landen im Bundle — sie sind KEINE Laufzeit-Konfiguration. Instanzabhängiges zur Laufzeit
+kommt über `/api/config/features` (z. B. `CHAT_STARTERS`).
+
+| Variable | Default (Dockerfile) | Bedeutung |
+|---|---|---|
+| `VITE_API_URL` | leer | API-Basis; leer = gleiche Herkunft |
+| `VITE_WS_URL` | `/ws` | WebSocket-Basis; leer = aus der Herkunft abgeleitet |
+| `VITE_APP_NAME` | `Renfield` | angezeigter Produktname |
+| `VITE_APP_LOGO_URL` | leer | eigenes Logo statt des Renfield-Logos |
+| `VITE_APP_EDITION` | `community` | `pro` = Business-Theme, Business-Übersetzungen, ohne Geräte-Status |
+| `VITE_APP_TENANT_NAME` | leer | Mandantenname auf der Anmeldeseite (Edition `pro`) |
+| `VITE_CHAT_STARTERS` | leer | Starter-Vorschläge zur Build-Zeit (JSON-Array), nach dem Laufzeitwert |
+| `VITE_FEATURE_VOICE_STREAM` | leer | `true` = Streaming-Sprachpipeline im Chat |
+| `VITE_OIDC_ENABLED` | `false` | OIDC-Anmeldung auf der Anmeldeseite |
+| `VITE_BUILD_STAMP` | `dev` | Build-Kennung, beim Start ausgegeben |
+
+`docker-compose.prod.yml` füllt `VITE_API_URL` und `VITE_WS_URL` aus `EXTERNAL_URL` und
+`EXTERNAL_WS_URL` (`/ws` wird angehängt).
+
+---
+
 ## Best Practices
 
 ### 1. Niemals Secrets committen
@@ -4081,8 +4533,8 @@ Erstelle `.env.example` ohne echte Werte:
 ```bash
 # .env.example
 WEATHER_ENABLED=false
-OPENWEATHER_API_URL=https://api.openweathermap.org/data/2.5
-OPENWEATHER_API_KEY=your_api_key_here
+HOME_ASSISTANT_URL=http://homeassistant.local:8123
+HOME_ASSISTANT_TOKEN=your_token_here
 ```
 
 Committe nur `.env.example`, nie `.env`!
@@ -4114,7 +4566,7 @@ OLLAMA_URL=http://localhost:11434
 LOG_LEVEL=DEBUG
 
 # Produktion (.env.production)
-OLLAMA_URL=http://cuda.local:11434
+OLLAMA_URL=http://gpu-server.local:11434
 LOG_LEVEL=INFO
 ```
 
@@ -4192,7 +4644,7 @@ WS_MAX_CONNECTIONS_PER_IP=10
 # -----------------------------------------------------------------------------
 # Ollama LLM (Multi-Modell)
 # -----------------------------------------------------------------------------
-OLLAMA_URL=http://cuda.local:11434
+OLLAMA_URL=http://gpu-server.local:11434
 OLLAMA_MODEL=qwen3:14b
 # OLLAMA_CHAT_MODEL=qwen3:14b
 # OLLAMA_RAG_MODEL=qwen3:14b
@@ -4223,12 +4675,12 @@ FRIGATE_URL=http://frigate.local:5000
 RAG_ENABLED=true
 # RAG_CHUNK_SIZE=512
 # RAG_CHUNK_OVERLAP=50
-# RAG_TOP_K=5
+# RAG_TOP_K=20
 # RAG_SIMILARITY_THRESHOLD=0.4
 RAG_HYBRID_ENABLED=true              # Dense + BM25 via RRF
-# RAG_HYBRID_BM25_WEIGHT=0.3
-# RAG_HYBRID_DENSE_WEIGHT=0.7
-# RAG_HYBRID_FTS_CONFIG=simple       # simple/german/english
+# RAG_HYBRID_BM25_WEIGHT=0.5
+# RAG_HYBRID_DENSE_WEIGHT=0.5
+# RAG_HYBRID_FTS_CONFIG=german       # simple/german/english
 RAG_CONTEXT_WINDOW=1                 # Benachbarte Chunks pro Richtung
 
 # -----------------------------------------------------------------------------
@@ -4251,7 +4703,7 @@ WAKE_WORD_THRESHOLD=0.5
 # Audio Output Routing
 # -----------------------------------------------------------------------------
 # Hostname/IP die externe Dienste (z.B. HA) erreichen können
-ADVERTISE_HOST=192.168.1.159
+ADVERTISE_HOST=192.0.2.159
 ADVERTISE_PORT=80
 
 # -----------------------------------------------------------------------------
@@ -4271,8 +4723,8 @@ EMAIL_MCP_ENABLED=true
 
 # MCP-Server URLs (nicht-sensitiv)
 # DLNA_MCP_URL=http://host.docker.internal:9091/mcp  # Default
-N8N_BASE_URL=http://192.168.1.78:5678
-SEARXNG_API_URL=http://cuda.local:3002
+N8N_BASE_URL=http://192.0.2.78:5678
+SEARXNG_API_URL=http://gpu-server.local:3002
 PAPERLESS_API_URL=http://paperless.local:8000
 # PAPERLESS_PUBLIC_URL=https://paperless.example.org  # Link-Basis für den Browser; leer = PAPERLESS_API_URL
 

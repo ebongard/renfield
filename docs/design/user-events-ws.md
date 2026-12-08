@@ -125,7 +125,7 @@ The worker path (`rag_service`) publishes through the worker's `aioredis` client
 - `useUserEvents` (mock WebSocket): connects when authenticated, not when unauth; on `documents_changed` invalidates `keys.knowledge.list()` (spied QueryClient); **debounce** collapses N rapid events into ONE invalidation; reconnect with backoff after a socket close; heartbeat sent on interval; cleanup on unmount closes the socket.
 - Extend `tests/frontend/react/api/invalidation.test.tsx`-style contract: a `documents_changed` event drives a KnowledgePage refetch end-to-end (MSW), flipping a row without a mount/refocus.
 
-**Coverage gate:** new backend modules run under the existing `make test-coverage` (fail-under bumped/inspected for the new files ≥80%); new frontend hook covered by vitest. CI is non-functional → run on `.159` + local vitest (per project convention).
+**Coverage gate:** new backend modules run under the existing `make test-coverage` (fail-under bumped/inspected for the new files ≥80%); new frontend hook covered by vitest. CI is non-functional → run on the build box + local vitest (per project convention).
 
 ---
 

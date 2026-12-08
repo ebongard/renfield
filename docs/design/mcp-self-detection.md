@@ -255,7 +255,7 @@ keeps its own column — see `ScheduledTask.error_alerted_at`.
 The catalog above said "0 tools → ✅ tick → alert", and the single happy path does
 alert. Every monitor test faked `get_status()` with dicts, so nobody had run a REAL
 `MCPManager` with a 0-tool server through the real self-heal and alert path. Doing
-that (reproduction on .159, 2026-09-14) found three defects in the ALERT path, not in
+that (reproduction on the build box, 2026-09-14) found three defects in the ALERT path, not in
 the verdict:
 
 1. **A failed hand-off was never retried.** `ops_alert.should_alert` stamps the
@@ -465,7 +465,7 @@ Ursache: `n8n-mcp@2.94.3` prüft die **API-Basisadresse** durch seinen
 SSRF-Riegel. `dist/services/n8n-api-client.js:200` ruft
 `SSRFProtection.validateWebhookUrl(this.baseUrl)` — der Riegel sitzt also trotz
 seines Namens nicht nur im Webhook-Pfad — und verweigert private Adressen.
-n8n muss hier aber im LAN stehen (`http://192.168.1.78:5678`, #1235, nachdem
+n8n muss hier aber im LAN stehen (`http://192.0.2.78:5678`, #1235, nachdem
 die öffentliche Adresse auf einen fremden Hoster zeigte). Beides schließt sich
 aus. Ausweg ist der Schalter des Pakets selbst: `WEBHOOK_SECURITY_MODE=permissive`,
 gesetzt in der `env`-Liste der n8n-Stanza.

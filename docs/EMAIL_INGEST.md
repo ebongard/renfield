@@ -26,9 +26,10 @@ renfield-mcp-email-ingest (dedicated, owns the IMAP creds — NOT the backend)
 backend  services/email_ingest.py  (per-mailbox routing) → services/folder_ingest.py (shared bridge)
   resolve mailbox_id → owner/tier/kb (SERVER-SIDE) → dedup vs the Document row →
   race-safe create + stamp paperless_state='pending' + enqueue on the Redis doc stream →
-  record email_ingest_log ledger → respond 4-state (async paperless_reconciler files it)
+  record email_ingest_log ledger → respond 4-state
         ▼
   document worker (async): OCR / chunk / embed + KG / Schicht-A hooks
+        + paperless_filing_hook (stragglers: paperless_reconciler re-enqueues)
 ```
 
 **Hard constraints:** the IMAP credentials live **only** in the watcher's Secret
@@ -48,7 +49,7 @@ a mailbox's filing tier.
    #   owner = username/id the docs are owned by (empty → ownerless)
    #   tier  = circle tier at create (0=self … 4=public)
    #   kb    = target knowledge base (auto-created)
-   EMAIL_INGEST_MAILBOXES_JSON='[{"id":"buchhaltung","owner":"evdb","tier":0,"kb":"xidra"}]'
+   EMAIL_INGEST_MAILBOXES_JSON='[{"id":"buchhaltung","owner":"alice","tier":0,"kb":"xidra"}]'
    EMAIL_INGEST_TO_PAPERLESS=true
    ```
 
@@ -149,8 +150,8 @@ See `docs/design/mcp-self-detection.md`.
   ownerless mailbox uses the shared ownerless KB of that name. See
   `docs/FOLDER_INGEST.md` → One inbox per person.
 - **Paperless filing (async, Design Z).** Identical to folder-ingest: the push stamps
-  `paperless_state='pending'` and the shared async `paperless_reconciler` files it out
-  of band via `services/folder_ingest_paperless.py` (non-blocking upload, consume-verdict
+  `paperless_state='pending'`, the document worker files it after processing and the
+  `paperless_reconciler` re-enqueues stragglers, via `services/folder_ingest_paperless.py` (non-blocking upload, consume-verdict
   await, resolve-or-create the correspondent against the full taxonomy). A Paperless
   duplicate is terminal success; filing never fails the KB ingest; the push never awaits
   the external round-trip on a pooled DB connection.

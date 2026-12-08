@@ -1,7 +1,8 @@
 # Bi-temporale KG-Kanten — Gültigkeitsintervalle auf `kg_relations`
 
 **Issue:** [#875](https://github.com/ebongard/renfield/issues/875)
-**Status:** Review-Entscheidungen getroffen 2026-09-13 (§12) — **kein Go zum Bauen**; Stufe 1 braucht ein ausdrückliches Go
+**Status (2026-12-08):** **Stufe 1 gebaut** nach dem Go vom 2026-09-29 (§12.1): Migration `pc20260929_kg_relation_validity`, Filterbaustein `services/kg_validity_sql.py`, Schalter `KG_VALIDITY_FILTER_ENABLED` (Vorgabe `false`, in `k8s/configmap.yaml` nicht gesetzt). Stufe 1 setzt `valid_to` nie. **Stufe 2 nicht gebaut** (eigenes Go nötig), Stufe 3 zurückgestellt. Invarianten: `.claude/rules/kg-memory.md`.
+**Status (ursprünglich):** Review-Entscheidungen getroffen 2026-09-13 (§12) — **kein Go zum Bauen**; Stufe 1 braucht ein ausdrückliches Go
 **Datum:** 2026-09-04
 **Autor:** Claude Opus 5
 **Plan-Bezug:** `tasks/structured-memory-plan.md` §Phase 5 (zurückgestellt)
@@ -360,7 +361,7 @@ bestehenden, wird entschieden, wenn Stufe 2 ansteht.
 
 ## 11. Test-Strategie
 
-Nach `CLAUDE.md`: TDD, Läufe auf `.159`, echtes Postgres wo Migrationen berührt sind.
+Nach `CLAUDE.md`: TDD, Läufe auf der Build-Box, echtes Postgres wo Migrationen berührt sind.
 
 **Stufe 1**
 - Golden-SQL je Konsument: Flag aus / alle Spalten `NULL` ⇒ erzeugtes SQL und Ergebnis
@@ -406,7 +407,7 @@ Löschentscheidungen auf Basis eines LLM-Urteils.
   Der Zeitpunkt der Extraktion ist nicht der Zeitpunkt, ab dem ein Fakt galt — diese
   Unterscheidung IST das Vorhaben und darf nicht in der Migration verwischt werden.
 - Start-Allowlist als Prädikat**gruppen** `residence` + `employer` (§7.1), zweisprachig.
-- Flag aus = byte-identisch, Kreis-Filter auf jedem Pfad, TDD auf `.159`.
+- Flag aus = byte-identisch, Kreis-Filter auf jedem Pfad, TDD auf der Build-Box`.
 
 Die Zahl, die §13 nennt — wie oft Widersprüche überhaupt auftreten — ist nach Stufe 1 mit
 einer reinen Leseabfrage zu haben und die Grundlage für die Entscheidung über Stufe 2.

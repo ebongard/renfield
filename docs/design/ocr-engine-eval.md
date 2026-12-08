@@ -132,15 +132,15 @@ If no candidate clears that bar, the conclusion is that **the engine is not the
 bottleneck** — the existing heuristic filter + re-OCR trigger + retrieval gate
 are the correct layer, and the item closes as "measured, no swap".
 
-## How to run (on .159, against the prod corpus)
+## How to run (on the build box, against the prod corpus)
 
-Backend code does not run in CI; it runs on the `.159` build box / inside the
+Backend code does not run in CI; it runs on the build box / inside the
 backend image against the prod DB + uploads PVC (see
 `memory/reference_test_runner_159.md`). Tesseract and its language data must be
 present in the image (see deps below).
 
 ```bash
-# inside the backend image / on .159, with PYTHONPATH=src/backend and the prod .env
+# inside the backend image / on the build box, with PYTHONPATH=src/backend and the prod .env
 python bin/run_ocr_engine_eval.py --limit 20
 python bin/run_ocr_engine_eval.py --doc-id 1234 --doc-id 1235
 python bin/run_ocr_engine_eval.py --all-flagged --json /tmp/ocr-eval.json
@@ -154,7 +154,7 @@ Tesseract option / poppler `pdftotext` is missing, that engine is marked
 unavailable and skipped (per-doc `note`), never crashing the run — so it produces
 a partial comparison even on an incompletely-provisioned host.
 
-### Dependencies to run the full comparison on .159
+### Dependencies to run the full comparison on the build box
 
 - `docling>=2.0.0`, `docling-core>=2.0.0`, `easyocr>=1.7.0` — already in
   `src/backend/requirements.txt` (baseline + `docling_full_page_ocr`).

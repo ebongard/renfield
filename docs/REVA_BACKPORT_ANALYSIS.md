@@ -1,5 +1,7 @@
 # Reva → Renfield Backport-Analyse
 
+> **Stand 2026-12-08:** umgesetzt — alle zwölf Übernahme-Punkte finden sich heute im Renfield-Kern, u. a. `agent_router_model`/`agent_router_url` (`utils/config.py`), `services/input_guard.py`, `services/output_guard.py`, `services/mcp_compact.py`, `services/orchestrator.py`, `utils/metrics.py`, `utils/i18n.py`, die Memory-Poisoning-Abwehr in `services/conversation_memory_service.py` und `extracted_vars` im Agenten. Der Submodule-Status unten ist historisch.
+
 **Datum:** 2026-03-23
 **Kontext:** Reva ist ein Renfield-Plugin für MS Teams + Digital.ai Release Management. Es nutzt Renfield als Git-Submodule und hat dabei zahlreiche Features im Plugin gebaut, die in den Renfield-Core gehören.
 

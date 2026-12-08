@@ -58,6 +58,10 @@ ALLOW_REGISTRATION=false   # Pflicht auf einer Produktions-/Staging-Instanz: ohn
 AUTH_ENABLED=true
 SECRET_KEY=generiere-mit-python3-c-import-secrets-print-secrets.token_urlsafe-64
 
+# HttpOnly-Cookie-Sitzung + CSRF (Standard false; verlangt AUTH_ENABLED=true,
+# CORS_ORIGINS ohne '*' und auf Produktion/Staging COOKIE_SECURE=true)
+AUTH_COOKIE_ENABLED=true
+
 # JWT Token Gültigkeitsdauer
 ACCESS_TOKEN_EXPIRE_MINUTES=1440    # 24 Stunden
 REFRESH_TOKEN_EXPIRE_DAYS=30
@@ -73,11 +77,9 @@ DEFAULT_ADMIN_USERNAME=admin
 DEFAULT_ADMIN_PASSWORD=sofort-aendern!
 
 # === Voice Authentication ===
-# 🛑 AUS LASSEN. Eine Tonaufnahme der Stimme reicht für Zugriffs- UND
-# Erneuerungstoken; es gibt keine Lebendigkeitsprüfung und keinen zweiten
-# Faktor. Bis 2026-09-27 war die Route ohnehin unbenutzbar (falsche
-# Aufrufsignatur → `TypeError` bei jedem Versuch); sie funktioniert jetzt,
-# ist aber nicht empfehlenswert. Details: `docs/ENVIRONMENT_VARIABLES.md`.
+# Seit 2026-09-27 ist die Stimme nur noch ein ZWEITER Faktor nach dem
+# Passwort (je Person per Einwilligung, siehe „Voice Authentication"), kein
+# eigener Anmeldeweg mehr. Details: `docs/ENVIRONMENT_VARIABLES.md`.
 VOICE_AUTH_ENABLED=false
 VOICE_AUTH_MIN_CONFIDENCE=0.7
 ```
@@ -110,11 +112,12 @@ Beim ersten Start mit `AUTH_ENABLED=true`:
 | **Sprecher** | `speakers.own`, `speakers.all` | Sprecherprofile |
 | **Tasks** | `tasks.view`, `tasks.manage` | Task-Queue |
 | **RAG** | `rag.use`, `rag.manage` | RAG-Nutzung |
+| **Knowledge Graph** | `kg.view`, `kg.manage` | KG-Entitäten und -Relationen |
 | **Benutzer** | `users.view`, `users.manage` | Benutzerverwaltung |
 | **Rollen** | `roles.view`, `roles.manage` | Rollenverwaltung |
 | **Einstellungen** | `settings.view`, `settings.manage` | System-Einstellungen |
 | **Benachrichtigungen** | `notifications.view`, `notifications.manage` | Proaktive Benachrichtigungen |
-| **Plugins** | `plugins.none`, `plugins.use`, `plugins.manage` | Plugin-Zugriff |
+| **Telefonie** | `telephony.call` | Renfield darf die eigene bestätigte Nummer anrufen |
 | **MCP Tools** | `mcp.*`, `mcp.<server>.*`, `mcp.<server>.<tool>` | MCP-Server Tool-Zugriff |
 | **Kiosk** | `kiosk.view` | Wanddisplay: `/kiosk` und `/ws/kiosk` |
 | **Admin** | `admin` | Admin-Endpoints |
@@ -148,6 +151,9 @@ Tasks:
 RAG:
   rag.manage → rag.use
 
+Knowledge Graph:
+  kg.manage → kg.view
+
 Benutzer:
   users.manage → users.view
 
@@ -157,11 +163,18 @@ Rollen:
 Einstellungen:
   settings.manage → settings.view
 
+Benachrichtigungen:
+  notifications.manage → notifications.view
+
 MCP Tools:
   mcp.* → mcp.<server>.* → mcp.<server>.<tool>
 ```
 
 **Beispiel:** Ein Benutzer mit `ha.full` hat automatisch auch `ha.control` und `ha.read`.
+
+`telephony.call`, `kiosk.view` und `admin` stehen für sich: nichts impliziert sie, sie implizieren nichts. Das
+Backend liest `admin` **nicht** als Platzhalter für alle Rechte (`PERMISSION_HIERARCHY`); darum trägt die
+Admin-Rolle z. B. `kiosk.view` ausdrücklich.
 
 **Falle — die unterste Stufe ist kein Sperrkriterium.** Weil jede höhere Stufe `kb.none` / `ha.none` / `cam.none`
 impliziert, ist `has_permission(perms, Permission.KB_NONE)` für JEDEN Benutzer mit irgendeiner KB-Stufe wahr. Bis
@@ -202,9 +215,9 @@ verbietet per AST-Scan jedes `has_permission(…, Permission.*_NONE)` im Backend
 
 | Rolle | Beschreibung | Berechtigungen |
 |-------|--------------|----------------|
-| **Admin** | Vollzugriff | Alle Berechtigungen + `mcp.*` |
-| **Familie** | Familienmitglieder | `kb.shared`, `ha.full`, `cam.view`, `chat.own`, `rooms.read`, `speakers.own`, `tasks.view`, `rag.use`, `plugins.use`, `notifications.view`, `mcp.*` |
-| **Gast** | Eingeschränkter Zugriff | `kb.none`, `ha.read`, `cam.none`, `chat.own`, `rooms.read`, `plugins.none` (kein MCP-Zugriff) |
+| **Admin** | Vollzugriff | `admin`, `kb.all`, `ha.full`, `cam.full`, `chat.all`, `rooms.manage`, `speakers.all`, `tasks.manage`, `rag.manage`, `kg.manage`, `users.manage`, `roles.manage`, `settings.manage`, `notifications.manage`, `telephony.call`, `kiosk.view`, `mcp.*` |
+| **Familie** | Familienmitglieder | `kb.shared`, `ha.full`, `cam.view`, `chat.own`, `rooms.read`, `speakers.own`, `tasks.view`, `rag.use`, `kg.view`, `notifications.view`, `telephony.call`, `mcp.*` |
+| **Gast** | Eingeschränkter Zugriff | `kb.none`, `ha.read`, `cam.none`, `chat.own`, `rooms.read` (kein MCP-Zugriff) |
 | **Kiosk** | Wanddisplay (Gerätekonto) | `kiosk.view`, `rooms.read` — sonst nichts: kein Chat, keine KB, keine HA-Steuerung, kein MCP |
 
 ### System-Rollen
@@ -396,11 +409,9 @@ curl -X PATCH http://localhost:8000/api/knowledge/bases/1/public \
 
 ### Übersicht
 
-Voice Authentication ermöglicht Login per Stimmerkennung:
-
-1. Audio-Datei an `/api/auth/voice` senden
-2. Sprechererkennung identifiziert den Sprecher
-3. Wenn Sprecher mit User verknüpft → JWT Tokens zurückgeben
+Die Stimme ist ein **zweiter Faktor** nach dem Passwort (Ablauf unter „Aktivierung"): `/api/auth/voice`
+prüft eine Aufnahme 1:1 gegen das verknüpfte Sprecherprofil des Kontos, das sich gerade mit Passwort
+angemeldet hat. Ein eigener Anmeldeweg allein per Stimme existiert seit 2026-09-27 nicht mehr.
 
 ### Aktivierung
 
@@ -621,38 +632,18 @@ curl -X POST http://localhost:8000/api/users/5/link-speaker \
   -d '{"speaker_id": 3}'
 ```
 
-### Voice Login
+### Voice Login (zweiter Faktor)
 
 ```bash
+# Ticket aus der Antwort von POST /api/auth/login (second_factor_ticket)
 curl -X POST http://localhost:8000/api/auth/voice \
+  -F "ticket=$SECOND_FACTOR_TICKET" \
   -F "audio_file=@recording.wav"
 ```
 
-**Erfolgreiche Antwort:**
-```json
-{
-  "success": true,
-  "speaker_id": 3,
-  "speaker_name": "Max Mustermann",
-  "confidence": 0.85,
-  "user_id": 5,
-  "username": "max",
-  "access_token": "eyJ...",
-  "refresh_token": "eyJ...",
-  "message": "Voice authentication successful"
-}
-```
-
-**Fehlgeschlagene Antwort:**
-```json
-{
-  "success": false,
-  "speaker_id": 3,
-  "speaker_name": "Max Mustermann",
-  "confidence": 0.65,
-  "message": "Confidence too low (0.65 < 0.70)"
-}
-```
+Die Antwort ist bewusst schmal: `success`, bei Erfolg `access_token`, `refresh_token`, `token_type`,
+`expires_in`, `must_change_password`, dazu `message`. Jeder Fehlschlag antwortet gleich
+(`"Voice authentication failed"`) — kein Sprechername, keine Konfidenz (siehe Troubleshooting).
 
 ---
 
@@ -668,8 +659,10 @@ curl -X POST http://localhost:8000/api/auth/voice \
 | `/api/auth/me` | GET | Bearer | Aktueller Benutzer |
 | `/api/auth/status` | GET | Optional | Auth-Status |
 | `/api/auth/change-password` | POST | Bearer | Passwort ändern |
-| `/api/auth/voice` | POST | - | Voice Login |
-| `/api/auth/permissions` | GET | - | Alle Permissions |
+| `/api/auth/logout` | POST | Bearer | Abmelden |
+| `/api/auth/sso/exchange` | POST | - | SSO-Code gegen Token tauschen |
+| `/api/auth/voice` | POST | Ticket | Zweiter Faktor (Stimme) |
+| `/api/auth/permissions` | GET | `roles.view` | Alle Permissions |
 
 ### Login-Flow
 
@@ -698,7 +691,7 @@ NEW_TOKENS=$(curl -X POST http://localhost:8000/api/auth/refresh \
 ### Szenario 1: Familien-Haushalt
 
 ```
-Admin-Benutzer "Erik"
+Admin-Benutzer "Max"
 ├── Rolle: Admin
 ├── Vollzugriff auf alles
 └── Verwaltet Benutzer und Rollen
@@ -858,13 +851,19 @@ Der Endpoint `GET /api/roles/permissions/all` liefert auch dynamische MCP-Permis
 
 Bei Satellites wird die Permission des erkannten Sprechers verwendet:
 1. OpenWakeWord erkennt Wake Word
-2. Audio wird transkribiert (Whisper)
-3. Sprecher wird identifiziert (SpeechBrain)
+2. Audio wird transkribiert — mit `VOICE_SERVER_URL` vom voice-server, sonst in-process (Whisper)
+3. Sprecher wird identifiziert (mit voice-server: über die von ihm gelieferte Einbettung, `whisper_service._transcribe_bytes_with_speaker_via_voice_server`)
 4. Verknüpfter User wird geladen → `user.get_permissions()` + `user.id`
 5. Permission-Check bei MCP-Tool-Ausführung
 6. `user_id` wird als `user_id` in MCP-Tool-Parameter injiziert (für per-User-Filterung)
 
-Wenn kein Sprecher erkannt wird oder kein User verknüpft ist, wird `user_permissions=None` und `user_id=None` verwendet (alle Tools erlaubt, kein User-Filter).
+Wenn kein Sprecher erkannt wird oder kein User verknüpft ist (`resolve_anonymous_identity`, `ha_glue/api/websocket/satellite_handler.py`):
+
+- `AUTH_ENABLED=false` → `user_permissions=None` und `user_id=None` (kein Rechtemodell, kein User-Filter).
+- Auth an, `SATELLITE_DEVICE_ACCOUNT` gesetzt → der Zug läuft als dieses Gerätekonto mit den Rechten seiner Rolle; ein gesetztes, aber nicht auflösbares Konto verweigert (`[]`).
+- Auth an, kein Gerätekonto → die Liste aus `SATELLITE_ANONYMOUS_PERMISSIONS`; ist sie leer, bleibt es bei `None`. Die internen Werkzeuge mit `admin`/`rag.manage`-Tor und die Werkzeuge für „eigene" Daten verweigern einen solchen Zug trotzdem (`docs/INTERNAL_TOOLS.md`).
+
+Wie auf allen Wegen ohne Agent-Schleife führt der Satellit nur Intents aus, die der Einstufung angeboten wurden (`intent_registry.is_offered`: Intent-Registry oder `mcp.*`). Auf `/ws/device` läuft jeder Zug mit dem Nutzer des Handshake-Tokens und den Rechten seiner Rolle; ohne aktiven Nutzer führt ein Zug unter Auth kein Werkzeug aus.
 
 ---
 
@@ -965,7 +964,9 @@ UPDATE knowledge_bases SET is_public = true;
 401 Unauthorized: Invalid authentication token
 ```
 
-**Lösung:**
+**Lösung:** Token über `POST /api/auth/refresh` erneuern oder neu anmelden.
+
+### Stimme als zweiter Faktor scheitert
 
 Alle Fehlschläge des zweiten Faktors antworten absichtlich **identisch**
 (`{"success": false, "message": "Voice authentication failed"}`) — kein Feld und
@@ -1067,5 +1068,5 @@ auseinanderläuft.
 2. **Admin-Passwort:** Nach erstem Login sofort ändern
 3. **ALLOW_REGISTRATION:** In Produktion auf `false` setzen
 4. **HTTPS:** Für Produktion unbedingt HTTPS aktivieren (via Nginx)
-5. **Token-Speicherung:** Access-Tokens nie in localStorage speichern (nur Memory)
+5. **Token-Speicherung:** `AUTH_COOKIE_ENABLED=true` (HttpOnly-Cookie-Sitzung + CSRF-Doppel-Submit) — dann legt das Frontend keines der beiden Token in localStorage ab; ohne das Flag liegen sie dort (Legacy-Modus)
 6. **Voice Auth:** Confidence-Threshold nicht zu niedrig setzen

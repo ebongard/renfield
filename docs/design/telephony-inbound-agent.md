@@ -1,6 +1,11 @@
 # Renfield answers the phone: taking a message by voice (telephony Phase 5)
 
-Status: DRAFT 2026-12-03, reviewed once (findings worked in), not built. Issue #1696. Follows the telephony gateway (#1650),
+**Status (2026-12-08): Renfield side BUILT** (§9 steps 2–4: `services/telephony_call.py`, `telephony_dialogue.py`,
+`telephony_calls_store.py`, migration `pc20261203_telephony_calls`; plus early STT, streamed reply and barge-in from #1696,
+which §10 had still excluded). Flag `TELEPHONY_INBOUND_AGENT_ENABLED` (default `false`) is on in the household
+(`k8s/configmap.yaml`, mode `message`). The gateway side (step 1) lives in the private repo and is not verified here.
+
+Status (original): DRAFT 2026-12-03, reviewed once (findings worked in), not built. Issue #1696. Follows the telephony gateway (#1650),
 the voicemail transcript (`voicemail-transcript.md`, #1669), Renfield calls out (#1683) and the caller lookup
 (`caller-lookup.md`, #1240). The gateway side lives in the private `telefonie` repo (`docs/plan.md` Phase 5).
 This design replaces two earlier points of that plan: audio does NOT ride on the events connection, and there is

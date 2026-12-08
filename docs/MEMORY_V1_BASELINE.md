@@ -1,5 +1,7 @@
 # Memory v1 Baseline Harness — Phase 0 of the Mem0 v2 upgrade
 
+> **As of 2026-12-08:** the harness is still in the repo (`bin/memory_v1_baseline.py`, `tests/eval/`). The v2 extractor runs in shadow mode in the household (`MEMORY_EXTRACTION_V2_SHADOW`); `MEMORY_EXTRACTION_V2_AUTHORITATIVE` is not set there (default off), so v1 is still authoritative. The Reva-repo design link below points outside this repository. Current reference: [`.claude/rules/memory-extraction.md`](../.claude/rules/memory-extraction.md).
+
 This harness measures the empirical behaviour of the current
 `ConversationMemoryService.extract_and_save` v1 path against a
 hand-curated corpus. The numbers it produces are the **quality bar v2
@@ -40,17 +42,17 @@ python3 -m pytest tests/eval/test_memory_v1_baseline.py -v
 # 13 tests pass. No DB / LLM required.
 ```
 
-On the `.159` build box (full corpus run against real DB + LLM):
+On the build box (full corpus run against real DB + LLM):
 
 ```bash
 # Required env vars (set EXPLICITLY — the runner refuses to fall back
 # to DATABASE_URL to prevent accidental prod writes):
 #   - BASELINE_DATABASE_URL — dedicated test postgres (with pgvector +
 #     halfvec, matching prod's extensions). MUST NOT contain "prod",
-#     ".cluster.local", "renfield-private", etc. unless --i-know-this-is-prod.
+#     ".cluster.local", "my-cluster", etc. unless --i-know-this-is-prod.
 #   - All other settings from .env loaded normally for the LLM call:
-#     LLM_OPENAI_BASE_URL pointing at cuda.local:8081 (Qwen3.6-A3B),
-#     OLLAMA_EMBED_URL pointing at k8s-gpu-1 ollama (qwen3-embedding:4b).
+#     LLM_OPENAI_BASE_URL pointing at gpu-server.local:8081 (Qwen3.6-A3B),
+#     OLLAMA_EMBED_URL pointing at gpu-node-1 ollama (qwen3-embedding:4b).
 
 export BASELINE_DATABASE_URL='postgresql+asyncpg://renfield:pass@127.0.0.1:5432/renfield_baseline'
 
@@ -85,7 +87,7 @@ The runner is designed to be safe-by-default against accidental prod writes:
    `DATABASE_URL`. The runner does NOT fall back to `DATABASE_URL` — running
    the script without `BASELINE_DATABASE_URL` exits with a clear error.
 2. **Prod URL pattern check.** Any URL containing `prod`, `production`,
-   `.cluster.local`, `kubernetes.default`, `renfield-private`, etc. is refused
+   `.cluster.local`, `kubernetes.default`, `my-cluster`, etc. is refused
    unless `--i-know-this-is-prod` is passed.
 3. **Reserved user_id namespace.** All allocated test user_ids are
    `>= 2_000_000_000` via deterministic `hashlib.blake2b` — they cannot collide
@@ -161,7 +163,7 @@ A second corpus seeded from real transcripts can be added later as `memory_v1_ba
 
 ## What the runner does NOT cover yet
 
-- Real-LLM execution against the corpus (needs DB + cuda.local + k8s-gpu-1 access)
+- Real-LLM execution against the corpus (needs DB + gpu-server.local + gpu-node-1 access)
 - Per-PR CI integration (the 8-case eval YAML is a separate file/test, planned for Lane B/D)
 - Comparison against a v2 shadow-mode run (planned for Lane B once the shadow-log table exists)
 

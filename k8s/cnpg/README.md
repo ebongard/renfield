@@ -11,19 +11,31 @@ StatefulSet — it keeps running for them. xidra is Phase 6, after a household s
 These files are **NOT in `kustomization.yaml`** — they are applied by hand,
 phase by phase, so nothing here touches prod until you run the step.
 
+> **Status (as of 2026-12-08):** Phases 4 and 6 are done — the app DB of both
+> instances runs on CNPG (cutover 2026-08-25). Since the 2026-09-12 restore the
+> live cluster is **`renfield-pg-r1`** (built from `90-recovery-cluster.yaml`),
+> so the app connects to `@renfield-pg-r1-rw`, `30-scheduledbackup.yaml` targets
+> `renfield-pg-r1` and `91-netpol-recovery.yaml` is its NetworkPolicy. The
+> phases below are the original runbook, kept as written (they say
+> `renfield-pg` / `renfield-pg-rw`); the line numbers in Phase 4 step 5 are
+> from that time.
+
 ## Files
 | File | What |
 |---|---|
 | `00-storageclass-pg.yaml` | `longhorn-pg` SC — 1 Longhorn replica, node-local (PG replicates 3×) |
-| `10-objectstore.yaml` | Barman ObjectStore → Garage S3 (`192.168.1.9:30188`, bucket `renfield-pg-backups`) |
+| `10-objectstore.yaml` | Barman ObjectStore → Garage S3 (`192.0.2.9:30188`, bucket `renfield-pg-backups`) |
 | `20-cluster-renfield-pg.yaml` | The 3-instance `Cluster` — quorum sync, anti-affinity, pgvector image, import-from-legacy |
 | `30-scheduledbackup.yaml` | Nightly base backup via the Barman plugin |
 | `40-netpol-cnpg.yaml` | NetworkPolicy for the CNPG pods (app + intra-cluster + operator) |
 | `50-pgdump-cronjob.yaml` | Nightly `pg_dump -Fc` → NFS (image-independent fallback) |
+| `90-recovery-cluster.yaml` | Disaster recovery: bootstraps `renfield-pg-r1` from the S3 backup (runbook in its header) |
+| `91-netpol-recovery.yaml` | NetworkPolicy for the `renfield-pg-r1` pods |
 | `Dockerfile.pgvector` | Thin CNPG-16 + pgvector image (Phase 2 build) |
+| `build-pgvector-job.yaml` | In-cluster kaniko Job that builds `Dockerfile.pgvector` and pushes it |
 
 ## Already done (Garage install)
-- Garage S3 RUNNING on `192.168.1.9:30188`, bucket `renfield-pg-backups`, key `renfield-cnpg` (rw).
+- Garage S3 RUNNING on `192.0.2.9:30188`, bucket `renfield-pg-backups`, key `renfield-cnpg` (rw).
 - Secret `renfield-pg-backup-s3` (ns `renfield`) with `ACCESS_KEY_ID` + `ACCESS_SECRET_KEY`.
 - Verified end-to-end: an in-cluster pod did `ListBuckets`/`ListObjects` against the bucket.
 
@@ -54,7 +66,7 @@ kubectl apply -f 40-netpol-cnpg.yaml
 ```
 
 ## Phase 2 — build the pgvector operand image
-The stock CNPG image has no pgvector. Build the thin image on `.159` and push to
+The stock CNPG image has no pgvector. Build the thin image on the build box and push to
 Harbor (see header of `Dockerfile.pgvector`). Re-pin the base tag to the current
 16.x minor. After the cluster is up, verify `\dx vector` is **≥ 0.8.1**.
 
@@ -161,7 +173,7 @@ write volume during soak; acceptable).
 - **Garage is on the NAS box itself:** external to the k8s *cluster* (survives a
   cluster loss) but NOT to a NAS-box loss. A later off-box/offsite sync of the
   bucket would complete 3-2-1. Deferred.
-- **Single control-plane node (`k8s-cp`):** the real availability ceiling. DB-HA
+- **Single control-plane node (`control-plane`):** the real availability ceiling. DB-HA
   is real but capped until the control plane is also HA. Separate track.
 - **Deferred:** Paperless + twin DB migration into CNPG; control-plane HA;
   ImageVolume-pgvector (needs k8s 1.33+/PG18).

@@ -3,7 +3,7 @@
 **Branch:** `feat/wissensbasis-longitudinal-substrate`
 **Target:** `main`
 **Down-revision:** `a0b1c2d3e4f5` (add_speaker_vocabulary — current head of the active chain)
-**Reva consumer plan:** `~/.gstack/projects/X-idra-Systems-GmbH-reva/evdb-main-plan-wissensbasis-longitudinal-20260511-181523.md`
+**Reva consumer plan:** `~/.gstack/projects/reva/main-plan-wissensbasis-longitudinal-20260511-181523.md`
 
 ---
 
@@ -81,7 +81,7 @@ Estimated 8-12 GB at 100k atoms × 30 fields × 3 snapshots average. Pg autovacu
 - 2 async unit tests against in-memory sqlite that exercise the full `AtomPurgeService.purge()` flow with mixed `legal_hold` rows (FK enforcement enabled via `PRAGMA foreign_keys=ON`).
 - 1 lint test (`tests/backend/test_no_direct_atom_delete.py`) that scans the backend source for direct atom-deletion patterns and fails if any are found outside `services/atom_purge_service.py`.
 
-Tests run via `.159` per repo convention. Local: `pytest tests/backend/test_wb_longitudinal_schema.py tests/backend/test_no_direct_atom_delete.py`.
+Tests run via the build box per repo convention. Local: `pytest tests/backend/test_wb_longitudinal_schema.py tests/backend/test_no_direct_atom_delete.py`.
 
 ## Migration safety
 
@@ -97,7 +97,7 @@ Tests run via `.159` per repo convention. Local: `pytest tests/backend/test_wb_l
 
 ## Test plan
 
-- [ ] `make test-backend` passes on `.159` (unit + lint tests)
+- [ ] `make test-backend` passes on the build box (unit + lint tests)
 - [ ] `alembic upgrade head` on a fresh dev DB completes without error
 - [ ] `alembic downgrade -1` rolls back cleanly
 - [ ] FK inspection: `\d wb_field_provenance` shows `atom_id` → `atoms.atom_id` ON DELETE CASCADE

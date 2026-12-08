@@ -58,10 +58,13 @@ the UI exposes one.
 | admin_paperless_audit   | render, status/stats, fetch on load |
 | admin_maintenance       | render, action buttons present, reindex button fires POST |
 | admin_settings          | render, wakeword settings/models, fetch on load |
+| notes (`test_notes.py`, no `AREAS` entry) | nav entry, create, `[[link]]` backlink panel, delete — needs E2E credentials, skips without them |
 
 Tests that need auth (list users, create role, etc.) skip cleanly
 when the endpoint returns 401/403/404 in a single-user dev deploy —
 but the test itself is real; flip `AUTH_ENABLED=true` and they run.
+As of 2026-12-08 both live instances run auth-on, so a run against
+them needs the E2E credentials below.
 
 ## Running
 
@@ -83,6 +86,9 @@ of every test page land in `tests/e2e/screenshots/`.
 | `PAPERLESS_API_URL`     | Enables the Paperless-state assertions in `test_chat.py`. If unset, those tests skip cleanly. |
 | `PAPERLESS_API_TOKEN`   | Same.                                 |
 | `RENFIELD_TEST_TOKEN`   | Bearer token for authenticated backend calls (when `AUTH_ENABLED=true`). |
+| `E2E_BASE_URL`          | Target instance (default `https://renfield.local`). |
+| `E2E_USERNAME` / `E2E_PASSWORD` | Log in through the real `/api/auth/login` flow (`tests/e2e/conftest.py`); from the environment only, never committed. |
+| `E2E_ACCESS_TOKEN`      | Alternative to username/password: a pre-minted short-lived access token. |
 
 ### Dependencies
 

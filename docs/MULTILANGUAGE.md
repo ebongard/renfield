@@ -127,7 +127,7 @@ Die Übersetzungen sind nach Namespaces organisiert:
 }
 ```
 
-### Verfügbare Namespaces
+### Verfügbare Namespaces (Auswahl)
 
 | Namespace | Beschreibung |
 |-----------|--------------|
@@ -136,16 +136,14 @@ Die Übersetzungen sind nach Namespaces organisiert:
 | `chat` | Chat-Interface |
 | `knowledge` | Wissensbasis |
 | `rooms` | Raumverwaltung |
-| `devices` | Geräteverwaltung |
+| `device` | Geräteverwaltung |
 | `speakers` | Sprechererkennung |
 | `users` | Benutzerverwaltung |
 | `roles` | Rollenverwaltung |
-| `plugins` | Plugin-System |
 | `settings` | Einstellungen |
 | `auth` | Authentifizierung |
-| `camera` | Kameraintegration |
+| `cameras` | Kameraintegration |
 | `tasks` | Aufgabenverwaltung |
-| `home` | Dashboard |
 
 ---
 
@@ -339,7 +337,7 @@ Verfügbare englische Stimmen:
 Satellites können eine Sprache in ihrer Konfiguration angeben:
 
 ```yaml
-# config/satellite.yaml
+# /opt/renfield-satellite/config/satellite.yaml (oder config/satellite.yaml)
 satellite:
   id: "sat-livingroom"
   room: "Living Room"
@@ -466,7 +464,7 @@ node -e "
 **Lösung:**
 1. `localStorage` prüfen: `localStorage.getItem('renfield_language')`
 2. Browser-Konsole auf Fehler prüfen
-3. i18n Import in `main.jsx` prüfen
+3. i18n Import in `main.tsx` prüfen
 
 ### Interpolation funktioniert nicht
 

@@ -109,14 +109,16 @@ nano .env
 # =============================================================================
 
 # -----------------------------------------------------------------------------
-# Datenbank (WICHTIG: Sicheres Passwort setzen!)
+# Datenbank-Passwort, SECRET_KEY, Admin-Passwort und HA-Token
 # -----------------------------------------------------------------------------
-POSTGRES_PASSWORD=HIER_SICHERES_PASSWORT_EINSETZEN
+# NICHT hier setzen: docker-compose.prod*.yml liest sie als Docker-Secrets aus
+# secrets/ (./bin/generate-secrets.sh, Schritt 7). Ein Wert in .env überschreibt
+# die Secret-Datei — beim Postgres-Passwort nur im Backend, nicht im
+# Postgres-Container (POSTGRES_PASSWORD_FILE), und die Verbindung scheitert.
 
 # -----------------------------------------------------------------------------
-# Security (WICHTIG: Starken Key generieren!)
+# Security
 # -----------------------------------------------------------------------------
-SECRET_KEY=HIER_STARKEN_KEY_EINSETZEN
 CORS_ORIGINS=https://renfield.local,http://renfield.local
 
 # -----------------------------------------------------------------------------
@@ -125,7 +127,7 @@ CORS_ORIGINS=https://renfield.local,http://renfield.local
 AUTH_ENABLED=true
 ALLOW_REGISTRATION=false
 DEFAULT_ADMIN_USERNAME=admin
-DEFAULT_ADMIN_PASSWORD=HIER_ADMIN_PASSWORT_EINSETZEN
+# DEFAULT_ADMIN_PASSWORD -> secrets/default_admin_password
 
 # WebSocket Security (Authentifizierung folgt AUTH_ENABLED — kein eigener Schalter)
 WS_RATE_LIMIT_ENABLED=true
@@ -153,7 +155,7 @@ PIPER_DEFAULT_VOICE=de_DE-thorsten-high
 # Home Assistant Integration
 # -----------------------------------------------------------------------------
 HOME_ASSISTANT_URL=http://homeassistant.local:8123
-HOME_ASSISTANT_TOKEN=DEIN_HA_TOKEN_HIER
+# HOME_ASSISTANT_TOKEN -> secrets/home_assistant_token
 
 # -----------------------------------------------------------------------------
 # Zeroconf/mDNS für Satellites
@@ -172,7 +174,7 @@ ADVERTISE_PORT=8000     # k8s prod uses 80 for the DLNA-TTS URL (see docs/OUTPUT
 # -----------------------------------------------------------------------------
 # N8N_MCP_ENABLED=true
 # N8N_BASE_URL=http://n8n.local:5678
-# N8N_API_KEY=dein_n8n_api_key
+# N8N_API_KEY -> secrets/n8n_api_key
 
 # -----------------------------------------------------------------------------
 # RAG (Knowledge Base)
@@ -196,6 +198,9 @@ LOG_LEVEL=INFO
 ```
 
 ### 4.3 Sichere Werte generieren
+
+`./bin/generate-secrets.sh` (Schritt 7) erzeugt Postgres-Passwort, `secret_key` und
+Admin-Passwort selbst. Von Hand, z.B. für eine einzelne Secret-Datei:
 
 ```bash
 # Secret Key generieren
@@ -259,7 +264,7 @@ http {
     }
 
     upstream frontend {
-        server frontend:3000;
+        server frontend:80;
     }
 
     server {
@@ -317,6 +322,9 @@ Vor dem ersten Start (und vor jedem Backend-Neubau nach Änderungen an `src/sate
 
 ```bash
 docker compose -f docker-compose.prod.yml --profile ollama-gpu up -d
+
+# Whisper läuft dabei im Backend auf der CPU. backend-gpu (Profil gpu) trägt denselben
+# container_name wie backend und kollidiert mit ihm; nginx hängt an backend.
 ```
 
 ### 7.2 Ohne GPU (CPU only)
@@ -331,7 +339,7 @@ Falls Ollama auf einem anderen Server läuft:
 
 ```bash
 # In .env setzen:
-# OLLAMA_URL=http://cuda.local:11434
+# OLLAMA_URL=http://gpu-server.local:11434
 
 docker compose -f docker-compose.prod.yml up -d
 ```
@@ -374,7 +382,7 @@ Alle Container sollten "Up" sein.
 curl http://renfield.local/health
 ```
 
-Sollte `{"status":"healthy"}` zurückgeben.
+Sollte `{"status":"ok","prompt_hashes":{...}}` zurückgeben. Abhängigkeiten (Datenbank, Redis, Ollama) prüft `/health/ready` am Backend.
 
 ### 9.3 GPU-Nutzung prüfen
 
@@ -503,19 +511,21 @@ docker compose -f docker-compose.prod.yml logs backend
 docker info | grep -i nvidia
 
 # GPU im Container testen
-docker run --rm --gpus all nvidia/cuda:12.0-base nvidia-smi
+docker run --rm --gpus all nvidia/cuda:12.9.0-runtime-ubuntu22.04 nvidia-smi
 ```
 
 ### Whisper/Piper laden langsam
 
-Beim ersten Start werden die Modelle heruntergeladen. Das kann einige Minuten dauern.
+Beim ersten Start lädt faster-whisper das Whisper-Modell herunter (Hugging-Face-Cache,
+Volume `huggingface_cache`). Das kann einige Minuten dauern. Die Piper-Stimmen sind ins
+Image gebacken.
 
 ```bash
 # Whisper-Modelle prüfen
-docker exec renfield-backend ls -la /root/.cache/whisper/
+docker exec renfield-backend ls -la /root/.cache/huggingface/hub/
 
 # Piper-Stimmen prüfen
-docker exec renfield-backend ls -la /root/.local/share/piper/
+docker exec renfield-backend ls -la /usr/share/piper/voices/
 ```
 
 ### WebSocket-Verbindungsfehler

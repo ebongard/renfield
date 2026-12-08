@@ -2,7 +2,9 @@
 
 ## Übersicht
 
-Renfield ist ein vollständig offline-fähiger, selbst-gehosteter **digitaler Assistent** — ein persönlicher AI Hub, der Wissen, Informationsabfragen und Multi-Channel-Steuerung in einer Oberfläche bündelt. Er dient mehreren Nutzern parallel im Haushalt. Kernfähigkeiten: abfragbare Wissensbasis (RAG), gebündelte Tool-Nutzung über 8 MCP-Server, Konversations-Gedächtnis, proaktive Benachrichtigungen und Smart-Home-Steuerung.
+Renfield ist ein vollständig offline-fähiger, selbst-gehosteter **digitaler Assistent** — ein persönlicher AI Hub, der Wissen, Informationsabfragen und Multi-Channel-Steuerung in einer Oberfläche bündelt. Er dient mehreren Nutzern parallel im Haushalt. Kernfähigkeiten: abfragbare Wissensbasis (RAG), gebündelte Tool-Nutzung über 15 MCP-Server, Konversations-Gedächtnis, proaktive Benachrichtigungen, Smart-Home-Steuerung, Sprach-Satelliten und Telefonie.
+
+Fast jede Funktion hat einen eigenen Schalter und ist in der Vorgabe aus („dark“); der Schalter steht jeweils in der Überschrift oder im ersten Satz. Was sich zwischen den Versionen geändert hat, steht in [`CHANGELOG.md`](../CHANGELOG.md).
 
 ## Chat & Konversation
 
@@ -42,12 +44,12 @@ Renfield ist ein vollständig offline-fähiger, selbst-gehosteter **digitaler As
 - **Satellite-Sessions**: Tägliche Sessions für Voice-Commands
 
 ### Dateianhänge & Weiterleitung an Paperless
-- **Paperclip-Upload**: Nutzer hängen Dateien im Chat-Eingabefeld an; `POST /api/chat_upload` speichert sie, OCR läuft asynchron
+- **Paperclip-Upload**: Nutzer hängen Dateien im Chat-Eingabefeld an; `POST /api/chat/upload` speichert sie, OCR läuft asynchron
 - **OCR-Text im Kontext**: Der Agent sieht den extrahierten Text per `document_context`-Prompt-Block inklusive `[attachment_id=N]`-Marker pro Datei
 - **Natürliche Weiterleitung nach Paperless**: „Lade diese Rechnung nach Paperless hoch" → Agent ruft `internal.forward_attachment_to_paperless(attachment_id=N)` auf; die Datei wird **direkt von Server-Storage** gelesen und als echte Bytes zum Paperless-MCP geleitet — der Agent handhabt nie Base64-Inhalte und kann daher nichts halluzinieren
 - **Session-Scope**: Die Attachment-Lookup ist auf die Chat-Session des Nutzers beschränkt — kein Cross-Session-Zugriff auf fremde Uploads
 - **Interaktive Bestätigungskarte**: Beim Cold-Start-Confirm (erste N Uploads) zeigt der Chat eine klickbare Karte statt einer getippten Syntax — pro unklarem Feld (Korrespondent / Typ / Tags / Speicherpfad) eine Auswahl „vorhandenen Treffer übernehmen / neu anlegen (editierbar) / leer lassen", Vorgaben vorausgewählt (nie „neu"). Der Nutzer klickt und bestätigt; das Frontend sendet eine strukturierte Entscheidung (`paperless_confirm`-WS-Frame) direkt an `internal.paperless_commit_upload`. Die getippte `ja` / `nein` / `1: 2, 2: neu`-Antwort bleibt als Fallback erhalten.
-- **HTTP-Fallback**: `POST /api/chat_upload/{id}/paperless` als direkter Endpoint für Frontend-Buttons (ohne LLM im Loop)
+- **HTTP-Fallback**: `POST /api/chat/upload/{id}/paperless` als direkter Endpoint für Frontend-Buttons (ohne LLM im Loop)
 - **Tags im Chat setzen**: „Tagge diese 15 Dokumente mit X" → ein einziger Aufruf `mcp.paperless.modify_document_tags` (Paperless `bulk_edit`), der Tags hinzufügt/entfernt und **alle übrigen Tags behält**; Schreibrecht `mcp.paperless.write`. `update_document(tags=…)` ersetzt dagegen die GANZE Liste — vorher taggte der Agent Dokument für Dokument, lief nach 5 Aufrufen in den Same-Tool-Schutz und löschte dabei vorhandene Tags (2026-11-23).
 - **Restart-sicherer Abschluss** (#658): Der Commit lädt async hoch und beendet in einem Hintergrund-Task (Consume pollen → deferred Metadaten-PATCH → Tracking-Zeile). Überlebt der Consume das ~300s-Poll-Fenster ODER startet der Pod mitten im Poll neu, ginge dieser In-Memory-Task verloren und PATCH/Tracking landeten still nie. Die Abschluss-Intent wird deshalb als `paperless_pending_finalize`-Zeile **vor** dem Task-Spawn persistiert; ein periodischer Reconciler (`services/paperless_finalize_reconciler.py`) führt verlorene Abschlüsse jenseits einer Karenz erneut aus (idempotent, Redis-Lease pro Zeile, UNIQUE-Constraint auf `paperless_upload_tracking.chat_upload_id` als Concurrency-Backstop). Ein noch konsumierendes Ergebnis erstattet seinen Versuch zurück (gesund-langsam ≠ Fehler) und wird nicht erneut angekündigt; nach `MAX_ATTEMPTS` echten Fehlern ODER dem Wall-Clock-Backstop (`GIVEUP_HOURS`) wird die Zeile geschlossen und **laut** geloggt (nie still verworfen). Env: `PAPERLESS_FINALIZE_RECONCILER_*` (siehe `docs/ENVIRONMENT_VARIABLES.md`).
 
@@ -98,7 +100,7 @@ Siehe [SATELLITE_CAMERA.md](SATELLITE_CAMERA.md) für Details.
 
 ## Second Brain — Persönliches Wissensnetz
 
-Renfield pflegt für jeden Nutzer ein persönliches Wissenssystem aus vier Informationsarten — Dokument-Chunks (RAG), Conversation Memories, Knowledge-Graph-Entities und -Relations — die über eine gemeinsame Atom-Registry ansprechbar sind. Cross-Source-Suche unter `/brain` fusioniert diese Quellen via Reciprocal Rank Fusion. Hinzu kommen aus Dokumenten extrahierte **Schicht-A-Fakten** (`document_fact`), die als eigene Quelle in dieselbe Fusion einfließen (grünes „Fakt"-Badge). Die Extraktion ist offen/generisch: deterministische Identifikatoren (Steuernummer, IBAN) plus ein LLM-Pass mit freier Faktenliste, sodass jeder Dokumenttyp seine eigenen Eckdaten trägt (Rechnungsdatum, Vertragskonto, Leistungszeitraum, Beträge, Aussteller, Zahlungsverpflichtung …). Jede Dokumentkarte unter `/knowledge` zeigt eine inline **Fakten**-Panel, und die **Verpflichtungs-Agenda** unter `/brain/fristen` (Rechnungen + Behörden-Fristen, nach Dringlichkeit gruppiert) macht anstehende Fristen sichtbar — beide Flächen mit Herkunfts-Markierung (✓ deterministisch / ~ Modell-Vorschlag) und `⚑ rechtlich` bei gesetzlichen Fristen. Aus denselben Fakten synthetisiert ein LLM-Pass beim Ingest einen **sprechenden Dokumenttitel** (Aussteller + Dokumentart + Datum, z. B. „Mahnung BFS health finance" statt `2026_05_23_10_55_18.pdf`), gespeichert in `documents.generated_title` und in der Dokumente-Liste als Anzeigename genutzt (Fallback: Metadaten-Titel → Dateiname). Bestehende Dokumente werden per `bin/backfill_document_titles.py` aus ihren bereits extrahierten Fakten nachträglich betitelt (kein Re-OCR).
+Renfield pflegt für jeden Nutzer ein persönliches Wissenssystem aus vier Informationsarten — Dokument-Chunks (RAG), Conversation Memories, Knowledge-Graph-Entities und -Relations — die über eine gemeinsame Atom-Registry ansprechbar sind. Cross-Source-Suche unter `/brain` fusioniert diese Quellen via Reciprocal Rank Fusion. Hinzu kommen aus Dokumenten extrahierte **Schicht-A-Fakten** (`document_fact`), die als eigene Quelle in dieselbe Fusion einfließen (grünes „Fakt"-Badge). Die Extraktion ist offen/generisch: deterministische Identifikatoren (Steuernummer, IBAN) plus ein LLM-Pass mit freier Faktenliste, sodass jeder Dokumenttyp seine eigenen Eckdaten trägt (Rechnungsdatum, Vertragskonto, Leistungszeitraum, Beträge, Aussteller, Zahlungsverpflichtung …). Jede Dokumentkarte unter `/knowledge` zeigt eine inline **Fakten**-Panel, und die **Verpflichtungs-Agenda** unter `/brain/fristen` (Rechnungen + Behörden-Fristen, nach Dringlichkeit gruppiert) macht anstehende Fristen sichtbar — beide Flächen mit Herkunfts-Markierung (✓ deterministisch / ~ Modell-Vorschlag) und `⚑ rechtlich` bei gesetzlichen Fristen. Aus denselben Fakten synthetisiert ein LLM-Pass beim Ingest einen **sprechenden Dokumenttitel** (Aussteller + Dokumentart + Datum, z. B. „Mahnung Beispiel Abrechnung GmbH" statt `2026_05_23_10_55_18.pdf`), gespeichert in `documents.generated_title` und in der Dokumente-Liste als Anzeigename genutzt (Fallback: Metadaten-Titel → Dateiname). Bestehende Dokumente werden per `bin/backfill_document_titles.py` aus ihren bereits extrahierten Fakten nachträglich betitelt (kein Re-OCR).
 
 **Dokumentsuche nach Name & Inhalt** (immer an): Das Suchfeld auf `/knowledge` (bzw. `/wissen/dokumente`) findet ein Dokument über seinen **Namen** (auch den synthetisierten sprechenden Titel), seine **Fakten** oder seinen **Inhalt** — unabhängig von den 100 zuletzt gezeigten Einträgen der einfachen Liste. Zuvor war ein älteres oder beim Ingest dedupliziertes Dokument in der UI faktisch unauffindbar, wenn es aus dem Recency-Fenster gerutscht war. Drei Signale schlagen Kandidaten vor (Name-Volltext + Teiltreffer, Schicht-A-Fakten, semantische Chunks), Reciprocal Rank Fusion sortiert sie, und **ein einziges Circle-Sichtbarkeits-Gate** stellt sicher, dass nur zugängliche Dokumente erscheinen (die Namenssuche allein ist nicht kreis-gefiltert — das gemeinsame Gate ist die alleinige Sicht-Grenze, sodass kein verstecktes Dokument durchsickert). Leere Eingabe → die gewohnte Liste nach Aktualität. Mehrsprachig (DE/EN/FR/IT/ES/NL). *Später (PR2):* föderierte Suche zusätzlich über Paperless.
 
@@ -154,7 +156,8 @@ DB-definierte wiederkehrende Jobs (Intervall ODER Cron, Start-/Enddatum, Aktiv-S
 - **Funktionssonden je MCP-Server** (`MCP_HEALTH_PROBE_ENABLED`, Vorgabe **an**; die Drosselung ist die YAML, nicht der Schalter): Der Grund, warum der Monitor durch beide Ausfälle im September schwieg. Die vorhandene Funktionsprüfung zählt **ausschließlich Timeouts** — ein App-Fehler sagt nichts über die Gesundheit des Servers, und das darf man nicht umkehren. Zwei blinde Flecken blieben: ein Ziel, das **jeden** Aufruf mit HTTP 500 beantwortet, sieht aus wie eine Folge von App-Fehlern (Paperless, 3 d 10 h tot, 13 von 13 grün), und ein Server, den **niemand aufruft**, erzeugt gar keine Stichprobe (n8n, unerreichbar, grün). Die Sonde entkommt dem: **wir** wählen einen billigen lesenden Aufruf, der gelingen *muss*, deshalb **ist** sein Scheitern ein Signal. Optionale `health_probe:`-Stanza je Server in `mcp_servers.yaml`; das Verdikt fließt als `probe_failed` in `_server_health` und damit in Kiosk, `internal.system_health` und den bestehenden Alarmweg. Ein **Reconnect löscht das Verdikt nicht** — er beweist nur, dass der Transport steht. Gesondet werden paperless, n8n und homeassistant; **`search` bewusst nicht** — dort wäre eine Trefferzahl ein dokumentiertes Falsch-Grün (Wikipedia beantwortet fast alles), es behält seine eigene Sonde aus `services/search_health.py`, deren Verdikt bisher nur auf Nachfrage sichtbar war und jetzt in denselben Kanal mündet.
 - **Alarm bei Fehlserien** (Phase 4, `SCHEDULED_TASK_FAILURE_ALERT_ENABLED`, Vorgabe **an** als Not-Aus-Schalter; braucht `PROACTIVE_ENABLED`): Die Engine hat alles protokolliert und niemandem etwas gesagt — `last_status` hält nur den **jüngsten** Lauf, darin lesen sich 50 Fehlläufe in Folge wie einer. Genau so blieb ein anderthalb Tage scheiterndes Paperless-Dedupe unbemerkt. Zwei additive Spalten (`consecutive_error_count`, `error_alerted_at`, Migration `pc20260912_taskalert`) geben der Engine die **Serie**: ab drei Fehlläufen in Folge genau EINE Meldung an den Eigentümer-Admin über den geteilten `services/ops_alert.py`, Wiederholung erst nach sechs Stunden, dazu eine Erholungsmeldung beim nächsten Erfolg — aber nur, wenn überhaupt alarmiert worden war. Jeder Nicht-Fehler-Lauf (auch ein `skipped` bei unbekanntem `handler_key`) setzt die Serie zurück. Der Zähler läuft **unabhängig vom Schalter** und erscheint in der Admin-Liste als Kennzeichen; abgeschaltet wird nur die Zustellung.
 - **Externe Erreichbarkeitsprüfung** (Phase 4b, `WATCHDOG_ENABLED` + `WATCHDOG_TARGETS`, leer ⇒ wirkungslos): Ein System, das steht, kann sich nicht selbst melden — der Wächter prüft deshalb **andere** Endpunkte, die Nachbarinstanz prüft diese. Er hat **keine eigene Alarmmechanik**: er läuft als eingebaute Aufgabe `watchdog` (120 s, bewusst ohne `run_at_boot`) und wirft bei einem nicht erreichbaren Ziel, womit Phase 4 Schwelle, Ledger, TTL und Erholung stellt. Das löst nebenbei die Mehr-Replikat-Frage — die Vorschusssperre lässt je Takt genau ein Replikat prüfen. Geprüft wird `/health/ready`, **nie** `/health`: letzteres meldet auch mit toter Datenbank „ok" und hätte durch den 21,5-Stunden-Ausfall vom 2026-09-11 geschwiegen. Ehrlich benannte Grenzen: fallen beide Instanzen gleichzeitig aus (derselbe `iscsid`-Neustart), schweigt auch die gegenseitige Prüfung; und ein zweites Ziel, das mitten in einer laufenden Fehlserie ausfällt, löst keinen zweiten Alarm aus (der Fehlertext nennt aber alle betroffenen Ziele).
-- **Status/Phasen**: Alle drei Phasen implementiert — Phase 1 (Engine + Built-ins), Phase 2 (REST + UI), Phase 3 (**16 von ~23 `_schedule_*` migriert**, 25 Seed-Rows). Jeder migrierte Handler wiederholt seine Runtime-Gate im Handler (H4 — z. B. Obligation-Notifier/-Digest trugen ihre `..._enabled AND proactive_enabled`-Gate nur im Wrapper, nicht in `scan_all_users`, das das Fristen-Ledger konsumiert). **Legacy geblieben:** Whisper-Preload (Einmal-Job), Notification-Poller (persistente Verbindung), Reminder-Checker (15 s) und die 3 Kiosk-WS-Push-Refresher.
+- **Satelliten-Flotte prüfen** (eingebaute Aufgabe `satellite_fleet_watchdog`, stündlich, kein eigener Schalter; ruht ohne Satelliten-Funktion): vergleicht die eingeschriebenen Satelliten mit den verbundenen und meldet dem Admin die fehlenden — nur, wenn sich die Menge ändert, eine Rückkehr eingeschlossen. Mit `SATELLITE_DEAF_WATCH_ENABLED` (aus) meldet dieselbe Aufgabe auch verbundene Satelliten, deren Mikrofon nichts liefert (#1211).
+- **Status/Phasen**: Alle drei Phasen implementiert — Phase 1 (Engine + Built-ins), Phase 2 (REST + UI), Phase 3 (**16 von ~23 `_schedule_*` migriert**; inzwischen 32 eingebaute Seed-Rows in `services/scheduled_tasks/builtins.py`). Jeder migrierte Handler wiederholt seine Runtime-Gate im Handler (H4 — z. B. Obligation-Notifier/-Digest trugen ihre `..._enabled AND proactive_enabled`-Gate nur im Wrapper, nicht in `scan_all_users`, das das Fristen-Ledger konsumiert). **Legacy geblieben:** Whisper-Preload (Einmal-Job), Notification-Poller (persistente Verbindung), Reminder-Checker (15 s), die 3 Kiosk-WS-Push-Refresher sowie die später hinzugekommenen Dauerverbindungen `/ws/user`-Abonnent und Telefonie-Client.
 
 ## Meeting-Transkription + Diarisierung (§2, `MEETING_TRANSCRIPTION_ENABLED` / voice-server `MEETING_ENABLED`, dark by default)
 
@@ -197,13 +200,14 @@ Renfield kann sich Dinge über Nutzer langfristig merken — Präferenzen, Fakte
 |-----------|-------------|---------|
 | `preference` | Vorlieben und Stil | "Ich bevorzuge kurze Antworten" |
 | `fact` | Gelernte Fakten | "Meine Katze heißt Luna" |
-| `instruction` | Benutzerdefinierte Regeln | "Antworte immer auf Deutsch" |
-| `correction` | Korrigierte Aussagen | Via Widerspruchserkennung |
+| `context` | Kurzlebiger Kontext (verfällt) | "Ich bin diese Woche im Urlaub" |
+| `instruction` | Benutzerdefinierte Regeln | "Sprich mich mit Du an" |
+| `procedural` | Verhaltensregeln | "Antworte immer auf Deutsch" |
 
 ### Funktionsweise
 1. **Extraktion** — Memories werden automatisch aus Konversationen extrahiert (opt-in: `MEMORY_EXTRACTION_ENABLED`)
 2. **Speicherung** — 768-dim Embeddings via pgvector mit semantischer Deduplizierung (Threshold: 0.9)
-3. **Retrieval** — Bei neuen Nachrichten werden semantisch ähnliche Memories abgerufen (Cosine Similarity ≥ 0.7, max 3)
+3. **Retrieval** — Bei neuen Nachrichten werden semantisch ähnliche Memories abgerufen (Cosine Similarity ≥ 0.5, max 3)
 4. **Context Injection** — Relevante Memories werden in den LLM-Prompt eingefügt
 5. **Decay** — Context-Kategorie Memories verfallen nach konfigurierbarer Zeit (default: 30 Tage)
 
@@ -224,7 +228,7 @@ Opt-in Feature (`MEMORY_CONTRADICTION_RESOLUTION=true`): Beim Speichern neuer Me
 Jede Änderung an Memories wird in der History dokumentiert:
 - **Aktionen**: `created`, `updated`, `deleted`
 - **Quellen**: `system`, `user`, `contradiction_resolution`
-- **API**: `GET /api/memory/history/{id}` liefert die vollständige Änderungshistorie
+- **API**: `GET /api/memory/{id}/history` liefert die vollständige Änderungshistorie
 
 ### Konfiguration
 
@@ -232,7 +236,7 @@ Jede Änderung an Memories wird in der History dokumentiert:
 MEMORY_ENABLED=false                    # Master-Switch (opt-in)
 MEMORY_EXTRACTION_ENABLED=false         # Auto-Extraktion aus Konversationen
 MEMORY_RETRIEVAL_LIMIT=3                # Max Memories pro Query
-MEMORY_RETRIEVAL_THRESHOLD=0.7          # Cosine-Similarity Schwellwert
+MEMORY_RETRIEVAL_THRESHOLD=0.5          # Cosine-Similarity Schwellwert
 MEMORY_MAX_PER_USER=500                 # Max aktive Memories pro Nutzer
 MEMORY_CONTEXT_DECAY_DAYS=30            # Verfall für Context-Kategorie
 MEMORY_DEDUP_THRESHOLD=0.9              # Deduplizierungs-Schwellwert
@@ -254,12 +258,15 @@ Jede Nachricht wird vom Router in genau eine Rolle klassifiziert:
 |-------|-----------|-----------|--------------|
 | `smart_home` | homeassistant | 4 | Licht, Schalter, Sensoren, Klima |
 | `research` | search, news, weather | 6 | Web-Suche, Nachrichten, Wetter |
-| `documents` | paperless, email | 8 | Dokument-Suche, E-Mail |
-| `media` | jellyfin, dlna | 6 | Musik, Filme, Serien, DLNA-Wiedergabe |
+| `documents` | paperless, email, scanner | 8 | Dokument-Suche, E-Mail, Scannen |
+| `media` | jellyfin, dlna, radio, samsung | 6 | Musik, Filme, Serien, Radio, DLNA-/TV-Wiedergabe |
 | `workflow` | n8n | 10 | Workflow-Automation |
+| `presence` | *(nur `internal.*`)* | 5 | Wer ist wo, Nachricht ausrichten, Rundansage |
+| `reminders` | *(nur `internal.*`)* | 4 | Erinnerungen, Timer, „ruf mich an" |
+| `routine` | homeassistant, calendar, weather, jellyfin, dlna, radio, samsung | 15 | Gute-Nacht-/Guten-Morgen-Routinen |
 | `knowledge` | *(RAG-Pfad)* | — | Wissensbasis-Suche (kein Agent Loop) |
-| `general` | alle Server | 12 | Komplexe domänenübergreifende Anfragen |
-| `conversation` | *(kein Agent)* | — | Smalltalk, allgemeines Wissen |
+| `general` | alle Server | 12 | Komplexe domänenübergreifende Anfragen, Kalender, Listen/Tabellen |
+| `conversation` | *(kein Agent)* | — | Smalltalk, allgemeines Wissen, Texte verfassen |
 
 Rollen werden in `config/agent_roles.yaml` definiert. Pro Rolle sind separate Modelle und Ollama-URLs konfigurierbar.
 
@@ -269,7 +276,7 @@ Rollen werden in `config/agent_roles.yaml` definiert. Pro Rolle sind separate Mo
 
 ### Complexity Detection
 
-Der `ComplexityDetector` erkennt per Regex, ob eine Nachricht den Agent Loop benötigt (Zero-Cost, kein LLM-Call):
+Der `ComplexityDetector` erkennt per Regex, ob eine Nachricht den Agent Loop benötigt (Zero-Cost, kein LLM-Call). Er entscheidet nur noch im REST-Pfad `POST /api/chat/send`; der WebSocket-Chat schickt jede Nachricht über den Agent Router:
 
 | Muster | Erkennt | Beispiel |
 |--------|---------|---------|
@@ -284,9 +291,9 @@ Nachrichten unter 10 Zeichen werden immer als einfach eingestuft. Alle Muster un
 ### ReAct Loop
 
 ```
-User → ComplexityDetector → einfach? → Single-Intent (schneller Pfad)
-                          → komplex? → Agent Router → Rolle auswählen
-                                        → ReAct Loop:
+User (WS) → Agent Router → Rolle auswählen
+                          → knowledge / conversation → RAG bzw. direkte Antwort (kein Loop)
+                          → andere Rollen → ReAct Loop:
                                           ├─ LLM: Plan → Tool Call 1
                                           ├─ Tool Result → zurück zum LLM
                                           ├─ LLM: Reasoning → Tool Call 2
@@ -326,7 +333,7 @@ AGENT_STEP_TIMEOUT=30.0           # Per-Step LLM Timeout (Sekunden)
 AGENT_TOTAL_TIMEOUT=120.0         # Gesamt-Timeout
 AGENT_MODEL=                      # Optional: separates Modell
 AGENT_OLLAMA_URL=                 # Optional: separate Ollama-Instanz
-AGENT_CONV_CONTEXT_MESSAGES=6     # Konversations-Kontext im Agent Loop
+AGENT_CONV_CONTEXT_MESSAGES=12    # Konversations-Kontext im Agent Loop
 AGENT_ROUTER_TIMEOUT=30.0         # Router-Klassifikation Timeout
 ```
 
@@ -355,6 +362,13 @@ Renfield lernt aus Nutzer-Korrekturen und verbessert die Intent-Erkennung über 
 INTENT_FEEDBACK_CACHE_TTL=300     # Cache-TTL für Korrektur-Counts (Sekunden)
 ```
 
+## Selbstlernen: prozedurale Skills (`SKILLS_ENABLED`, opt-in/dark)
+
+- **Skills**: Nach einem komplexen Agent-Zug (≥ `SKILL_EXTRACT_MIN_TOOL_CALLS`, Vorgabe 3, erfolgreiche Tool-Calls) destilliert Renfield eine wiederverwendbare Schritt-für-Schritt-Prozedur (`procedural_skill`); passende Skills werden per Embedding-Ähnlichkeit in den Agent-Prompt gegeben (`SKILL_INJECT_TOP_K` 3, Schwelle 0.75). Mitgelieferte Seed-Skills in `src/backend/seed_skills/*.md`. CRUD, Freigabe, Pin und Stufe über `/api/skills`; Oberflächen `/brain/skills` und `/admin/skills`. Anleitung: [SKILLS.md](SKILLS.md).
+- **Trajektorien** (`TRAJECTORY_CAPTURE_ENABLED`, aus): speichert den Verlauf jedes Agent-Zugs als JSONL-exportierbare Trainingsdaten (`/api/trajectories`, nur Admin; Aufbewahrung `TRAJECTORY_RETENTION_DAYS`, 30).
+- **Werkzeug-Gesundheit** (`TOOL_HEALTH_TRACKING_ENABLED`, aus): Erfolgs-/Fehlerzähler je (Nutzer, Werkzeug); scheitert ein Werkzeug zu oft (`TOOL_HEALTH_WARN_MIN_USES` 5, `TOOL_HEALTH_WARN_SUCCESS_RATE` 0.5), steht eine Warnung im Agent-Prompt (`/api/tool-health`, `/admin/tool-health`).
+- **Kurator** (`SKILL_CURATOR_ENABLED`, aus): führt nahezu gleiche Skills zusammen und archiviert alte, erfolglose; gepinnte bleiben. Manuell: `POST /api/skills/curator/run` (Admin).
+
 ## MCP Integration (Model Context Protocol)
 
 ### Übersicht
@@ -365,14 +379,19 @@ Alle externen Integrationen laufen als MCP-Server. Tools werden automatisch als 
 
 | Server | Transport | Beschreibung | Tools |
 |--------|-----------|-------------|-------|
-| **weather** | stdio (Python) | OpenWeatherMap | 17 (Vorhersage, Standort) |
-| **search** | stdio (npx) | SearXNG Metasearch | 1 |
+| **weather** | stdio (Python) | Open-Meteo | Vorhersage, Standort |
+| **search** | stdio (`mcp-server-searxng`) | SearXNG Metasearch | 1 |
 | **news** | stdio (npx) | NewsAPI | 2 (Suche, Top Headlines) |
-| **jellyfin** | stdio (Python) | Media Server | 13 (Musik, Filme, Serien) |
-| **dlna** | streamable_http | DLNA Renderer (Gapless Queue Playback) | 7 (Play, Stop, Queue, Transport) |
+| **jellyfin** | stdio (Python) | Media Server | 16, davon 9 agentsichtbar (Musik, Filme, Serien) |
+| **radio** | stdio (Python) | Internetradio | Sendersuche und Wiedergabe |
+| **dlna** | streamable_http | DLNA Renderer (Gapless Queue Playback) | 10 agentsichtbar (Play, Stop, Queue, Transport, Server durchsuchen) |
+| **samsung** | streamable_http (eigenes Deployment, Host-Netz) | Samsung-TV | Ein/Aus, Tasten, Apps, Lautstärke |
 | **n8n** | stdio (npx) | Workflow Automation | 12 (Workflow CRUD, Templates) |
-| **paperless** | stdio (Python) | Dokumenten-Management | 4 agentsichtbar (search, get, update, download); `upload_document` ist bewusst nicht im Agent-Prompt — siehe `internal.forward_attachment_to_paperless` |
-| **email** | stdio (Python) | Multi-Account IMAP/SMTP | 4 (List, Search, Read, Send) |
+| **paperless** | stdio (Python) | Dokumenten-Management | 7 agentsichtbar (`search_documents`, `get_document`, `update_document`, `modify_document_tags`, `list_correspondents`, `list_document_types`, `list_tags`); `upload_document` ist bewusst nicht im Agent-Prompt — siehe `internal.forward_attachment_to_paperless` |
+| **files** | streamable_http (eigenes Deployment) | Überwachte Ordner für den Dokumenten-Ingest; hält die Dateisystem-Zugangsdaten, die das Backend nicht sehen soll | siehe [`FOLDER_INGEST.md`](FOLDER_INGEST.md) |
+| **scanner** | streamable_http (eigenes Deployment) | Scan-Aufträge an Netzwerk- oder USB-Scanner | siehe „Scanner“ unten |
+| **email** | stdio (Python) | Multi-Account IMAP/SMTP | 8, davon 4 agentsichtbar (List, Search, Read, Send) |
+| **calendar** | stdio (Python) | Exchange, Google, CalDAV (Multi-Account) | 7, davon 3 agentsichtbar (Termine lesen und anlegen) |
 | **tracking** | stdio (Python) | Multi-Carrier Paketverfolgung — Direkt-APIs (DHL/Deutsche Post, UPS, FedEx), kein Aggregator; DPD/Hermes/GLS als Web-Deep-Link | 2 agentsichtbar (`track_parcel`, `list_carriers`); `detect_carrier` als Helfer |
 | **homeassistant** | streamable_http | Smart Home | 5+ (Steuerung, Status) |
 
@@ -383,8 +402,9 @@ Server werden in `config/mcp_servers.yaml` definiert:
 ```yaml
 servers:
   - name: weather
-    command: ["python3", "-m", "renfield_mcp_weather"]
     transport: stdio
+    command: python
+    args: ["-m", "renfield_mcp_weather"]
     enabled: "${WEATHER_ENABLED:-false}"
     refresh_interval: 300
     prompt_tools:
@@ -410,7 +430,7 @@ servers:
 - **Background Refresh**: Automatischer Health-Check und Tool-Refresh (konfigurierbar)
 - **Partial Failure**: Ein fehlender Server blockiert nicht die anderen
 - **Env-Var Substitution**: `${VAR}` und `${VAR:-default}` in der YAML-Konfiguration
-- **Input-Validierung**: MCP-Antworten werden auf Größe begrenzt (`MCP_MAX_RESPONSE_SIZE`, default: 10KB)
+- **Input-Validierung**: MCP-Antworten werden auf Größe begrenzt (`MCP_MAX_RESPONSE_SIZE`, default: 128KB)
 - **Rate Limiting**: MCP-Tool-Calls unterliegen dem REST API Rate Limiting
 
 ### Admin-Endpoints
@@ -427,7 +447,7 @@ MCP_CONFIG_PATH=config/mcp_servers.yaml
 MCP_REFRESH_INTERVAL=60           # Background-Refresh (Sekunden)
 MCP_CONNECT_TIMEOUT=10.0          # Verbindungs-Timeout
 MCP_CALL_TIMEOUT=30.0             # Tool-Call-Timeout (global; pro Server/Tool überschreibbar via `call_timeout:` in mcp_servers.yaml — Zahl oder {tool: s, default: s})
-MCP_MAX_RESPONSE_SIZE=10240       # Max Response-Größe (Bytes)
+MCP_MAX_RESPONSE_SIZE=131072      # Max Response-Größe (Bytes)
 ```
 
 ## Proaktive Benachrichtigungen & Erinnerungen
@@ -441,7 +461,7 @@ Externe Systeme (Home Assistant, n8n) senden Events per Webhook an Renfield. Nut
 ```
 Home Assistant Automation → POST /api/notifications/webhook
                             (Bearer Token Auth)
-                            → Renfield verarbeitet, dedupliziert, enriched
+                            → Renfield verarbeitet, dedupliziert (Text wörtlich)
                             → Frontend zeigt Benachrichtigung
 ```
 
@@ -548,7 +568,7 @@ Entscheidung je Meldung.
 - **Einschalten**: je Gerät unter „Mein Konto“ (`/settings/account`). Die Browser-Rückfrage erscheint nur auf diesen Klick. Auf iPhone/iPad nur in der installierten App (Home-Bildschirm); nicht unterstützte und blockierte Zustände werden benannt. Abmelden gibt das Gerät wieder frei — ebenso eine Sitzung, die ohne Abmelden endet (abgelaufen, widerrufen), und ein anderes Konto, das sich im selben Browser anmeldet. Wer die Berechtigung `notifications.view` verliert, erhält keine Pushs mehr, kann sein Gerät aber weiterhin abmelden.
 - **Voraussetzungen** (alle an einer Stelle, `services/push_preconditions.py`): Flag, `AUTH_ENABLED`, zusammengehöriges VAPID-Schlüsselpaar aus der Umgebung (`bin/generate-vapid-keys.py`), Kontaktadresse. Fehlt eine, bleibt die Funktion aus: die Routen antworten 404, es gibt keine Karte und beim Start genau eine WARNING.
 - **Nicht gebaut**: Kategorien je Ereignisart (das Backend kennt keine), Volltext im Push, Wiederholungsversuche. Abgelaufene Abonnements (404/410 vom Zustelldienst) werden entfernt.
-- **Stand**: gebaut und getestet gegen eine Attrappe des Zustelldienstes; **noch keine echte Zustellung** und auf keiner Instanz eingeschaltet.
+- **Tests**: gebaut und getestet gegen eine Attrappe des Zustelldienstes; Schalter-Stand der Instanzen siehe „Stand" oben.
 
 ### Erinnerungen
 
@@ -606,13 +626,13 @@ PDF, DOCX, PPTX, XLSX, HTML, Markdown, TXT — verarbeitet mit IBM Docling.
 RAG_ENABLED=true
 RAG_CHUNK_SIZE=512                # Chunk-Größe (64-4096)
 RAG_CHUNK_OVERLAP=50              # Overlap zwischen Chunks
-RAG_TOP_K=5                       # Max Ergebnisse
+RAG_TOP_K=20                      # Max Ergebnisse
 RAG_SIMILARITY_THRESHOLD=0.4      # Mindest-Ähnlichkeit
 
 # Hybrid Search
 RAG_HYBRID_ENABLED=true           # Dense + BM25
-RAG_HYBRID_BM25_WEIGHT=0.3
-RAG_HYBRID_DENSE_WEIGHT=0.7
+RAG_HYBRID_BM25_WEIGHT=0.5
+RAG_HYBRID_DENSE_WEIGHT=0.5
 RAG_HYBRID_FTS_CONFIG=german       # simple/german/english (german für BM25 mit OR-Matching)
 
 # Context Window
@@ -756,12 +776,13 @@ Siehe [OUTPUT_ROUTING.md](OUTPUT_ROUTING.md) für Details.
 
 ### Frontend-Verbindungsarchitektur
 
-Das Frontend nutzt **zwei unabhängige WebSocket-Verbindungen**:
+Das Frontend nutzt **zwei unabhängige WebSocket-Verbindungen** für Chat und Gerät, dazu (bei `USER_EVENTS_ENABLED`, Vorgabe an) `/ws/user` für inhaltsfreie Live-Aktualisierungen je Nutzer:
 
 | Verbindung | Endpoint | Zweck |
 |------------|----------|-------|
 | Chat WS | `/ws` | Chat-Nachrichten, Session-Persistenz |
 | Device WS | `/ws/device` | Geräte-Registrierung, Raum-Zuweisung, Capabilities |
+| User WS | `/ws/user` | Live-Aktualisierung (z. B. Benachrichtigungs-Glocke), siehe `.claude/rules/user-events.md` |
 
 Chat funktioniert ohne Geräte-Registrierung, aber Raum-Kontext erfordert diese.
 
@@ -904,9 +925,23 @@ man im Chat mit „Durchsuche meine Dokumente nach Telefonnummern“ (`internal.
 `kg.manage`; Antwort nur als Zahlen) — sinnvoll nach dem Zusammenführen doppelter Einträge. Adressbuch-Import und
 Chat als Quellen folgen (`docs/design/kg-contact-points.md`).
 
+### Gültigkeit von Relationen (#875 Stufe 1, `KG_VALIDITY_FILTER_ENABLED`, dunkel)
+
+Relationen tragen `valid_from` und `valid_to`. Mit dem Schalter blenden alle Lesestellen eine Relation aus, deren
+Gültigkeit abgelaufen ist. In Stufe 1 setzt noch nichts ein Ende; die Spalten und der gemeinsame Filter sind die
+Grundlage dafür, dass „wohnte in“ und „wohnt in“ später nebeneinander stehen können. Entwurf:
+[`design/kg-bitemporal-edges.md`](design/kg-bitemporal-edges.md).
+
 ### Duplikat-Erkennung
 
 String-Similarity (difflib SequenceMatcher) statt Embedding-Similarity für zuverlässigere Ergebnisse. Name-Normalisierung entfernt Titel (Herr/Frau/Dr.) und Org-Suffixe (GmbH/AG). Default-Threshold: 0.82.
+
+### Abgleicher, Graph-Expansion, Konflations-Monitor (alle opt-in/dark)
+
+- **Abgleicher** (`KG_RECONCILER_ENABLED`): periodischer Lauf je Nutzer; sichere Dubletten derselben Stufe werden verschmolzen, Grenzfälle und stufenübergreifende Paare landen als Merge-Vorschlag in der Prüfschlange (`/brain/review`). Personen werden nur bei verwandten Namen abgeglichen. Regeln: `.claude/rules/kg-memory.md`.
+- **Graph-Expansion** (`GRAPH_EXPANSION_ENABLED`): nach der RRF-Fusion werden von den besten KG-Treffern aus 1-`GRAPH_EXPANSION_MAX_HOPS` (Vorgabe 2) Hops Nachbarn angehängt, kreis-gefiltert je Hop (`services/graph_expansion.py`).
+- **Konflations-Monitor** (`KG_CONFLATION_MONITOR_ENABLED`): nur lesend; meldet verschieden benannte Nicht-Personen-Paare gleichen Typs und gleicher Stufe, deren Embeddings ≥ `KG_CONFLATION_MONITOR_THRESHOLD` (0.85) liegen (WARNING + Metrik `renfield_kg_conflation_candidates`).
+- **Memory→KG-Brücke** (`MEMORY_KG_BRIDGE_ENABLED`): bindet Erinnerungen an die Entität, über die sie sprechen; im Text genannte Entitäten ziehen ihre verknüpften Erinnerungen ins Retrieval (über denselben `circle_sql`-Filter). `GET /api/memory/by-subject/{entity_id}`.
 
 ### Bulk Cleanup API
 
@@ -930,7 +965,7 @@ Alle drei sind `KG_VIEW`-gated und circle-gefiltert (`services/kg_graph_service.
 
 Radiale Live-Konstellation des laufenden Systems auf dem Wandtablet/-display — Kern (aktive Agenten-Rolle + Sprachzustand), Ring der Agenten-Rollen, Ring der MCP-Tools (gesund/eingeschränkt/ausgefallen), Ring der Räume/Satelliten (online + Belegung), Föderations-Peers als äußerer Bogen, plus der **Aktives-Subsystem-Puls** (welcher Renfield-Teil diesen Turn genutzt wurde). Rein lesend, inhaltsfrei, `kiosk.view`-gated (Rolle „Kiosk“: `kiosk.view` + `rooms.read`, gedacht für ein Gerätekonto; Admins kommen ebenfalls durch).
 
-> **Hinweis (2026-07):** Das frühere Admin-Board `/admin/command-center` wurde **stillgelegt** — der Kiosk ist die verbleibende Oberfläche. Historie + „warum kein Polling" siehe `docs/design/command-center.md` (SUPERSEDED-Banner) und `tasks/kiosk-active-subsystem-plan.md`.
+> **Hinweis (2026-07):** Das frühere Admin-Board `/admin/command-center` wurde **stillgelegt** — der Kiosk ist die verbleibende Oberfläche. Historie + „warum kein Polling" siehe `docs/design/command-center.md` (SUPERSEDED-Banner).
 
 ### Fullscreen-Kiosk (`/kiosk`)
 
@@ -946,7 +981,7 @@ Kinoreife Vollbild-Variante fürs Wandtablet/-display (`kiosk.view`-gated, auße
 - **Ambiente-Kacheln** (blenden sich bei Nichtverfügbarkeit aus; Daten kommen jetzt über den `/ws/kiosk`-Push, nicht mehr per Poll): **Wetter** (Wetter-MCP für `KIOSK_WEATHER_LOCATION`, ~10-min-Cache, ins Snapshot/`weather_updated`-Delta eingespeist) und **Now-Playing** (aus `MediaFollowService.active_sessions()`, ein Eintrag pro Raum, inhaltsminimal — keine Nutzer-IDs, `now_playing_changed`-Delta).
 - **Orientierungs-agnostisch:** `preserveAspectRatio="meet"` (Konstellation nie beschnitten) + Basis-Verlauf als CSS-Gradient am Wrapper — Landscape-Wand-TVs UND Portrait-Raumtablets rendern korrekt. `prefers-reduced-motion` respektiert; inhaltsfrei by design.
 - **Uhr-Kachel** (unten links, #263): Wandzeit und Datum ausschließlich aus der Geräteuhr — kein Netzwerk, kein Socket, keine Nutzlast. Formatiert über `Intl` in der aktiven Oberflächensprache, als `<time>` mit maschinenlesbarem `dateTime`, ohne Live-Region. Ein einziger Timer zielt auf die nächste Minutengrenze und richtet sich nach jedem Auslösen neu an der Geräteuhr aus (kein Drift; Nachführen nach verborgenem Tab oder Geräteschlaf über `visibilitychange`). Keine Sekunden, kein blinkender Trenner, keine Übergänge — damit ohne Sonderfall `prefers-reduced-motion`-gerecht. Die Uhr nimmt bewusst **nicht** an der Veraltet-Anzeige teil: sie behauptet nur die Zeit; veraltete Daten meldet weiterhin das Banner samt rotem Kern.
-- Öffnbar über den „Kiosk"-Button im Admin-Board-Header.
+- Öffnbar über den Navigationseintrag „Kiosk" (`kiosk.view`).
 
 ## Admin Maintenance Page
 
@@ -954,7 +989,8 @@ Zentrale Wartungsseite unter `/admin/maintenance` mit Re-Embedding, Keyword-Refr
 
 ## Zugriffskontrolle (RPBAC)
 
-Optional aktivierbares JWT-basiertes Role-Permission System.
+Rollen- und Rechtesystem hinter einem einzigen Schalter (`AUTH_ENABLED`, gilt für REST und WebSocket). Die Vorgabe
+ist aus; für jede Instanz mit mehr als einer Person ist „an“ der vorgesehene Betrieb.
 
 ### Berechtigungs-Hierarchie
 ```
@@ -970,18 +1006,34 @@ Kameras:         cam.full > cam.view > cam.none
 | Admin | Vollzugriff | Vollzugriff | Vollzugriff |
 | Familie | Eigene + geteilte | Vollzugriff | Ansehen |
 | Gast | Keine | Nur lesen | Keine |
+| Kiosk | Keine | Keine | Keine (nur `kiosk.view` + `rooms.read`) |
 
 ### Features
 - JWT Access + Refresh Tokens
-- Voice Authentication (optional)
-- Resource Ownership (KBs, Konversationen)
+- **Cookie-Sitzung** (`AUTH_COOKIE_ENABLED`, Vorgabe aus): Die Token liegen in HttpOnly-Cookies statt im
+  Browser-Speicher; schreibende Anfragen brauchen zusätzlich den Kopf `X-CSRF-Token`, der dem Cookie
+  `renfield_csrf` entsprechen muss. Gelesen wird zuerst das Cookie, dann der `Authorization`-Kopf, sodass
+  Skripte und Geräte mit Bearer-Token weiter funktionieren. Entwurf: [`design/auth-cookie-session.md`](design/auth-cookie-session.md).
+- **SSO** über Google, GitHub oder Apple (Authorization Code + PKCE); jeder Anbieter ist einzeln einzuschalten.
+- **Stimme als zweiter Faktor** (`VOICE_AUTH_ENABLED`, Vorgabe aus): Für ein Konto mit erteilter Einwilligung
+  gibt die Anmeldung nach dem Passwort noch keine Sitzung heraus, sondern ein Einmalticket; erst eine
+  Stimmprobe, die zum verknüpften Stimmprofil passt, löst es ein. Es gibt keinen Rückfall auf das Passwort
+  allein. Die Einwilligung erteilt jede Person selbst unter „Mein Konto“ (`/settings/account`) und kann sie dort
+  mit ihrem Passwort widerrufen; ein Admin kann sie für ein fremdes Konto nur abschalten, nie einschalten. Fehlt
+  eine Voraussetzung (etwa ein Stimmprofil), ruht die Hürde und die Oberfläche nennt den Grund.
+- **Geräte und Satelliten:** Satelliten melden sich mit einem Enrollment-Schlüssel an; eine nicht erkannte
+  Stimme bekommt einen anonymen Rechtesatz ohne Gedächtnis. Die Wandanzeige läuft mit `kiosk.view` statt `admin`.
+- Resource Ownership (KBs, Konversationen); Konversationen und Meetings sind teilbar mit festgelegter Reichweite
 - KB-Sharing zwischen Nutzern
+- Zugriffsstufen für Dokumente, Notizen, Erinnerungen und Graph-Entitäten: siehe „Zugriffsebenen (Circles)“
 
 ### Konfiguration
 ```env
 AUTH_ENABLED=false                 # Master-Switch (opt-in)
-SECRET_KEY=changeme               # JWT Secret
-VOICE_AUTH_ENABLED=false          # Stimm-Authentifizierung
+AUTH_COOKIE_ENABLED=false         # HttpOnly-Cookie-Sitzung + CSRF
+SECRET_KEY=changeme               # JWT, Verschlüsselung gespeicherter Geheimnisse, BLE-Schlüssel
+SECRET_KEY_PREVIOUS=              # alte Schlüssel während eines Schlüsselwechsels
+VOICE_AUTH_ENABLED=false          # Stimme als zweiter Faktor
 ```
 
 Siehe [ACCESS_CONTROL.md](ACCESS_CONTROL.md) für vollständige Dokumentation.
@@ -1177,7 +1229,7 @@ AGENT_OLLAMA_URL=                   # Separate Ollama-Instanz
 Ollama kann auf einem separaten GPU-Server laufen:
 
 ```env
-OLLAMA_URL=http://cuda.local:11434
+OLLAMA_URL=http://gpu-server.local:11434
 ```
 
 ### LLM Client Factory
@@ -1186,7 +1238,7 @@ Alle Services nutzen eine zentrale Factory (`utils/llm_client.py`) mit URL-basie
 
 ### Ollama Fallback
 
-Connect-Timeout (10s) verhindert Hänger bei unerreichbaren Hosts. Bei `ConnectError`/`ConnectTimeout` wird automatisch auf `OLLAMA_FALLBACK_URL` umgeschwenkt — nützlich wenn der GPU-Server (z.B. cuda.local) offline ist und die Host-Ollama-Instanz einspringen soll.
+Connect-Timeout (10s) verhindert Hänger bei unerreichbaren Hosts. Bei `ConnectError`/`ConnectTimeout` wird automatisch auf `OLLAMA_FALLBACK_URL` umgeschwenkt — nützlich wenn der GPU-Server (z.B. gpu-server.local) offline ist und die Host-Ollama-Instanz einspringen soll.
 
 ```env
 OLLAMA_FALLBACK_URL=http://host.docker.internal:11434
@@ -1320,7 +1372,7 @@ Bei Einbruch der Nacht (Übergang zu "Nacht") dimmt das Backend automatisch die 
 
 ## Hook System (Extension API)
 
-Async Hook-System für die Open-Core-Architektur. Externe Pakete registrieren Callbacks an 10 Lifecycle-Stellen — renfield crasht nie wegen eines Plugin-Fehlers.
+Async Hook-System für die Open-Core-Architektur. Externe Pakete registrieren Callbacks an 52 Stellen (vollständige Liste: `HOOK_EVENTS` in `utils/hooks.py`) — renfield crasht nie wegen eines Plugin-Fehlers.
 
 **Aktivierung:**
 ```bash
@@ -1330,7 +1382,7 @@ PLUGIN_MODULE=example_pkg.plugin:register
 PLUGIN_MODULES=pkg_a.plugin:register,pkg_b.plugin:register
 ```
 
-**Verfügbare Hook Events:**
+**Verfügbare Hook Events (Auswahl):**
 
 | Event | Zweck | Ausführung |
 |-------|-------|------------|

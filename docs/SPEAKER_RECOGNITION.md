@@ -12,6 +12,8 @@ Renfield verfügt über ein integriertes Sprechererkennungssystem basierend auf 
 
 ## Architektur
 
+> **Stand 2026-12-08:** Die Sprecher-Einbettung (ECAPA-TDNN als ONNX) berechnet der **voice-server** (`VOICE_SERVER_URL`), nicht mehr das Backend. Die In-Process-Einbettung mit SpeechBrain im Backend ist per Default aus (`SPEAKER_INPROCESS_EMBEDDINGS_ENABLED=false`, nur für Dev ohne voice-server; eigener, inkompatibler Embedding-Raum). Schritt 3 im Diagramm unten läuft deshalb im voice-server; Vergleich und Speicherung in PostgreSQL liegen weiter im Backend. Die Stimme als zweiter Anmeldefaktor: `.claude/rules/voice-second-factor.md`.
+
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │                   Audio Input                                │
@@ -24,7 +26,7 @@ Renfield verfügt über ein integriertes Sprechererkennungssystem basierend auf 
 │  ┌────────────────────────────────────────────────────────┐ │
 │  │  1. Audio Preprocessing (Noise Reduction, Normalize)   │ │
 │  │  2. Transcription (Whisper)                            │ │
-│  │  3. Speaker Embedding Extraction (SpeechBrain)         │ │
+│  │  3. Speaker Embedding (voice-server, ECAPA)            │ │
 │  │  4. Speaker Identification / Auto-Enrollment           │ │
 │  └────────────────────────────────────────────────────────┘ │
 └─────────────────────┬───────────────────────────────────────┘
@@ -108,6 +110,11 @@ SPEAKER_CONTINUOUS_LEARNING=true
 | `GET` | `/api/speakers/{id}` | Sprecher-Details abrufen |
 | `PATCH` | `/api/speakers/{id}` | Sprecher aktualisieren |
 | `DELETE` | `/api/speakers/{id}` | Sprecher löschen |
+| `POST` | `/api/speakers/merge` | Zwei Sprecher zusammenführen |
+| `DELETE` | `/api/speakers/{id}/embeddings/{embedding_id}` | Einzelnes Embedding löschen |
+| `GET` | `/api/speakers/candidates` | Review-Bucket unbekannter Stimmen (Phase 3) |
+| `POST` | `/api/speakers/candidates/promote` | Kandidaten einem Sprecher zuordnen |
+| `POST` | `/api/speakers/candidates/dismiss` | Kandidaten verwerfen |
 
 ### Voice Enrollment & Identification
 

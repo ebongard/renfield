@@ -88,7 +88,7 @@ repository, not here:
 - A Prometheus in **agent mode** scrapes the backend of both instances with static
   targets. It gets one `job` per instance: `renfield` (household) and
   `renfield-xidra`.
-  - Every series carries `cluster="renfield-private"`.
+  - Every series carries `cluster="my-cluster"`.
   - It needs no rights on the Kubernetes API.
 - It forwards the series by `remote_write` to the central Prometheus of the other
   cluster, behind a gateway with separate write and read accounts.

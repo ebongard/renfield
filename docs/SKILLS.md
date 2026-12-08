@@ -9,7 +9,7 @@ Skills are the third Renfield extension point, alongside MCP integrations
 (`/add-integration`) and hooks (`/add-hook`). Use the **`/add-skill`** dev workflow
 to scaffold one.
 
-> Gated by `SKILLS_ENABLED` (default off; on for xidra). With the flag off, nothing
+> Gated by `SKILLS_ENABLED` (default off; the household ConfigMap `k8s/configmap.yaml` sets it on, with `SKILL_CURATOR_ENABLED`). With the flag off, nothing
 > below runs.
 
 ---
@@ -86,7 +86,7 @@ lands verbatim in the agent's prompt on a match, so be precise and concise.
    `SKILL_INJECT_SIMILARITY_THRESHOLD` (default 0.75) and `SKILL_INJECT_TOP_K`
    (default 3).
 3. **Inject** — matched skills are rendered by `SkillService.format_for_prompt` into
-   the `{learned_skills}` block of the agent prompt (`agent_service.py:~1210`), gated
+   the `{learned_skills}` block of the agent prompt (`agent_service.py:~2210`), gated
    by `SKILLS_ENABLED` **and** `SKILL_INJECT_ENABLED`.
 4. **Feedback** — injected skill IDs are recorded on the turn; the post-turn task bumps
    each skill's success/failure count (the self-learning loop).

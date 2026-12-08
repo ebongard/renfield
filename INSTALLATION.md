@@ -78,27 +78,27 @@ nano .env  # oder vim, code, etc.
 POSTGRES_PASSWORD=dein_sicheres_passwort_hier
 
 # Home Assistant konfigurieren
-HOME_ASSISTANT_URL=http://192.168.1.100:8123
+HOME_ASSISTANT_URL=http://192.0.2.100:8123
 HOME_ASSISTANT_TOKEN=dein_long_lived_token
 
 # n8n (falls vorhanden)
-N8N_WEBHOOK_URL=http://192.168.1.100:5678/webhook
+N8N_BASE_URL=http://192.0.2.100:5678
 
 # Frigate (falls vorhanden)
-FRIGATE_URL=http://192.168.1.100:5000
+FRIGATE_URL=http://192.0.2.100:5000
 
 # Sprache und Modelle
 DEFAULT_LANGUAGE=de
-OLLAMA_MODEL=llama3.2:3b
+OLLAMA_CHAT_MODEL=llama3.2:3b   # Default; empfohlen: qwen3:14b
 WHISPER_MODEL=base
 PIPER_VOICES=de:de_DE-thorsten-high,en:en_US-amy-medium
 PIPER_DEFAULT_VOICE=de_DE-thorsten-high
 
 # Externe Ollama-Instanz (optional)
-# OLLAMA_URL=http://cuda.local:11434
+# OLLAMA_URL=http://gpu-server.local:11434
 
 # Satellite Konfiguration
-WAKE_WORD_DEFAULT=alexa
+WAKE_WORD_DEFAULT=hey_renfield
 WAKE_WORD_THRESHOLD=0.5
 ```
 
@@ -110,7 +110,24 @@ WAKE_WORD_THRESHOLD=0.5
 4. Klicke "Token erstellen"
 5. Kopiere den Token in deine `.env` Datei
 
-### 5. Services starten
+### 5. Secrets und Build-Kontext vorbereiten
+
+Die Compose-Dateien lesen Zugangsdaten als Docker-Secrets aus `secrets/`. Das
+Backend-Image braucht außerdem Quellen außerhalb seines Build-Kontexts
+(`src/satellite/`, `data/wakeword-models/`):
+
+```bash
+# secrets/ anlegen (Passwörter/Schlüssel werden erzeugt, API-Tokens abgefragt)
+./bin/generate-secrets.sh
+
+# Satelliten-Quellen + Wakeword-Modelle in den Backend-Build-Kontext stagen
+# (vor jedem `docker compose build` erneut ausführen)
+./bin/stage-backend-build.sh
+```
+
+Details: [docs/SECRETS_MANAGEMENT.md](docs/SECRETS_MANAGEMENT.md).
+
+### 6. Services starten
 
 #### Variante A: Entwicklung auf Mac
 ```bash
@@ -123,7 +140,8 @@ docker compose -f docker-compose.dev.yml logs -f
 #### Variante B: Produktion mit NVIDIA GPU
 ```bash
 # Voraussetzung: NVIDIA Container Toolkit (siehe unten)
-docker compose -f docker-compose.prod.yml up -d
+# --profile ollama-gpu startet zusätzlich Ollama mit GPU
+docker compose -f docker-compose.prod.yml --profile ollama-gpu up -d
 
 # Logs verfolgen
 docker compose -f docker-compose.prod.yml logs -f
@@ -137,7 +155,12 @@ docker compose up -d
 docker compose logs -f
 ```
 
-### 6. Ollama Modell laden
+### 7. Ollama Modell laden
+
+Der Ollama-Container läuft nur mit Profil (`docker compose --profile ollama up -d`,
+im Dev-Compose ebenfalls `--profile ollama`, im Prod-Compose `--profile ollama-gpu`)
+oder du setzt `OLLAMA_URL` auf eine externe Instanz
+([docs/EXTERNAL_OLLAMA.md](docs/EXTERNAL_OLLAMA.md)).
 
 ```bash
 # Warte bis Ollama Container läuft (ca. 30 Sekunden)
@@ -147,17 +170,20 @@ docker exec -it renfield-ollama ollama pull llama3.2:3b
 # docker exec -it renfield-ollama ollama pull llama3.1:8b
 ```
 
-### 7. Installation testen
+### 8. Installation testen
 
 ```bash
 # Health Check
 curl http://localhost:8000/health
 
 # Sollte zurückgeben:
-# {"status":"healthy","services":{"ollama":"ok","database":"ok","redis":"ok"}}
+# {"status":"ok","prompt_hashes":{...}}
+
+# Abhängigkeiten (Datenbank, Redis, Ollama) prüft die Readiness-Probe:
+curl http://localhost:8000/health/ready
 ```
 
-### 8. Web-Interface öffnen
+### 9. Web-Interface öffnen
 
 Öffne in deinem Browser:
 ```
@@ -170,13 +196,15 @@ http://localhost:3000
 |-------|------------|----------|
 | `docker-compose.yml` | Standard | Basis-Setup, CPU-only |
 | `docker-compose.dev.yml` | Entwicklung | Mac-freundlich, Debug-Ports offen |
-| `docker-compose.prod.yml` | Produktion | NVIDIA GPU, nginx mit SSL |
+| `docker-compose.prod.yml` | Produktion | nginx mit SSL; GPU-Services nur per Profil (`ollama-gpu`, `gpu`) |
+| `docker-compose.prod-cpu.yml` | Produktion | nginx mit SSL, CPU-only |
 
 ### Wann welche Datei?
 
 - **Mac-Entwicklung**: `docker-compose.dev.yml`
 - **Linux Server ohne GPU**: `docker-compose.yml`
-- **Linux Server mit NVIDIA GPU**: `docker-compose.prod.yml`
+- **Linux Server mit NVIDIA GPU**: `docker-compose.prod.yml --profile ollama-gpu`
+- **Produktion ohne GPU**: `docker-compose.prod-cpu.yml`
 
 ## Erste Schritte
 
@@ -226,7 +254,7 @@ docker run --rm --gpus all nvidia/cuda:12.8.1-base-ubuntu22.04 nvidia-smi
 
 2. Mit GPU-Profil starten:
 ```bash
-docker compose -f docker-compose.prod.yml up -d
+docker compose -f docker-compose.prod.yml --profile ollama-gpu up -d
 ```
 
 ### Nginx Reverse Proxy (HTTPS)
@@ -292,7 +320,7 @@ Für Sprachsteuerung in mehreren Räumen kannst du Raspberry Pi Satellites einri
 
 ### Schnellstart Satellite
 
-**Vollständige Anleitung:** [renfield-satellite/README.md](renfield-satellite/README.md)
+**Vollständige Anleitung:** [src/satellite/README.md](src/satellite/README.md)
 
 ```bash
 # Auf dem Raspberry Pi
@@ -309,7 +337,7 @@ In deiner `.env` Datei:
 ADVERTISE_HOST=renfield    # oder IP-Adresse
 
 # Wake Word Konfiguration
-WAKE_WORD_DEFAULT=alexa
+WAKE_WORD_DEFAULT=hey_renfield
 WAKE_WORD_THRESHOLD=0.5
 ```
 
@@ -319,8 +347,8 @@ WAKE_WORD_THRESHOLD=0.5
 
 ```bash
 # Logs prüfen
-docker compose logs renfield-backend
-docker compose logs renfield-ollama
+docker compose logs backend
+docker compose logs ollama
 
 # Container neu starten
 docker compose restart
@@ -339,10 +367,8 @@ docker exec -it renfield-ollama ollama list
 ### Whisper Fehler
 
 ```bash
-# Package aktualisieren
-docker exec -it renfield-backend pip install --upgrade openai-whisper
-
-# Container neu bauen
+# Container neu bauen (Whisper läuft über faster-whisper aus requirements.txt)
+./bin/stage-backend-build.sh
 docker compose build backend
 docker compose up -d backend
 ```
@@ -370,7 +396,7 @@ docker compose logs backend | grep zeroconf
 # config/satellite.yaml:
 server:
   auto_discover: false
-  url: "ws://192.168.1.100:8000/ws/satellite"
+  url: "ws://192.0.2.100:8000/ws/satellite"
 ```
 
 ### Datenbank Probleme
@@ -419,7 +445,7 @@ docker system prune -a
 
 ### GPU-beschleunigtes Whisper
 
-Mit `docker-compose.prod.yml` wird Whisper automatisch auf der GPU ausgeführt, was die Transkription erheblich beschleunigt.
+Whisper läuft im Standard-Backend auf der CPU. (`backend-gpu`, Profil `gpu`, ist für Whisper auf der GPU gedacht, trägt aber denselben `container_name` wie `backend` und kollidiert mit ihm; nginx hängt an `backend`.)
 
 ## Updates
 
@@ -429,6 +455,7 @@ git pull
 
 # Container neu bauen und starten
 docker compose down
+./bin/stage-backend-build.sh
 docker compose build
 docker compose up -d
 ```
@@ -453,7 +480,7 @@ rm -rf renfield
 docker exec renfield-postgres pg_dump -U renfield renfield > backup_db.sql
 
 # Uploads & Modelle
-docker run --rm -v renfield_whisper_models:/data -v $(pwd):/backup alpine tar czf /backup/whisper_models_backup.tar.gz /data
+docker run --rm -v renfield_huggingface_cache:/data -v $(pwd):/backup alpine tar czf /backup/huggingface_cache_backup.tar.gz /data  # Whisper-Modelle (faster-whisper)
 docker run --rm -v renfield_ollama_data:/data -v $(pwd):/backup alpine tar czf /backup/ollama_backup.tar.gz /data
 ```
 
@@ -464,7 +491,7 @@ docker run --rm -v renfield_ollama_data:/data -v $(pwd):/backup alpine tar czf /
 cat backup_db.sql | docker exec -i renfield-postgres psql -U renfield renfield
 
 # Modelle
-docker run --rm -v renfield_whisper_models:/data -v $(pwd):/backup alpine sh -c "cd /data && tar xzf /backup/whisper_models_backup.tar.gz --strip 1"
+docker run --rm -v renfield_huggingface_cache:/data -v $(pwd):/backup alpine sh -c "cd /data && tar xzf /backup/huggingface_cache_backup.tar.gz --strip 1"
 ```
 
 ## Support

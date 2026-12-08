@@ -129,12 +129,12 @@ SSDP-Discovery im lokalen Netzwerk ergab 6 DLNA-MediaRenderer. Fuer jeden wurde 
 
 | Geraet | IP | Modell | SetNextAVTransportURI |
 |---|---|---|---|
-| **HiFiBerry** | 192.168.1.191 | HiFiBerryOS | **Ja** |
-| **Samsung TV 65"** | 192.168.1.254 | UE65MU8009 | **Ja** |
-| **Samsung Flip 55"** | 192.168.1.45 | WM55B | **Ja** |
-| **Denon AVR** | 192.168.1.185 | AVC-X4700H (HEOS) | **Ja** |
-| **Linn Majik DSM** | 192.168.1.121 | Wohnzimmer | **Nein** (OpenHome) |
-| **Linn Sneaky DSM** | 192.168.1.195 | Ben's Zimmer | **Nein** (OpenHome) |
+| **HiFiBerry** | 192.0.2.191 | HiFiBerryOS | **Ja** |
+| **Samsung TV 65"** | 192.0.2.254 | UE65MU8009 | **Ja** |
+| **Samsung Flip 55"** | 192.0.2.45 | WM55B | **Ja** |
+| **Denon AVR** | 192.0.2.185 | AVC-X4700H (HEOS) | **Ja** |
+| **Linn Majik DSM** | 192.0.2.121 | Wohnzimmer | **Nein** (OpenHome) |
+| **Linn Sneaky DSM** | 192.0.2.195 | Ben's Zimmer | **Nein** (OpenHome) |
 
 **Ergebnis:** 4 von 6 Renderern unterstuetzen `SetNextAVTransportURI`. Die Linn-Geraete nutzen stattdessen das OpenHome-Playlist-Protokoll.
 
@@ -387,7 +387,7 @@ Eigenstaendiger MCP-Server der als UPnP/DLNA **Control Point** agiert. Nutzt `as
 | `play_tracks` | Album/Playlist abspielen: Track 1 via `SetAVTransportURI`, Track 2+ via `SetNextAVTransportURI`, Event-basiertes Nachladen |
 | `stop` | Wiedergabe stoppen |
 | `pause` / `resume` | Pause/Fortsetzen |
-| `next` / `previous` | Naechster/vorheriger Track in der Queue |
+| `next_track` / `previous_track` | Naechster/vorheriger Track in der Queue |
 | `get_status` | Aktueller Track, Position, Queue-Inhalt, Renderer-State |
 | `set_volume` | Lautstaerke setzen (0-100). Geht **direkt** ueber RenderingControl `SetVolume` mit rohen 0-100-Werten (NICHT `DmrDevice.async_set_volume_level`, das bei Renderern mit absurder Range — Linn meldet 2^31-1 — auf volle Lautstaerke springt). Sane advertised Range wird respektiert, bogus Range als 0-100 behandelt. |
 | `get_volume` | Aktuelle Lautstaerke lesen (0-100, `None` falls Renderer sie nicht meldet) — direkt via RenderingControl `GetVolume`; cached aus Events/`set_volume`. Backt die relative Lautstaerke (`internal.media_control` mit `volume_step`). |

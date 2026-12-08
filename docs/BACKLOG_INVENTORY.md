@@ -48,7 +48,7 @@ Ausgewertete Quellen: `TODOS.md` (eingecheckter Stand), `docs/design/*.md` (42 D
 
 > Erhoben 2026-11-09 gegen den **eingecheckten** Stand (`git show HEAD:TODOS.md`, HEAD `cbe0da8f`, 782 Zeilen); alle `TODOS.md:<n>` beziehen sich auf diese Fassung. Die Zeilennummern der Erhebung vom 2026-09-18 gelten nicht mehr (die Datei wurde umgebaut: „Priorisierte Gesamtsicht" kam hinzu, die Tier-Abschnitte sind gewandert). Die Nummern #1–#71 sind neu vergeben und **nicht** mit denen der alten Erhebung vergleichbar.
 >
-> **Nicht gezählt:** die „Priorisierte Gesamtsicht" (`TODOS.md:30-92`) — sie ordnet nur. Einzelne Posten stehen allerdings NUR dort, z. B. Haushalt auth-on ohne HttpOnly-Sitzung `:46`, KV-Cache `cuda.local` `:48`, ungepinntes `ollama:latest` `:71`.
+> **Nicht gezählt:** die „Priorisierte Gesamtsicht" (`TODOS.md:30-92`) — sie ordnet nur. Einzelne Posten stehen allerdings NUR dort, z. B. Haushalt auth-on ohne HttpOnly-Sitzung `:46`, KV-Cache `gpu-server.local` `:48`, ungepinntes `ollama:latest` `:71`.
 >
 > **Uncommitted, nicht gezählt:** Die Arbeitskopie fügt in P3 drei Einträge „Chat-Bildanalyse" hinzu (CEO-Review 2026-11-08: D8 Vorschaubild, D4 Folgevorschläge, D5 `describe()`-Naht).
 
@@ -164,7 +164,7 @@ Im Kopf als „bewusst nicht implementiert" weiter vermerkt (Tracker, kein Arbei
 | 47 | Bulk-Approve in der Skills-Inbox | — | ≥2 Wochen Burn-in | `TODOS.md:363` |
 | 48 | Partielle Indexe für `procedural_skills.status` | `docs/TECHNICAL_DEBT.md` #12 | Tabelle muss wachsen | `TODOS.md:365` |
 | 49 | Wurzelbefund: Self-Learning hungert, Sprecher→User-Identität ungenutzt | operativ | Messung 2026-07-05 | `TODOS.md:367` |
-| 50 | Speaker Phase 0.5 | `audio_duration_s` auf den Chat-WS-Frame | Backend-Feld existiert (`models/websocket_messages.py:232`); Frontend/voice-server reichen es nicht weiter | `TODOS.md:372` |
+| 50 | Speaker Phase 0.5 | `audio_duration_s` auf den Chat-WS-Frame | Backend-Feld existiert (`models/websocket_messages.py:232`); Frontend/voice-server reichen es nicht weiter. **Nachtrag 2026-12-08:** der voice-server liefert `audio_duration_s` im `final_transcript`, das Frontend schickt es seit #1622 aber nur in `voice_turn` (Zug-Spur) mit, nicht als `speaker_audio_duration_s` — weiter offen | `TODOS.md:372` |
 | 51 | Speaker operativ | 3 Mitglieder einlernen, `purge_unknown_speakers.py --commit` | aus dem Repo nicht prüfbar | `TODOS.md:375` |
 | 52 | Speaker Phase 3 umlegen | einlernen ≥2, kalibrieren; kein Code offen | Flag steht bereits `true` (`k8s/configmap.yaml:621`) | `TODOS.md:378` |
 | 53 | Speaker Phase 4 (optional) | Far-Field, AS-Norm, Upstream-Capture | — | `TODOS.md:379` |
@@ -209,7 +209,7 @@ Im Kopf als „bewusst nicht implementiert" weiter vermerkt (Tracker, kein Arbei
 ### Beschlossen, aber NICHT gebaut (Design fertig, kein Code) — 6
 | Dokument | Statuszeile | Offene Stufen / Fragen |
 |---|---|---|
-| `kg-contact-points.md:4` | „Review-Entscheidungen getroffen 2026-09-13 (§11) — **kein Go zum Bauen**; Stufe 1 braucht ein ausdrückliches Go" | kein Code, kein Commit nach `22b5a0fb` (#1241); Standardregion aus der Instanzkonfiguration (`:125`); Stufen §10 (`:217`), Risiken §12 (`:241`) |
+| `kg-contact-points.md:4` | „Review-Entscheidungen getroffen 2026-09-13 (§11) — **kein Go zum Bauen**; Stufe 1 braucht ein ausdrückliches Go" — **Nachtrag 2026-12-08:** Stufe 1 und 4 gebaut 2026-11-26 (#1657, #1664; Kopfzeile des Dokuments nachgezogen), Stufen 2/3 offen | kein Code, kein Commit nach `22b5a0fb` (#1241); Standardregion aus der Instanzkonfiguration (`:125`); Stufen §10 (`:217`), Risiken §12 (`:241`) |
 | `kg-cross-user-canonicalization.md:3` | „**SUPERSEDED for #876** — §14-Spike (2026-09-21) wählte einen `sameAs`-Co-Referenz-Linker; Phasen A–D NICHT gebaut, named-circles-v2 bleibt geparkt" | Linker „**no go** yet" (`:683-685`); offene Entscheidungen E-1…E-5 in `spikes/kg-coreference-vs-shared-ownership.md`; Risiken + O-1 `:450-486` |
 | `gui-contribution-model.md:3` | „Design / proposal (not yet built)" | 3 offene Fragen (Registrierungsmechanismus, Read-only-Vokabular, Contract-Version-Policy) `:196-200` |
 | `non-verbal-communication.md:3` | „PROPOSED / DESIGN — not implemented, not scheduled" | Head B (Körpersprache) zurückgestellt `:468,:482,:491`; MediaPipe-NPU-Port `:516-519`; Risiken/offene Fragen `:273` |
@@ -293,7 +293,7 @@ Neu und ohne offene Punkte:
 
 **Methode (Stand 2026-11-09):** `src/backend/utils/config.py` → alle `bool = False`-Vorgaben (**101 Flags**; per `grep` und
 unabhängig per AST-Zerlegung gezählt, beide 101), abgeglichen gegen die **LIVE**-ConfigMap `renfield-env`, die das
-Backend-Deployment per `envFrom` einbindet (Kontext `renfield-private`, Namensräume `renfield` und `renfield-xidra`),
+Backend-Deployment per `envFrom` einbindet (Kontext `my-cluster`, Namensräume `renfield` und `renfield-xidra`),
 plus die Literal-`env:`-Einträge des Deployments (dort steht genau ein Schalter: `WISSEN_WORKSPACE_ENABLED=true` im Haushalt,
 in der ConfigMap ebenfalls `true`). Das Secret `renfield-env-private` wurde auf Schlüsselnamen geprüft — es enthält
 keinen `config.py`-Schalter. Live an: Haushalt **70** von 101, xidra **58**. Die Git-Kopien `k8s/configmap.yaml` und
@@ -370,7 +370,7 @@ und auf xidra: `HA/N8N/SAMSUNG/DLNA_MCP_ENABLED`, `PRESENCE_ENABLED`, `MEDIA_FOL
 ## 5. Sonstige Dokumente
 
 ### `docs/TECHNICAL_DEBT.md` — 5 offene Posten (Stand 2026-09-20/-27; Übersicht `:13-21`: 5 offen / 0 kritisch / 31 behoben)
-1. **I1 Harbor push/pull vom Heim-Netz langsam** — WAN-Hairpin über die Public-IP (~72 Mbit/s), kein MTU-Problem; weiter offen — `:23`, `:487-514`.
+1. **I1 Harbor push/pull vom Heim-Netz langsam** — WAN-Hairpin über die Public-IP (~72 Mbit/s), kein MTU-Problem; weiter offen — `:23`, `:487-514`. **Nachtrag 2026-12-08:** laut `CHANGELOG.md` (v2.25.0, „Infrastruktur“, eingetragen 2026-07-23 mit #1034) behoben; der Fix liegt im privaten Infrastruktur-Repo, `TECHNICAL_DEBT.md` I1 ist nachgezogen.
 2. **#12 `procedural_skills.status` → Partial-Indexe** — „**Geparkt** (2026-09-20) — kein Arbeitspaket, solange kein Seq-Scan gemessen ist" — `:168-183`.
 3. **#3 Große API-Route-Dateien** — `routes/knowledge.py` über der Split-Schwelle (~1500), „eigenes Arbeitspaket (M)"; Doku nennt 1665 Zeilen, **heute 1940**. `routes/speakers.py` 875 (Doku 865), „beobachten" — `:85-93`.
 4. **Frontend #6 Große Komponenten** — `useDeviceConnection.ts` in Sub-Hooks zerlegen; Doku 637 Zeilen, **heute 727**. `SpeakersPage.tsx` 961 — `:364-372`.
@@ -432,6 +432,12 @@ Quelle: `gh issue list --state open --limit 300`, `gh pr list --state open`, und
 - **Teilweise geliefert / auf den Rest zugeschnitten: 5.** **Offen ohne Lieferung: 29.**
 - **Offene Pull Requests: 1** — #1332 „docs(kg): Entwurf — das Modell entscheidet die Vorlage, nie die Faltung".
 
+> **Nachtrag 2026-12-08 (Release v2.25.0):** Seit dieser Erhebung am Commit belegt geliefert: #79 (Web Push,
+> #1539/#1542, im Haushalt an #1628), #82 (Grafana-Dashboards, #1538/#1543), #84 (Haptik, #1534), #124
+> (Französisch, #1535), #1507 (#1536); teilweise: #263 (Uhr-Kachel, #1533), #264 (Erinnerungen per Sprache
+> auflisten/abbrechen, #1523/#1527), #1240 (Kontaktpunkte Stufe 1 + 4, #1657/#1664/#1666). Der Issue-Status auf
+> GitHub und alle übrigen Zahlen dieses Teils sind NICHT neu erhoben; sie gelten für den 2026-11-09.
+
 🛑 **Ein Issue ohne Verweis im Commit ist nicht automatisch offen.** #1382 wurde in #1433 nebenbei
 behoben (beide Migrationstests nehmen jetzt die gemeinsame `pg_url`-Fixture), ohne dass der Commit
 das Issue nennt. Die `--grep`-Zuordnung allein hätte es als offen geführt; die Gegenprobe am Code
@@ -456,21 +462,21 @@ Januar/Februar 2026; keiner davon wurde seit der letzten Erhebung angefasst.
 | # | Titel | Labels | Erstellt | Aktualisiert | Komm. | Alter | Stand |
 |---|---|---|---|---|---|---|---|
 | 21 | Time and situation dependent audio volume | – | 2026-01-24 | 2026-01-24 | 0 | 🔴 | offen |
-| 79 | feat: Push-Benachrichtigungen (Web Push API) | enhancement | 2026-02-07 | 2026-02-07 | 0 | 🔴 | offen |
+| 79 | feat: Push-Benachrichtigungen (Web Push API) | enhancement | 2026-02-07 | 2026-02-07 | 0 | 🔴 | ✅ #1539, #1542, im Haushalt an #1628 (Nachtrag 2026-12-08) |
 | 80 | feat: Gesichtserkennung (Face Recognition) | enhancement | 2026-02-07 | 2026-02-07 | 0 | 🔴 | offen |
 | 81 | feat: Horizontal Scaling (Multi-Instance Backend) | enhancement | 2026-02-07 | 2026-02-07 | 0 | 🔴 | offen |
-| 82 | feat: Grafana Dashboards für Monitoring | enhancement | 2026-02-07 | 2026-02-07 | 0 | 🔴 | offen |
-| 84 | feat: Haptic Feedback für Mobile PWA | enhancement | 2026-02-07 | 2026-02-07 | 0 | 🔴 | offen |
+| 82 | feat: Grafana Dashboards für Monitoring | enhancement | 2026-02-07 | 2026-02-07 | 0 | 🔴 | ✅ #1538, #1543 (Nachtrag 2026-12-08) |
+| 84 | feat: Haptic Feedback für Mobile PWA | enhancement | 2026-02-07 | 2026-02-07 | 0 | 🔴 | ✅ #1534, Vorgabe aus (Nachtrag 2026-12-08) |
 | 85 | feat: Client Libraries (Python & TypeScript SDK) | enhancement | 2026-02-07 | 2026-02-07 | 0 | 🔴 | offen |
 | 121 | Improve error message when Ollama is not running | help wanted, good first issue, backend | 2026-02-11 | 2026-02-11 | 0 | 🔴 | ✅ #1505 |
 | 122 | Write integration test for Weather MCP server | help wanted, good first issue, testing, mcp | 2026-02-11 | 2026-02-11 | 3 | 🔴 | ✅ #1505 |
-| 124 | Add French language support (i18n) | help wanted, good first issue, frontend | 2026-02-11 | 2026-02-11 | 0 | 🔴 | offen |
+| 124 | Add French language support (i18n) | help wanted, good first issue, frontend | 2026-02-11 | 2026-02-11 | 0 | 🔴 | ✅ #1535 (Nachtrag 2026-12-08) |
 | 125 | Add loading skeleton to chat message list | help wanted, good first issue, frontend | 2026-02-11 | 2026-02-16 | 2 | 🔴 | ✅ #1505 |
 | 260 | Routines / Scenes — Voice-Triggered Workflow Chains | enhancement, backend | 2026-02-24 | 2026-02-24 | 0 | 🔴 | offen |
 | 261 | Shopping List / Shared Lists | enhancement, backend, frontend | 2026-02-24 | 2026-02-24 | 0 | 🔴 | offen |
 | 262 | Natural Language Automation Builder | enhancement, backend | 2026-02-24 | 2026-02-24 | 0 | 🔴 | offen |
-| 263 | Kiosk: Kalender- und Uhr-Kachel + Kachelauswahl je Gerät | enhancement, backend, frontend | 2026-02-24 | 2026-09-27 | 3 | 🟡 | offen |
-| 264 | Voice Timers & Room-Aware Reminders | enhancement, backend | 2026-02-24 | 2026-02-24 | 0 | 🔴 | offen |
+| 263 | Kiosk: Kalender- und Uhr-Kachel + Kachelauswahl je Gerät | enhancement, backend, frontend | 2026-02-24 | 2026-09-27 | 3 | 🟡 | ◐ teilweise: Uhr-Kachel #1533 (Nachtrag 2026-12-08) |
+| 264 | Voice Timers & Room-Aware Reminders | enhancement, backend | 2026-02-24 | 2026-02-24 | 0 | 🔴 | ◐ teilweise: Erinnerungen per Sprache auflisten/abbrechen #1523, #1527 (Nachtrag 2026-12-08) |
 | 265 | Skill Marketplace — Community MCP Servers & Workflow Templates | enhancement, backend, frontend | 2026-02-24 | 2026-02-24 | 0 | 🔴 | offen |
 | 266 | Contextual Music Mood | enhancement, backend | 2026-02-24 | 2026-02-24 | 0 | 🔴 | offen |
 | 267 | Proactive Room Briefings — Context-Aware Greetings | enhancement, backend | 2026-02-24 | 2026-02-24 | 0 | 🔴 | offen |
@@ -486,7 +492,7 @@ Januar/Februar 2026; keiner davon wurde seit der letzten Erhebung angefasst.
 | 1211 | sat-wohnzimmer ist taub: WM8960 probe schlägt fehl (-110), kein Aufnahmegerät — Gerät wirkt im Dashboard gesund | satellite | 2026-09-04 | 2026-09-04 | 0 | 🟡 | ✅ #1514, #1515, #1516 |
 | 1215 | feat(scanner): USB document scanner ingest with configurable 1..n routing targets | – | 2026-09-08 | 2026-09-18 | 2 | 🟡 | ◐ teilweise |
 | 1218 | feat(ingest): per-integration ingest credentials with self-rotation | – | 2026-09-08 | 2026-09-18 | 4 | 🟡 | ◐ teilweise |
-| 1240 | feat(kg): Kontaktpunkte — Telefon, Mobil, Fax, Mail, Web an Personen und Firmen | – | 2026-09-13 | 2026-09-13 | 0 | 🟡 | offen |
+| 1240 | feat(kg): Kontaktpunkte — Telefon, Mobil, Fax, Mail, Web an Personen und Firmen | – | 2026-09-13 | 2026-09-13 | 0 | 🟡 | ◐ teilweise: Stufe 1 + 4 gebaut #1657, #1664, #1666 (Stufen 2/3 offen, `docs/design/kg-contact-points.md`) (Nachtrag 2026-12-08) |
 | 1279 | Satelliten-WS: ungeprüfte Feldtypen können die gesamte Admin-Liste auf 500 ziehen | backend | 2026-09-19 | 2026-09-19 | 0 | 🟡 | ✅ #1475 |
 | 1280 | OTA-Fortschrittsmeldungen tragen keine Lauf-Kennung — ein Nachzügler kann einen neuen Lauf beenden | backend | 2026-09-19 | 2026-09-19 | 0 | 🟡 | ✅ #1475 |
 | 1314 | KG: dieselbe Organisation über Nutzergrenzen ist EINE Entität | – | 2026-09-23 | 2026-09-24 | 2 | 🟡 | offen |
@@ -521,7 +527,7 @@ Januar/Februar 2026; keiner davon wurde seit der letzten Erhebung angefasst.
 | 1469 | REST knowledge routes and retrieval decide document access by different rules | – | 2026-11-02 | 2026-11-02 | 0 | 🟢 | ✅ #1500 |
 | 1485 | Chat: eine anderswo gelöschte Sitzung wird unter derselben session_id wiederbelebt | – | 2026-11-03 | 2026-11-03 | 0 | 🟢 | ✅ #1502 |
 | 1499 | Admin merge-duplicates clusters entities across users and circle tiers | backend | 2026-11-06 | 2026-11-06 | 0 | 🟢 | ✅ #1518 |
-| 1507 | A scan that finishes after its chat was deleted reaches nobody | – | 2026-11-08 | 2026-11-08 | 0 | 🟢 | offen |
+| 1507 | A scan that finishes after its chat was deleted reaches nobody | – | 2026-11-08 | 2026-11-08 | 0 | 🟢 | ✅ #1536 (Nachtrag 2026-12-08) |
 | 1508 | Agent starts scan_document twice for one request | – | 2026-11-08 | 2026-11-08 | 1 | 🟢 | ✅ #1520 |
 | 1509 | MCP self-heal reconnects search every tick while the upstream engines block it | – | 2026-11-08 | 2026-11-08 | 0 | 🟢 | ✅ #1519 |
 
@@ -643,7 +649,7 @@ auf den Lieferstand gebracht.
 
 ## Überholt (28)
 
-- `satellite-iot-vlan-plan.md` — 18 von 20: VLAN 90 ist seit 2026-11-05 live, die Satelliten stehen auf `192.168.90.x`; die Datei hat nur ihren Kopf nachgezogen.
+- `satellite-iot-vlan-plan.md` — 18 von 20: das IoT-VLAN ist seit 2026-11-05 live, die Satelliten stehen auf `198.51.100.x`; die Datei hat nur ihren Kopf nachgezogen.
 - `scanner-ingest-plan.md` — 4: die Knopf-Tore und die Abfrageschleife sind gebaut (`scan-document-button-plan.md` vollständig) und der Knopfwächter danach bewusst abgeschaltet.
 - `satellite-turn-end-reason-plan.md` — 5: der Grund des Durchlauf-Endes wird benutzt (#1389, #1476).
 - `orangepi-baremetal-plan.md` — 1: die Doku-Zeile ist in `CLAUDE.md` und der Satelliten-Regel nachgezogen.

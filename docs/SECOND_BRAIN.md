@@ -37,12 +37,13 @@ Die vier Informationsarten leben in verschiedenen Tabellen mit verschiedenen Sch
                                  │  policy (JSON)       │
                                  └──────────────────────┘
                                             ▲
-             ┌──────────────────┬───────────┼───────────────┬───────────────────┐
-             │                  │           │               │                   │
- ┌───────────┴─────────┐ ┌──────┴──────┐ ┌──┴──────────┐ ┌──┴──────────────┐
- │   document_chunks   │ │ kg_entities │ │ kg_relations │ │ conversation_   │
+             ┌──────────────────┬───────────┼────────────────┐
+             │                  │           │                │
+ ┌───────────┴─────────┐ ┌──────┴──────┐ ┌──┴───────────┐ ┌──┴──────────────┐
+ │   documents         │ │ kg_entities │ │ kg_relations │ │ conversation_   │
  │   (atom_id FK,      │ │ (atom_id,   │ │ (atom_id,    │ │ memories        │
- │    circle_tier)     │ │  tier)      │ │  tier)       │ │ (atom_id, tier) │
+ │    circle_tier;     │ │ circle_tier)│ │ circle_tier) │ │ (atom_id,       │
+ │    chunks: Kopie)   │ │             │ │              │ │  circle_tier)   │
  └─────────────────────┘ └─────────────┘ └──────────────┘ └─────────────────┘
 ```
 
@@ -52,14 +53,14 @@ Jeder Schreibzugriff auf eine der Quell-Tabellen läuft über `services/atom_ser
 
 ## Retrieval — Cross-Source mit Rang-Fusion
 
-Wenn ein Nutzer fragt *„Was weiß ich über Am Stirkenbend 20?"*, will er keine Treffer-Liste pro Subsystem — er will **eine** Antwort, in der alle vier Informationsarten vertreten sein können.
+Wenn ein Nutzer fragt *„Was weiß ich über Am Birkenhain 20?"*, will er keine Treffer-Liste pro Subsystem — er will **eine** Antwort, in der alle vier Informationsarten vertreten sein können.
 
 `services/polymorphic_atom_store.py` löst das per **Reciprocal Rank Fusion (RRF)**:
 
 1. Suche gegen alle Quell-Tabellen über **zwei komplementäre Retrieval-Pfade**:
    - **Dense** — Vektorsuche mit der Query-Embedding (semantische Nähe).
    - **Lexical** (`services/lexical_retrieval.py`) — Postgres-FTS mit `ts_rank` (Keyword- und Eigennamen-Treffer). Schließt die Recall-Lücke bei Einzeltoken-Queries wie *„Erika"*, deren Embedding-Ähnlichkeit zur passenden Stelle unter der Threshold liegen kann.
-2. Jeder Pfad liefert sein Top-*k* unter Berücksichtigung des Circle-Filters (`services/circle_sql.build_filter`).
+2. Jeder Pfad liefert sein Top-*k* unter Berücksichtigung des Circle-Filters (`services/circle_sql.py`, je Quelle ein `*_circles_filter`).
 3. RRF berechnet einen kombinierten Rang-Score pro Atom anhand der Position in allen Ergebnislisten. Ein Atom, das sowohl semantisch als auch lexikalisch trifft, bekommt den Doppel-Boost — exakt das gewünschte Verhalten für „beides".
 4. Die fusionierte Top-*n*-Liste wandert zurück zum Aufrufer, angereichert mit Source-Metadaten (Dokumenttitel, Entity-Label, Memory-Kategorie).
 
@@ -132,26 +133,28 @@ Die spezialisierten Retrieval-Pfade bleiben daneben erhalten:
 - **KG** (`services/kg_retrieval.py`) — wenn Entity-Resolution nötig ist
 - **Memory** (`services/memory_retrieval.py` / `ConversationMemoryService.retrieve`) — im Chat-Handler als Prompt-Kontext
 
-Alle drei nutzen dieselbe `circle_sql.build_filter`-Klausel, sodass Circle-Reichweite in jedem Pfad identisch angewendet wird.
+Alle drei nutzen dieselbe Klausel aus `circle_sql.circles_filter_clause` (über die Wrapper je Tabelle), sodass Circle-Reichweite in jedem Pfad identisch angewendet wird.
 
 ---
 
 ## Ingestion — wie Wissen entsteht
 
 ```
-┌─────────────┐    ┌────────────────┐    ┌──────────────────┐
-│  Datei      │───▶│ chat_upload    │───▶│ extraction       │
-│  (Paperclip)│    │ (+ ChatUpload) │    │ (Docling/PDF/    │
-└─────────────┘    └────────────────┘    │  OCR)            │
+┌─────────────┐    ┌────────────────┐     ┌──────────────────┐
+│  Datei      │───▶│ chat_upload    │────▶│ Redis-Stream →   │
+│  (Paperclip)│    │ (+ ChatUpload) │     │ document-worker  │
+└─────────────┘    └────────────────┘     │ (Docling/OCR)    │
                                           └────────┬─────────┘
                                                    ▼
-                                          ┌──────────────────┐
-                                          │ RAGService       │
-                                          │ .ingest_document │─┐
-                                          └──────────────────┘ │
-                                                               ▼
+                                          ┌───────────────────┐
+                                          │ RAGService        │
+                                          │ .process_existing_│─┐
+                                          │ document          │ │
+                                          └───────────────────┘ │
+                                                                ▼
                                           ┌──────────────────────────┐
-                                          │ atoms + document_chunks  │
+                                          │ atoms + documents +      │
+                                          │ document_chunks          │
                                           │ (mit circle_tier)        │
                                           └──────────────────────────┘
                                                    │
@@ -160,7 +163,8 @@ Alle drei nutzen dieselbe `circle_sql.build_filter`-Klausel, sodass Circle-Reich
                                           │ Hook: post_document_     │
                                           │ ingest                   │
                                           │  └─▶ KG-Extraction       │
-                                          │  └─▶ Paperless-Audit     │
+                                          │  └─▶ Schicht-A-Fakten    │
+                                          │  └─▶ Paperless-Ablage    │
                                           │  └─▶ Custom Plugins      │
                                           └──────────────────────────┘
 ```
@@ -177,7 +181,7 @@ Dieser Seam gehört **nicht dem Browser allein**: sowohl der Chat-WebSocket (`ch
 
 ## Tier-Defaults und Tier-Review
 
-Neue Atome erhalten einen **Default-Tier** — aktuell `2` (household) bei Dokument-Uploads, `1` (trusted) bei KG-Entities aus Chat-Memories. Die Defaults sind bewusst eher einschränkend: was nicht ausdrücklich geteilt wurde, bleibt nah am Eigentümer.
+Neue Atome erhalten einen **Default-Tier** — Stand 2026-12-08: Dokumente die `default_circle_tier` ihrer KB (Spaltenstandard `0`, self; Ordner-Ingest `FOLDER_INGEST_DEFAULT_TIER`, Standard `0`), Chat-Memories `0` (self), KG-Entities aus Chat-Memories die Stufe der Memory, Besprechungen `2` (household). Die Defaults sind bewusst einschränkend: was nicht ausdrücklich geteilt wurde, bleibt beim Eigentümer.
 
 `/brain/review` listet Atome, die der Eigentümer neu klassifizieren sollte — neue Uploads, Entities mit Tier-Konflikten zwischen Relationen, Memories die ein Gate knapp passiert haben. Der Eigentümer kann dort batch-weise Tiers setzen; die Tier-Cascade propagiert auf incidente Relationen.
 

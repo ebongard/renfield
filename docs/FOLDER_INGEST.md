@@ -23,15 +23,19 @@ backend  services/folder_ingest.py  (shared bridge)
   stamp paperless_state='pending' → enqueue on the Redis doc stream → respond 4-state
         ▼
   document worker (async): OCR / chunk / embed + KG / Schicht-A hooks
+        + paperless_filing_hook: files the completed doc into Paperless
         ▼
-  paperless_reconciler (async, periodic): files pending+completed docs into Paperless
+  paperless_reconciler (backend, periodic): re-enqueues pending+completed stragglers
+  as `paperless_refile` worker tasks
 ```
 
 **Paperless is decoupled from the request (Design Z).** The push never performs the
 Paperless upload/consume round-trip — it only stamps `paperless_state='pending'` and
-returns. A periodic backend reconciler (`services/paperless_reconciler.py`, mirrors
-`obligation_calendar_sync`) files pending+completed docs out of band via the
-already-connected MCP manager, bounded concurrency, its own short session. This
+returns. The document worker files the doc after processing (`services/paperless_filing_hook.py`,
+reusing its own Docling OCR); a periodic backend reconciler (`services/paperless_reconciler.py`)
+re-enqueues docs still `pending` after `completed` as `paperless_refile` worker tasks
+(`PAPERLESS_RECONCILER_BATCH` per tick, after a grace window) — the backend itself runs no
+Docling (the earlier in-backend leg exceeded the pod's memory limit). This
 avoids holding a pooled DB connection across a multi-second external wait — the
 inline leg did, and a watch-folder backlog exhausted the pool and stalled the API
 (the 2026-07-01 outage). `'pending'` doubles as the provenance marker: interactive
@@ -132,8 +136,8 @@ the Renfield chat (both live on the `documents` + `general` roles;
 - **`internal.reindex_documents`** (write): "Dokumente ohne Chunks neu indexieren"
   → finds `completed` docs with 0 chunks and enqueues a `user_reindex` worker task
   (purge + rebuild) for each (batch-capped 200 / max 500; skips in-flight docs).
-  **Gated on `Permission.RAG_MANAGE`** when auth is on — an authenticated
-  low-privilege user is refused; auth-off / unidentified-voice turns are allowed.
+  **Gated on `Permission.RAG_MANAGE`** when auth is on — a low-privilege user and a
+  turn without an identified person are refused (#1728); auth off: allowed.
 - **`internal.list_chunkless_documents`** (read-only): "welche Dokumente haben keine
   Chunks?" / "nenne mir die Titel der leeren Dokumente" → lists the chunkless
   `completed` docs by name (`generated_title → title → filename`), newest first,
@@ -170,8 +174,9 @@ the role descriptions in `config/agent_roles.yaml`.
   uploader / meeting owner (see `docs/CIRCLES.md` → "System KBs are per owner"). The health
   `kb_resolved` reports whether the configured target user's inbox exists.
 - **Paperless filing (async, Design Z).** The push stamps `paperless_state='pending'`
-  and returns; `services/paperless_reconciler.py` (periodic, `run_at_boot`, bounded
-  `PAPERLESS_RECONCILER_CONCURRENCY`) files pending+completed docs via the Paperless
+  and returns; the worker's filing hook files the doc after processing, and
+  `services/paperless_reconciler.py` (periodic, `run_at_boot`, `PAPERLESS_RECONCILER_BATCH`
+  docs per tick) re-enqueues stragglers as worker refile tasks via the Paperless
   MCP — upload non-blocking, then await the consume verdict. A Paperless **duplicate**
   counts as terminal success. Filing never fails the KB ingest; a doc whose recovery
   bytes are gone is marked `paperless_state='failed'` (terminal, so it can't poison the
@@ -366,7 +371,7 @@ file once the title is known.
 | Nothing ingests, push gets `503 feature_disabled` | `FOLDER_INGEST_ENABLED=false` | enable the flag + restart the backend |
 | Push gets `503 worker_unavailable` | document worker pod down | check the worker pod; it self-heals when back (the file stays in the inbox) |
 | File lands in `failed/` | bad extension / empty / oversize / malformed metadata | check `ALLOWED_EXTENSIONS` + `MAX_FILE_SIZE_MB`; inspect the file |
-| Document is in the KB but **not** in Paperless | a transient Paperless outage during the first ingest (known gap, P2) | the file already moved to `processed/`, so it is not auto-retried — re-push it, or it surfaces in Paperless's own failed-task log; a future reconciler will re-file `paperless_state != done` docs |
+| Document is in the KB but **not** in Paperless | a transient Paperless outage during the first ingest | the doc stays `paperless_state='pending'`; the reconciler re-enqueues it as a worker refile once its grace window has passed. Check `internal.ingest_status` for the filing breakdown |
 | Paperless `created` (Ausstellungsdatum) is the ingest date, not the document's | pre-fix: the extracted date was submitted on upload but never reapplied post-consume | fixed 2026-07 (submit + post-consume `deferred_patch` reapply); correct already-filed docs via the ADMIN Paperless audit flow (`/api/admin/paperless-audit`, it PATCHes `created`) |
 | Document exists in Paperless but its full-text search does not find it | the Paperless search index is incomplete (re-ingest loop aftermath) | enable `PAPERLESS_INDEX_CHECK_ENABLED` (detect + alert), then `PAPERLESS_INDEX_HEAL_ENABLED` (per-document re-save); an `index_error` alert needs `document_index reindex` on the Paperless host |
 | Document re-fails on every worker restart | poison document (terminal pipeline error) | the worker marks it `status=failed` + acks (it stops looping); fix or remove the file, then re-push |

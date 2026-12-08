@@ -25,7 +25,7 @@ alone, deferring (B).**
 ## 1. Single-occupant coverage — real numbers
 
 Source: `presence_events` table, live DB (namespace `renfield`, context
-`renfield-private`, `postgres-0` pod). Window: **2026-06-10 → 2026-06-27** (17 days),
+`my-cluster`, `postgres-0` pod). Window: **2026-06-10 → 2026-06-27** (17 days),
 **2070 events** (1061 enter / 1008 leave / 1 voice-enter), all `source='ble'`.
 
 ### The decisive finding: the household has exactly ONE BLE-trackable person
@@ -87,7 +87,7 @@ not the absolute hours.
 Run read-only from the `postgres-0` pod (no `psql` in the backend pod):
 
 ```bash
-kubectl --context renfield-private -n renfield exec -i postgres-0 -- \
+kubectl --context my-cluster -n renfield exec -i postgres-0 -- \
   bash -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U renfield -d renfield' <<'SQL'
 -- per-user trackability + event volume
 SELECT u.id, u.username,

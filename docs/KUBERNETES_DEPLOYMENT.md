@@ -1,17 +1,17 @@
 # Kubernetes Deployment
 
-Renfield on the private K8s cluster (`renfield-private` context) with GPU-accelerated LLM inference.
+Renfield on the private K8s cluster (`my-cluster` context) with GPU-accelerated LLM inference.
 
 ## Cluster Inventory
 
 | Node | IP | Role | GPU |
 |------|-----|------|-----|
-| k8s-cp | 192.168.1.213 | Control plane | — |
-| k8s-gpu-1 | 192.168.1.180 | Worker | 1× RTX 5070 Ti (16 GB) |
-| k8s-gpu-2 | 192.168.1.148 | Worker | **none** — the name is historical, no passthrough |
-| k8s-gpu-3 | 192.168.1.254 | Worker | 1× RTX 4060 Ti (16 GB), voice-server |
+| control-plane | 192.0.2.213 | Control plane | — |
+| gpu-node-1 | 192.0.2.180 | Worker | 1× RTX 5070 Ti (16 GB) |
+| gpu-node-2 | 192.0.2.148 | Worker | **none** — the name is historical, no passthrough |
+| gpu-node-3 | 192.0.2.254 | Worker | 1× RTX 4060 Ti (16 GB), voice-server |
 
-Re-measured 2026-09-18. The second card in k8s-gpu-1 (RTX 5060 Ti) died with **Xid 79**
+Re-measured 2026-09-18. The second card in gpu-node-1 (RTX 5060 Ti) died with **Xid 79**
 and is gone, so there is no free GPU slot. Full inventory, what runs where, and the two
 compatibility limits that decide which cards can be bought at all:
 [`GPU_TOPOLOGY.md`](GPU_TOPOLOGY.md).
@@ -20,18 +20,18 @@ compatibility limits that decide which cards can be bought at all:
 
 - K8s v1.35.3, containerd, Calico CNI
 - Storage: Longhorn (default `longhorn` SC, 3 replicas on the two worker disks)
-- Load Balancer: MetalLB L2 mode, IP pool `192.168.1.230–240`; Traefik LB at `192.168.1.230` on ports 80 and 443
+- Load Balancer: MetalLB L2 mode, IP pool `192.0.2.230–240`; Traefik LB at `192.0.2.230` on ports 80 and 443
 - Ingress: Traefik v3.3 with both the `kubernetesingress` and `kubernetescrd` providers enabled (lives in the sibling `private_k8s/` repo)
-- GPU: NVIDIA device plugin DaemonSet on k8s-gpu-3 (`nvidia.com/gpu: 1`); k8s-gpu-1 allocates via a **DRA claim** (`ollama-gpu-5070ti`) because the plugin could no longer allocate after the Xid 79 failure; k8s-gpu-2 has none
-- LLM models: NFS `192.168.1.9:/mnt/data/llm` → `/mnt/llm` on both workers, hostPath-mounted into Ollama pods
-- Chat/vision LLM: **not in the cluster** — llama.cpp on the 5090 host `cuda.local:8081` (systemd unit in `deploy/cuda-host/`, see `GPU_TOPOLOGY.md` §2); the backend's `wait-for-deps` init container waits for its `/health`
+- GPU: NVIDIA device plugin DaemonSet on gpu-node-3 (`nvidia.com/gpu: 1`); gpu-node-1 allocates via a **DRA claim** (`ollama-gpu-5070ti`) because the plugin could no longer allocate after the Xid 79 failure; gpu-node-2 has none
+- LLM models: NFS `192.0.2.9:/mnt/data/llm` → `/mnt/llm` on both workers, hostPath-mounted into Ollama pods
+- Chat/vision LLM: **not in the cluster** — llama.cpp on the 5090 host `gpu-server.local:8081` (systemd unit in `deploy/cuda-host/`, see `GPU_TOPOLOGY.md` §2); the backend's `wait-for-deps` init container waits for its `/health`
 
 Cluster-wide Traefik changes (entrypoints, TLS, CRDs) are tracked in `../private_k8s/traefik.yaml` and `../private_k8s/traefik-crds.yaml`; this document only covers the renfield-namespace workload.
 
 ## Architecture
 
 ```
-                        LAN (192.168.1.0/24)
+                        LAN (192.0.2.0/24)
                                │
                  ┌─────────────┼─────────────┐
           mDNS announce       LB IP       Satellites / browsers
@@ -41,14 +41,14 @@ Cluster-wide Traefik changes (entrypoints, TLS, CRDs) are tracked in `../private
                          ┌───────────┐
                          │  Traefik  │ :80 → RedirectScheme → :443
                          │  (ingress)│ :443 → TLS (renfield-tls)
-                         └─────┬─────┘
-                  /api,/ws,/health │ /
-                  ┌───────────────┬┴─────────┐
-                  ▼               ▼          ▼
-           ┌────────────┐  ┌───────────┐  ┌──────────┐
-           │  Backend   │  │  Frontend │  │ Traefik  │
-           │  (FastAPI) │  │  (Nginx)  │  │  serves  │
-           │   :8000    │  │    :80    │  │  static  │
+                         └─────┬─────┘ (:80 /api/voice/tts-cache stays http)
+              /api,/ws,/health │ /
+                  ┌────────────┴───┐
+                  ▼                ▼
+           ┌────────────┐  ┌───────────┐
+           │  Backend   │  │  Frontend │
+           │  (FastAPI) │  │  (Nginx)  │
+           │   :8000    │  │    :80    │
            └─┬────┬────┬┘  └───────────┘
              │    │    │
       ┌──────┘    │    └──────────┐
@@ -56,14 +56,22 @@ Cluster-wide Traefik changes (entrypoints, TLS, CRDs) are tracked in `../private
       ▼           ▼               ▼
  ┌────────┐  ┌────────┐     ┌──────────┐
  │Postgres│  │ Redis  │     │  Ollama  │
- │ (PVC)  │  │ (PVC)  │     │ 2 pods,  │
- └────────┘  └────────┘     │ 1 GPU ea │
-                            └──────────┘
-      ▲           ▲
-      │ http      │ streamable-http (9091/mcp)
-  SearXNG    ┌────┴───────┐
-  (cluster)  │ DLNA-MCP   │ hostNetwork → SSDP multicast on LAN
-             └────────────┘
+ │CNPG 3× │  │ (PVC)  │     │ 1 pod,   │
+ │ -r1-rw │  └────────┘     │ DRA GPU  │
+ └────────┘       ▲         └──────────┘
+      ▲           │ Streams
+      └─────┬─────┘
+  document-worker, pdf-split-worker (same image, no ingress)
+
+  Backend ──http──► llama-server gpu-server.local:8081 (chat + vision,
+                    outside the cluster, see GPU_TOPOLOGY.md §2)
+
+  Backend calls:
+      ▲           ▲               ▲
+      │ http      │ 9091/mcp      │ 9092/mcp   (streamable-http)
+  SearXNG    ┌────┴───────┐  ┌────┴────────┐
+  (cluster)  │ DLNA-MCP   │  │ Samsung-MCP │  both hostNetwork (LAN
+             └────────────┘  └─────────────┘  discovery / TV control)
              ┌────────────┐
              │ mDNS       │ hostNetwork → publishes renfield.local
              │ Responder  │ to LAN (singleton)
@@ -74,13 +82,14 @@ Cluster-wide Traefik changes (entrypoints, TLS, CRDs) are tracked in `../private
 
 | Service | Image | Notes |
 |---------|-------|-------|
-| Backend | `your-registry.example/renfield/backend:latest` | CPU image (~3.5 GB). Includes wake-word models and renfield-mcp-dlna entrypoint |
+| Backend | `your-registry.example/renfield/backend:latest` | CPU image (~3.5 GB). Includes wake-word models and the satellite sources (OTA) |
 | Frontend | `your-registry.example/renfield/frontend:latest` | Nginx serving React SPA (vite-plugin-pwa PWA). `nginx.conf` serves `sw.js`/`registerSW.js`/`index.html`/manifest `no-cache` and content-hashed bundles `immutable` — required for new deploys to reach the browser; see deploy-production skill → "Frontend PWA cache propagation" |
 | PostgreSQL | `pgvector/pgvector:pg16` | pgvector for embedding search. Single-node StatefulSet, now only for Paperless + the digital twin; the app DB runs on the HA CloudNativePG cluster — see "Postgres HA (CloudNativePG)" below |
 | Redis | `redis:7-alpine` | Message queue + cache (AOF enabled) |
 | Ollama | `ollama/ollama:latest` | LLM inference, requires GPU |
 | SearXNG | `searxng/searxng` (digest-pinned, == `2026.8.29`) | In-cluster metasearch. Engine set tuned for a datacenter egress IP (scraper engines CAPTCHA-block → backbone is Bing + Google-CSE, the rest best-effort; limiter stays OFF — it rejects the backend's `format=json`). **Per-instance — see note below.** |
-| DLNA-MCP | reuses backend image | Runs `/opt/venv/bin/renfield-mcp-dlna` as main entrypoint |
+| DLNA-MCP | `your-registry.example/renfield/dlna-mcp:v0.1.1` | Dedicated small image; ENTRYPOINT `renfield-mcp-dlna` (streamable-http) |
+| Samsung-MCP | `your-registry.example/renfield/samsung-mcp:v0.1.0` | hostNetwork Samsung TV MCP |
 | mDNS responder | `debian:bookworm-slim` | Installs avahi at container start; small, runs once per lifecycle |
 
 Harbor is the registry. A `harbor-pull-secret` of type `kubernetes.io/dockerconfigjson` lives in the renfield namespace and is referenced by every pod that pulls from there.
@@ -98,34 +107,58 @@ The backend image had ballooned to 7.5 GB because transitive deps in `docling`, 
 ```
 k8s/
 ├── namespace.yaml                  Namespace renfield
-├── secrets.yaml.example            12 app secrets + harbor-pull-secret (TEMPLATE)
+├── secrets.yaml.example            16 app secret keys + harbor-pull-secret (TEMPLATE)
 ├── configmap.yaml                  Env vars (endpoints, models, feature flags)
 ├── postgres.yaml                   StatefulSet + Service + PVC (single-node; still
 │                                    serves Paperless + digital-twin DBs)
 ├── cnpg/                            HA CloudNativePG track for the app DB (applied
 │                                    by hand, NOT in kustomization) — see below
 ├── redis.yaml                      Deployment + Service + PVC
-├── ollama.yaml                     Deployment (2 replicas, GPU-only workers,
-│                                    anti-affinity) + Service + model pre-pull Job
+├── ollama.yaml                     Deployment (1 replica, pinned to one GPU node, GPU
+│                                    via the DRA claim) + Service
+├── ollama-model-prepull-job.yaml   One-shot model pre-pull Job (by hand, NOT in
+│                                    kustomization)
 ├── searxng.yaml                    Deployment + Service + settings ConfigMap
 ├── dlna-mcp.yaml                   hostNetwork Deployment + ClusterIP Service
+├── samsung-mcp.yaml                Samsung TV MCP Deployment + Service
 ├── mdns-responder.yaml             hostNetwork Deployment (Avahi singleton)
 ├── backend.yaml                    Deployment + Service + PVC; mounts the
 │                                    renfield-mcp-config ConfigMap over
-│                                    /app/config/{mcp_servers,agent_roles,kg_scopes}.yaml
+│                                    /app/config/{mcp_servers,agent_roles,kg_scopes,mail_accounts}.yaml
+├── document-worker.yaml            Document worker (see DOCUMENT_WORKER_SPLIT.md)
+├── pdf-split-worker.yaml           PDF-split worker
+├── meeting-worker.yaml             Meeting-transcription worker (NOT in kustomization)
+├── shared-pvcs.yaml                RWX NFS PVCs shared by backend + workers
+├── redis-postgres-netpol.yaml      NetworkPolicy: only app pods reach Redis/Postgres
 ├── frontend.yaml                   Deployment + Service
 ├── ingress.yaml                    Two Ingresses: renfield-http (redirect) and
 │                                    renfield-https (TLS termination + routing)
 ├── middleware-https-redirect.yaml  Traefik Middleware CRD (namespace-scoped)
+├── backend-tts-cache-route.yaml    Plain-http IngressRoute for the DLNA TTS cache
 ├── alembic-upgrade-job.yaml        Opt-in Job (NOT applied by default) for
 │                                   incremental migrations. Carries NO namespace:
 │                                   field — one would override -n and migrate the
 │                                   WRONG instance. Pass -n explicitly.
-│                                    incremental migrations on an existing DB
+├── legacy-postgres-dump-cronjob.yaml  Nightly pg_dump of the legacy StatefulSet DBs
+│                                    (NOT in kustomization)
+├── kokoro-tts.yaml / speaches.yaml  Optional TTS/STT services (NOT in kustomization;
+│                                    speaches at replicas: 0)
+├── ami-embedding-eval-job.yaml     One-shot speaker-embedding eval Job (by hand)
+├── redis-auth.secret.example.yaml  Redis password Secret (TEMPLATE)
+├── renfield-env-private.secret.example.yaml  Per-instance private config (TEMPLATE)
+├── node-iscsi-update-guard.sh      Holds open-iscsi on Longhorn nodes (see incident)
 └── kustomization.yaml              `kubectl apply -k k8s/`
 ```
 
 ## Bootstrap vs. Migration — Fresh Install Story
+
+> **As of 2026-12-08:** superseded. `init_db()` (`src/backend/services/database.py`) no
+> longer runs `create_all`. An **empty** database is stamped to the revision before the
+> schema baseline (`pc20260926_schema_baseline`) and then run through `alembic upgrade head`,
+> so the baseline creates tables and raw-SQL indexes alike. An **existing** database is
+> never migrated at startup: migrations run as their own Job **before** the rollout
+> (`bin/deploy-production.sh … --migrate`, which runs the alembic-upgrade Job with the
+> new image). The text below is the earlier state.
 
 Renfield's database bootstrap is **not** `alembic upgrade head`. Old prod used `Base.metadata.create_all()` at startup to materialise the schema from SQLAlchemy models, and applied individual alembic migrations later on top of an already-populated DB. The 41-migration history cannot replay from an empty DB because the baseline revision (`9a0d8ccea5b0`) is an empty stub — all subsequent migrations assume a rich pre-existing schema.
 
@@ -178,7 +211,7 @@ Scope + status:
 Both clusters went down for ~21.5 h. Worth reading before touching node packages
 or the WAL sizing:
 
-1. `apt-daily-upgrade` restarted `iscsid` on k8s-gpu-1 and k8s-gpu-2
+1. `apt-daily-upgrade` restarted `iscsid` on gpu-node-1 and gpu-node-2
    (06:17:44 / 06:19:39 UTC). Longhorn attaches **every** volume through that
    initiator, so the sessions tore down and replicas faulted seconds later.
 2. `longhorn-pg` runs `numberOfReplicas: 1` (PG replicates at its own layer), so
@@ -200,6 +233,12 @@ unable to reschedule the faulted replica in the first place).
 Still open: **alerting**. Nothing noticed for 21.5 hours. That gap matters more
 than any of the above.
 
+*As of 2026-12-08:* the scheduled-task engine now alerts once per streak of
+consecutive task failures (with a recovery notice), and the built-in task
+"Externe Erreichbarkeitsprüfung" (`watchdog`, targets in `WATCHDOG_TARGETS`)
+probes configured endpoints and feeds that alerting. See
+`.claude/rules/scheduled-tasks.md`.
+
 > **Auth-on instances (`AUTH_ENABLED=true` / `RENFIELD_ENV=production`):** the v2.20.0 boot
 > guard (`fail_closed_on_insecure_jwt_key`) validates `SECRET_KEY` at `Settings()` init, which
 > fires for *every* backend-image workload — not just the API, but the `document-worker` and the
@@ -220,13 +259,16 @@ The `renfield-secrets` Secret holds:
 | `secret-key` | FastAPI session signing key |
 | `default-admin-password` | Initial admin password (surface once; rotate on first login) |
 | `home-assistant-token` | HA long-lived access token |
-| `openweather-api-key` | OpenWeather API key (for the weather MCP) |
+| `openweather-api-key` | OpenWeather API key — injected, but no current consumer (the weather MCP uses Open-Meteo, no key) |
 | `newsapi-key` | NewsAPI |
 | `jellyfin-api-key` / `jellyfin-token` / `jellyfin-base-url` / `jellyfin-user-id` | Jellyfin |
 | `n8n-api-key` | n8n workflow API |
 | `paperless-api-token` | Paperless-ngx |
 | `mail-regfish-password` | Email (Regfish) |
 | `mail-primary-password` | Primary mail account (IMAP/SMTP, read by the backend + mail MCP) |
+| `internal-auth-verify-secret` | Optional; gates `POST /api/internal/auth/verify` — must match the voice-server side (see `SECRETS_MANAGEMENT.md`) |
+| `llm-openai-api-key` | Optional; key for an OpenAI-compatible LLM endpoint (llama-server accepts any non-empty string) |
+| `secret-key-previous` | Optional; previous signing key during a `SECRET_KEY` rotation |
 | `presence-webhook-secret` | Shared secret signed into the `X-Webhook-Secret` header when the backend dispatches presence events to `PRESENCE_WEBHOOK_URL` — only required if presence webhooks are enabled |
 
 Apply imperatively with real values rather than committing `secrets.yaml`:
@@ -243,13 +285,13 @@ kubectl -n renfield create secret generic renfield-secrets \
 Environment variables in `renfield-env` (excerpt):
 
 ```yaml
-DATABASE_URL: postgresql+asyncpg://renfield:…@postgres:5432/renfield
+DATABASE_URL: postgresql+asyncpg://renfield:…@renfield-pg-r1-rw:5432/renfield   # CNPG primary
 OLLAMA_URL: http://ollama:11434
 REDIS_URL: redis://redis:6379
 DLNA_MCP_URL: http://dlna-mcp:9091/mcp
 SEARXNG_API_URL: http://searxng:8080   # this instance's own SearXNG (xidra → searxng.renfield-xidra.svc)
-HOME_ASSISTANT_URL: http://192.168.1.80:8123
-JELLYFIN_URL: http://192.168.1.123:8096
+HOME_ASSISTANT_URL: http://192.0.2.80:8123
+JELLYFIN_URL: http://192.0.2.123:8096
 OLLAMA_CHAT_MODEL: qwen3:14b
 OLLAMA_EMBED_MODEL: qwen3-embedding:4b
 # + feature flags (AGENT_ENABLED, MCP_ENABLED, *_MCP_ENABLED, RAG_ENABLED, …)
@@ -258,9 +300,11 @@ OLLAMA_EMBED_MODEL: qwen3-embedding:4b
 
 A separate ConfigMap `renfield-mcp-config` provides the runtime versions of `mcp_servers.yaml`, `agent_roles.yaml`, `kg_scopes.yaml`, and `mail_accounts.yaml` mounted at `/app/config/`. The image no longer ships duplicates of these files (#437) — the ConfigMap is the only source on the cluster, the top-level `config/` directory is the only source in the repo. Rebuild the ConfigMap from `config/*.yaml` whenever the top-level files change.
 
+> **`kg_scopes.yaml`:** the code no longer reads it and `config/` no longer carries it, but `backend.yaml` and the worker manifests still mount the key by `subPath` — so the ConfigMap must still have a `kg_scopes.yaml` key (an existing one, or an empty file), or the pods hang in `ContainerCreating`. The `--from-file=config/kg_scopes.yaml` lines below fail on a fresh checkout for that reason.
+
 ## TLS / HTTPS
 
-- Self-signed cert generated locally (CN=`renfield.local`, SANs include `*.renfield.local` and `192.168.1.230`) stored as `renfield-tls`.
+- Self-signed cert generated locally (CN=`renfield.local`, SANs include `*.renfield.local` and `192.0.2.230`) stored as `renfield-tls`.
 - Traefik's `websecure` entrypoint on `:443` is configured cluster-wide (`private_k8s/traefik.yaml`).
 - `renfield-http` ingress matches only the `web` entrypoint and attaches the `https-redirect` Middleware (`RedirectScheme { scheme: https, permanent: true }`).
 - `renfield-https` ingress matches only `websecure` and carries the `spec.tls` block + `router.tls: "true"` annotation.
@@ -270,13 +314,13 @@ A follow-up will introduce cert-manager with Let's Encrypt.
 
 ## LAN DNS
 
-Satellites and browsers resolve `renfield.local` via multicast DNS. The `mdns-responder` pod runs Avahi on a worker's host network and publishes `renfield.local → 192.168.1.230`; it is a singleton (only one Avahi per name on the LAN).
+Satellites and browsers resolve `renfield.local` via multicast DNS. The `mdns-responder` pod runs Avahi on a worker's host network and publishes `renfield.local → 192.0.2.230`; it is a singleton (only one Avahi per name on the LAN).
 
 For clients whose resolvers bypass mDNS (e.g., `getent hosts renfield.local` via DNS-only on some systems), the site's upstream DNS also carries the record.
 
 ## Cross-cluster service exposure (LLM / voice)
 
-Some GPU-backed services in the `renfield` namespace are exposed to **other clusters** on the LAN over Traefik `*.test.local` hostnames (VIP `192.168.1.230`), not just to in-cluster pods. Today the external consumer is the **Reva** prod cluster (`10.0.0.0/24`), which uses this cluster as its router/embeddings + voice tier:
+Some GPU-backed services in the `renfield` namespace are exposed to **other clusters** on the LAN over Traefik `*.test.local` hostnames (VIP `192.0.2.230`), not just to in-cluster pods. Today the external consumer is the **Reva** prod cluster (`10.0.0.0/24`), which uses this cluster as its router/embeddings + voice tier:
 
 | Hostname | Backend Service | Port | External consumer |
 |---|---|---|---|
@@ -285,8 +329,8 @@ Some GPU-backed services in the `renfield` namespace are exposed to **other clus
 
 The former `llama-agent.test.local` ingress (`llm-agent-external` → `llama-server-agent`) and the in-cluster
 `llama-server-agent` / `llama-server-embed` Deployments were retired on 2026-11-18: both sat at 0/0, the agent could
-not schedule (it requested 2 GPUs on k8s-gpu-1, which allocates none) and embeddings had long moved to Ollama. The
-chat/vision LLM runs **outside the cluster** on the 5090 host `cuda.local:8081` (see `docs/GPU_TOPOLOGY.md` §2).
+not schedule (it requested 2 GPUs on gpu-node-1, which allocates none) and embeddings had long moved to Ollama. The
+chat/vision LLM runs **outside the cluster** on the 5090 host `gpu-server.local:8081` (see `docs/GPU_TOPOLOGY.md` §2).
 
 > In-cluster Renfield (`backend`) reaches these same services via ClusterIP Services and does **not** use these ingresses: `ollama:11434`, and the shared voice-server through its anonymous listener `voice-server-anon.voice:8081` (the household's `VOICE_SERVER_URL` in `k8s/configmap.yaml`; fenced by a NetworkPolicy in namespace `voice`).
 >
@@ -329,7 +373,7 @@ kubectl -n renfield create secret generic renfield-secrets \
 # 4. TLS secret (self-signed for now)
 openssl req -x509 -nodes -newkey rsa:2048 -keyout tls.key -out tls.crt -days 3650 \
   -subj "/CN=renfield.local/O=Renfield" \
-  -addext "subjectAltName=DNS:renfield.local,DNS:*.renfield.local,IP:192.168.1.230"
+  -addext "subjectAltName=DNS:renfield.local,DNS:*.renfield.local,IP:192.0.2.230"
 kubectl -n renfield create secret tls renfield-tls --cert=tls.crt --key=tls.key
 rm tls.{crt,key}
 
@@ -364,7 +408,7 @@ kubectl -n renfield rollout restart deploy/backend
 kubectl -n renfield set image deploy/backend backend=your-registry.example/renfield/backend:v1.3.1
 ```
 
-When the new version contains migrations:
+When the new version contains migrations, the normal path is `bin/deploy-production.sh … --migrate` (it runs the Job below with the NEW image before the rollout and aborts when the image's head and the live revision diverge without `--migrate`). By hand:
 
 ```bash
 kubectl -n <namespace> apply -f k8s/alembic-upgrade-job.yaml
@@ -398,18 +442,16 @@ kubectl -n renfield rollout status deploy/backend
 kubectl -n renfield delete pvc renfield-data  # now unbound
 ```
 
-Ollama model pulls: drop the model into the NFS share at `192.168.1.9:/mnt/data/llm/.ollama/` and it becomes visible to both Ollama pods; the `ollama-model-prepull` Job can also be re-applied to pull a specific list.
+Ollama model pulls: drop the model into the NFS share at `192.0.2.9:/mnt/data/llm/.ollama/` and it becomes visible to the Ollama pod; the `ollama-model-prepull` Job can also be re-applied to pull a specific list.
 
 ## Not Yet Included
 
 - **cert-manager / real TLS certs** — current deploy uses self-signed
-- **Migration chain consolidation** — the 41-migration history is bypassed by `Base.metadata.create_all` for fresh installs; a clean baseline that replaces the empty stub is still pending
 - **HPA** — horizontal scaling for backend
-- **NetworkPolicy** — pod-to-pod traffic restrictions
-- **Backup** — the legacy single-node `postgres` PVC still has no backup (Longhorn
-  snapshot schedule pending). The **CNPG app-DB track adds real backups** (Barman
-  base backups + WAL archiving to Garage S3 for PITR, plus a nightly `pg_dump` →
-  NFS) once the Phase-4 cutover lands — see "Postgres HA (CloudNativePG)". Paperless
-  + twin DBs on the legacy StatefulSet remain unbacked until migrated.
+- **NetworkPolicy** — only Redis/Postgres ingress is restricted (`redis-postgres-netpol.yaml`); other pod-to-pod traffic is not
+- **Backup** — the app DB has real backups on CNPG (Barman base backups + WAL
+  archiving to Garage S3 for PITR, plus a nightly `pg_dump` → NFS) — see
+  "Postgres HA (CloudNativePG)". The databases left on the legacy StatefulSet get a
+  nightly `pg_dump -Fc` to NFS (`legacy-postgres-dump-cronjob.yaml`), no PITR.
 - **Evolution API / WhatsApp** — optional profile
 - **Satellite management CRDs** — rollout orchestration for Pi Zero fleet

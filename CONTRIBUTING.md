@@ -39,6 +39,9 @@ Thank you for your interest in contributing to Renfield! This guide will help yo
 
    # Standard
    docker compose up -d
+
+   # Add --profile ollama to either command to run Ollama in a container
+   # (otherwise point OLLAMA_URL in .env at an external instance)
    ```
 
 5. **Download an LLM model**
@@ -60,9 +63,9 @@ Thank you for your interest in contributing to Renfield! This guide will help yo
 
 ### Frontend (React/TypeScript)
 
-- **Linter:** ESLint — configured in `eslint.config.js`
+- **Linter:** ESLint — configured in `src/frontend/.eslintrc.cjs`
 - **Styling:** Tailwind CSS with `dark:` variants for dark mode
-- **i18n:** All user-facing strings via `react-i18next` (add to both `de.json` and `en.json`)
+- **i18n:** All user-facing strings via `react-i18next` (add to both `de.json` and `en.json`, and to `it.json` / `fr.json` where the neighbouring keys exist)
 
 ## Testing
 
@@ -74,6 +77,14 @@ make test-backend            # backend tests (pytest)
 make test-frontend-react     # frontend tests (Vitest + RTL)
 make test-coverage           # with coverage report
 ```
+
+The backend test database is **real PostgreSQL**, never sqlite. Without
+`RENFIELD_TEST_PG_URL` the `database` tests skip instead of passing on a
+substitute. `bin/run-backend-tests.sh <root> [pytest args]` (run inside the
+backend container) derives that URL for a dedicated test database
+(`renfield_test`, or a throwaway `renfield_test_<name>` with
+`RENFIELD_TEST_DB_SUFFIX=<name>`) and sets the pytest options; see its header.
+Backend lint runs `ruff` on the host via `bin/lint-backend.sh` (`make lint-backend`).
 
 ### Test markers
 
@@ -129,6 +140,30 @@ Longer description if needed.
 - `fix(satellite): handle reconnection after network loss (#15)`
 - `docs(readme): add satellite hardware guide`
 
+### Documentation and internal details
+
+Every commit brings its documentation with it: update the docs that describe
+what you changed in the same commit or the one right after it.
+
+The documentation is public, the deployment it describes is not. Before you
+commit, run:
+
+```bash
+bin/anonymize_docs.py          # report internal details in the docs
+bin/anonymize_docs.py --fix    # replace them with neutral values
+```
+
+It maps `192.168.x.y` into the documentation address ranges and
+`/Users/<name>/` to `~/`. Names of your own deployment (hosts, cluster,
+accounts) go into `bin/docs_anonymize_map.private` — copy
+`bin/docs_anonymize_map.private.example`; the file is gitignored. Code,
+manifests, changelogs and `CLAUDE.md` are out of scope. A line that must keep
+a matching value carries the marker `anonymize-ok`.
+
+To run it on every commit, call `bin/anonymize_docs.py --staged --fix` from a
+`pre-commit` hook: it fixes the staged docs and stages them again, and stops
+the commit when a file also has unstaged changes.
+
 ## Issue Labels
 
 | Label | Description |
@@ -152,7 +187,7 @@ All external integrations run via MCP servers. To add one:
 2. Add the server to `config/mcp_servers.yaml`
 3. Tools are auto-discovered as `mcp.<server>.<tool>` intents — no code changes needed
 
-See [CLAUDE.md](CLAUDE.md) for the full YAML schema and examples.
+See [.claude/skills/add-integration/SKILL.md](.claude/skills/add-integration/SKILL.md) and its [YAML field reference](.claude/skills/add-integration/references/yaml-fields.md) for the full schema and examples.
 
 ## Project Structure
 
@@ -162,15 +197,21 @@ renfield/
 │   ├── backend/          # Python FastAPI backend
 │   │   ├── api/          # Routes and WebSocket handlers
 │   │   ├── services/     # Business logic
+│   │   ├── ha_glue/      # Smart-home, media, presence, satellite glue
 │   │   ├── models/       # SQLAlchemy models
+│   │   ├── workers/      # Document, PDF-split, meeting workers
+│   │   ├── alembic/      # Database migrations
 │   │   └── utils/        # Config, helpers, hooks
 │   ├── frontend/         # React 18 + TypeScript + Vite
 │   │   └── src/
 │   │       ├── components/
 │   │       ├── pages/
-│   │       └── i18n/     # Translations (de.json, en.json)
+│   │       └── i18n/     # Translations (de, en, it, fr)
 │   └── satellite/        # Raspberry Pi satellite code
-├── config/               # MCP server config (YAML)
+├── voice-server/         # Shared STT/TTS/speaker service
+├── config/               # MCP servers + agent roles (YAML), monitoring
+├── k8s/                  # Kubernetes manifests
+├── bin/                  # Dev, test, deploy scripts
 ├── tests/                # All tests
 ├── docs/                 # Documentation
 └── docker-compose*.yml   # Docker Compose variants

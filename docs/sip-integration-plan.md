@@ -1,5 +1,9 @@
 # Telefonie (SIP / Asterisk)
 
+> **Stand 2026-12-08:** Phase 5 ist umgesetzt (#1696, `TELEPHONY_INBOUND_AGENT_ENABLED`, `services/telephony_call.py` /
+> `telephony_dialogue.py`) — anders als unten geplant ohne eigene Agent-Rolle: das Gespräch führt das Chat-Modell ohne
+> Werkzeuge, Benutzer und Gedächtnis. Phase 7 ist offen. Aktuelle Beschreibung: [FEATURES.md](FEATURES.md) → „Telefonie".
+
 Der vollständige Plan (Asterisk-Telefonanlage, Netz/Firewall, Phasen 0–7) und das Telephony-Gateway liegen in
 einem privaten Repo, weil sie Rufnummern und Infrastrukturdetails enthalten.
 

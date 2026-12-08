@@ -18,6 +18,8 @@ and the three kiosk WS-push refreshers (`kiosk_internal_health` 30s sub-tick,
 `kiosk_weather` 600s, `kiosk_peer_status` 60s — WS-delta loops coupled to the
 in-process `_kiosk_clients` hub, no operator value in the UI).
 
+*(Correction 2026-12-08: the follow-up below is done — `services/paperless_dedupe_tool.py` is the thin caller of
+`mcp.paperless.dedupe_documents`.)*
 **Phase-1 follow-up still open:** rewire the interactive `internal.paperless_dedupe`
 as a thin caller of `mcp.paperless.dedupe_documents` (Review D9) — the autonomous
 scheduled job already calls the MCP tool, so the new code has no fork; the
@@ -391,7 +393,7 @@ coordinated deploy.
 
 ## Verification
 
-- `.159`: engine/registry/handler + MCP tests green; existing scheduler tests
+- the build box: engine/registry/handler + MCP tests green; existing scheduler tests
   unaffected (Phases 1/2 are add-only).
 - Phase 3: per migrated job, assert the seed row + a tick invokes the same
   service fn + the gate re-check; no behavior change.

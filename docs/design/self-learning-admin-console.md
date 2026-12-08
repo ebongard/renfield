@@ -185,7 +185,7 @@ The eng review flagged the 8-file complexity smell and proposed two slim alterna
 - `tests/e2e/specs/admin-multi-user.spec.ts` — admin sees other users' drafts (auth_enabled=true mode)
 - `tests/e2e/specs/curator-merge.spec.ts` — two near-duplicate approved skills → curator merge → both archived/winner
 
-Open question: the v2.9.1 post-deploy smoke hit a Chromium DNS quirk that `/etc/hosts` didn't fix. The E2E suite needs a working Playwright `--host-resolver-rules` config — likely `--config <path>` with `browser.launchOptions.args = ["--host-resolver-rules=MAP renfield.local 192.168.1.230"]`. My first attempt at the schema didn't take effect (the user reconnected MCP but DNS errors persisted). Investigation needed: confirm actual schema from Playwright MCP source before relying on it. Tracked as P2 TODO.
+Open question: the v2.9.1 post-deploy smoke hit a Chromium DNS quirk that `/etc/hosts` didn't fix. The E2E suite needs a working Playwright `--host-resolver-rules` config — likely `--config <path>` with `browser.launchOptions.args = ["--host-resolver-rules=MAP renfield.local 192.0.2.230"]`. My first attempt at the schema didn't take effect (the user reconnected MCP but DNS errors persisted). Investigation needed: confirm actual schema from Playwright MCP source before relying on it. Tracked as P2 TODO.
 
 ## Implementation lanes (worktree parallelization)
 
@@ -218,7 +218,7 @@ Lane B depends on Lane A's routes being deployable to a dev cluster (or running 
 ## Failure modes flagged
 
 1. **Rolling restart outage** (~30-90s during alembic migration → backend rollout) — accepted, no SLA. Monitor for recovery once new pod is Ready.
-2. **Backfill on production data** — currently 0 rows in prod, but the migration is irreversible if it goes wrong. Recommended: run the migration on `.159` against a prod-cloned DB first.
+2. **Backfill on production data** — currently 0 rows in prod, but the migration is irreversible if it goes wrong. Recommended: run the migration on the build box against a prod-cloned DB first.
 3. **`would_have_injected` shadow log unbounded growth** — needs retention policy (probably 30 days). Add a job to prune. The P3 TODO captures the removal trigger.
 
 ## Deploy notes
@@ -234,9 +234,9 @@ Feature flags already set in `renfield-env` ConfigMap from v2.9.1 (SKILLS_ENABLE
 When resuming:
 
 1. `git checkout main && git pull`
-2. Verify v2.9.1 is still the latest deployed release (`kubectl --context renfield-private -n renfield get deploy backend -o jsonpath='{.spec.template.spec.containers[0].image}'`)
+2. Verify v2.9.1 is still the latest deployed release (`kubectl --context my-cluster -n renfield get deploy backend -o jsonpath='{.spec.template.spec.containers[0].image}'`)
 3. Check `agent_trajectories`, `tool_outcome_stats`, `procedural_skills` for any real burn-in data accumulated since v2.9.1 deployed — this informs whether the outside voice's "you don't have data yet" concern still applies
 4. Branch: `git checkout -b feat/self-learning-admin-console`
 5. Start with Lane A T1 (migration). Read `~/.gstack/projects/ebongard-renfield/tasks-eng-review-20260526-002004.jsonl` for the full per-task scope.
-6. Backend tests run on `.159` per `memory/reference_test_runner_159.md`. CI is intentionally non-functional.
+6. Backend tests run on the build box per `memory/reference_test_runner_159.md`. CI is intentionally non-functional.
 7. Once T13 + T14 backend+frontend tests are green, set up Lane C (Playwright) — investigate the host-resolver-rules config schema before committing time to specs.

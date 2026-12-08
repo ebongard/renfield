@@ -1,5 +1,10 @@
 # Auth: pluggable provider registry + HttpOnly-cookie session with CSRF
 
+**Status (2026-12-08): both seams built.** `AUTH_COOKIE_ENABLED` defaults to `false` and is on in the household since
+2026-11-27 (`k8s/configmap.yaml`, step P4 of `household-auth-on-cutover.md`). Still open from "Deferred" below:
+the SSO fragment handler (`utils/ssoFragment.ts`) and `POST /api/ws/token` both still exist. `SECRET_KEY` can now be
+rotated via `SECRET_KEY_PREVIOUS` (still no split). Invariants: `.claude/rules/auth.md`.
+
 Long form for two auth seams that used to be described only in `CLAUDE.md`: the pluggable
 login-provider registry (ebongard/renfield#591) and the JWT HttpOnly-cookie session with CSRF
 (`AUTH_COOKIE_ENABLED`, dark). The must-not-break invariants are condensed in `.claude/rules/auth.md`.

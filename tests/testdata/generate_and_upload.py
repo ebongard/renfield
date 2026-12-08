@@ -34,7 +34,7 @@ def main():
     print("\n[1/3] Creating/checking knowledge bases...")
     kb_work = ensure_kb_exists("Arbeit", "Berufliche Dokumente, Verträge, Emails")
     kb_private = ensure_kb_exists("Privat", "Private Dokumente, Rechnungen, Versicherungen")
-    kb_club = ensure_kb_exists("Vereinsarbeit", "TV Angermund 04 e.V. Vereinsdokumente")
+    kb_club = ensure_kb_exists("Vereinsarbeit", "TV Lindental 04 e.V. Vereinsdokumente")
     print(f"  Arbeit: KB {kb_work}")
     print(f"  Privat: KB {kb_private}")
     print(f"  Vereinsarbeit: KB {kb_club}")

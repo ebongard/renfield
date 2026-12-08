@@ -72,7 +72,7 @@ Die Zweig-Logik wird einmal zentral formuliert in `services/circle_sql.py` und i
 
 🛑 **Beide Hälften sind tragend.** Die Stufe allein genügt nicht: ohne die Bindung an `peer_users.circle_owner_id` sähe der Peer seine Stufe bei *jedem* Eigentümer der Instanz.
 
-🛑 **Seit 2026-10-27 (F-ID-3) gibt es im peer-bezogenen Zweig gar keine `asker_id` mehr.** Hier stand bis dahin: die föderierte `asker_id` sei `PeerUser.remote_user_id`, ein FK-gebundener lokaler `users.id`, der „im Single-User-Haushalt strukturell = Owner-ID" sei — und die bei der Paarung gesetzte `CircleMembership`-Zeile sei kollisionssicher. Beides stimmte nicht mehr: der Haushalt ist seit dem **2026-09-23** auth-on mit sieben Konten, und die Mitgliedschaft war die Kollision, nicht ihre Abwehr. Am 2026-10-27 brach genau das die erste echte Paarung — auf x-idra am Fremdschlüssel (500), im Haushalt still auf die falsche Person. Die Stufe steht jetzt als `peer_users.granted_tier` an der Paarung, und der Filter nennt den Peer, statt sich eine lokale Kennung zu leihen.
+🛑 **Seit 2026-10-27 (F-ID-3) gibt es im peer-bezogenen Zweig gar keine `asker_id` mehr.** Hier stand bis dahin: die föderierte `asker_id` sei `PeerUser.remote_user_id`, ein FK-gebundener lokaler `users.id`, der „im Single-User-Haushalt strukturell = Owner-ID" sei — und die bei der Paarung gesetzte `CircleMembership`-Zeile sei kollisionssicher. Beides stimmte nicht mehr: der Haushalt ist seit dem **2026-09-23** auth-on mit sieben Konten, und die Mitgliedschaft war die Kollision, nicht ihre Abwehr. Am 2026-10-27 brach genau das die erste echte Paarung — auf xidra am Fremdschlüssel (500), im Haushalt still auf die falsche Person. Die Stufe steht jetzt als `peer_users.granted_tier` an der Paarung, und der Filter nennt den Peer, statt sich eine lokale Kennung zu leihen.
 
 **Benutzen und Sehen einer Kopplung (`FEDERATION_PEERS_VISIBLE_TO_ALL`, standardmäßig aus).** Eine Kopplung gehört EINEM Konto (`peer_users.circle_owner_id`), aber jedes lokale Konto kann sie benutzen: die Fragerseite schlägt den Peer nur über `id` und `revoked_at IS NULL` nach. Die Liste (`GET /api/federation/peers`, Seite `/settings/circles/peers`) zeigte sie dagegen nur dem Eigentümer — wer eine Kopplung benutzen konnte, sah weder, dass es sie gibt, noch auf wessen Freigabe sie ruht. Mit dem Flag sieht jedes Konto alle aktiven Kopplungen der Instanz samt `paired_by`; widerrufen dürfen der Eigentümer und ein Konto mit `admin`. Aus = unverändert, byte-identische Antwort.
 
@@ -318,12 +318,12 @@ Jede „Informationseinheit" die einen Circle tragen soll, bekommt einen Eintrag
 
 ```
 atom_id           — UUID, primary key
-atom_type         — "document_chunk" | "kg_entity" | "kg_relation" | "conversation_memory"
-                    | "note" | "conversation" | "meeting" | ...
-source_table      — Name der Quell-Tabelle ("document_chunks", "kg_entities", ...)
+atom_type         — "kb_document" | "kg_node" | "kg_edge" | "conversation_memory"
+                    | "document_fact" | "procedural_skill" | "note" | "conversation" | "meeting"
+source_table      — Name der Quell-Tabelle ("documents", "kg_entities", ...)
 source_id         — ID in der Quell-Tabelle (Text, da heterogen)
 owner_user_id     — der Eigentümer
-policy            — JSON: {"circle_tier": 2, ...}
+policy            — JSON: {"tier": 2, ...}
 ```
 
 Die Quell-Tabellen tragen **denormalisiert** eine `circle_tier`- und `atom_id`-Spalte — nicht als Wahrheitsquelle, sondern als Performance-Abkürzung: das Retrieval kann in einem einzigen `JOIN` filtern, ohne jedes Mal über `atoms.policy` aufzulösen.
@@ -358,7 +358,7 @@ Die Review-Schlange wird **je Namens-Cluster** entschieden, nicht je Paar (`POST
 
 **Kontaktpunkte (#1240)** tragen ein eigenes `circle_tier = LEAST(Entität, source_tier)` ohne eigenes Atom; Grants wirken an der Entität (`contact_points_circles_filter` mit `source_id = cp.entity_id`), aber nur auf Werte mit `source_tier >= Entitäts-Tier` (`grant_guard_expr` in `circles_filter_clause`), gelesen wird immer zusätzlich durch den Entitätsfilter. `source_tier` sinkt mit einem privater gestellten Quelldokument, steigt bei automatischen Quellen nie. Regel: `services/contact_point_tier.py`.
 
-**Denormalisierte Spalten**: `document_chunks.circle_tier`, `document_chunks.atom_id`, dasselbe Paar auf `kg_entities`, `kg_relations`, `conversation_memories`.
+**Denormalisierte Spalten**: `documents.atom_id` + `documents.circle_tier` (Atom je Dokument; `document_chunks` tragen nur eine Kopie von `circle_tier`, kein `atom_id`), dasselbe Paar `atom_id` + `circle_tier` auf `kg_entities`, `kg_relations`, `conversation_memories`.
 
 ---
 
@@ -368,9 +368,9 @@ Jedes Subsystem, das Inhalte dem LLM präsentiert, wendet den Circle-Filter an:
 
 | Modul | Eingang | Filterstelle |
 |---|---|---|
-| `services/rag_retrieval.py` | `rag.search(query, user_id=asker)` | SQL-WHERE über `circle_sql.build_filter()` |
-| `services/kg_retrieval.py` | KG-Entity-Lookup aus Agent-Prompt | dieselbe `build_filter()`-Funktion |
-| `services/memory_retrieval.py` | `ConversationMemoryService.retrieve(user_id=asker)` | dito |
+| `services/rag_retrieval.py` | `rag.search(query, user_id=asker)` | SQL-WHERE über `circle_sql.document_chunks_circles_filter()` |
+| `services/kg_retrieval.py` | KG-Entity-Lookup aus Agent-Prompt | `kg_entities_circles_filter()` / `kg_relations_circles_filter()` |
+| `services/memory_retrieval.py` | `ConversationMemoryService.retrieve(user_id=asker)` | `conversation_memories_circles_filter()` |
 | `services/polymorphic_atom_store.py` | `/api/atoms` Cross-Source-Suche | Reciprocal Rank Fusion über alle vier Atom-Typen mit Filter pro Source |
 
 **Verhaltensänderung vor/nach Circles**: `ConversationMemoryService.retrieve()` respektiert nun Circle-Reichweite — Tier-2-Haushaltsmitglieder sehen die Memories der anderen auf Tier 2. Vorher war der Filter strikt `user_id == asker_id`. Aufrufer **müssen** `user_id=asker_id` übergeben; `None` reduziert im auth-enabled Modus auf `public` (Tier 4) allein.
@@ -393,7 +393,7 @@ Jedes Subsystem, das Inhalte dem LLM präsentiert, wendet den Circle-Filter an:
 |---|---|
 | `services/atom_service.py` | `upsert_atom`, Tier-Cascade, Atom-Löschung |
 | `services/circle_resolver.py` | `PolicyEvaluator` + Cache, Access-Checks außerhalb von SQL |
-| `services/circle_sql.py` | `build_filter(user_id)` — die zentrale WHERE-Klausel-Factory |
+| `services/circle_sql.py` | `circles_filter_clause()` — die zentrale WHERE-Klausel-Factory, dazu je Tabelle ein Wrapper (`*_circles_filter`) |
 | `services/polymorphic_atom_store.py` | Cross-Source-Retrieval mit RRF für `/api/atoms` |
 | `services/kb_shares_service.py` | KB-Freigabe: `kb_shares`-Zeile schreiben/entziehen, KB-Rechtestufe NUR aus `kb_shares` (#1446), Backfill aus Alt-Grants mit Verdachtsprüfung + `--adopt` |
 

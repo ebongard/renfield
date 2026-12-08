@@ -1,5 +1,10 @@
 # Structured Memory — KG canonicalization + subject attribution
 
+**Status (2026-12-08): as-built description.** Each part sits behind its own flag, all default `false`:
+`MEMORY_KG_BRIDGE_ENABLED`, `KG_RECONCILER_ENABLED`, `KG_CONFLATION_MONITOR_ENABLED`, `GRAPH_EXPANSION_ENABLED` (all on in
+the household, `k8s/configmap.yaml`); `MEMORY_SUBSUME_TO_KG` is off there, and a startup validator refuses it together with
+`AUTH_ENABLED=true`. Household-shared entities (#876, `kg-cross-user-canonicalization.md`) are not built.
+
 Structured Memory lifts personal memory from flat text onto the typed knowledge-graph (KG) substrate: entities are
 canonicalized (one live row per real-world thing, merges leave tombstones), every memory fact is bound to the subject
 it is about, and flat memories are bridged onto canonical entities so "Was weiß ich über X" becomes deterministic.

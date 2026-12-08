@@ -114,7 +114,7 @@ xidra's config lives in the `x-ren` repository).
    `Recreate` and gated on the LLM endpoint, so pre-check it is healthy. The task
    is `run_at_boot`, so the first real pass runs immediately.
 5. **Verify:**
-   - `calendar` appears in `GET /api/mcp/servers` with its tools;
+   - `calendar` appears in `GET /api/mcp/status` with its tools;
    - „Fristen-Kalender-Sync" in `/admin/scheduled-tasks` shows a run that is no
      longer `skipped: … is off`;
    - a user opens `/wissen/fristen`, the „Kalender-Sync" selector lists their

@@ -1,7 +1,9 @@
 # Voice Pipeline Design — Phase B (Streaming) and Phase C (Speech-to-Speech)
 
+> **As of 2026-12-08:** historical design record. Current state: ONE shared voice-server in the `voice` namespace (household via `VOICE_SERVER_URL`, anon tier); it also computes the speaker embeddings (ONNX ECAPA) — the backend's in-process SpeechBrain embeddings are off (`SPEAKER_INPROCESS_EMBEDDINGS_ENABLED=false`). Defaults in `voice-server/voice_server/config.py`: STT `Systran/faster-whisper-medium`, Piper voice `de_DE-thorsten-medium`. Releases: `voice-server/CHANGELOG.md` / `RELEASES.md`.
+
 > **Status:** Design v1.4, 2026-05-05. v1.3 → v1.4 lands the **Speaches build-vs-buy spike** (`docs/spike-speaches/`) and locks the verdict: **Build, not buy.** Custom voice-server stays. See § Changelog at the end.
-> **Hardware ready:** k8s-gpu-3 (RTX 4060 Ti 16 GB Ada Lovelace, sm_89), labeled `renfield.io/role=voice-llm`. NFS `/mnt/llm` mounted. Driver 580.142, CUDA 13.0.
+> **Hardware ready:** gpu-node-3 (RTX 4060 Ti 16 GB Ada Lovelace, sm_89), labeled `renfield.io/role=voice-llm`. NFS `/mnt/llm` mounted. Driver 580.142, CUDA 13.0.
 > **Companion:** [`tasks/todo.md`](../tasks/todo.md) § 0 ("Voice-Pipeline Streaming + GPU").
 
 ## Decisions (locked in 2026-05-05)
@@ -31,7 +33,7 @@ User direction: **no patches**. Phase B is the structural fix. Phase C is the ar
 
 ---
 
-## Phase B — Streaming Voice Pipeline on k8s-gpu-3
+## Phase B — Streaming Voice Pipeline on gpu-node-3
 
 ### Goals
 
@@ -58,7 +60,7 @@ Browser (Chrome/Safari)                    k8s cluster
   │  (mic)     │ ────────────────────────► │                                │
   └────────────┘                           │   ┌─────────────────────────┐  │
                                            │   │ voice-server pod         │  │
-  ┌────────────┐                           │   │   (k8s-gpu-3)            │  │
+  ┌────────────┐                           │   │   (gpu-node-3)            │  │
   │ MediaSrc.  │   wav chunks              │   │                          │  │
   │  Buffer    │ ◄──────────────────────── │   │  FastAPI + uvicorn       │  │
   │ (speaker)  │                           │   │  ├─ faster-whisper-CUDA  │  │
@@ -77,7 +79,7 @@ Browser (Chrome/Safari)                    k8s cluster
                                                           ▼
                                            ┌────────────────────────────────┐
                                            │  backend pod                   │
-                                           │   (k8s-gpu-2 or any worker)    │
+                                           │   (gpu-node-2 or any worker)    │
                                            │   /ws/chat (existing)          │
                                            │   delegates to voice via       │
                                            │   service DNS                  │
@@ -90,7 +92,7 @@ The voice-server is a **separate deployment from `backend`**, not a sidecar. Rea
 
 | Component | Choice | Rationale |
 |---|---|---|
-| Container base | `nvidia/cuda:13.0-runtime-ubuntu24.04` | matches `k8s-gpu-3`'s driver/CUDA |
+| Container base | `nvidia/cuda:13.0-runtime-ubuntu24.04` | matches `gpu-node-3`'s driver/CUDA |
 | Web framework | `fastapi` + `uvicorn` | matches the existing backend pattern |
 | ASGI WebSocket | `uvicorn[standard]` (`websockets` library) | standard, integrates with FastAPI |
 | **STT** | `faster-whisper` (CTranslate2) | 4-5× faster than `openai-whisper`, GPU-native, supports streaming |
@@ -165,7 +167,7 @@ The v1.0 budget understated Whisper-medium runtime — quoted 500-700 ms but D1 
 
 Still a >10× improvement on the current pipeline for long answers (90 s → ~4 s). The 3 s claim from v1.0 holds only for short commands; typical utterances land at 4-5 s.
 
-### VRAM accounting (k8s-gpu-3, 16 GB total)
+### VRAM accounting (gpu-node-3, 16 GB total)
 
 | Phase | Whisper-medium | ECAPA-TDNN | Piper / XTTS-v2 | Other (KV cache, buffers, CUDA runtime) | Total | Headroom |
 |---|---|---|---|---|---|---|
@@ -175,7 +177,7 @@ Still a >10× improvement on the current pipeline for long answers (90 s → ~4 
 
 **N4 fix:** STT and TTS *can* run concurrently on the GPU (CUDA multiplexes them transparently), but during overlap the active VRAM peaks at the sum of both inferences plus their KV/working buffers. In B.1 this is fine (~4 GB peak). In B.5 with XTTS-v2, simultaneous STT-inference + TTS-synthesis pushes into the ~8 GB range — still safe, but it's the reason we don't run multiple concurrent voice sessions on one pod. Pod scales by replicas if traffic grows.
 
-**Phase C is mutually exclusive with voice-server on the same GPU.** During the C spike, the voice-server pod is scaled to 0 (or pinned to a different node, but k8s-gpu-3 is the only GPU node available for voice today). After the spike: either C wins and replaces voice-server, or B continues and C is rolled back. This is documented as the **C.0 prerequisite** in the migration plan.
+**Phase C is mutually exclusive with voice-server on the same GPU.** During the C spike, the voice-server pod is scaled to 0 (or pinned to a different node, but gpu-node-3 is the only GPU node available for voice today). After the spike: either C wins and replaces voice-server, or B continues and C is rolled back. This is documented as the **C.0 prerequisite** in the migration plan.
 
 ### Container image layout
 
@@ -394,7 +396,7 @@ function useVoiceStream() {
 
     Asserts cosine similarity ≥ 0.999999 per sample (strict — empirically achieved 1.000000 in the probe). Runs in `make test-backend`. **CI-gate: B.1 image build is blocked if any sample drifts.**
 
-    **Two-tier gate (review-cycle 3 GAP-2 fix):** the CI test runs CPU-FP32 vs CPU-FP32 — that's all the backend pod has. Production voice-server runs CPU-FP32 features + **GPU-int8_float16** embedding ONNX. Quantization drift is a separate axis untested by the CI gate. A second gate runs on the `.159` build box right after image build, before Harbor push: same fixtures, same ground truth, but the exported ONNX runs through `onnxruntime-gpu` with `int8_float16`. Tolerance: cosine ≥ 0.99 (looser, accommodates legitimate int8 drift). The Harbor push is blocked if this gate fails — at that point we drop to FP16 (less aggressive quantization) or fall back to bundling speechbrain in the image. The build script (see § Distribution pipeline) wires this in.
+    **Two-tier gate (review-cycle 3 GAP-2 fix):** the CI test runs CPU-FP32 vs CPU-FP32 — that's all the backend pod has. Production voice-server runs CPU-FP32 features + **GPU-int8_float16** embedding ONNX. Quantization drift is a separate axis untested by the CI gate. A second gate runs on the build box right after image build, before Harbor push: same fixtures, same ground truth, but the exported ONNX runs through `onnxruntime-gpu` with `int8_float16`. Tolerance: cosine ≥ 0.99 (looser, accommodates legitimate int8 drift). The Harbor push is blocked if this gate fails — at that point we drop to FP16 (less aggressive quantization) or fall back to bundling speechbrain in the image. The build script (see § Distribution pipeline) wires this in.
 
 2. **B.1 — Build voice-server image** (Piper TTS, ECAPA-TDNN ONNX, faster-whisper-medium per D1). Stand it up, smoke-test directly via `kubectl port-forward` and a manual Python WebSocket client (no frontend changes yet). Verify `final_transcript` events include valid `speaker_embedding` arrays.
 
@@ -521,20 +523,20 @@ The doc through v1.1 was silent on tests. Renfield's `CLAUDE.md` requires tests 
 
 The voice-server is a new container artifact. The existing `deploy-production` skill knows about `backend` and `frontend` images; voice-server needs the same flow extended.
 
-**Build (on `.159` build box, mirroring backend pattern):**
+**Build (on build box, mirroring backend pattern):**
 
 ```bash
 # Mirror of the backend rsync-and-build flow from .claude/skills/deploy-production/SKILL.md
 TAG=v0.1.0
-ssh evdb@192.168.1.159 "rm -rf /tmp/voice-server-build-${TAG}; mkdir -p /tmp/voice-server-build-${TAG}"
-rsync -avz voice-server/ evdb@192.168.1.159:/tmp/voice-server-build-${TAG}/
-ssh evdb@192.168.1.159 "cd /tmp/voice-server-build-${TAG} && \
+ssh user@192.0.2.159 "rm -rf /tmp/voice-server-build-${TAG}; mkdir -p /tmp/voice-server-build-${TAG}"
+rsync -avz voice-server/ user@192.0.2.159:/tmp/voice-server-build-${TAG}/
+ssh user@192.0.2.159 "cd /tmp/voice-server-build-${TAG} && \
   docker build -t your-registry.example/renfield/voice-server:${TAG} \
                 -t your-registry.example/renfield/voice-server:latest .
 
 # GPU-side parity gate (review-cycle 3 GAP-2 fix) — runs before push.
 # Validates the freshly-built image against tests/fixtures/speaker/ on the
-# .159 GPU. Tolerance: cosine ≥ 0.99 (looser than CI gate's 0.999999 to
+# the build box GPU. Tolerance: cosine ≥ 0.99 (looser than CI gate's 0.999999 to
 # accommodate legitimate int8_float16 drift). If it fails, drop to FP16
 # or fall back to bundling speechbrain in the voice-server image.
 docker run --rm --gpus all \
@@ -652,7 +654,7 @@ Renfield should migrate to a speech-native model when:
 
 ### Migration path (when ready)
 
-1. **C.1 — Add the speech-native model behind a feature flag** as a third pod on `k8s-gpu-3` (replacing voice-server, since both can't share the GPU). The voice-server pod and the speech-native pod are two deployments behind the same `voice` service; pick at deploy-time.
+1. **C.1 — Add the speech-native model behind a feature flag** as a third pod on `gpu-node-3` (replacing voice-server, since both can't share the GPU). The voice-server pod and the speech-native pod are two deployments behind the same `voice` service; pick at deploy-time.
 2. **C.2 — Route voice-only chats** through the speech model, keep typed chats on the text-LLM. This is the dual-path safety net: complex agent tasks the speech model can't do go through the proven Qwen3.6 + tool path.
 3. **C.3 — A/B comparison** for 2-3 weeks, measure latency + quality + tool-call success rate.
 4. **C.4 — Cut over or roll back.** If the speech model is a clear win for voice and at least matches text-tier on tool-calls, retire the Phase B voice-server. Otherwise stay on B and reassess in 6 months.
@@ -666,7 +668,7 @@ Renfield should migrate to a speech-native model when:
 **Spike scope (2-3 days):**
 
 1. **C.0.1 — Qwen2.5-Omni-7B model card review + license validation.** Confirm Apache 2.0, German training-data coverage, tool-call format documented. Confirm AWQ-Int4 weights are released (otherwise quantize ourselves with `autoawq`, +1 day).
-2. **C.0.2 — Inference benchmark.** Stand up a parallel pod on `k8s-gpu-3`. **Voice-server pod is scaled to 0 during the spike** — both want the GPU exclusively. Run a fixed prompt-set:
+2. **C.0.2 — Inference benchmark.** Stand up a parallel pod on `gpu-node-3`. **Voice-server pod is scaled to 0 during the spike** — both want the GPU exclusively. Run a fixed prompt-set:
    - 10 short voice-only commands ("Schalte das Licht im Wohnzimmer ein", "Wie ist das Wetter?")
    - 5 multi-step tool-calling tasks ("Suche im Web nach …", "Lade dieses Dokument zu Paperless")
    - 5 long-form chat ("Erklär mir kurz wie eine Wärmepumpe funktioniert")
@@ -696,11 +698,11 @@ The risk that wasn't on v0's radar: **Qwen3-Omni hasn't shipped publicly as of 2
 
 ## Build vs Buy — Speaches spike (2026-05-05)
 
-Right before committing v1.3, the user asked the Layer-1 challenge: *"gibt es kein Opensource Voice Server den wir direkt einsetzen können?"* — at the precise moment we were about to commit a 7-9 day Custom-Plan. We paused and ran a 1-day spike against [`speaches-ai/speaches`](https://github.com/speaches-ai/speaches) on k8s-gpu-3.
+Right before committing v1.3, the user asked the Layer-1 challenge: *"gibt es kein Opensource Voice Server den wir direkt einsetzen können?"* — at the precise moment we were about to commit a 7-9 day Custom-Plan. We paused and ran a 1-day spike against [`speaches-ai/speaches`](https://github.com/speaches-ai/speaches) on gpu-node-3.
 
 ### What we tested
 
-Container `ghcr.io/speaches-ai/speaches:latest-cuda-12.6.3` deployed via `k8s/speaches.yaml` on k8s-gpu-3 with `nvidia.com/gpu: 1`, `securityContext.fsGroup: 1000`, longhorn-RWO PVC (NFS failed — read-only-ish for non-root containers, see § Findings). Two test surfaces:
+Container `ghcr.io/speaches-ai/speaches:latest-cuda-12.6.3` deployed via `k8s/speaches.yaml` on gpu-node-3 with `nvidia.com/gpu: 1`, `securityContext.fsGroup: 1000`, longhorn-RWO PVC (NFS failed — read-only-ish for non-root containers, see § Findings). Two test surfaces:
 - `/v1/audio/transcriptions` (Whisper) and `/v1/audio/speech` (Piper) HTTP — the conventional REST surface.
 - `/v1/realtime` WebSocket — the OpenAI-Realtime-API-shaped streaming surface.
 
@@ -753,7 +755,7 @@ Speaches has zero native speaker-rec. Three integration paths were analysed in `
 Custom voice-server (`renfield-voice-server` per § "Architecture" above) is the right call. The spike disproved the buy hypothesis on its strongest claim (Realtime-API maturity) while confirming three smaller things that *help the build*:
 
 1. **Model choices validated.** `Systran/faster-whisper-small` (or `medium`) + `speaches-ai/piper-de_DE-thorsten-medium` are confirmed correct, on real GPU, on real Renfield audio. Cold and warm latencies are in the budget the v1.3 § "Latency budget" promised.
-2. **k8s-gpu-3 voice tier works end-to-end.** GPU access, NFS mounts (with the longhorn workaround for sub-1000 UID containers), Traefik routing — all proven by Speaches' own deployment. De-risks B.1 manifest authoring.
+2. **gpu-node-3 voice tier works end-to-end.** GPU access, NFS mounts (with the longhorn workaround for sub-1000 UID containers), Traefik routing — all proven by Speaches' own deployment. De-risks B.1 manifest authoring.
 3. **The `LOOPBACK_HOST_URL` failure mode is a teaching example for our own implementation.** Don't share state between sub-routers via in-process ASGI clients; either monolithic FastAPI app with shared deps OR real HTTP. Voice-server's STT-and-ECAPA in one process avoids the entire class. Documented as a § "Anti-patterns to avoid" reference.
 
 ### What changes in the design as a result
@@ -782,7 +784,7 @@ User Layer-1 challenge ("gibt es kein Opensource Voice Server den wir direkt ein
 - Speaches Realtime-API: works only with `LOOPBACK_HOST_URL` env workaround (TODO in source); emits **single `completed` transcript event, no partials**.
 - Speaches has no speaker-rec; the only viable buy-path requires writing a custom WS proxy = the very thing buying was supposed to avoid.
 
-**Decision:** Build. Custom voice-server (D1-D5 as specified in v1.3). Speaches stays parked on k8s-gpu-3 for one more week as fallback during B.1 development. *(2026-09-20: the voice-server is live; `k8s/speaches.yaml` is still in the repo but not in `kustomization.yaml` — historical fallback only.)*
+**Decision:** Build. Custom voice-server (D1-D5 as specified in v1.3). Speaches stays parked on gpu-node-3 for one more week as fallback during B.1 development. *(2026-09-20: the voice-server is live; `k8s/speaches.yaml` is still in the repo but not in `kustomization.yaml` — historical fallback only.)*
 
 **New decision:**
 - **D6** — voice-server uses `faster-whisper` directly in streaming mode with `vad_filter=True`, emitting partial transcripts as decoder segments arrive. This is the streaming property Speaches' Realtime-API failed to deliver and is the core Phase B value-add.
@@ -831,7 +833,7 @@ Two parallel inputs landed in v1.3: an independent v1.2 review (`feature-dev:cod
 
 **New sections:**
 - **Testing strategy** — 6-row table mapping unit / integration / E2E tests to migration steps (B.1, B.3, B.4.a, B.4.b). ~4 days additional effort on top of B.1.0-B.4 implementation. Renfield's TDD project rule now visibly satisfied. CI gates documented (ECAPA parity gates B.1, all units gate Harbor push).
-- **Distribution pipeline** — voice-server image build path on `.159` mirrors backend. `deploy-production` skill update specified. Image-size budget pinned at 3 GB. Versioning policy (semver + pinned tags in manifest).
+- **Distribution pipeline** — voice-server image build path on the build box mirrors backend. `deploy-production` skill update specified. Image-size budget pinned at 3 GB. Versioning policy (semver + pinned tags in manifest).
 
 **Net effort change:** v1.1 estimated 3-4 days for B.1.0-B.4. v1.2 is **7-8 days** including the test strategy. B.5 unchanged at 1 day.
 
@@ -858,7 +860,7 @@ Independent review by `feature-dev:code-architect` agent against v1.0 surfaced 3
 
 **Net effort change:** v1.0 estimated 2-3 days for B.1-B.4. v1.1 is **3-4 days** (one extra day for ECAPA export + parity test + `/voice-chat` orchestrator rewrite). B.5 unchanged at 1 day.
 
-### v1.0 — 2026-05-05 — initial design after k8s-gpu-3 join
+### v1.0 — 2026-05-05 — initial design after gpu-node-3 join
 
 First draft. Three decisions locked: STT model = `medium`, TTS = Piper now/XTTS-v2 evaluate, Phase C = directly after Phase B. Architecture, latency budget, k8s manifest sketch, container layout, migration plan, Phase C analysis with model comparison.
 

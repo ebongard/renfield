@@ -1,8 +1,10 @@
 # Within-Turn-Contradiction Hit/Miss Analysis (2026-05-14)
 
+> **As of 2026-12-08:** historical analysis of the v1 extractor, which is still authoritative (the v2 extractor runs in shadow mode only; see [`docs/MEMORY_V1_BASELINE.md`](MEMORY_V1_BASELINE.md)). Current reference: [`.claude/rules/memory-extraction.md`](../.claude/rules/memory-extraction.md).
+
 Investigates the 4 within_turn_contradiction turns v1 correctly NOOPed
 vs the 19 it missed. Pattern is counter-intuitive: **v1's LLM
-(qwen3.6:latest on cuda.local) handles AMBIGUOUS turns reasonably but
+(qwen3.6:latest on gpu-server.local) handles AMBIGUOUS turns reasonably but
 extracts confidently on the CLEAREST retractions** — exactly inverted
 from what's useful.
 
@@ -141,6 +143,6 @@ qwen3.6-extraction-latency-tells-confidence (operational, confidence 8)
 |---|---|
 | Branch | feat/memory-arch-phase-0-baseline |
 | Commit | b26aa56 (the run that produced the JSON) |
-| LLM | qwen3.6:latest on cuda.local:11434 (Q4_K_M MoE, RTX 5090) |
+| LLM | qwen3.6:latest on gpu-server.local:11434 (Q4_K_M MoE, RTX 5090) |
 | Corpus turns | 23 within_turn_contradiction (15 reva + 8 renfield) |
 | Date | 2026-05-14 |

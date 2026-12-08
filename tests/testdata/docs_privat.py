@@ -2,13 +2,13 @@
 
 DOCS = [
     # 36
-    ("mietvertrag_stirkenbend.pdf", "Mietvertrag Am Stirkenbend 20",
+    ("mietvertrag_birkenhain.pdf", "Mietvertrag Am Birkenhain 20",
      """Mietvertrag
 
 Vermieter: Immo Düsseldorf GmbH, Königsallee 88, 40212 Düsseldorf
-Mieter: Erik van den Berg und Maria Musterfrau, Am Stirkenbend 20, 40489 Düsseldorf
+Mieter: Erik Bergmann und Maria Musterfrau, Am Birkenhain 20, 40999 Düsseldorf
 
-Mietobjekt: 3-Zimmer-Wohnung, Am Stirkenbend 20, 1. OG links, 40489 Düsseldorf-Angermund. Wohnfläche: 78 qm.
+Mietobjekt: 3-Zimmer-Wohnung, Am Birkenhain 20, 1. OG links, 40999 Düsseldorf-Lindental. Wohnfläche: 78 qm.
 
 Mietbeginn: 15.02.2020. Mietdauer: Unbefristet. Kündigungsfrist: 3 Monate.
 
@@ -21,14 +21,14 @@ Kaution: 2.850,00 Euro (3 Monats-Kaltmieten), hinterlegt auf Kautionskonto bei S
 
 Haustiere: Kleintierhaltung erlaubt, Hunde und Katzen nach Absprache.
 
-Unterschrieben am 20.01.2020 von Hans-Peter Krause (Geschäftsführer Immo Düsseldorf GmbH), Erik van den Berg und Maria Musterfrau."""),
+Unterschrieben am 20.01.2020 von Hans-Peter Krause (Geschäftsführer Immo Düsseldorf GmbH), Erik Bergmann und Maria Musterfrau."""),
 
     # 37
     ("nebenkostenabrechnung_2023.pdf", "Nebenkostenabrechnung 2023",
      """Immo Düsseldorf GmbH - Nebenkostenabrechnung
 
-Mieter: Erik van den Berg / Maria Musterfrau
-Objekt: Am Stirkenbend 20, 1. OG links, 40489 Düsseldorf
+Mieter: Erik Bergmann / Maria Musterfrau
+Objekt: Am Birkenhain 20, 1. OG links, 40999 Düsseldorf
 Abrechnungszeitraum: 01.01.2023 bis 31.12.2023
 
 Heizkosten: 1.245,00 Euro (Anteil: 680,00 Euro)
@@ -53,8 +53,8 @@ Höherweg 100, 40233 Düsseldorf
 
 Stromrechnung - Abschlagsabrechnung Q1/2024
 Kundennummer: SWD-2020-445566
-Verbrauchsstelle: Am Stirkenbend 20, 40489 Düsseldorf
-Kunde: Erik van den Berg
+Verbrauchsstelle: Am Birkenhain 20, 40999 Düsseldorf
+Kunde: Erik Bergmann
 
 Verbrauch Q1/2024: 820 kWh
 Arbeitspreis: 0,30 Euro/kWh = 246,00 Euro
@@ -77,8 +77,8 @@ Höherweg 100, 40233 Düsseldorf
 
 Jahresabrechnung Gas 2024
 Kundennummer: SWD-2020-445567
-Verbrauchsstelle: Am Stirkenbend 20, 40489 Düsseldorf
-Kunde: Erik van den Berg
+Verbrauchsstelle: Am Birkenhain 20, 40999 Düsseldorf
+Kunde: Erik Bergmann
 
 Verbrauch 2024: 12.500 kWh
 Arbeitspreis: 0,12 Euro/kWh = 1.500,00 Euro
@@ -103,7 +103,7 @@ Rechnung Nr. VF-2024-01-8834521
 Kundennummer: VF-DE-2020887744
 Rechnungsdatum: 05.02.2024
 
-Kunde: Erik van den Berg, Am Stirkenbend 20, 40489 Düsseldorf
+Kunde: Erik Bergmann, Am Birkenhain 20, 40999 Düsseldorf
 
 Abrechnungszeitraum: 01.01.2024 bis 31.01.2024
 
@@ -124,7 +124,7 @@ Riehler Straße 190, 50735 Köln
 
 Versicherungsschein - Privathaftpflichtversicherung
 
-Versicherungsnehmer: Erik van den Berg, Am Stirkenbend 20, 40489 Düsseldorf
+Versicherungsnehmer: Erik Bergmann, Am Birkenhain 20, 40999 Düsseldorf
 Mitversicherte Person: Maria Musterfrau (Lebenspartnerin, gleicher Haushalt)
 
 Versicherungs-Nr.: HP-2021-445566
@@ -140,7 +140,7 @@ Jahresbeitrag: 89,90 Euro
 
 Inkludiert: Schlüsselverlust (privat und beruflich), Gefälligkeitshandlungen, Mietsachschäden, Internet-Haftpflicht
 
-Betreuer: Agentur Schneider, Düsseldorf-Angermund"""),
+Betreuer: Agentur Schneider, Düsseldorf-Lindental"""),
 
     # 42
     ("versicherung_devk_kfz.docx", "DEVK KFZ-Versicherung VW Golf",
@@ -149,7 +149,7 @@ Riehler Straße 190, 50735 Köln
 
 Versicherungsschein - KFZ-Versicherung
 
-Versicherungsnehmer: Erik van den Berg, Am Stirkenbend 20, 40489 Düsseldorf
+Versicherungsnehmer: Erik Bergmann, Am Birkenhain 20, 40999 Düsseldorf
 Versicherungs-Nr.: KFZ-2023-778899
 
 Fahrzeug: VW Golf VII 1.5 TSI
@@ -163,11 +163,11 @@ Teilkasko: mit 150 Euro SB, Jahresbeitrag 187,00 Euro
 Gesamtjahresbeitrag: 599,00 Euro
 Zahlweise: Jährlich per Bankeinzug
 
-Stellplatz: Garage Am Stirkenbend 20
+Stellplatz: Garage Am Birkenhain 20
 Jährliche Fahrleistung: 12.000 km
 Nutzer: Versicherungsnehmer und Maria Musterfrau
 
-Betreuer: Agentur Schneider, Düsseldorf-Angermund"""),
+Betreuer: Agentur Schneider, Düsseldorf-Lindental"""),
 
     # 43
     ("versicherung_devk_hausrat.docx", "DEVK Hausratversicherung",
@@ -176,10 +176,10 @@ Riehler Straße 190, 50735 Köln
 
 Versicherungsschein - Hausratversicherung
 
-Versicherungsnehmer: Erik van den Berg, Am Stirkenbend 20, 40489 Düsseldorf
+Versicherungsnehmer: Erik Bergmann, Am Birkenhain 20, 40999 Düsseldorf
 Versicherungs-Nr.: HR-2020-334455
 
-Versicherungsort: Am Stirkenbend 20, 1. OG links, 40489 Düsseldorf
+Versicherungsort: Am Birkenhain 20, 1. OG links, 40999 Düsseldorf
 Wohnfläche: 78 qm
 
 Versicherungssumme: 45.000 Euro
@@ -197,19 +197,19 @@ Selbstbeteiligung: 250 Euro
 Jahresbeitrag: 178,00 Euro
 
 Vertragsbeginn: 15.02.2020
-Betreuer: Agentur Schneider, Düsseldorf-Angermund"""),
+Betreuer: Agentur Schneider, Düsseldorf-Lindental"""),
 
     # 44
     ("arztbrief_weber_checkup.pdf", "Arztbrief Dr. Weber Check-up",
      """Praxis Dr. med. Klaus Weber
 Facharzt für Allgemeinmedizin
-Am Markt 7, 40489 Düsseldorf-Angermund
+Am Markt 7, 40999 Düsseldorf-Lindental
 Tel.: 0211-408 7700
 
 Arztbrief / Befundbericht
 
-Patient: Erik van den Berg, geb. 12.05.1989
-Adresse: Am Stirkenbend 20, 40489 Düsseldorf
+Patient: Erik Bergmann, geb. 12.05.1989
+Adresse: Am Birkenhain 20, 40999 Düsseldorf
 Untersuchungsdatum: 08.04.2024
 
 Anlass: Gesundheits-Check-up (ab 35, alle 3 Jahre)
@@ -231,9 +231,9 @@ Dr. med. Klaus Weber"""),
     ("arztbrief_weber_grippaler_infekt.txt", "Befund grippaler Infekt Dr. Weber",
      """Praxis Dr. med. Klaus Weber
 Facharzt für Allgemeinmedizin
-Am Markt 7, 40489 Düsseldorf-Angermund
+Am Markt 7, 40999 Düsseldorf-Lindental
 
-Patient: Erik van den Berg, geb. 12.05.1989
+Patient: Erik Bergmann, geb. 12.05.1989
 Datum: 11.11.2024
 
 Diagnose: Akuter grippaler Infekt (J06.9)
@@ -252,11 +252,11 @@ Dr. med. Klaus Weber"""),
     # 46
     ("rezept_weber_antibiotika.txt", "Rezept Amoxicillin Dr. Weber",
      """Praxis Dr. med. Klaus Weber
-Am Markt 7, 40489 Düsseldorf-Angermund
+Am Markt 7, 40999 Düsseldorf-Lindental
 
 Rezept
 
-Patient: Erik van den Berg, geb. 12.05.1989
+Patient: Erik Bergmann, geb. 12.05.1989
 Versichertennummer: A123456789
 Krankenkasse: Techniker Krankenkasse
 
@@ -281,7 +281,7 @@ Einkommensteuerbescheid für 2023
 Steuernummer: 133/5124/0815
 Steuer-ID: 12 345 678 901
 
-Steuerpflichtiger: Erik van den Berg, Am Stirkenbend 20, 40489 Düsseldorf
+Steuerpflichtiger: Erik Bergmann, Am Birkenhain 20, 40999 Düsseldorf
 
 Einkünfte aus nichtselbständiger Arbeit: 72.000,00 Euro
 Werbungskosten: 3.845,00 Euro (tatsächlich nachgewiesen)
@@ -301,7 +301,7 @@ IBAN DE89 3005 0110 0012 3456 78"""),
 
     # 48
     ("steuererklaerung_2023_belege.xlsx", "Belegliste Steuererklärung 2023",
-     """Belegliste Steuererklärung 2023|Erik van den Berg
+     """Belegliste Steuererklärung 2023|Erik Bergmann
 Kategorie|Beschreibung|Betrag|Datum
 Werbungskosten|Fahrten Wohnung-Arbeit (230 Tage x 15km x 0,30 Euro)|1.035,00 Euro|Ganzjährig
 Werbungskosten|Arbeitsmittel (Monitor, Headset)|385,00 Euro|März 2023
@@ -309,7 +309,7 @@ Werbungskosten|Fachliteratur und Online-Kurse|245,00 Euro|Diverse
 Werbungskosten|Homeoffice-Pauschale (120 Tage x 6 Euro)|720,00 Euro|Ganzjährig
 Werbungskosten|Fortbildung Cloud Architecture|890,00 Euro (AG-Anteil abgezogen)|Sep 2023
 Werbungskosten|Reisekosten (nicht erstattet)|570,00 Euro|Diverse
-Sonderausgaben|Spenden TV Angermund 04 e.V.|240,00 Euro|Dez 2023
+Sonderausgaben|Spenden TV Lindental 04 e.V.|240,00 Euro|Dez 2023
 Sonderausgaben|Kirchensteuer|1.426,00 Euro|Ganzjährig
 Versicherungen|DEVK Haftpflicht|89,90 Euro|Apr 2023
 Versicherungen|DEVK Hausrat|178,00 Euro|Feb 2023
@@ -321,10 +321,10 @@ Summe gesamt||6.090,90 Euro|"""),
     ("kfz_kaufvertrag_golf.pdf", "Kaufvertrag VW Golf VII",
      """Kaufvertrag über ein gebrauchtes Kraftfahrzeug
 
-Verkäufer: Autohaus Müller GmbH, Angermunder Straße 55, 40489 Düsseldorf
+Verkäufer: Autohaus Müller GmbH, Lindentaler Straße 55, 40999 Düsseldorf
 Vertreten durch: Peter Müller, Geschäftsführer
 
-Käufer: Erik van den Berg, Am Stirkenbend 20, 40489 Düsseldorf
+Käufer: Erik Bergmann, Am Birkenhain 20, 40999 Düsseldorf
 
 Fahrzeug: VW Golf VII 1.5 TSI Comfortline
 Erstzulassung: 15.06.2019
@@ -339,16 +339,16 @@ Kaufpreis: 15.500,00 Euro (inkl. MwSt., Differenzbesteuerung)
 Gewährleistung: 12 Monate (Händlergarantie)
 
 Unterschrieben am 08.03.2023 in Düsseldorf.
-Peter Müller (Autohaus Müller) und Erik van den Berg"""),
+Peter Müller (Autohaus Müller) und Erik Bergmann"""),
 
     # 50
     ("kfz_inspektion_2024.txt", "Inspektionsbericht Autohaus Müller 2024",
      """Autohaus Müller GmbH
-Angermunder Straße 55, 40489 Düsseldorf
+Lindentaler Straße 55, 40999 Düsseldorf
 
 Inspektionsbericht
 
-Kunde: Erik van den Berg
+Kunde: Erik Bergmann
 Fahrzeug: VW Golf VII 1.5 TSI, Kennzeichen D-MB 2024
 Kilometerstand: 67.800 km
 Inspektionsdatum: 18.06.2024
@@ -375,7 +375,7 @@ Meister: Frank Zimmermann"""),
      """TÜV Rheinland
 Hauptuntersuchung nach § 29 StVZO
 
-Halter: Erik van den Berg, Am Stirkenbend 20, 40489 Düsseldorf
+Halter: Erik Bergmann, Am Birkenhain 20, 40999 Düsseldorf
 Fahrzeug: VW Golf VII 1.5 TSI
 Kennzeichen: D-MB 2024
 Fahrgestellnummer: WVWZZZAUZLW012345
@@ -400,7 +400,7 @@ Prüfgebühr: 89,50 Euro"""),
 Buchungsnummer: TUI-2024-DE-887744
 Buchungsdatum: 15.03.2024
 
-Reisende: Erik van den Berg und Maria Musterfrau
+Reisende: Erik Bergmann und Maria Musterfrau
 
 Reiseziel: Mallorca, Spanien
 Hotel: Sol y Mar Beach Resort, Palma de Mallorca (4 Sterne)
@@ -424,7 +424,7 @@ Reiseversicherung: DEVK Reiserücktrittsversicherung (separat abgeschlossen)""")
 Buchungsnummer: BC-2024-9912345
 Buchungsdatum: 05.09.2024
 
-Gast: Erik van den Berg
+Gast: Erik Bergmann
 Mitreisende: Maria Musterfrau
 
 Hotel: Hotel Sacher Wien, Philharmoniker Str. 4, 1010 Wien
@@ -446,7 +446,7 @@ Geplant: Schloss Schönbrunn, Stephansdom, Naschmarkt, Staatsoper"""),
     # 54
     ("email_maria_shoppinglist.txt", "Email Maria Musterfrau Einkaufsliste",
      """Von: Maria Musterfrau <maria.musterfrau@example.com>
-An: Erik van den Berg <erik.vandenberg@gmail.com>
+An: Erik Bergmann <erik.bergmann@gmail.com>
 Datum: 08.11.2024, 12:15
 Betreff: Einkaufsliste Geburtstagsfeier Samstag
 
@@ -479,7 +479,7 @@ Bussi, Maria"""),
     # 55
     ("email_maria_handwerker.txt", "Email Maria Musterfrau Handwerker Badezimmer",
      """Von: Maria Musterfrau <maria.musterfrau@example.com>
-An: Erik van den Berg <erik.vandenberg@gmail.com>
+An: Erik Bergmann <erik.bergmann@gmail.com>
 Datum: 22.01.2025, 18:30
 Betreff: Re: Handwerker Badezimmer
 
@@ -519,7 +519,7 @@ LG Maria"""),
 **Brutto:** 486,98 Euro
 **Bezahlt:** EC-Karte Sparkasse Düsseldorf
 
-*Lieferung am 14.10.2024, Aufbau in der Wohnung Am Stirkenbend 20*"""),
+*Lieferung am 14.10.2024, Aufbau in der Wohnung Am Birkenhain 20*"""),
 
     # 57
     ("rechnung_mediamarkt_laptop.md", "MediaMarkt Rechnung MacBook Air",
@@ -547,7 +547,7 @@ LG Maria"""),
     # 58
     ("kontoauszug_sparkasse_2024_01.xlsx", "Kontoauszug Sparkasse Januar 2024",
      """Kontoauszug|Sparkasse Düsseldorf|Januar 2024
-Kontoinhaber|Erik van den Berg
+Kontoinhaber|Erik Bergmann
 IBAN|DE89 3005 0110 0012 3456 78
 Auszugsnummer|2024/01
 
@@ -556,7 +556,7 @@ Datum|Buchungstext|Betrag
 02.01.2024|DEVK Versicherungen Sammelbuchung|-72,42 Euro
 03.01.2024|Gehalt TechNova GmbH|+3.486,30 Euro
 05.01.2024|Vodafone Kabel Deutschland|-59,49 Euro
-08.01.2024|REWE Düsseldorf-Angermund|-87,34 Euro
+08.01.2024|REWE Düsseldorf-Lindental|-87,34 Euro
 12.01.2024|Stadtwerke Düsseldorf Strom|-82,00 Euro
 12.01.2024|Stadtwerke Düsseldorf Gas|-150,00 Euro
 15.01.2024|Amazon.de Bestellung|-42,99 Euro
@@ -571,16 +571,16 @@ Saldo neu (31.01.2024)|3.901,96 Euro"""),
     # 59
     ("meldebescheinigung_duesseldorf.pdf", "Meldebescheinigung Düsseldorf",
      """Landeshauptstadt Düsseldorf
-Bürgerbüro Angermund
+Bürgerbüro Lindental
 
 Meldebescheinigung gemäß § 18 Bundesmeldegesetz (BMG)
 
-Name: van den Berg, Erik
+Name: Bergmann, Erik
 Geburtsdatum: 12.05.1989
 Geburtsort: Düsseldorf
 Staatsangehörigkeit: deutsch
 
-Aktuelle Wohnung (Hauptwohnung): Am Stirkenbend 20, 40489 Düsseldorf
+Aktuelle Wohnung (Hauptwohnung): Am Birkenhain 20, 40999 Düsseldorf
 Einzugsdatum: 15.02.2020
 
 Familienstand: ledig
@@ -592,11 +592,11 @@ Ausstellungsdatum: 10.01.2024
 Gebühr: 12,00 Euro
 Bezahlt: EC-Karte
 
-Stadt Düsseldorf, Bürgerbüro Angermund"""),
+Stadt Düsseldorf, Bürgerbüro Lindental"""),
 
     # 60
     ("haushaltsbuch_2024.xlsx", "Haushaltsbuch 2024",
-     """Haushaltsbuch 2024|Erik van den Berg & Maria Musterfrau
+     """Haushaltsbuch 2024|Erik Bergmann & Maria Musterfrau
 Monat|Miete|Strom/Gas|Internet|Versicherung|Lebensmittel|Transport|Freizeit|Sonstiges|Gesamt
 Januar|1.250|232|60|72|420|89|150|85|2.358
 Februar|1.250|232|60|72|380|95|200|120|2.409
@@ -623,7 +623,7 @@ Seriennummer: BSH-WM-2023-441289
 Kaufdatum: 03.03.2023
 Händler: MediaMarkt Düsseldorf Bilk
 
-Käufer: Erik van den Berg, Am Stirkenbend 20, 40489 Düsseldorf
+Käufer: Erik Bergmann, Am Birkenhain 20, 40999 Düsseldorf
 
 Herstellergarantie: 2 Jahre bis 03.03.2025
 Erweiterte Garantie (Bosch Extra-Garantie): 5 Jahre bis 03.03.2028
@@ -642,7 +642,7 @@ Online: www.bosch-home.com/de/service"""),
      """Deutsche Telekom AG
 Vertragszusammenfassung Mobilfunk
 
-Kunde: Erik van den Berg, Am Stirkenbend 20, 40489 Düsseldorf
+Kunde: Erik Bergmann, Am Birkenhain 20, 40999 Düsseldorf
 Kundennummer: TK-2024-882341
 Vertragsnummer: MF-2024-5567234
 
@@ -671,7 +671,7 @@ Filiale Düsseldorf Altstadt, Flinger Straße 38
 
 Kontaktlinsen-Rezept / Anpassprotokoll
 
-Kunde: Erik van den Berg
+Kunde: Erik Bergmann
 Datum: 22.08.2024
 
 Augenärztliche Verordnung von: Dr. med. Petra Sommer, Augenärztin, Düsseldorf
@@ -700,14 +700,14 @@ Nächste Kontrolle: Februar 2025"""),
     ("email_vermieter_reparatur.md", "Email Immo Düsseldorf Heizungsreparatur",
      """## Email an Vermieter
 
-**Von:** Erik van den Berg <erik.vandenberg@gmail.com>
+**Von:** Erik Bergmann <erik.bergmann@gmail.com>
 **An:** verwaltung@immo-duesseldorf.de
 **Datum:** 05.01.2025
-**Betreff:** Heizungsreparatur Am Stirkenbend 20, 1. OG links
+**Betreff:** Heizungsreparatur Am Birkenhain 20, 1. OG links
 
 Sehr geehrte Damen und Herren,
 
-seit dem 02.01.2025 funktioniert die Heizung im Schlafzimmer unserer Wohnung (Am Stirkenbend 20, 1. OG links) nicht mehr ordnungsgemäß. Der Heizkörper wird nur noch lauwarm, obwohl das Thermostat auf Stufe 5 steht.
+seit dem 02.01.2025 funktioniert die Heizung im Schlafzimmer unserer Wohnung (Am Birkenhain 20, 1. OG links) nicht mehr ordnungsgemäß. Der Heizkörper wird nur noch lauwarm, obwohl das Thermostat auf Stufe 5 steht.
 
 Bei den aktuellen Außentemperaturen von -5°C ist dies nicht tragbar. Wir bitten um schnellstmögliche Reparatur.
 
@@ -716,14 +716,14 @@ Erreichbarkeit: Mo-Fr 09:00-18:00 unter 0176-4435567 oder per Email. Meine Partn
 Mietvertrag: Seit 15.02.2020, Mieter-Nr. IMD-2020-0815
 
 Mit freundlichen Grüßen,
-Erik van den Berg"""),
+Erik Bergmann"""),
 
     # 65
     ("vollmacht_maria_musterfrau.docx", "Vorsorgevollmacht Maria Musterfrau",
      """Gegenseitige Vorsorgevollmacht
 
-Vollmachtgeber 1: Erik van den Berg, geb. 12.05.1989, Am Stirkenbend 20, 40489 Düsseldorf
-Vollmachtgeber 2: Maria Musterfrau, geb. 15.11.1990, Am Stirkenbend 20, 40489 Düsseldorf
+Vollmachtgeber 1: Erik Bergmann, geb. 12.05.1989, Am Birkenhain 20, 40999 Düsseldorf
+Vollmachtgeber 2: Maria Musterfrau, geb. 15.11.1990, Am Birkenhain 20, 40999 Düsseldorf
 
 Hiermit erteilen sich die Vollmachtgeber gegenseitig Vorsorgevollmacht für den Fall, dass sie aufgrund von Krankheit, Unfall oder Alter ihre Angelegenheiten nicht mehr selbst regeln können.
 
@@ -740,16 +740,16 @@ Diese Vollmacht gilt ab sofort und über den Tod hinaus.
 Erstellt am: 20.06.2023 in Düsseldorf
 Beglaubigt durch: Notar Dr. Wilhelm Hartmann, Düsseldorf
 
-Unterschriften: Erik van den Berg, Maria Musterfrau"""),
+Unterschriften: Erik Bergmann, Maria Musterfrau"""),
 
     # 66
     ("zahnarzt_rechnung_2024.pdf", "Zahnarztrechnung Dr. Petersen 2024",
      """Dr. med. dent. Sabine Petersen
 Zahnärztin
-Kaiserswerther Markt 3, 40489 Düsseldorf
+Kaiserswerther Markt 3, 40999 Düsseldorf
 
 Rechnung Nr. ZA-2024-0312
-Patient: Erik van den Berg, geb. 12.05.1989
+Patient: Erik Bergmann, geb. 12.05.1989
 Behandlungsdatum: 15.03.2024
 
 Leistungen:
@@ -766,7 +766,7 @@ Kassenanteil: über TK abgerechnet
 
 Bitte überweisen: 98,00 Euro
 Bankverbindung: Sparkasse Düsseldorf, IBAN DE45 3005 0110 0098 7654 32
-Verwendungszweck: ZA-2024-0312 van den Berg
+Verwendungszweck: ZA-2024-0312 Bergmann
 
 Nächster Termin: September 2024 (PZR + Kontrolle)"""),
 
@@ -776,8 +776,8 @@ Nächster Termin: September 2024 (PZR + Kontrolle)"""),
 
 **Beitragsservice von ARD, ZDF und Deutschlandradio**
 **Beitragsnummer:** 123-456-789-0
-**Beitragspflichtiger:** Erik van den Berg
-**Adresse:** Am Stirkenbend 20, 40489 Düsseldorf
+**Beitragspflichtiger:** Erik Bergmann
+**Adresse:** Am Birkenhain 20, 40999 Düsseldorf
 
 ### Beitragshöhe
 - Monatlich: 18,36 Euro
@@ -798,7 +798,7 @@ Nächster Termin: September 2024 (PZR + Kontrolle)"""),
     # 68
     ("email_nachbar_paketannahme.txt", "Email Nachbar Schmidt Paketannahme",
      """Von: Werner Schmidt <w.schmidt@t-online.de>
-An: Erik van den Berg <erik.vandenberg@gmail.com>
+An: Erik Bergmann <erik.bergmann@gmail.com>
 Datum: 20.12.2024, 14:30
 Betreff: Paket für euch angenommen
 
@@ -820,8 +820,8 @@ Münsterstraße 210, 40470 Düsseldorf
 
 Grundsteuermessbescheid / Grundsteuerbescheid 2024
 
-Steuerpflichtiger: Erik van den Berg (als Mieter - Umlage durch Vermieter)
-Objekt: Am Stirkenbend 20, 40489 Düsseldorf
+Steuerpflichtiger: Erik Bergmann (als Mieter - Umlage durch Vermieter)
+Objekt: Am Birkenhain 20, 40999 Düsseldorf
 
 Hinweis: Dieser Bescheid wird Ihnen zur Information zugestellt. Die Grundsteuer wird als Nebenkosten vom Vermieter (Immo Düsseldorf GmbH) umgelegt.
 
@@ -842,11 +842,11 @@ Rechtsbehelf: Einspruch innerhalb eines Monats nach Bekanntgabe"""),
 NaturStrom AG
 Parsevalstraße 11, 40468 Düsseldorf
 
-Kunde: Erik van den Berg
-Adresse: Am Stirkenbend 20, 40489 Düsseldorf
+Kunde: Erik Bergmann
+Adresse: Am Birkenhain 20, 40999 Düsseldorf
 Kundennummer: NS-2025-DE-334455
 
-Sehr geehrter Herr van den Berg,
+Sehr geehrter Herr Bergmann,
 
 wir bestätigen Ihren Wechsel zu NaturStrom zum 01.01.2025. Die Kündigung Ihres bisherigen Vertrags bei Stadtwerke Düsseldorf (Tarif Düsselstrom Basis) übernehmen wir für Sie.
 

@@ -13,7 +13,7 @@
 
 **Fehlerkette, beide Instanzen identisch:**
 1. `2026-09-11 06:20 UTC` — die Longhorn-Replica von `renfield-pg-3` (Daten + WAL,
-   beide Namespaces) auf **k8s-gpu-1** fällt aus → Volumes `faulted`.
+   beide Namespaces) auf **gpu-node-1** fällt aus → Volumes `faulted`.
    `longhorn-pg` hat `numberOfReplicas: 1` → kein Ersatz vorhanden.
 2. Longhorn kann keine neue Replica anlegen: die Disks auf gpu-1/gpu-2 stehen auf
    `Schedulable: False` (25-%-Mindestfreiraum unterschritten; VGs zu 100 % belegt).
@@ -86,8 +86,8 @@ Nur pg-3 ist verloren (Einzel-Replica, kein Ersatz) — wird neu aufgebaut.
 Nicht die zu kleinen Platten, sondern **`unattended-upgrades`**:
 
 ```
-11.09. 06:17:44  k8s-gpu-2  systemd: Stopping/Starting iscsid.service
-11.09. 06:19:39  k8s-gpu-1  systemd: Stopping/Starting iscsid.service
+11.09. 06:17:44  gpu-node-2  systemd: Stopping/Starting iscsid.service
+11.09. 06:19:39  gpu-node-1  systemd: Stopping/Starting iscsid.service
 11.09. 06:20:15  Longhorn:  Replicas von renfield-pg-3 faulted (beide Namespaces)
 11.09. 16:16:19  Postgres:  PANIC "No space left on device" (Haushalt)
 11.09. 16:17:30  Postgres:  dito (xidra)
@@ -166,7 +166,7 @@ vier Minuten.
       iscsid-Neustart überhaupt erst tödlich
 - [ ] `kubeadm`/`kubectl`/`kubelet` nur auf gpu-3 auf hold, nicht auf gpu-1/gpu-2
 - [ ] `archive_timeout: 5min` erzeugt 4,6 GB WAL/Tag im Leerlauf — prüfen
-- [ ] Paperless unter 192.168.1.162 antwortet mit HTTP 500 (separates Problem,
+- [ ] Paperless unter 192.0.2.162 antwortet mit HTTP 500 (separates Problem,
       fiel beim Neustart des geplanten Dedupe-Tasks auf)
 - [ ] Clusternamen tragen jetzt das `-r1`-Suffix — irgendwann zurückbenennen
 
@@ -175,7 +175,7 @@ vier Minuten.
 # Alarme und Funktionsprüfungen (Haushalt + xidra)
 
 Erhoben am 2026-09-12 aus zwei Ausfällen derselben Sitzung. Die
-infrastrukturnahen Punkte (Paperless-Container auf `192.168.1.162`, CNPG,
+infrastrukturnahen Punkte (Paperless-Container auf `192.0.2.162`, CNPG,
 Longhorn) liegen bewusst **nicht** hier, sondern in
 `private_k8s/tasks/todo-integrationen-2026-09-12.md`. Hier steht nur, was
 Renfield selbst betrifft — und das gilt für beide Instanzen gleichermaßen.
@@ -278,7 +278,7 @@ Dieser Punkt ist in Renfield allein nicht lösbar.
 ## Abgrenzung
 
 Nicht hier, sondern in `private_k8s`: der fehlende Healthcheck am
-Paperless-Container auf `192.168.1.162` (drei Tage `restart: unless-stopped`
+Paperless-Container auf `192.0.2.162` (drei Tage `restart: unless-stopped`
 auf einem Container, der ausschließlich HTTP 500 auslieferte), Alarme auf
 CNPG-Cluster-Zustand und WAL-Füllstand, sowie Longhorn-Replica-Ausfälle.
 
@@ -439,7 +439,7 @@ Zugleich löst das die Mehr-Replikat-Frage: die Engine serialisiert jede Aufgabe
       Hysterese, `per_user_auth`-Auslassung, Faltung in `_server_health`,
       Reihenfolge im Takt), `test_scheduled_task_failure_alerts.py` (Zähler,
       Schwelle, genau ein Alarm, Erholung), `test_watchdog.py`. Ausführung auf
-      `.159`.
+      the build box`.
 - [x] **Q4** Dokumentations-Durchgang vor dem Merge: `CLAUDE.md`,
       `docs/design/mcp-self-detection.md` (Phase 4 + Zeile in der
       Fehlermodus-Tabelle), `docs/ENVIRONMENT_VARIABLES.md`, `docs/FEATURES.md`,
