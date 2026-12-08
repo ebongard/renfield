@@ -15,9 +15,9 @@ pipeline:
   only unembedded ``parent`` chunks whose searchable children were all dropped at
   embed time — and enqueues a ``user_reindex`` worker task for each (purge +
   rebuild) — the same path as ``POST /api/knowledge/documents/{id}/reindex``. Gated
-  on ``Permission.RAG_MANAGE`` when auth is enabled (an authenticated low-privilege
-  user is refused; auth-off / unidentified-voice turns are allowed, matching the
-  platform's HA_CONTROL convention).
+  on ``Permission.RAG_MANAGE``: with authentication on, a turn without that
+  permission is refused, and so is one that carries no permissions at all (#1728);
+  with authentication off there is no permission model and the tool runs.
 
 "No searchable chunk" (not merely "no chunk rows") is the unifying invisibility
 predicate — see ``_searchable_chunk_subquery``. It closes the 2026-07 blind spot
@@ -593,10 +593,10 @@ async def reindex_documents(
     """Enqueue a reindex (purge + rebuild) for every completed doc with no searchable
     (embedded) chunk — zero-chunk AND parent-only docs (``_searchable_chunk_subquery``).
 
-    Gated on ``Permission.RAG_MANAGE`` when auth is enabled: ``user_permissions``
-    is None (auth-off OR unidentified voice turn) is allowed — matching the
-    platform's HA_CONTROL convention — but an authenticated user lacking
-    rag.manage is refused (a low-privilege member can't trigger a fleet re-OCR).
+    Gated on ``Permission.RAG_MANAGE`` when auth is enabled: a user lacking
+    rag.manage is refused (a low-privilege member can't trigger a fleet re-OCR),
+    and so is a turn that carries no permissions at all (#1728). With auth off
+    there is no permission model and the tool runs.
 
     Known limitation: a parent-only doc (produced parent chunks but every embedded
     child was dropped) is classified REPAIRABLE (``_unindexable_exists`` keys on
@@ -1146,8 +1146,8 @@ async def refile_to_paperless(
     OCRs (the OOM lesson). Flip-then-enqueue is safe: a failed enqueue leaves the
     doc ``pending``, which the periodic reconciler re-enqueues as a backstop.
 
-    Gated on ``Permission.RAG_MANAGE`` when auth is enabled (auth-off / unidentified
-    turn allowed; an authenticated low-privilege user is refused).
+    Gated on ``Permission.RAG_MANAGE`` when auth is enabled (a turn without the
+    permission, or without any permissions, is refused); auth off: no gate.
     """
     if lacks(user_permissions, Permission.RAG_MANAGE):
         return {

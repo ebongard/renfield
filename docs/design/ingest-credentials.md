@@ -153,8 +153,9 @@ scanner on the operator Mac writes an ordinary file and is unaffected.
 
 **Cutover is acknowledgement-based, not purely timed.** The previous token stays
 valid until the client successfully authenticates with the new one (proving it
-persisted the value), with `INGEST_CREDENTIAL_ROTATION_GRACE_SECONDS` as an
-upper bound rather than the primary mechanism. A timer alone would cut a client
+persisted the value), with `INGEST_CREDENTIAL_ROTATION_GRACE_SECONDS` (planned,
+not a setting today — see the settings table) as an upper bound rather than the
+primary mechanism. A timer alone would cut a client
 off that had not yet managed to write its file; waiting for proof of use does
 not.
 

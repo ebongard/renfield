@@ -325,7 +325,7 @@ docker compose -f docker-compose.prod.yml --profile ollama-gpu up -d
 
 # Whisper läuft dabei im Backend auf der CPU. Für Whisper auf der GPU die Override-Datei
 # dazunehmen (stellt den Dienst backend auf Dockerfile.gpu um, braucht das NVIDIA Container Toolkit):
-docker compose -f docker-compose.prod.yml -f docker-compose.gpu.yml --profile ollama-gpu up -d
+docker compose -f docker-compose.prod.yml -f docker-compose.gpu.yml --profile ollama-gpu up -d --build
 ```
 
 ### 7.2 Ohne GPU (CPU only)

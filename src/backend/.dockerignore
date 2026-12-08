@@ -1,8 +1,8 @@
 # Dockerignore for the backend image. The build context is src/backend/ (not
 # the repo root — see .claude/skills/deploy-production/SKILL.md).
 #
-# The three YAML files below are provided by the `renfield-mcp-config`
-# ConfigMap at runtime via subPath mounts. They must NOT ship in the image:
+# The YAML files below are provided by the `renfield-mcp-config` ConfigMap
+# at runtime via subPath mounts. They must NOT ship in the image:
 # kubelet subPath-mounting a file over a file works; over a directory or
 # missing path it fails with "not a directory". If a stray file or
 # directory with these names ends up in the build context (e.g. from
@@ -11,9 +11,11 @@
 # after the next deploy would crashloop on the mount.
 config/mcp_servers.yaml
 config/agent_roles.yaml
-config/kg_scopes.yaml
 config/mail_accounts.yaml
 config/mail_accounts.default.yaml
+# No longer mounted or read (#1733); kept out of the image so a leftover copy
+# on the build box is not baked in.
+config/kg_scopes.yaml
 # Instance-local MCP stanzas — mounted from the optional
 # `renfield-mcp-config-local` ConfigMap as a directory; never baked in.
 config/mcp.d/

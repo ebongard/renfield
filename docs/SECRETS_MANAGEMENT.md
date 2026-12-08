@@ -139,12 +139,12 @@ MCP-Server (stdio-Transport via `npx`) benötigen Secrets als Umgebungsvariablen
 - `newsapi_key` → News MCP (via `NEWSAPI_KEY` env)
 - `jellyfin_api_key` → Jellyfin MCP (via `JELLYFIN_API_KEY` env; die URL kommt aus `JELLYFIN_URL` in `.env`)
 - `jellyfin_user_id` → Jellyfin MCP (via `JELLYFIN_USER_ID` env)
-
-Die Injektion setzt jede Datei aus `/run/secrets/` als Variable mit großgeschriebenem Dateinamen. Die früheren Geheimnisse `openweather_api_key`, `jellyfin_token` und `jellyfin_base_url` sind entfernt (#1734): kein MCP-Server las sie (der Weather-MCP nutzt Open-Meteo ohne Key, der Jellyfin-MCP `JELLYFIN_URL`, `JELLYFIN_API_KEY` und `JELLYFIN_USER_ID`). Vorhandene Dateien unter `secrets/` und Schlüssel im Kubernetes-Secret stören nicht und können gelöscht werden.
 - `n8n_api_key` → n8n MCP (via `N8N_API_KEY` env)
 - `home_assistant_token` → HA MCP (via `HOME_ASSISTANT_TOKEN` auth header)
 - `paperless_api_token` → Paperless MCP (via `PAPERLESS_API_TOKEN` env)
 - `mail_primary_password` → Mail MCP (via `MAIL_PRIMARY_PASSWORD` env)
+
+Die Injektion setzt jede Datei aus `/run/secrets/` als Variable mit großgeschriebenem Dateinamen. Die früheren Geheimnisse `openweather_api_key`, `jellyfin_token` und `jellyfin_base_url` sind entfernt (#1734): kein MCP-Server las sie (der Weather-MCP nutzt Open-Meteo ohne Key, der Jellyfin-MCP `JELLYFIN_URL`, `JELLYFIN_API_KEY` und `JELLYFIN_USER_ID`). Vorhandene Dateien unter `secrets/` und Schlüssel im Kubernetes-Secret stören nicht und können gelöscht werden.
 
 **Nicht MCP-bezogen, aber vom Backend konsumiert:**
 - `presence_webhook_secret` → vom Backend direkt als `X-Webhook-Secret` Header gesetzt, wenn `PRESENCE_WEBHOOK_URL` konfiguriert ist. Geht an `ha_glue/services/presence_webhook.py::_dispatch`, dort via `.get_secret_value()` ausgelesen.

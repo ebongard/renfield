@@ -4,8 +4,13 @@
 # one. A second service cannot share the container name, the port and the
 # place in `depends_on` that frontend and nginx rely on (#1732).
 #
-#   docker compose -f docker-compose.yml      -f docker-compose.gpu.yml up -d
-#   docker compose -f docker-compose.prod.yml -f docker-compose.gpu.yml up -d
+#   docker compose -f docker-compose.yml      -f docker-compose.gpu.yml up -d --build
+#   docker compose -f docker-compose.prod.yml -f docker-compose.gpu.yml up -d --build
+#
+# `--build` matters on a host that already built the CPU backend: both
+# Dockerfiles produce the same image name, and without it the existing CPU
+# image is started. Every later compose call needs both -f flags as well;
+# bin/start.sh and bin/update.sh do not pass them.
 #
 # Needs the NVIDIA Container Toolkit on the host.
 #
@@ -19,6 +24,9 @@ services:
       dockerfile: Dockerfile.gpu
     environment:
       NVIDIA_VISIBLE_DEVICES: all
+      # Without these two the GPU image still runs Whisper on the CPU.
+      WHISPER_DEVICE: cuda
+      WHISPER_COMPUTE_TYPE: float16
     deploy:
       resources:
         reservations:
