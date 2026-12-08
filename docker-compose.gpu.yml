@@ -1,0 +1,36 @@
+# GPU override for the backend: Whisper on an NVIDIA GPU.
+#
+# This file changes the existing `backend` service instead of adding a second
+# one. A second service cannot share the container name, the port and the
+# place in `depends_on` that frontend and nginx rely on (#1732).
+#
+#   docker compose -f docker-compose.yml      -f docker-compose.gpu.yml up -d --build
+#   docker compose -f docker-compose.prod.yml -f docker-compose.gpu.yml up -d --build
+#
+# `--build` matters on a host that already built the CPU backend: both
+# Dockerfiles produce the same image name, and without it the existing CPU
+# image is started. Every later compose call needs both -f flags as well;
+# bin/start.sh and bin/update.sh do not pass them.
+#
+# Needs the NVIDIA Container Toolkit on the host.
+#
+# Known gap (#1737): Dockerfile.gpu does not build the vendored search MCP server
+# (mcp-server-searxng), which the CPU Dockerfile does. With SEARCH_ENABLED=true
+# the search server cannot start in this image; leave it off here.
+
+services:
+  backend:
+    build:
+      dockerfile: Dockerfile.gpu
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      # Without these two the GPU image still runs Whisper on the CPU.
+      WHISPER_DEVICE: cuda
+      WHISPER_COMPUTE_TYPE: float16
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

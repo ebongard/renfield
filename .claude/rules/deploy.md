@@ -27,9 +27,9 @@ Loaded only when a manifest or the deploy script is read. The runbook is the `de
   ANY apply; it cannot see fields that exist only live.
 - Never put a `namespace:` field into `k8s/alembic-upgrade-job.yaml` — it overrides `-n` and would silently migrate the
   wrong instance. Apply the Job BEFORE the rolling restart.
-- Never rebuild the `renfield-mcp-config` ConfigMap from files: `kg_scopes.yaml` is not in the repo and the live
-  `mail_accounts.yaml` is not the committed default. Swap ONLY the changed key. `mcp_servers.yaml`, `agent_roles.yaml`,
-  `kg_scopes.yaml`, `mail_accounts.yaml` are ConfigMap-served and must NEVER appear in the backend image.
+- Never rebuild the `renfield-mcp-config` ConfigMap from files: the live `mail_accounts.yaml` is not the committed
+  default. Swap ONLY the changed key. (`kg_scopes.yaml` is no longer mounted, #1733; a live ConfigMap may still carry
+  the key.) `mcp_servers.yaml`, `agent_roles.yaml`, `mail_accounts.yaml` are ConfigMap-served and must NEVER appear in the backend image.
 - Never `kubectl patch` the live `renfield-env` ConfigMap as the source of truth: edit `k8s/configmap.yaml`, commit,
   apply, then restart backend + workers. A live change that is not in git is a bug.
 - Never touch satellites from a deploy (Pi Zero SD cards brick on a bad restart) — see `.claude/rules/satellites.md`.

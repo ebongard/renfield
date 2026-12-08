@@ -119,7 +119,7 @@ Authorization: Bearer <current token>
 Authenticated by the credential being rotated: no admin session, no second
 channel. The old token is invalidated only after the client acknowledges, so a
 crash mid-rotation cannot lock the client out — **both tokens are accepted
-during a bounded overlap window** (`INGEST_CREDENTIAL_ROTATION_GRACE_SECONDS`),
+during a bounded overlap window** (`INGEST_CREDENTIAL_ROTATION_GRACE_SECONDS`, planned — see the note in the settings table),
 after which the old one is dropped. Without the overlap, a client that dies
 between "server rotated" and "client persisted" is permanently locked out and
 needs manual re-provisioning.
@@ -153,8 +153,9 @@ scanner on the operator Mac writes an ordinary file and is unaffected.
 
 **Cutover is acknowledgement-based, not purely timed.** The previous token stays
 valid until the client successfully authenticates with the new one (proving it
-persisted the value), with `INGEST_CREDENTIAL_ROTATION_GRACE_SECONDS` as an
-upper bound rather than the primary mechanism. A timer alone would cut a client
+persisted the value), with `INGEST_CREDENTIAL_ROTATION_GRACE_SECONDS` (planned,
+not a setting today — see the settings table) as an upper bound rather than the
+primary mechanism. A timer alone would cut a client
 off that had not yet managed to write its file; waiting for proof of use does
 not.
 
@@ -191,7 +192,7 @@ a time; the legacy credential is removed only once no client has used it, which
 | Key | Default | Meaning |
 |---|---|---|
 | `INGEST_CREDENTIALS_ENABLED` | `false` | Dark. Off ⇒ legacy path only |
-| `INGEST_CREDENTIAL_ROTATION_GRACE_SECONDS` | `300` | Old-token overlap window |
+| `INGEST_CREDENTIAL_ROTATION_GRACE_SECONDS` | `300` | Old-token overlap window. **As of 2026-12-08:** not a setting in the code; it was removed as unread (#1734) and comes back with the self-rotation phase that uses it |
 | `INGEST_CREDENTIAL_SELF_ROTATION_ENABLED` | `false` | Phase 3 |
 | `INGEST_CREDENTIAL_FILE` | *(client-side)* | Durable token path; env is bootstrap-only |
 

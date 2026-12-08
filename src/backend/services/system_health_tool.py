@@ -195,7 +195,7 @@ async def system_health(
     user_id: int | None = None,
     user_permissions: list[str] | None = None,
 ) -> dict:
-    """Read-only aggregate health report. ADMIN-gated (auth-off/unidentified allowed)."""
+    """Read-only aggregate health report. ADMIN-gated when auth is on; auth off: no gate."""
     if lacks(user_permissions, Permission.ADMIN):
         return {
             "success": False,

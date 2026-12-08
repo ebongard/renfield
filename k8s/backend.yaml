@@ -184,11 +184,6 @@ spec:
                 secretKeyRef:
                   name: renfield-secrets
                   key: home-assistant-token
-            - name: OPENWEATHER_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: renfield-secrets
-                  key: openweather-api-key
             # llama-server accepts any non-empty key today, but route the
             # value through a Secret so future swap-in of a real bearer
             # (vLLM, OpenAI, etc.) doesn't require a ConfigMap rewrite.
@@ -208,16 +203,6 @@ spec:
                 secretKeyRef:
                   name: renfield-secrets
                   key: jellyfin-api-key
-            - name: JELLYFIN_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: renfield-secrets
-                  key: jellyfin-token
-            - name: JELLYFIN_BASE_URL
-              valueFrom:
-                secretKeyRef:
-                  name: renfield-secrets
-                  key: jellyfin-base-url
             - name: JELLYFIN_USER_ID
               valueFrom:
                 secretKeyRef:
@@ -298,10 +283,6 @@ spec:
             - name: mcp-config
               mountPath: /app/config/agent_roles.yaml
               subPath: agent_roles.yaml
-              readOnly: true
-            - name: mcp-config
-              mountPath: /app/config/kg_scopes.yaml
-              subPath: kg_scopes.yaml
               readOnly: true
             # Silences the "Config file not found: /config/mail_accounts.yaml"
             # WARN from renfield-mcp-mail on startup. The shipped default

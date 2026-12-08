@@ -83,11 +83,8 @@ services:
       - home_assistant_token
       - secret_key
       - default_admin_password
-      - openweather_api_key
       - newsapi_key
       - jellyfin_api_key
-      - jellyfin_token
-      - jellyfin_base_url
       - n8n_api_key
       - paperless_api_token
       - mail_primary_password
@@ -124,74 +121,8 @@ services:
       retries: 3
       start_period: 60s
 
-  # Backend API with GPU support (for Whisper acceleration)
-  # Use with: docker compose --profile gpu up
-  backend-gpu:
-    build:
-      context: ./src/backend
-      dockerfile: Dockerfile.gpu
-    container_name: renfield-backend
-    env_file:
-      - .env
-    environment:
-      DATABASE_URL: postgresql://renfield:${POSTGRES_PASSWORD:-changeme}@postgres:5432/renfield
-      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
-      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434}
-      NVIDIA_VISIBLE_DEVICES: all
-      # Disable telemetry for MCP stdio servers (prevents banner on stdout)
-      DO_NOT_TRACK: "1"
-    secrets:
-      - postgres_password
-      - home_assistant_token
-      - secret_key
-      - default_admin_password
-      - openweather_api_key
-      - newsapi_key
-      - jellyfin_api_key
-      - jellyfin_token
-      - jellyfin_base_url
-      - n8n_api_key
-      - paperless_api_token
-      - mail_primary_password
-    volumes:
-      - ./src/backend:/app
-      - ./src/satellite:/app/satellite  # For OTA update package building
-      - ./tests:/tests
-      - ./config/mcp_servers.yaml:/app/config/mcp_servers.yaml:ro  # MCP server configuration
-      - ./config/agent_roles.yaml:/app/config/agent_roles.yaml:ro  # Agent role definitions
-      - ./config/mail_accounts.yaml:/config/mail_accounts.yaml:ro  # Email MCP account config
-      - ./config/calendar_accounts.yaml:/config/calendar_accounts.yaml:ro  # Calendar MCP account config
-      - ./data/wakeword-models:/app/wakeword-models:ro  # TFLite models for satellite download
-      - whisper_models:/root/.cache/whisper
-      - piper_models:/root/.local/share/piper
-      - huggingface_cache:/root/.cache/huggingface
-      - rag_uploads:/app/data/uploads
-      - calendar_tokens:/data/calendar  # Google Calendar token persistence
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    networks:
-      - renfield-network
-    ports:
-      - "127.0.0.1:8000:8000"
-    restart: unless-stopped
-    profiles:
-      - gpu
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 60s
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu]
+  # Whisper on the GPU: add the override file, which switches THIS service to
+  # Dockerfile.gpu and reserves the GPU — see docker-compose.gpu.yml.
 
   # Frontend Web-App
   frontend:
@@ -303,16 +234,10 @@ secrets:
     file: ./secrets/secret_key
   default_admin_password:
     file: ./secrets/default_admin_password
-  openweather_api_key:
-    file: ./secrets/openweather_api_key
   newsapi_key:
     file: ./secrets/newsapi_key
   jellyfin_api_key:
     file: ./secrets/jellyfin_api_key
-  jellyfin_token:
-    file: ./secrets/jellyfin_token
-  jellyfin_base_url:
-    file: ./secrets/jellyfin_base_url
   n8n_api_key:
     file: ./secrets/n8n_api_key
   paperless_api_token:

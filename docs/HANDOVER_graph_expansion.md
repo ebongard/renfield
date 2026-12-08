@@ -60,7 +60,7 @@ multi-hop answers without changing caller signatures.
 ### Non-goals (explicitly out of scope for this work)
 - **No new graph database.** Stay on Postgres.
 - **No bi-temporal / longitudinal rework** of edges or memories. That is a separate, later effort
-  (see §7, Phase 4, and the existing `PR_DRAFT_wissensbasis_longitudinal.md`). Coordinate; do not
+  (see §7, Phase 4, and the description of PR #558). Coordinate; do not
   collide.
 - **No community-detection / global-summarization** (Microsoft-GraphRAG "global query") in this PR.
 - **No change to the ReAct agent loop's contract.** `get_relevant_context` keeps its signature.
@@ -243,7 +243,7 @@ make test-coverage              # coverage (fail-under=50%)
 - `docs/SECOND_BRAIN.md` — the four information types, atoms layer, RRF retrieval, ingestion
 - `docs/CIRCLES.md` — tier model, tables, retrieval filter detail
 - `docs/FEDERATION_MULTI_PEER.md` — cross-instance queries
-- `PR_DRAFT_wissensbasis_longitudinal.md` — the temporal/longitudinal effort (Phase 4 territory)
+- The description of PR #558 (the file `PR_DRAFT_wissensbasis_longitudinal.md` was removed from the repository, #1734) — the temporal/longitudinal effort (Phase 4 territory)
 - `docs/ENVIRONMENT_VARIABLES.md` — where the new flag is documented
 
 ---

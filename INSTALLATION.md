@@ -82,7 +82,7 @@ HOME_ASSISTANT_URL=http://192.0.2.100:8123
 HOME_ASSISTANT_TOKEN=dein_long_lived_token
 
 # n8n (falls vorhanden)
-N8N_BASE_URL=http://192.0.2.100:5678
+N8N_API_URL=http://192.0.2.100:5678/api/v1
 
 # Frigate (falls vorhanden)
 FRIGATE_URL=http://192.0.2.100:5000
@@ -445,7 +445,15 @@ docker system prune -a
 
 ### GPU-beschleunigtes Whisper
 
-Whisper läuft im Standard-Backend auf der CPU. (`backend-gpu`, Profil `gpu`, ist für Whisper auf der GPU gedacht, trägt aber denselben `container_name` wie `backend` und kollidiert mit ihm; nginx hängt an `backend`.)
+Whisper läuft im Standard-Backend auf der CPU. Für Whisper auf einer NVIDIA-GPU kommt die Override-Datei `docker-compose.gpu.yml` dazu; sie stellt den Dienst `backend` auf `Dockerfile.gpu` um und reserviert die GPU:
+
+```bash
+docker compose -f docker-compose.prod.yml -f docker-compose.gpu.yml up -d --build
+```
+
+Die Override-Datei setzt auch `WHISPER_DEVICE=cuda` und `WHISPER_COMPUTE_TYPE=float16`. `--build` ist nötig, sobald auf dem Host schon das CPU-Backend gebaut wurde: beide Dockerfiles erzeugen denselben Image-Namen, ohne Neubau startet das vorhandene CPU-Image. Jeder spätere Compose-Aufruf braucht beide `-f`-Angaben; `bin/start.sh` und `bin/update.sh` geben sie nicht mit. Ein altes `--profile gpu` wird von Compose ohne Meldung ignoriert und startet das CPU-Backend.
+
+Voraussetzung ist das NVIDIA Container Toolkit auf dem Host. Einschränkung: Das GPU-Image baut den Such-Server (`mcp-server-searxng`) nicht mit; die Websuche lässt sich darin nicht einschalten (#1737). (Bis #1732 gab es dafür einen zweiten Dienst `backend-gpu` mit dem Profil `gpu`; er trug denselben Containernamen wie `backend` und konnte nicht starten.)
 
 ## Updates
 

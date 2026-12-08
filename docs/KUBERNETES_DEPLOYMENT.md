@@ -124,7 +124,7 @@ k8s/
 ├── mdns-responder.yaml             hostNetwork Deployment (Avahi singleton)
 ├── backend.yaml                    Deployment + Service + PVC; mounts the
 │                                    renfield-mcp-config ConfigMap over
-│                                    /app/config/{mcp_servers,agent_roles,kg_scopes,mail_accounts}.yaml
+│                                    /app/config/{mcp_servers,agent_roles,mail_accounts}.yaml
 ├── document-worker.yaml            Document worker (see DOCUMENT_WORKER_SPLIT.md)
 ├── pdf-split-worker.yaml           PDF-split worker
 ├── meeting-worker.yaml             Meeting-transcription worker (NOT in kustomization)
@@ -259,9 +259,8 @@ The `renfield-secrets` Secret holds:
 | `secret-key` | FastAPI session signing key |
 | `default-admin-password` | Initial admin password (surface once; rotate on first login) |
 | `home-assistant-token` | HA long-lived access token |
-| `openweather-api-key` | OpenWeather API key — injected, but no current consumer (the weather MCP uses Open-Meteo, no key) |
 | `newsapi-key` | NewsAPI |
-| `jellyfin-api-key` / `jellyfin-token` / `jellyfin-base-url` / `jellyfin-user-id` | Jellyfin |
+| `jellyfin-api-key` / `jellyfin-user-id` | Jellyfin |
 | `n8n-api-key` | n8n workflow API |
 | `paperless-api-token` | Paperless-ngx |
 | `mail-regfish-password` | Email (Regfish) |
@@ -298,9 +297,9 @@ OLLAMA_EMBED_MODEL: qwen3-embedding:4b
 # + satellite version (SATELLITE_LATEST_VERSION)
 ```
 
-A separate ConfigMap `renfield-mcp-config` provides the runtime versions of `mcp_servers.yaml`, `agent_roles.yaml`, `kg_scopes.yaml`, and `mail_accounts.yaml` mounted at `/app/config/`. The image no longer ships duplicates of these files (#437) — the ConfigMap is the only source on the cluster, the top-level `config/` directory is the only source in the repo. Rebuild the ConfigMap from `config/*.yaml` whenever the top-level files change.
+A separate ConfigMap `renfield-mcp-config` provides the runtime versions of `mcp_servers.yaml`, `agent_roles.yaml`, and `mail_accounts.yaml` mounted at `/app/config/`. The image no longer ships duplicates of these files (#437) — the ConfigMap is the only source on the cluster, the top-level `config/` directory is the only source in the repo. On a first install the ConfigMap is created from `config/*.yaml`. On an existing cluster never rebuild it from files (the live `mail_accounts.yaml` is not the committed default): swap only the changed key, as described in the `deploy-production` skill.
 
-> **`kg_scopes.yaml`:** the code no longer reads it and `config/` no longer carries it, but `backend.yaml` and the worker manifests still mount the key by `subPath` — so the ConfigMap must still have a `kg_scopes.yaml` key (an existing one, or an empty file), or the pods hang in `ContainerCreating`. The `--from-file=config/kg_scopes.yaml` lines below fail on a fresh checkout for that reason.
+> **`kg_scopes.yaml`:** no longer mounted (#1733). The code stopped reading it earlier; a ConfigMap of an existing cluster may still carry the key, which is harmless and can be removed once every deployment runs the manifests without the mount.
 
 ## TLS / HTTPS
 
@@ -384,7 +383,6 @@ rm tls.{crt,key}
 kubectl -n renfield create configmap renfield-mcp-config \
   --from-file=config/mcp_servers.yaml \
   --from-file=config/agent_roles.yaml \
-  --from-file=config/kg_scopes.yaml \
   --from-file=mail_accounts.yaml=config/mail_accounts.default.yaml
 
 # 6. Everything else via kustomize
@@ -426,7 +424,6 @@ manifests are applied — otherwise the pods get stuck in
 kubectl -n renfield create configmap renfield-mcp-config \
   --from-file=config/mcp_servers.yaml \
   --from-file=config/agent_roles.yaml \
-  --from-file=config/kg_scopes.yaml \
   --from-file=mail_accounts.yaml=config/mail_accounts.default.yaml \
   --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n renfield rollout restart deploy/backend

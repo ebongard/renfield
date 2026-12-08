@@ -66,9 +66,10 @@ CHAT_UPLOAD_TOOLS: dict = {
             "Do NOT pass file_content_base64 — the tool does that internally from "
             "real file bytes. Preferred over mcp.paperless.upload_document for "
             "user-attached files. "
-            "During the user's first 10 archives, this tool will return "
+            "For a user's first few archives this tool returns "
             "action_required=paperless_confirm with a preview for the user to "
-            "approve — relay the message verbatim to the user, then on their "
+            "approve instead of archiving right away. When it does, relay the "
+            "message verbatim to the user, then on their "
             "next message call internal.paperless_commit_upload with the "
             "confirm_token and the user's response."
         ),

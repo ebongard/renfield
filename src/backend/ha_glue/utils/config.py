@@ -176,13 +176,9 @@ class HaGlueSettings(BaseSettings):
     radio_enabled: bool = False
     tunein_partner_id: str = ""
 
-    # === Jellyfin ===
-    jellyfin_enabled: bool = False
-    jellyfin_url: str | None = None
-    jellyfin_base_url: str | None = None
-    jellyfin_api_key: SecretStr | None = None
-    jellyfin_token: SecretStr | None = None
-    jellyfin_user_id: str | None = None
+    # Jellyfin has no fields here: the MCP server reads JELLYFIN_ENABLED,
+    # JELLYFIN_URL, JELLYFIN_API_KEY and JELLYFIN_USER_ID from the environment
+    # through config/mcp_servers.yaml.
 
     # === Satellite OTA Updates ===
     # FALLBACK only. The authoritative latest version is read at runtime from the
