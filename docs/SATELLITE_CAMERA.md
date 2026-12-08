@@ -141,10 +141,11 @@ Candidate models:
 results in German. `minicpm-v` requires ~19 GB and partially offloads to CPU on 16 GB
 cards.
 
-**Production:** `qwen3-vl:8b` is served by the in-cluster `ollama` pod on `k8s-gpu-1`
-(RTX 5060 Ti, 16 GB) — `OLLAMA_VISION_URL` routes there, so no separate vision pod is
-needed. A single test-snapshot inference measured ~1 s end-to-end on the GPU; image-heavy
-scene descriptions with longer responses take proportionally longer.
+**Reference deployment (since 2026-09-04):** the vision tier is served by the multimodal
+**main** model over its OpenAI-compatible endpoint, so no separate vision model occupies a
+GPU. `OLLAMA_VISION_URL` and `OLLAMA_VISION_MODEL` must be switched **together**; a
+dedicated `qwen3-vl:8b` on Ollama remains the simple setup described above. Details and
+measurements: `docs/ENVIRONMENT_VARIABLES.md` → vision tier.
 
 ## On-device NPU offload (A733 satellites) — prototype
 

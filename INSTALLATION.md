@@ -292,7 +292,7 @@ Für Sprachsteuerung in mehreren Räumen kannst du Raspberry Pi Satellites einri
 
 ### Schnellstart Satellite
 
-**Vollständige Anleitung:** [renfield-satellite/README.md](renfield-satellite/README.md)
+**Vollständige Anleitung:** [src/satellite/README.md](src/satellite/README.md)
 
 ```bash
 # Auf dem Raspberry Pi

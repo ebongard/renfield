@@ -2,7 +2,9 @@
 
 ## Übersicht
 
-Renfield ist ein vollständig offline-fähiger, selbst-gehosteter **digitaler Assistent** — ein persönlicher AI Hub, der Wissen, Informationsabfragen und Multi-Channel-Steuerung in einer Oberfläche bündelt. Er dient mehreren Nutzern parallel im Haushalt. Kernfähigkeiten: abfragbare Wissensbasis (RAG), gebündelte Tool-Nutzung über 8 MCP-Server, Konversations-Gedächtnis, proaktive Benachrichtigungen und Smart-Home-Steuerung.
+Renfield ist ein vollständig offline-fähiger, selbst-gehosteter **digitaler Assistent** — ein persönlicher AI Hub, der Wissen, Informationsabfragen und Multi-Channel-Steuerung in einer Oberfläche bündelt. Er dient mehreren Nutzern parallel im Haushalt. Kernfähigkeiten: abfragbare Wissensbasis (RAG), gebündelte Tool-Nutzung über 15 MCP-Server, Konversations-Gedächtnis, proaktive Benachrichtigungen, Smart-Home-Steuerung, Sprach-Satelliten und Telefonie.
+
+Fast jede Funktion hat einen eigenen Schalter und ist in der Vorgabe aus („dark“); der Schalter steht jeweils in der Überschrift oder im ersten Satz. Was sich zwischen den Versionen geändert hat, steht in [`CHANGELOG.md`](../CHANGELOG.md).
 
 ## Chat & Konversation
 
@@ -369,10 +371,15 @@ Alle externen Integrationen laufen als MCP-Server. Tools werden automatisch als 
 | **search** | stdio (npx) | SearXNG Metasearch | 1 |
 | **news** | stdio (npx) | NewsAPI | 2 (Suche, Top Headlines) |
 | **jellyfin** | stdio (Python) | Media Server | 13 (Musik, Filme, Serien) |
+| **radio** | stdio (Python) | Internetradio | Sendersuche und Wiedergabe |
 | **dlna** | streamable_http | DLNA Renderer (Gapless Queue Playback) | 7 (Play, Stop, Queue, Transport) |
+| **samsung** | streamable_http (eigenes Deployment, Host-Netz) | Samsung-TV | Ein/Aus, Tasten, Apps, Lautstärke |
 | **n8n** | stdio (npx) | Workflow Automation | 12 (Workflow CRUD, Templates) |
 | **paperless** | stdio (Python) | Dokumenten-Management | 4 agentsichtbar (search, get, update, download); `upload_document` ist bewusst nicht im Agent-Prompt — siehe `internal.forward_attachment_to_paperless` |
+| **files** | streamable_http (eigenes Deployment) | Überwachte Ordner für den Dokumenten-Ingest; hält die Dateisystem-Zugangsdaten, die das Backend nicht sehen soll | siehe [`FOLDER_INGEST.md`](FOLDER_INGEST.md) |
+| **scanner** | streamable_http (eigenes Deployment) | Scan-Aufträge an Netzwerk- oder USB-Scanner | siehe „Scanner“ unten |
 | **email** | stdio (Python) | Multi-Account IMAP/SMTP | 4 (List, Search, Read, Send) |
+| **calendar** | stdio (Python) | Exchange, Google, CalDAV (Multi-Account) | Termine lesen und anlegen |
 | **tracking** | stdio (Python) | Multi-Carrier Paketverfolgung — Direkt-APIs (DHL/Deutsche Post, UPS, FedEx), kein Aggregator; DPD/Hermes/GLS als Web-Deep-Link | 2 agentsichtbar (`track_parcel`, `list_carriers`); `detect_carrier` als Helfer |
 | **homeassistant** | streamable_http | Smart Home | 5+ (Steuerung, Status) |
 
@@ -904,6 +911,13 @@ man im Chat mit „Durchsuche meine Dokumente nach Telefonnummern“ (`internal.
 `kg.manage`; Antwort nur als Zahlen) — sinnvoll nach dem Zusammenführen doppelter Einträge. Adressbuch-Import und
 Chat als Quellen folgen (`docs/design/kg-contact-points.md`).
 
+### Gültigkeit von Relationen (#875 Stufe 1, `KG_VALIDITY_FILTER_ENABLED`, dunkel)
+
+Relationen tragen `valid_from` und `valid_to`. Mit dem Schalter blenden alle Lesestellen eine Relation aus, deren
+Gültigkeit abgelaufen ist. In Stufe 1 setzt noch nichts ein Ende; die Spalten und der gemeinsame Filter sind die
+Grundlage dafür, dass „wohnte in“ und „wohnt in“ später nebeneinander stehen können. Entwurf:
+[`design/kg-bitemporal-edges.md`](design/kg-bitemporal-edges.md).
+
 ### Duplikat-Erkennung
 
 String-Similarity (difflib SequenceMatcher) statt Embedding-Similarity für zuverlässigere Ergebnisse. Name-Normalisierung entfernt Titel (Herr/Frau/Dr.) und Org-Suffixe (GmbH/AG). Default-Threshold: 0.82.
@@ -954,7 +968,8 @@ Zentrale Wartungsseite unter `/admin/maintenance` mit Re-Embedding, Keyword-Refr
 
 ## Zugriffskontrolle (RPBAC)
 
-Optional aktivierbares JWT-basiertes Role-Permission System.
+Rollen- und Rechtesystem hinter einem einzigen Schalter (`AUTH_ENABLED`, gilt für REST und WebSocket). Die Vorgabe
+ist aus; für jede Instanz mit mehr als einer Person ist „an“ der vorgesehene Betrieb.
 
 ### Berechtigungs-Hierarchie
 ```
@@ -973,15 +988,30 @@ Kameras:         cam.full > cam.view > cam.none
 
 ### Features
 - JWT Access + Refresh Tokens
-- Voice Authentication (optional)
-- Resource Ownership (KBs, Konversationen)
+- **Cookie-Sitzung** (`AUTH_COOKIE_ENABLED`, Vorgabe aus): Die Token liegen in HttpOnly-Cookies statt im
+  Browser-Speicher; schreibende Anfragen brauchen zusätzlich den Kopf `X-CSRF-Token`, der dem Cookie
+  `renfield_csrf` entsprechen muss. Gelesen wird zuerst das Cookie, dann der `Authorization`-Kopf, sodass
+  Skripte und Geräte mit Bearer-Token weiter funktionieren. Entwurf: [`design/auth-cookie-session.md`](design/auth-cookie-session.md).
+- **SSO** über Google, GitHub oder Apple (Authorization Code + PKCE); jeder Anbieter ist einzeln einzuschalten.
+- **Stimme als zweiter Faktor** (`VOICE_AUTH_ENABLED`, Vorgabe aus): Für ein Konto mit erteilter Einwilligung
+  gibt die Anmeldung nach dem Passwort noch keine Sitzung heraus, sondern ein Einmalticket; erst eine
+  Stimmprobe, die zum verknüpften Stimmprofil passt, löst es ein. Es gibt keinen Rückfall auf das Passwort
+  allein. Die Einwilligung erteilt jede Person selbst unter „Mein Konto“ (`/settings/account`) und kann sie dort
+  mit ihrem Passwort widerrufen; ein Admin kann sie für ein fremdes Konto nur abschalten, nie einschalten. Fehlt
+  eine Voraussetzung (etwa ein Stimmprofil), ruht die Hürde und die Oberfläche nennt den Grund.
+- **Geräte und Satelliten:** Satelliten melden sich mit einem Enrollment-Schlüssel an; eine nicht erkannte
+  Stimme bekommt einen anonymen Rechtesatz ohne Gedächtnis. Die Wandanzeige läuft mit `kiosk.view` statt `admin`.
+- Resource Ownership (KBs, Konversationen); Konversationen und Meetings sind teilbar mit festgelegter Reichweite
 - KB-Sharing zwischen Nutzern
+- Zugriffsstufen für Dokumente, Notizen, Erinnerungen und Graph-Entitäten: siehe „Zugriffsebenen (Circles)“
 
 ### Konfiguration
 ```env
 AUTH_ENABLED=false                 # Master-Switch (opt-in)
-SECRET_KEY=changeme               # JWT Secret
-VOICE_AUTH_ENABLED=false          # Stimm-Authentifizierung
+AUTH_COOKIE_ENABLED=false         # HttpOnly-Cookie-Sitzung + CSRF
+SECRET_KEY=changeme               # JWT, Verschlüsselung gespeicherter Geheimnisse, BLE-Schlüssel
+SECRET_KEY_PREVIOUS=              # alte Schlüssel während eines Schlüsselwechsels
+VOICE_AUTH_ENABLED=false          # Stimme als zweiter Faktor
 ```
 
 Siehe [ACCESS_CONTROL.md](ACCESS_CONTROL.md) für vollständige Dokumentation.

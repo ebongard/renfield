@@ -2,9 +2,9 @@
 
 # Renfield - Persönlicher KI-Assistent
 
-Ein vollständig offline-fähiger, selbst-gehosteter **digitaler Assistent** — ein persönlicher AI Hub, der Wissen, Informationsabfragen und Multi-Channel-Steuerung in einer Oberfläche bündelt. Renfield dient mehreren Nutzern parallel im Haushalt, mit abfragbarer Wissensbasis (RAG), gebündeltem Tool-Zugriff über 10 MCP-Server und Smart-Home-Steuerung.
+Ein vollständig offline-fähiger, selbst-gehosteter **digitaler Assistent** — ein persönlicher AI Hub, der Wissen, Informationsabfragen und Multi-Channel-Steuerung in einer Oberfläche bündelt. Renfield dient mehreren Nutzern parallel im Haushalt, mit abfragbarer Wissensbasis (RAG), gebündeltem Tool-Zugriff über 15 MCP-Server, Smart-Home-Steuerung, Sprach-Satelliten in jedem Raum und einem Telefonanschluss.
 
-**Tech Stack:** Python 3.11 · FastAPI · React 18 · TypeScript · PostgreSQL 16 · Redis 7 · Ollama · Docker Compose
+**Tech Stack:** Python 3.11 · FastAPI · React 18 · TypeScript · PostgreSQL 16 + pgvector · Redis 7 · Ollama oder llama.cpp · Docker Compose oder Kubernetes
 
 ## Haftungsausschluss
 
@@ -16,19 +16,25 @@ Unterstützung oder Billigung durch solche Dritte.
 ## Features
 
 ### Kernfunktionen
-- **Chat-Interface** — Streaming-Antworten, Inline-Album-Art, einklappbare Agent-Schritte, Credential-Redaction
-- **Konversations-Historie** — Sidebar mit Chatverläufen, Datumsgruppierung, Session-Persistenz, Follow-up-Fragen
+- **Chat-Interface** — Streaming-Antworten, Verzweigen von Gesprächen (Bearbeiten und Neu-Antworten), Nachrichtensuche, Dokumentkarten zu den Quellen einer Antwort, typisierte Artefakte (Tabellen, Listen, Diagramme), einklappbare Agent-Schritte
 - **Agent System (ReAct)** — Mehrstufige Anfragen mit Tool-Verkettung, Agent Router mit spezialisierten Rollen, Media Transport Shortcuts
-- **Knowledge Graph** — Entity-Relation-Tripel mit Post-Extraction-Validierung, String-Similarity-Dedup und Bulk Cleanup API
+- **Second Brain** — Dokumente, Notizen, Erinnerungen und Graph-Entitäten teilen sich ein Zugriffsmodell (Circles: fünf Stufen von privat bis öffentlich) und werden gemeinsam durchsucht
+- **Knowledge Graph** — Entity-Relation-Tripel mit Validierung, Entitäts-Auflösung und Zusammenführen, Prüfschlange nach Clustern, Kontaktdaten (Telefonnummern) an Personen und Firmen, 3D-Ansicht
 - **Konversations-Gedächtnis** — Langzeit-Erinnerungen (Präferenzen, Fakten, Anweisungen) mit Widerspruchserkennung
-- **Intent Feedback Learning** — Lernt aus Korrekturen und verbessert Intent-Erkennung über semantisches Matching (3 Scopes: Intent, Tool, Komplexität)
-- **Spracheingabe & -ausgabe** — Whisper STT und Piper TTS, Sprechererkennung mit SpeechBrain
+- **Spracheingabe & -ausgabe** — Whisper STT, Piper TTS und Sprechererkennung auf einem eigenen `voice-server`
+- **Telefonie** — Meldung bei Anruf und Anrufbeantworter-Nachricht mit Anrufer-Auflösung, Text der Nachricht, Fax als PDF-Dokument, Anruf auf die eigene bestätigte Nummer und ein Telefon-Agent, der Nachrichten aufnimmt
+- **Meeting-Transkription** — Aufnahme, Sprechertrennung und Protokoll, mit Einwilligung und Löschfristen
 - **Präsenzerkennung** — BLE-Scanning, Sprechererkennung und Web-Auth verfolgen, wer sich in welchem Raum befindet
-- **Proaktive Benachrichtigungen** — Webhook-basierte Alerts von Home Assistant/n8n + generisches MCP Notification Polling
-- **Paperless Audit** — Automatisierte LLM-basierte Metadaten-Prüfung mit Review Queue, OCR-Qualitätsbewertung und Auto-Fix
+- **Proaktive Benachrichtigungen** — Webhook-Alerts von Home Assistant/n8n, MCP Notification Polling, Erinnerungen, Web-Push und eine Benachrichtigungs-Glocke
+- **Dokumenten-Pipeline** — Ingest aus Ordnern, Postfächern und vom Scanner, Trennen von Stapel-Scans, Ablage in Paperless und ein LLM-basiertes Paperless-Audit mit Prüfschlange
+- **Geplante Aufgaben** — Wiederkehrende Jobs aus der Datenbank mit Lauf-Historie und Alarm bei Fehlserien
+- **Föderation** — Zwei Renfield-Instanzen koppeln und die Gegenseite in vereinbarten Grenzen befragen
+- **Kiosk** — Vollbild-Wandanzeige des laufenden Systems (Räume, Satelliten, Werkzeug-Gesundheit)
 - **Hook/Plugin-System** — Asynchrone Extension-API für eigene Integrationen ohne Core-Änderungen
 
-### Integrationen (10 MCP-Server)
+Die meisten Funktionen sind in der Vorgabe **aus** (`*_ENABLED=false`) und werden je Instanz eingeschaltet. Jeder Schalter steht in [docs/FEATURES.md](docs/FEATURES.md).
+
+### Integrationen (15 MCP-Server)
 | Server | Beschreibung | Transport | Aktivierung |
 |--------|-------------|-----------|-------------|
 | Weather | OpenWeatherMap | stdio | `WEATHER_ENABLED=true` |
@@ -36,29 +42,44 @@ Unterstützung oder Billigung durch solche Dritte.
 | News | NewsAPI | stdio | `NEWS_ENABLED=true` |
 | Calendar | Exchange, Google, CalDAV (Multi-Account) | stdio | `CALENDAR_ENABLED=true` |
 | Jellyfin | Media Server | stdio | `JELLYFIN_ENABLED=true` |
+| Radio | Internetradio | stdio | `RADIO_ENABLED=true` |
 | DLNA | Media Renderer Control (Gapless Queue) | streamable_http | `DLNA_MCP_ENABLED=true` |
+| Samsung TV | Ein/Aus, Tasten, Apps, Lautstärke | streamable_http | `SAMSUNG_MCP_ENABLED=true` |
 | n8n | Workflow Automation | stdio | `N8N_MCP_ENABLED=true` |
 | Home Assistant | Smart Home | streamable_http | `HA_MCP_ENABLED=true` |
 | Paperless | Dokumenten-Management | stdio | `PAPERLESS_ENABLED=true` |
-| Email | IMAP/SMTP E-Mail | stdio | `EMAIL_MCP_ENABLED=true` |
+| Files | Überwachte Ordner für den Dokumenten-Ingest | streamable_http | `FILES_MCP_ENABLED=true` |
+| Scanner | Scan-Aufträge an Netzwerk- oder USB-Scanner | streamable_http | `SCANNER_MCP_ENABLED=true` |
+| Email | IMAP/SMTP E-Mail (Multi-Account) | stdio | `EMAIL_MCP_ENABLED=true` |
+| Tracking | Paketverfolgung (DHL, UPS, FedEx) | stdio | `TRACKING_ENABLED=true` |
+
+Server, die Zugangsdaten halten, die das Backend nicht sehen soll, und solche, die das Host-Netz brauchen, laufen als eigene Deployments. Renfield prüft jeden Server mit einer Funktionssonde und meldet, wenn einer nicht mehr antwortet oder keine Werkzeuge mehr anbietet.
 
 ### Wissensspeicher (RAG)
 - **Hybrid Search** — Dense Embeddings (pgvector) + BM25 Full-Text-Search (German FTS, OR-Matching), kombiniert via RRF
-- **Unterstützte Formate** — PDF, DOCX, PPTX, XLSX, HTML, Markdown, TXT (EasyOCR Fallback für unleserliche PDFs)
+- **Unterstützte Formate** — PDF, DOCX, PPTX, XLSX, HTML, Markdown, TXT (Tesseract-OCR für unleserliche oder gescannte PDFs über `RAG_OCR_ENGINE`; Rückfall auf EasyOCR)
 - **Knowledge Bases** — Thematische Sammlungen mit Sharing und Zugriffssteuerung
 - **Agent Tool** — `knowledge_search` für kombinierte RAG- + Paperless-Suche im Agent Loop
 - **Knowledge Graph** — Entity-Relation-Tripel mit Post-Extraction-Validierung, String-Similarity-Dedup, Bulk Cleanup API, Admin-Dashboard
 - **Context Window** — Benachbarte Chunks werden automatisch zum Treffer hinzugefügt
+- **Graph-Expansion** — Die Suche folgt den Relationen der Entitäten aus der Frage
+- **Notizen** — Eigene Notizen sind durchsuchbar und verweisen mit `[[Links]]` in den Knowledge Graph
+- **Zugriffsfilter im SQL** — Jede Suche wird nach den Circles der fragenden Person gefiltert; eine Antwort enthält nie ein Dokument, das sie nicht sehen darf
 
 ### Proaktive Benachrichtigungen & Erinnerungen
 - **Webhook-basiert** — Home Assistant / n8n → Renfield (Bearer Token Auth)
 - **Semantische Deduplizierung** — Verhindert doppelte Benachrichtigungen via pgvector
-- **Erinnerungen** — Zeitgesteuerte Reminder mit natürlichsprachlicher Eingabe
+- **Erinnerungen** — Zeitgesteuerte Reminder mit natürlichsprachlicher Eingabe, auf Wunsch per Anruf
+- **Web-Push und Glocke** — Persönliche Meldungen aufs eigene Gerät und als Liste im Header
 
 ### Multi-Room Device System
 - **Raspberry Pi Satellites** — Pi Zero 2 W + ReSpeaker 2-Mics HAT (~63€ pro Einheit)
 - **Wake-Word-Erkennung** — Lokales OpenWakeWord, zentrale Verwaltung
 - **Audio-Output-Routing** — TTS-Ausgabe auf optimales Gerät im Raum (Renfield, HA, DLNA)
+- **Orange Pi Zero 3W** — arm64-Satelliten mit derselben Software und denselben Ansible-Playbooks
+- **Klangprofil je Ausgabegerät** — Sprachantworten werden für HiFi-Ausgaben entzerrt
+- **Vertrauen** — Satelliten melden sich mit einem Enrollment-Schlüssel an; OTA-Updates sind signiert
+- **Inbetriebnahme** — Akustik-Prüfung je Satellit; ein Raum meldet sich, wenn sein Satellit ausfällt
 - **IP-basierte Raumerkennung** — Automatischer Raum-Kontext für Befehle
 
 ### Präsenzerkennung
@@ -73,14 +94,20 @@ Raumbasierte Präsenzerkennung aus drei Quellen:
 
 - **Privacy-aware TTS** — Benachrichtigungen respektieren Raumbelegung (public / personal / confidential)
 - **Automation-Hooks** — `enter_room`, `leave_room`, `first_arrived`, `last_left` Events feuern Webhooks für n8n / Home Assistant
-- **Presence Dashboard** — Echtzeit-Raumbelegung im Admin-UI
+- **Platzierung mit Ablehnung** — Ein Raum wird nur zugeordnet, wenn ein kalibrierter Empfänger das Gerät innerhalb seiner Raumgrenze hört; sonst heißt es „zu Hause, Raum unbekannt“
+- **Presence Dashboard** — Echtzeit-Raumbelegung, geführte Kalibrierung und Live-Ansicht der Bluetooth-Messwerte im Admin-UI
 
 ### Sicherheit & Zugriffskontrolle
-- **RPBAC** — Role-Permission Based Access Control mit JWT (optional)
+- **RPBAC** — Role-Permission Based Access Control; ein Schalter (`AUTH_ENABLED`) gilt für REST und WebSocket
+- **Sitzung** — HttpOnly-Cookie mit CSRF-Schutz (`AUTH_COOKIE_ENABLED`); SSO über Google, GitHub oder Apple (Authorization Code + PKCE)
+- **Anmeldeschutz** — Sperre je Benutzername und Client-Adresse mit Admin-Entsperrung; erzwungener Passwortwechsel für den ersten Admin
+- **Stimme als zweiter Faktor** — optional, mit Einwilligung je Person
+- **Circles** — Jedes Dokument, jede Notiz, Erinnerung und Graph-Entität trägt eine Zugriffsstufe, durchgesetzt in der Datenbankabfrage
+- **Interne Werkzeuge** — Die Identität kommt vom Server, nie vom Modell
 - **Rate Limiting** — WebSocket + REST API, konfigurierbare Limits
 - **Circuit Breaker** — Automatische Ausfallsicherung für LLM und Agent
-- **Secrets Management** — Docker Secrets in Produktion (`/run/secrets/`)
-- **Trusted Proxies** — CIDR-basierte Proxy-Konfiguration
+- **Secrets Management** — Docker Secrets in Produktion (`/run/secrets/`); Geheimnisse in der Datenbank sind verschlüsselt, mit Schlüsselwechsel
+- **Trusted Proxies** — CIDR-basierte Proxy-Konfiguration; Content Security Policy als Grundschutz
 
 ### Plattform
 - **Progressive Web App** — Desktop, Tablet, Smartphone
@@ -88,65 +115,74 @@ Raumbasierte Präsenzerkennung aus drei Quellen:
 - **Mehrsprachigkeit** — Deutsch, Englisch, Französisch und Italienisch (react-i18next)
 - **Vollständig Offline** — Keine Cloud-Abhängigkeiten
 - **Prometheus Metrics** — Opt-in `/metrics` Endpoint, Grafana-Dashboards unter `config/monitoring/`
+- **Betrieb** — Docker Compose oder Kubernetes ([docs/KUBERNETES_DEPLOYMENT.md](docs/KUBERNETES_DEPLOYMENT.md))
 
 ## Architektur
 
+```mermaid
+flowchart TB
+  subgraph clients["Clients"]
+    sat["Sprach-Satelliten<br/>Pi Zero 2 W · Orange Pi Zero 3W"]
+    pwa["Frontend (React PWA)<br/>Chat · Wissen · Admin"]
+    kiosk["Wandanzeige<br/>/kiosk"]
+    phone["Telefonnetz"]
+  end
+
+  gw["Telephony-Gateway<br/>(Asterisk, DMZ)"]
+  phone --- gw
+
+  subgraph core["Backend (FastAPI)"]
+    router["Intent-Erkennung<br/>+ Agent Router"]
+    agent["ReAct Agent Loop<br/>Rollen · Werkzeuge"]
+    know["Wissen<br/>RAG · Graph · Notizen · Gedächtnis"]
+    auth["Auth + Circles<br/>RPBAC · Zugriffsstufen"]
+    notif["Benachrichtigungen<br/>Erinnerungen · Push · Glocke"]
+    presence["Präsenz<br/>+ Output-Routing"]
+    tel["Telefonie<br/>Anrufe · Anrufbeantworter · Agent"]
+    sched["Geplante Aufgaben<br/>+ Funktionssonden"]
+  end
+
+  subgraph workers["Worker (gleiches Image)"]
+    docw["document-worker"]
+    meetw["meeting-worker"]
+    splitw["pdf-split-worker"]
+  end
+
+  subgraph infer["Inferenz (GPU)"]
+    llm["LLM-Server<br/>OpenAI-kompatibel"]
+    emb["Embeddings"]
+    voice["voice-server<br/>STT · TTS · Sprechererkennung"]
+  end
+
+  subgraph data["Daten"]
+    pg[("PostgreSQL 16<br/>pgvector")]
+    redis[("Redis 7")]
+  end
+
+  subgraph mcp["MCP-Server (15)"]
+    mcpin["Im Backend-Image (stdio)<br/>weather · search · news · calendar · jellyfin<br/>radio · n8n · paperless · email · tracking"]
+    mcpout["Eigene Deployments (HTTP)<br/>Home Assistant · DLNA · Samsung TV<br/>files · scanner"]
+  end
+
+  peer["Gekoppelte Renfield-Instanz<br/>(Föderation)"]
+
+  sat -- "WebSocket" --> core
+  pwa -- "WebSocket + REST" --> core
+  kiosk -- "WebSocket" --> core
+  core -- "WebSocket (ausgehend)" --> gw
+  core --> infer
+  core --> data
+  core --> mcp
+  core <--> peer
+  workers --> data
+  workers --> infer
+  redis -. "Job-Streams" .-> workers
 ```
-┌──────────────────────────────────────────────────────────────────────────────┐
-│                             RENFIELD ECOSYSTEM                               │
-├──────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
-│  ┌─────────────┐    ┌─────────────┐    ┌─────────────┐                      │
-│  │  Satellite  │    │  Satellite  │    │  Web Panel  │                      │
-│  │ Wohnzimmer  │    │   Küche     │    │   Tablet    │                      │
-│  │ Pi Zero 2 W │    │ Pi Zero 2 W │    │  (Browser)  │                      │
-│  └──────┬──────┘    └──────┬──────┘    └──────┬──────┘                      │
-│         │                  │                  │                              │
-│         └────────┬─────────┴─────────┬────────┘                             │
-│                  │   WebSocket       │                                       │
-│                  ▼                   ▼                                       │
-│  ┌───────────────────────────────────────────────────────────────────────┐   │
-│  │                     Frontend (React PWA)                              │   │
-│  │   Chat · Voice · Knowledge · Rooms · Cameras · Admin · Notifications │   │
-│  └──────────────────────────┬────────────────────────────────────────────┘   │
-│                             │ WebSocket + REST                               │
-│  ┌──────────────────────────▼────────────────────────────────────────────┐   │
-│  │                       Backend (FastAPI)                                │   │
-│  │                                                                       │   │
-│  │  ┌────────────────┐  ┌────────────────┐  ┌────────────────────────┐   │   │
-│  │  │ Intent Recog.  │  │  Agent Router  │  │   Action Executor      │   │   │
-│  │  │ (Ranked, FB)   │  │  (8 Roles)     │  │   (MCP + Plugins)      │   │   │
-│  │  └────────────────┘  └────────────────┘  └────────────────────────┘   │   │
-│  │  ┌────────────────┐  ┌────────────────┐  ┌────────────────────────┐   │   │
-│  │  │ Memory Service │  │ Notification   │  │   RAG Service          │   │   │
-│  │  │ (Long-term)    │  │ Service        │  │   (Hybrid Search)      │   │   │
-│  │  └────────────────┘  └────────────────┘  └────────────────────────┘   │   │
-│  │  ┌────────┐ ┌────────┐ ┌─────────────┐ ┌──────────┐ ┌────────────┐   │   │
-│  │  │Whisper │ │ Piper  │ │RoomService  │ │ Speaker  │ │ Presence   │   │   │
-│  │  │ (STT)  │ │ (TTS)  │ │OutputRouting│ │ Recog.   │ │ Detection  │   │   │
-│  │  └────────┘ └────────┘ └─────────────┘ └──────────┘ └────────────┘   │   │
-│  └───────────────────────────────────────────────────────────────────────┘   │
-│              │                    │                    │                      │
-│  ┌───────────▼────────────────────▼────────────────────▼─────────────────┐   │
-│  │                   PostgreSQL + pgvector + Redis                        │   │
-│  │  Conversations · Memories · Documents · Embeddings · Notifications    │   │
-│  │  Rooms · Devices · Speakers · Feedback · Suppressions · Reminders     │   │
-│  └───────────────────────────────────────────────────────────────────────┘   │
-│              │                                                               │
-│  ┌───────────▼───────────────────────────────────────────────────────────┐   │
-│  │                      MCP-Server & Externe Dienste                     │   │
-│  │  ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐  │   │
-│  │  │ Ollama │ │Home    │ │Frigate │ │  n8n   │ │Weather │ │Search  │  │   │
-│  │  │ (LLM)  │ │Assist. │ │ (NVR)  │ │  MCP   │ │  MCP   │ │  MCP   │  │   │
-│  │  └────────┘ └────────┘ └────────┘ └────────┘ └────────┘ └────────┘  │   │
-│  │  ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐             │   │
-│  │  │ News   │ │Jellyfin│ │ DLNA   │ │Paper-  │ │Calendar│             │   │
-│  │  │  MCP   │ │  MCP   │ │  MCP   │ │less/   │ │  MCP   │             │   │
-│  │  │        │ │        │ │ (Host) │ │Email   │ │        │             │   │
-│  │  └────────┘ └────────┘ └────────┘ └────────┘ └────────┘             │   │
-│  └───────────────────────────────────────────────────────────────────────┘   │
-└──────────────────────────────────────────────────────────────────────────────┘
-```
+
+- **Request Flow:** Client → WebSocket/REST → Intent-Erkennung → Agent Loop oder direkte Aktion → MCP-Werkzeug oder Wissenssuche → gestreamte Antwort (und TTS auf dem Gerät, das gefragt hat).
+- **Sprach-Zug:** Der Satellit erkennt das Wake-Word und streamt Audio; der `voice-server` verschriftet und erkennt die Stimme; das Backend antwortet und gibt die Sprachantwort auf dem besten Gerät im Raum aus.
+- **Telefonanruf:** Das Backend hält eine ausgehende Verbindung zum Gateway und öffnet zur Telefonseite keinen Port; ein Anrufer hat keine Benutzerrechte und keine Werkzeuge.
+- **Worker** nehmen Dokumenten-Ingest, Meeting-Transkription und PDF-Trennung aus dem Anfragepfad.
 
 ## Schnellstart
 
@@ -160,7 +196,7 @@ Raumbasierte Präsenzerkennung aus drei Quellen:
 
 1. **Repository klonen**
 ```bash
-git clone <your-repo-url> renfield
+git clone https://github.com/ebongard/renfield.git renfield
 cd renfield
 ```
 
@@ -214,7 +250,7 @@ docker exec -it renfield-ollama ollama pull qwen3:8b
 ```
 
 > **Tipp:** Du kannst auch eine externe Ollama-Instanz (z.B. auf einem GPU-Server) nutzen.
-> Setze `OLLAMA_URL=http://cuda.local:11434` in der `.env` Datei.
+> Setze `OLLAMA_URL=http://gpu-server.local:11434` in der `.env` Datei.
 > Siehe [docs/EXTERNAL_OLLAMA.md](docs/EXTERNAL_OLLAMA.md) für Details.
 
 ### Zugriff
@@ -256,7 +292,7 @@ AGENT_OLLAMA_URL=                 # Optional: Separate Ollama-Instanz
 |------|--------|--------|
 | Chat · Agent · RAG · Intent · KG · Memory | **llama.cpp** | Qwen3.6-35B-A3B (MoE) |
 | Embeddings | **llama.cpp** | Qwen3-Embedding-4B |
-| Vision | **Ollama** | qwen3-vl |
+| Vision | **llama.cpp** | dasselbe Hauptmodell (multimodal) |
 
 **Voice läuft auf einem eigenen Server.** Speech-to-Text (Whisper), Text-to-Speech (Piper) und Sprechererkennung (ECAPA-TDNN) laufen in einem dedizierten, GPU-residenten **`voice-server`**-Microservice über einen Streaming-WebSocket — mit `VOICE_SERVER_URL` aktivieren (sonst in-process für lokale Entwicklung).
 
@@ -274,6 +310,11 @@ HA_MCP_ENABLED=true               # + HOME_ASSISTANT_URL, HOME_ASSISTANT_TOKEN
 PAPERLESS_ENABLED=true            # + PAPERLESS_API_URL, PAPERLESS_API_TOKEN
 EMAIL_MCP_ENABLED=true            # + config/mail_accounts.yaml
 CALENDAR_ENABLED=true             # + config/calendar_accounts.yaml
+RADIO_ENABLED=true                # Internetradio
+SAMSUNG_MCP_ENABLED=true          # Samsung-TV (eigenes Deployment)
+FILES_MCP_ENABLED=true            # überwachte Ordner (eigenes Deployment)
+SCANNER_MCP_ENABLED=true          # Scanner (eigenes Deployment)
+TRACKING_ENABLED=true             # Paketverfolgung
 ```
 
 API-Keys in Produktion als Docker Secrets bereitstellen. Siehe [docs/SECRETS_MANAGEMENT.md](docs/SECRETS_MANAGEMENT.md).
@@ -294,7 +335,15 @@ PROACTIVE_ENABLED=false           # Webhook-Benachrichtigungen (opt-in)
 PROACTIVE_REMINDERS_ENABLED=false # Erinnerungen (opt-in)
 
 # Authentifizierung
-AUTH_ENABLED=false                # RPBAC (opt-in)
+AUTH_ENABLED=false                # RPBAC (opt-in; für jede geteilte Instanz empfohlen)
+AUTH_COOKIE_ENABLED=false         # HttpOnly-Cookie-Sitzung + CSRF (opt-in)
+
+# Telefonie
+TELEPHONY_ENABLED=false           # Verbindung zum Telephony-Gateway (opt-in)
+
+# Notizen und Meetings
+NOTES_ENABLED=false               # Notizen im Wissensspeicher (opt-in)
+MEETING_TRANSCRIPTION_ENABLED=false # Meeting-Aufnahme + Protokoll (opt-in)
 
 # Präsenzerkennung
 PRESENCE_ENABLED=false           # Raum-Präsenzerkennung (opt-in)
@@ -317,7 +366,7 @@ METRICS_ENABLED=false             # Prometheus /metrics (opt-in)
 make lint                    # Lint all code (ruff + eslint)
 make format-backend          # Format + auto-fix mit ruff
 make test                    # Alle Tests
-make test-backend            # Backend-Tests (3.400+)
+make test-backend            # Backend-Tests (12.800+; brauchen PostgreSQL, siehe CONTRIBUTING.md)
 make test-frontend-react     # React-Tests (Vitest + RTL)
 make test-coverage           # Tests mit Coverage-Report (fail-under=50%)
 ```
@@ -344,15 +393,24 @@ curl -X POST "http://localhost:8000/admin/reembed"
 
 ## API-Übersicht
 
-20 Route-Module mit 100+ Endpunkten. Interaktive Dokumentation unter `/docs`.
+Über 40 Routen-Module. Interaktive Dokumentation unter `/docs`; die Tabelle nennt die wichtigsten Bereiche.
 
 | Bereich | Prefix | Beschreibung |
 |---------|--------|--------------|
-| Auth | `/api/auth` | Login, Register, JWT Refresh, Voice Auth |
+| Auth | `/api/auth` | Login, Register, Refresh, SSO, Stimme als zweiter Faktor |
 | Chat | `/api/chat` | Nachrichten, Historie, Suche, Statistiken |
 | Voice | `/api/voice` | STT (Whisper), TTS (Piper) |
 | Knowledge | `/api/knowledge` | RAG: Upload, Search, Knowledge Bases, Sharing |
 | Memory | `/api/memory` | Langzeit-Erinnerungen: CRUD, History, Audit Trail |
+| Knowledge Graph | `/api/knowledge-graph` | Entitäten, Relationen, Prüfschlange, Aufräumen |
+| Notizen | `/api/notes` | Notizen im Wissensspeicher |
+| Circles | `/api/circles` | Zugriffsstufen und Mitglieder |
+| Meetings | `/api/meetings` | Aufnahme, Transkript, Protokoll |
+| Anrufe | `/api/telephony/calls` | Gesprächsnotizen des Telefon-Agenten |
+| Scanner | `/api/scanner` | Scan-Aufträge |
+| Geplante Aufgaben | `/api/scheduled-tasks` | Wiederkehrende Jobs, Lauf-Historie |
+| Föderation | `/api/federation` | Kopplung, Abfragen, Prüfprotokoll |
+| Push | `/api/push` | Web-Push-Abos |
 | Notifications | `/api/notifications` | Webhook, Acknowledge, Suppressions, Reminders |
 | Feedback | `/api/feedback` | Intent-Korrekturen und Feedback Learning |
 | MCP | `/api/mcp` | Server-Status, Tools, Refresh |
@@ -368,7 +426,7 @@ curl -X POST "http://localhost:8000/admin/reembed"
 | Roles | `/api/roles` | Rollen-Verwaltung (RPBAC) |
 | Tasks | `/api/tasks` | Task-Queue |
 | Plugins | `/api/plugins` | Plugin-Verwaltung (Legacy) |
-| WebSocket | `/ws`, `/ws/device`, `/ws/satellite` | Chat, Geräte, Satellites |
+| WebSocket | `/ws`, `/ws/device`, `/ws/satellite`, `/ws/user`, `/ws/kiosk` | Chat, Geräte, Satellites, Live-Aktualisierung je Nutzer, Wandanzeige |
 
 ## Multi-Room Satellite System
 
@@ -393,7 +451,7 @@ source venv/bin/activate
 python -m renfield_satellite config/satellite.yaml
 ```
 
-**Vollständige Anleitung:** [renfield-satellite/README.md](renfield-satellite/README.md)
+**Vollständige Anleitung:** [src/satellite/README.md](src/satellite/README.md)
 
 ## Fehlerbehebung
 
@@ -441,21 +499,31 @@ curl -X POST "http://localhost:8000/admin/reembed"
 | Dokument | Inhalt |
 |----------|--------|
 | [docs/FEATURES.md](docs/FEATURES.md) | Ausführliche Feature-Dokumentation |
+| [CHANGELOG.md](CHANGELOG.md) | Versionsgeschichte |
+| [docs/SECOND_BRAIN.md](docs/SECOND_BRAIN.md) | Wissensspeicher: Dokumente, Notizen, Gedächtnis, Graph |
+| [docs/CIRCLES.md](docs/CIRCLES.md) | Zugriffsstufen (Circles) |
+| [docs/INTERNAL_TOOLS.md](docs/INTERNAL_TOOLS.md) | Eingebaute Agent-Werkzeuge |
+| [docs/SKILLS.md](docs/SKILLS.md) | Prozedurale Skills für den Agenten |
 | [docs/ENVIRONMENT_VARIABLES.md](docs/ENVIRONMENT_VARIABLES.md) | Vollständige Konfigurationsreferenz |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Deployment-Anleitung |
+| [docs/KUBERNETES_DEPLOYMENT.md](docs/KUBERNETES_DEPLOYMENT.md) | Kubernetes-Deployment |
 | [docs/SECRETS_MANAGEMENT.md](docs/SECRETS_MANAGEMENT.md) | Docker Secrets für Produktion |
 | [docs/SECURITY.md](docs/SECURITY.md) | Security Headers, CSP, Abhängigkeitssicherheit |
 | [docs/ACCESS_CONTROL.md](docs/ACCESS_CONTROL.md) | RPBAC-Zugriffskontrolle & MCP-Berechtigungen |
 | [docs/SPEAKER_RECOGNITION.md](docs/SPEAKER_RECOGNITION.md) | Sprechererkennung |
 | [docs/OUTPUT_ROUTING.md](docs/OUTPUT_ROUTING.md) | Audio-Output-Routing |
 | [docs/PROACTIVE_NOTIFICATIONS.md](docs/PROACTIVE_NOTIFICATIONS.md) | Webhook-Benachrichtigungen & proaktive Alerts |
+| [docs/sip-integration-plan.md](docs/sip-integration-plan.md) | Anbindung des Telephony-Gateways |
+| [docs/FOLDER_INGEST.md](docs/FOLDER_INGEST.md) · [docs/EMAIL_INGEST.md](docs/EMAIL_INGEST.md) | Dokumenten-Ingest aus Ordnern und Postfächern |
+| [docs/FEDERATION_PAIRING.md](docs/FEDERATION_PAIRING.md) | Zwei Instanzen koppeln |
 | [docs/MULTILANGUAGE.md](docs/MULTILANGUAGE.md) | Mehrsprachigkeit (i18n) |
 | [docs/WAKEWORD_CONFIGURATION.md](docs/WAKEWORD_CONFIGURATION.md) | Wake-Word-Erkennung konfigurieren |
 | [docs/EXTERNAL_OLLAMA.md](docs/EXTERNAL_OLLAMA.md) | Externe Ollama-Instanzen |
 | [docs/SATELLITE_MONITORING.md](docs/SATELLITE_MONITORING.md) | Satellite-Monitoring |
 | [docs/SATELLITE_OTA_UPDATES.md](docs/SATELLITE_OTA_UPDATES.md) | Satellite Over-the-Air-Updates |
 | [docs/AUDIO_CAPTURE_4MIC.md](docs/AUDIO_CAPTURE_4MIC.md) | ReSpeaker 4-Mic-Array-Unterstützung |
-| [CLAUDE.md](CLAUDE.md) | Entwickler-Referenz (Architektur, Patterns, Commands) |
+| [docs/design/](docs/design/) | Entwurfsdokumente je Subsystem |
+| [CLAUDE.md](CLAUDE.md) | Entwickler-Referenz (Regeln, Testaufbau, Index der Subsystem-Regeln) |
 
 ## Danksagungen
 
