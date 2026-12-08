@@ -9,7 +9,7 @@
 #
 # Needs the NVIDIA Container Toolkit on the host.
 #
-# Known gap: Dockerfile.gpu does not build the vendored search MCP server
+# Known gap (#1737): Dockerfile.gpu does not build the vendored search MCP server
 # (mcp-server-searxng), which the CPU Dockerfile does. With SEARCH_ENABLED=true
 # the search server cannot start in this image; leave it off here.
 

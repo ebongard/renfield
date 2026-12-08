@@ -451,7 +451,7 @@ Whisper läuft im Standard-Backend auf der CPU. Für Whisper auf einer NVIDIA-GP
 docker compose -f docker-compose.prod.yml -f docker-compose.gpu.yml up -d
 ```
 
-Voraussetzung ist das NVIDIA Container Toolkit auf dem Host. Einschränkung: Das GPU-Image baut den Such-Server (`mcp-server-searxng`) nicht mit; die Websuche lässt sich darin nicht einschalten. (Bis #1732 gab es dafür einen zweiten Dienst `backend-gpu` mit dem Profil `gpu`; er trug denselben Containernamen wie `backend` und konnte nicht starten.)
+Voraussetzung ist das NVIDIA Container Toolkit auf dem Host. Einschränkung: Das GPU-Image baut den Such-Server (`mcp-server-searxng`) nicht mit; die Websuche lässt sich darin nicht einschalten (#1737). (Bis #1732 gab es dafür einen zweiten Dienst `backend-gpu` mit dem Profil `gpu`; er trug denselben Containernamen wie `backend` und konnte nicht starten.)
 
 ## Updates
 
