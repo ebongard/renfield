@@ -141,6 +141,12 @@ k8s/
 │                                   WRONG instance. Pass -n explicitly.
 ├── legacy-postgres-dump-cronjob.yaml  Nightly pg_dump of the legacy StatefulSet DBs
 │                                    (NOT in kustomization)
+├── kokoro-tts.yaml / speaches.yaml  Optional TTS/STT services (NOT in kustomization;
+│                                    speaches at replicas: 0)
+├── ami-embedding-eval-job.yaml     One-shot speaker-embedding eval Job (by hand)
+├── redis-auth.secret.example.yaml  Redis password Secret (TEMPLATE)
+├── renfield-env-private.secret.example.yaml  Per-instance private config (TEMPLATE)
+├── node-iscsi-update-guard.sh      Holds open-iscsi on Longhorn nodes (see incident)
 └── kustomization.yaml              `kubectl apply -k k8s/`
 ```
 
