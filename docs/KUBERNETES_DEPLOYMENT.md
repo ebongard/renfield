@@ -259,9 +259,8 @@ The `renfield-secrets` Secret holds:
 | `secret-key` | FastAPI session signing key |
 | `default-admin-password` | Initial admin password (surface once; rotate on first login) |
 | `home-assistant-token` | HA long-lived access token |
-| `openweather-api-key` | OpenWeather API key — injected, but no current consumer (the weather MCP uses Open-Meteo, no key) |
 | `newsapi-key` | NewsAPI |
-| `jellyfin-api-key` / `jellyfin-token` / `jellyfin-base-url` / `jellyfin-user-id` | Jellyfin |
+| `jellyfin-api-key` / `jellyfin-user-id` | Jellyfin |
 | `n8n-api-key` | n8n workflow API |
 | `paperless-api-token` | Paperless-ngx |
 | `mail-regfish-password` | Email (Regfish) |

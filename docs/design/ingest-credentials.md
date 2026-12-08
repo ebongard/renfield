@@ -191,7 +191,7 @@ a time; the legacy credential is removed only once no client has used it, which
 | Key | Default | Meaning |
 |---|---|---|
 | `INGEST_CREDENTIALS_ENABLED` | `false` | Dark. Off ⇒ legacy path only |
-| `INGEST_CREDENTIAL_ROTATION_GRACE_SECONDS` | `300` | Old-token overlap window |
+| `INGEST_CREDENTIAL_ROTATION_GRACE_SECONDS` | `300` | Old-token overlap window. **As of 2026-12-08:** not a setting in the code; it was removed as unread (#1734) and comes back with the self-rotation phase that uses it |
 | `INGEST_CREDENTIAL_SELF_ROTATION_ENABLED` | `false` | Phase 3 |
 | `INGEST_CREDENTIAL_FILE` | *(client-side)* | Durable token path; env is bootstrap-only |
 

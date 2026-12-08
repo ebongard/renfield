@@ -644,9 +644,6 @@ INTENT_FEEDBACK_COMPLEXITY_THRESHOLD=0.80     # strengere Schwelle für „einfa
 # Antwortkarte inline vor dem done-Frame senden (Hook build_assistant_card); aus = Karte
 # wie bisher über den post_message-Hook nach done
 CARD_EMIT_INLINE=false
-
-# Derzeit von keinem Code gelesen:
-# AGENT_DEFAULT_TEMPERATURE=0.1
 ```
 
 ### OpenAI-kompatibler LLM-Endpoint (llama-server / vLLM / OpenRouter)
@@ -2340,8 +2337,6 @@ FILES_HEALTH_POLL_SECONDS=30          # Backend-Health-Poll; bei down→up wird 
 # Je eine Ingest-Zugangsdaten pro pushendem Client statt des geteilten Tokens
 # (einzeln rotier- und widerrufbar). Aus = nur der geteilte Token, unverändert.
 INGEST_CREDENTIALS_ENABLED=false
-# Derzeit von keinem Code gelesen:
-# INGEST_CREDENTIAL_ROTATION_GRACE_SECONDS=300
 
 # Metadaten-Extraktion für Paperless; leer => OLLAMA_VISION_MODEL, dann OLLAMA_CHAT_MODEL
 PAPERLESS_EXTRACTION_MODEL=
@@ -2548,9 +2543,6 @@ MEMORY_EPISODIC_SUMMARIZE_THRESHOLD=50
 # Subsume nur, wenn die Personen-Entität des Subjekts schon >= 1 Relation hat
 # (Verlustminderung auf Subjekt-Ebene, keine Garantie je Fakt; macht Subsume nicht mehrnutzerfähig)
 MEMORY_SUBSUME_REQUIRE_KG_RELATION=true
-
-# Derzeit von keinem Code gelesen:
-# MEMORY_RELEVANCE_FILTER_ENABLED=true
 ```
 
 **Memory→KG Bridge (Phase 3):** Wenn `MEMORY_KG_BRIDGE_ENABLED=true`, verlinkt der
@@ -4003,9 +3995,6 @@ HA_CACHE_TTL=300         # Sekunden (10–86400)
 # n8n-API-Adresse, die der n8n-MCP bekommt (mcp_servers.yaml)
 N8N_API_URL=http://<n8n-host>:5678/api/v1
 
-# n8n Base URL — Settings-Feld, derzeit von keinem Code gelesen
-N8N_BASE_URL=http://192.0.2.78:5678
-
 # n8n API Key (für MCP stdio-Server)
 N8N_API_KEY=your_n8n_api_key
 
@@ -4014,7 +4003,7 @@ N8N_MCP_ENABLED=true
 ```
 
 **Erforderlich:** Optional
-**Hinweis:** n8n wird über einen MCP stdio-Server angebunden (`npx -y n8n-mcp`). `N8N_API_URL` und `N8N_API_KEY` werden als Umgebungsvariablen an den Subprocess übergeben. `N8N_TIMEOUT` (Default `30.0`) existiert als Settings-Feld, wird aber derzeit von keinem Code gelesen.
+**Hinweis:** n8n wird über einen MCP stdio-Server angebunden (`npx -y n8n-mcp`). `N8N_API_URL` und `N8N_API_KEY` werden als Umgebungsvariablen an den Subprocess übergeben. Die früheren Felder `N8N_BASE_URL` und `N8N_TIMEOUT` sind entfernt (#1734); kein Code las sie.
 
 > ⚠️ **n8n läuft LAN-only — NIE ein öffentlicher Name.** Bis 2026-09-13 stand hier `n8n.home.example.dev`: ein Wildcard-A-Record-Rest beim Hoster, der auf eine fremde IP zeigte. Der TLS-Handschlag scheiterte, der API-Schlüssel wurde nie übertragen — und der MCP-Status meldete trotzdem grün (bis die A1-Funktionssonde es aufdeckte). Immer die LAN-IP verwenden: `http://192.0.2.78:5678`. Die n8n-Instanz ist **LXC-Container 102 auf Proxmox `192.0.2.7`**; Zugriff über `ssh root@192.0.2.7` → `pct exec 102 -- …`.
 >
@@ -4215,10 +4204,7 @@ TRACKING_DEFAULT_CARRIER=dhl           # Fallback wenn Carrier nicht aus der Num
 
 | Variable | Beschreibung | Docker Secret |
 |----------|-------------|---------------|
-| `OPENWEATHER_API_KEY` | OpenWeatherMap API Key | `secrets/openweather_api_key` |
 | `NEWSAPI_KEY` | NewsAPI Key | `secrets/newsapi_key` |
-| `JELLYFIN_TOKEN` | Jellyfin API Token | `secrets/jellyfin_token` |
-| `JELLYFIN_BASE_URL` | Jellyfin Server URL | `secrets/jellyfin_base_url` |
 | `JELLYFIN_USER_ID` | Jellyfin User-GUID | `secrets/jellyfin_user_id` |
 | `N8N_API_KEY` | n8n API Key | `secrets/n8n_api_key` |
 | `HOME_ASSISTANT_TOKEN` | HA Long-Lived Access Token | `secrets/home_assistant_token` |
@@ -4250,8 +4236,8 @@ SAMSUNG_MCP_URL=http://host.docker.internal:9092/mcp
 # Pairing-Token-Persistenz (in k8s: PVC samsung-mcp-state an /state gemountet)
 # RENFIELD_STATE_DIR=/state
 
-# n8n Base URL
-N8N_BASE_URL=http://192.0.2.78:5678
+# n8n-API-Adresse für den n8n-MCP
+N8N_API_URL=http://192.0.2.78:5678/api/v1
 
 # SearXNG URL
 SEARXNG_API_URL=http://gpu-server.local:3002
@@ -4716,16 +4702,13 @@ EMAIL_MCP_ENABLED=true
 
 # MCP-Server URLs (nicht-sensitiv)
 # DLNA_MCP_URL=http://host.docker.internal:9091/mcp  # Default
-N8N_BASE_URL=http://192.0.2.78:5678
+N8N_API_URL=http://192.0.2.78:5678/api/v1
 SEARXNG_API_URL=http://gpu-server.local:3002
 PAPERLESS_API_URL=http://paperless.local:8000
 # PAPERLESS_PUBLIC_URL=https://paperless.example.org  # Link-Basis für den Browser; leer = PAPERLESS_API_URL
 
 # MCP-Server Secrets: In Produktion als Docker Secrets!
-# OPENWEATHER_API_KEY=...     → secrets/openweather_api_key
 # NEWSAPI_KEY=...             → secrets/newsapi_key
-# JELLYFIN_TOKEN=...          → secrets/jellyfin_token
-# JELLYFIN_BASE_URL=...       → secrets/jellyfin_base_url
 # JELLYFIN_USER_ID=...        → secrets/jellyfin_user_id
 # N8N_API_KEY=...             → secrets/n8n_api_key
 # PAPERLESS_API_TOKEN=...     → secrets/paperless_api_token

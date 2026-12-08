@@ -17,11 +17,8 @@ Renfield unterstützt zwei Methoden zur Verwaltung von Secrets:
 | `secret_key` | JWT-Signierung und Security Key | `secrets/secret_key` | Backend (`Settings.secret_key` für `jwt.encode/decode`) |
 | `default_admin_password` | Initiales Admin-Passwort | `secrets/default_admin_password` | Backend (`Settings.default_admin_password`, nur beim ersten Startup) |
 | `home_assistant_token` | Home Assistant Long-Lived Access Token | `secrets/home_assistant_token` | HA-Glue (`HaGlueSettings.home_assistant_token`) + HA MCP-Server (`HOME_ASSISTANT_TOKEN` env) |
-| `openweather_api_key` | OpenWeatherMap API Key | `secrets/openweather_api_key` | derzeit kein Verbraucher — der Weather-MCP nutzt Open-Meteo ohne API-Key |
 | `newsapi_key` | NewsAPI Key | `secrets/newsapi_key` | News MCP-Server (`NEWSAPI_KEY` env) |
 | `jellyfin_api_key` | Jellyfin API Key | `secrets/jellyfin_api_key` | Jellyfin MCP-Server (`JELLYFIN_API_KEY` env); Feld `HaGlueSettings.jellyfin_api_key` |
-| `jellyfin_token` | Jellyfin MCP Token (= API Key für MCP-Server) | `secrets/jellyfin_token` | derzeit kein Verbraucher (nur Feld `HaGlueSettings.jellyfin_token`; `mcp_servers.yaml` liest `JELLYFIN_API_KEY`) |
-| `jellyfin_base_url` | Jellyfin Base URL (für MCP-Server) | `secrets/jellyfin_base_url` | derzeit kein Verbraucher (nur Feld `HaGlueSettings.jellyfin_base_url`; `mcp_servers.yaml` liest `JELLYFIN_URL`) |
 | `jellyfin_user_id` | Jellyfin User-GUID (für MCP-Server) | `secrets/jellyfin_user_id` | Jellyfin MCP-Server (`JELLYFIN_USER_ID` env) |
 | `n8n_api_key` | n8n API Key (für MCP-Server) | `secrets/n8n_api_key` | Backend (`Settings.n8n_api_key`) + n8n MCP-Server (`N8N_API_KEY` env) |
 | `paperless_api_token` | Paperless-NGX API Token | `secrets/paperless_api_token` | HA-Glue (`HaGlueSettings.paperless_api_token`) + Paperless MCP-Server |
@@ -41,7 +38,7 @@ Renfield unterstützt zwei Methoden zur Verwaltung von Secrets:
 
 Das Script erstellt das `secrets/` Verzeichnis und generiert:
 - **Automatisch** (zufällig): `postgres_password`, `secret_key`, `default_admin_password`, `presence_webhook_secret`
-- **Interaktiv**: `home_assistant_token`, `openweather_api_key`, `newsapi_key`, `jellyfin_api_key`, `jellyfin_token`, `jellyfin_base_url`, `jellyfin_user_id`, `n8n_api_key`, `paperless_api_token`, `mail_primary_password`
+- **Interaktiv**: `home_assistant_token`, `newsapi_key`, `jellyfin_api_key`, `jellyfin_user_id`, `n8n_api_key`, `paperless_api_token`, `mail_primary_password`
 
 Bereits vorhandene Secrets werden nicht überschrieben — jedes mal ausführen ist sicher. Bei interaktiven Prompts legt eine Leereingabe eine leere Placeholder-Datei an (damit `docker compose up` startet); das Feature bleibt deaktiviert, bis ein echter Wert in der Datei steht.
 
@@ -55,11 +52,8 @@ POSTGRES_PASSWORD=...
 HOME_ASSISTANT_TOKEN=...
 SECRET_KEY=...
 DEFAULT_ADMIN_PASSWORD=...
-OPENWEATHER_API_KEY=...
 NEWSAPI_KEY=...
 JELLYFIN_API_KEY=...
-JELLYFIN_TOKEN=...
-JELLYFIN_BASE_URL=...
 N8N_API_KEY=...
 ```
 
@@ -146,7 +140,7 @@ MCP-Server (stdio-Transport via `npx`) benötigen Secrets als Umgebungsvariablen
 - `jellyfin_api_key` → Jellyfin MCP (via `JELLYFIN_API_KEY` env; die URL kommt aus `JELLYFIN_URL` in `.env`)
 - `jellyfin_user_id` → Jellyfin MCP (via `JELLYFIN_USER_ID` env)
 
-Die Injektion setzt jede Datei aus `/run/secrets/` als Variable mit großgeschriebenem Dateinamen. `openweather_api_key`, `jellyfin_token` und `jellyfin_base_url` werden zwar noch erzeugt und gemountet, aber von keinem MCP-Server in `config/mcp_servers.yaml` gelesen (der Weather-MCP nutzt Open-Meteo ohne Key).
+Die Injektion setzt jede Datei aus `/run/secrets/` als Variable mit großgeschriebenem Dateinamen. Die früheren Geheimnisse `openweather_api_key`, `jellyfin_token` und `jellyfin_base_url` sind entfernt (#1734): kein MCP-Server las sie (der Weather-MCP nutzt Open-Meteo ohne Key, der Jellyfin-MCP `JELLYFIN_URL`, `JELLYFIN_API_KEY` und `JELLYFIN_USER_ID`). Vorhandene Dateien unter `secrets/` und Schlüssel im Kubernetes-Secret stören nicht und können gelöscht werden.
 - `n8n_api_key` → n8n MCP (via `N8N_API_KEY` env)
 - `home_assistant_token` → HA MCP (via `HOME_ASSISTANT_TOKEN` auth header)
 - `paperless_api_token` → Paperless MCP (via `PAPERLESS_API_TOKEN` env)

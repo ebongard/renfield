@@ -173,7 +173,7 @@ ADVERTISE_PORT=8000     # k8s prod uses 80 for the DLNA-TTS URL (see docs/OUTPUT
 # n8n (optional, via MCP)
 # -----------------------------------------------------------------------------
 # N8N_MCP_ENABLED=true
-# N8N_BASE_URL=http://n8n.local:5678
+# N8N_API_URL=http://n8n.local:5678/api/v1
 # N8N_API_KEY -> secrets/n8n_api_key
 
 # -----------------------------------------------------------------------------

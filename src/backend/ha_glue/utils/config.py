@@ -179,9 +179,7 @@ class HaGlueSettings(BaseSettings):
     # === Jellyfin ===
     jellyfin_enabled: bool = False
     jellyfin_url: str | None = None
-    jellyfin_base_url: str | None = None
     jellyfin_api_key: SecretStr | None = None
-    jellyfin_token: SecretStr | None = None
     jellyfin_user_id: str | None = None
 
     # === Satellite OTA Updates ===

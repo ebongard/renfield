@@ -939,7 +939,6 @@ class Settings(BaseSettings):
     memory_episodic_max_per_user: int = Field(default=100, ge=10, le=1000)       # Max episodes per user
     memory_episodic_decay_days: int = Field(default=90, ge=7, le=365)            # Days until episodes deactivate
     memory_episodic_summarize_threshold: int = Field(default=50, ge=10, le=200)  # Episode count before summarization
-    memory_relevance_filter_enabled: bool = True                                  # Skip transactional queries
     memory_retrieval_budget_chars: int = Field(default=2000, ge=500, le=10000)   # Max chars for memory prompt block
 
     # Procedural Skills (self-learning Phase 1)
@@ -1168,11 +1167,6 @@ class Settings(BaseSettings):
     # WHICH client pushed (what server-authoritative sphere routing needs).
     # OFF ⇒ the legacy shared-token path only, byte-identical to before.
     ingest_credentials_enabled: bool = False
-    # Upper bound on the old-token overlap after a rotation. The primary cutover
-    # is acknowledgement-based (the old token stays valid until the client
-    # authenticates with the new one, proving it persisted the value) — a timer
-    # alone would cut off a client that had not yet managed to write its file.
-    ingest_credential_rotation_grace_seconds: int = 300
 
     # PDF-split: ingest-time detection + splitting of multi-document PDFs
     # (docs/design/pdf-split.md). Runs as a document-worker pre-stage on EVERY
@@ -1603,7 +1597,6 @@ class Settings(BaseSettings):
     search_functional_backbone_engines: str = "bing,google-cse"
 
     # n8n MCP
-    n8n_base_url: str | None = None
     n8n_api_key: SecretStr | None = None
     n8n_mcp_enabled: bool = False
 
@@ -1984,10 +1977,8 @@ class Settings(BaseSettings):
     device_heartbeat_timeout: float = 60.0  # satellite silent this long -> disconnected (SatelliteManager only)
 
     # HA / Frigate integration timeouts moved to ha_glue/utils/config.py.
-    n8n_timeout: float = Field(default=30.0, ge=1.0, le=300.0)
 
     # Agent LLM Defaults (fallback when prompt_manager has no config)
-    agent_default_temperature: float = Field(default=0.1, ge=0.0, le=2.0)
     agent_default_num_predict: int = Field(default=2048, ge=64, le=32768)
 
     # Circuit Breaker
