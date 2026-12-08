@@ -140,6 +140,30 @@ Longer description if needed.
 - `fix(satellite): handle reconnection after network loss (#15)`
 - `docs(readme): add satellite hardware guide`
 
+### Documentation and internal details
+
+Every commit brings its documentation with it: update the docs that describe
+what you changed in the same commit or the one right after it.
+
+The documentation is public, the deployment it describes is not. Before you
+commit, run:
+
+```bash
+bin/anonymize_docs.py          # report internal details in the docs
+bin/anonymize_docs.py --fix    # replace them with neutral values
+```
+
+It maps `192.168.x.y` into the documentation address ranges and
+`/Users/<name>/` to `~/`. Names of your own deployment (hosts, cluster,
+accounts) go into `bin/docs_anonymize_map.private` — copy
+`bin/docs_anonymize_map.private.example`; the file is gitignored. Code,
+manifests, changelogs and `CLAUDE.md` are out of scope. A line that must keep
+a matching value carries the marker `anonymize-ok`.
+
+To run it on every commit, call `bin/anonymize_docs.py --staged --fix` from a
+`pre-commit` hook: it fixes the staged docs and stages them again, and stops
+the commit when a file also has unstaged changes.
+
 ## Issue Labels
 
 | Label | Description |

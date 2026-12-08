@@ -1,0 +1,9 @@
+# Names of THIS deployment that must not appear in the public documentation.
+# Copy to docs_anonymize_map.private (gitignored) and fill in YOUR real values.
+# One pair per line: internal<TAB>neutral. Blank lines and `#` lines are ignored.
+# A name only matches as a whole word; the longest name wins.
+# bin/anonymize_docs.py reads this file; without it only the generic rules run.
+gpu-box.your-lan.example	gpu-server.local
+my-real-kube-context	my-cluster
+my-real-node-1	gpu-node-1
+my-login-name	user

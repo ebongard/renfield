@@ -22,6 +22,8 @@ Renfield is a fully offline-capable, self-hosted **digital assistant** — a per
 
 **PR-Lifecycle-Gate: Nach `/review`, VOR dem Merge, IMMER ALLE relevanten Dokumentation aktualisieren.** Kein Nachfragen nötig — das ist Pflicht-Schritt, nicht optional. Sweep statt raten: `grep -rliE "<feature-begriffe>" docs/ README.md CLAUDE.md .claude/rules/` und jede betroffene Datei anpassen (typischerweise die Rule des Subsystems, `docs/CIRCLES.md`, `docs/SECOND_BRAIN.md`, `docs/FEATURES.md`). Doc-Update als eigener Commit in denselben PR, dann auf explizite Merge-Freigabe warten. Reihenfolge: `/review` → Docs aktualisieren → warten → merge.
 
+**Jeder Check-in bringt seine Dokumentation mit und läuft durch die Anonymisierung — automatisch, ohne Nachfrage.** Vor JEDEM `git commit`: (1) Doku-Sweep für die Änderung (derselbe `grep` wie oben) und die betroffenen Dateien im selben Commit oder als direkt folgenden Doku-Commit anpassen; ist wirklich keine betroffen, sagt die Commit-Nachricht das in einem Satz. (2) `bin/anonymize_docs.py --fix` — ersetzt interne Angaben in der Doku (LAN-Adressen, Heimverzeichnisse, die Namen aus dem gitignorierten `bin/docs_anonymize_map.private`) durch neutrale Werte; neue interne Namen dort nachtragen. Der lokale Hook `.githooks/pre-commit` fährt (2) bei jedem Commit selbst und meldet Code-Commits ohne Doku; er ersetzt (1) nicht — ob Doku betroffen ist, entscheidet der Inhalt, nicht ein Hook. Neue Doku nennt von vornherein nur neutrale Werte (`192.0.2.x`, `gpu-server.local`, „Build-Box").
+
 **Neues Wissen gehört in die Rule des Subsystems oder in `docs/`, NICHT in diese Datei.** Diese Datei bleibt unter 200 Zeilen. Eine Rule hält nur Invarianten und Fallen (≤ 60 Zeilen); Historie und Begründungen gehören ins Design-Dokument.
 
 ---
