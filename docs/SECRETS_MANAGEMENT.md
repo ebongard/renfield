@@ -18,9 +18,9 @@ Renfield unterstützt zwei Methoden zur Verwaltung von Secrets:
 | `default_admin_password` | Initiales Admin-Passwort | `secrets/default_admin_password` | Backend (`Settings.default_admin_password`, nur beim ersten Startup) |
 | `home_assistant_token` | Home Assistant Long-Lived Access Token | `secrets/home_assistant_token` | HA-Glue (`HaGlueSettings.home_assistant_token`) + HA MCP-Server (`HOME_ASSISTANT_TOKEN` env) |
 | `newsapi_key` | NewsAPI Key | `secrets/newsapi_key` | News MCP-Server (`NEWSAPI_KEY` env) |
-| `jellyfin_api_key` | Jellyfin API Key | `secrets/jellyfin_api_key` | Jellyfin MCP-Server (`JELLYFIN_API_KEY` env); Feld `HaGlueSettings.jellyfin_api_key` |
+| `jellyfin_api_key` | Jellyfin API Key | `secrets/jellyfin_api_key` | Jellyfin MCP-Server (`JELLYFIN_API_KEY` env) |
 | `jellyfin_user_id` | Jellyfin User-GUID (für MCP-Server) | `secrets/jellyfin_user_id` | Jellyfin MCP-Server (`JELLYFIN_USER_ID` env) |
-| `n8n_api_key` | n8n API Key (für MCP-Server) | `secrets/n8n_api_key` | Backend (`Settings.n8n_api_key`) + n8n MCP-Server (`N8N_API_KEY` env) |
+| `n8n_api_key` | n8n API Key (für MCP-Server) | `secrets/n8n_api_key` | n8n MCP-Server (`N8N_API_KEY` env) |
 | `paperless_api_token` | Paperless-NGX API Token | `secrets/paperless_api_token` | HA-Glue (`HaGlueSettings.paperless_api_token`) + Paperless MCP-Server |
 | `mail_primary_password` | Primary-Mail IMAP/SMTP Passwort | `secrets/mail_primary_password` | Backend (`Settings.mail_primary_password`) + Mail MCP-Server |
 | `presence_webhook_secret` | Shared-Secret für den `X-Webhook-Secret` Header ausgehender Presence-Webhooks | `secrets/presence_webhook_secret` | HA-Glue (`HaGlueSettings.presence_webhook_secret`) — wird vom `presence_webhook_dispatcher` gegen die konfigurierte `PRESENCE_WEBHOOK_URL` signiert |

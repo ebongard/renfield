@@ -1596,9 +1596,8 @@ class Settings(BaseSettings):
     # expected and must not by itself flag a healthy instance degraded.
     search_functional_backbone_engines: str = "bing,google-cse"
 
-    # n8n MCP
-    n8n_api_key: SecretStr | None = None
-    n8n_mcp_enabled: bool = False
+    # n8n MCP has no fields here: the server reads N8N_MCP_ENABLED, N8N_API_URL
+    # and N8N_API_KEY from the environment through config/mcp_servers.yaml.
 
     # Radio (TuneIn) / HA MCP settings moved to ha_glue/utils/config.py.
 
