@@ -393,7 +393,7 @@ coordinated deploy.
 
 ## Verification
 
-- `.159`: engine/registry/handler + MCP tests green; existing scheduler tests
+- the build box: engine/registry/handler + MCP tests green; existing scheduler tests
   unaffected (Phases 1/2 are add-only).
 - Phase 3: per migrated job, assert the seed row + a tick invokes the same
   service fn + the gate re-check; no behavior change.

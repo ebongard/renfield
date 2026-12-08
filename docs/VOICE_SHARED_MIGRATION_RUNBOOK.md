@@ -4,7 +4,7 @@
 
 **Status:** PENDING — do this in a maintenance window. Tracked as T31 in the
 Reva voice-server extraction plan (`reva:docs/architecture/voice-server-extraction-plan.md`).
-**Owner:** whoever runs the renfield-private cluster.
+**Owner:** whoever runs the my-cluster cluster.
 **Est. window:** ~30–45 min (Approach B) incl. one shared-instance restart.
 
 ---
@@ -12,7 +12,7 @@ Reva voice-server extraction plan (`reva:docs/architecture/voice-server-extracti
 ## Why this exists
 
 The voice-server was consolidated (2026-07) into ONE shared instance in the
-`voice` namespace of the renfield-private cluster (node `k8s-gpu-3`, RTX
+`voice` namespace of the my-cluster cluster (node `gpu-node-3`, RTX
 4060 Ti). Reva (REST + webchat WS) already runs on it. The household
 (renfield, ns `renfield`) does **not** yet — it still points at its own
 `voice-server` Deployment, which is **scaled to 0** (it lost the single GPU
@@ -85,8 +85,8 @@ renfield/bin/release-voice-server.sh v0.3.2        # builds, pushes, records dig
 # Add the env to the same deployment:
 #   - name: ANON_DEFAULT_CLIENT
 #     value: "renfield"
-kubectl --context renfield-private apply -f private_k8s/voice-server/10-deployment.yaml
-kubectl --context renfield-private -n voice rollout status deploy/voice-server
+kubectl --context my-cluster apply -f private_k8s/voice-server/10-deployment.yaml
+kubectl --context my-cluster -n voice rollout status deploy/voice-server
 # (~1–2 min GPU reload; Reva voice on CPU-fallback meanwhile)
 ```
 
@@ -94,10 +94,10 @@ kubectl --context renfield-private -n voice rollout status deploy/voice-server
 
 ```bash
 # ns renfield — repoint at the anon Service (in-cluster, port 8081):
-kubectl --context renfield-private -n renfield patch cm renfield-env --type=merge \
+kubectl --context my-cluster -n renfield patch cm renfield-env --type=merge \
   -p '{"data":{"VOICE_SERVER_URL":"http://voice-server-anon.voice:8081"}}'
-kubectl --context renfield-private -n renfield rollout restart deploy/backend
-kubectl --context renfield-private -n renfield rollout status  deploy/backend
+kubectl --context my-cluster -n renfield rollout restart deploy/backend
+kubectl --context my-cluster -n renfield rollout status  deploy/backend
 ```
 No `VOICE_CLIENT_ID` needed on the household backend (the anon default supplies
 it). The `allow-anon-8081-renfield-only` NetworkPolicy already permits ns
@@ -144,13 +144,13 @@ Use A only if you specifically want household off the anonymous-default path
 
 ```bash
 # 1. Shared pod healthy, correct version
-kubectl --context renfield-private -n voice exec deploy/voice-server -- \
+kubectl --context my-cluster -n voice exec deploy/voice-server -- \
   curl -sf localhost:8080/health      # {"status":"ok","version":"0.3.2",...}
 
 # 2. From a household backend pod, the anon path is reachable + authenticates:
-POD=$(kubectl --context renfield-private -n renfield get pod -l app.kubernetes.io/name=backend \
+POD=$(kubectl --context my-cluster -n renfield get pod -l app.kubernetes.io/name=backend \
       -o jsonpath='{.items[0].metadata.name}')
-kubectl --context renfield-private -n renfield exec "$POD" -- \
+kubectl --context my-cluster -n renfield exec "$POD" -- \
   curl -s -o /dev/null -w '%{http_code}\n' -X POST -F 'audio=@/dev/null' \
   http://voice-server-anon.voice:8081/api/voice/stt
 #   → 400 (passed auth via the anon default, failed only on empty audio).
@@ -158,7 +158,7 @@ kubectl --context renfield-private -n renfield exec "$POD" -- \
 
 # 3. Real household voice turn (satellite or webchat) transcribes on GPU
 #    (<1 s for 10 s audio, not 3–5 s). Watch the shared pod's access log:
-kubectl --context renfield-private -n voice logs deploy/voice-server -f | grep -E '/api/voice|/ws/voice'
+kubectl --context my-cluster -n voice logs deploy/voice-server -f | grep -E '/api/voice|/ws/voice'
 
 # 4. Reva unaffected (it uses the reva registry row, not the anon path):
 #    curl reva /api/health → voice.ok: true.

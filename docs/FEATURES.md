@@ -1229,7 +1229,7 @@ AGENT_OLLAMA_URL=                   # Separate Ollama-Instanz
 Ollama kann auf einem separaten GPU-Server laufen:
 
 ```env
-OLLAMA_URL=http://cuda.local:11434
+OLLAMA_URL=http://gpu-server.local:11434
 ```
 
 ### LLM Client Factory
@@ -1238,7 +1238,7 @@ Alle Services nutzen eine zentrale Factory (`utils/llm_client.py`) mit URL-basie
 
 ### Ollama Fallback
 
-Connect-Timeout (10s) verhindert Hänger bei unerreichbaren Hosts. Bei `ConnectError`/`ConnectTimeout` wird automatisch auf `OLLAMA_FALLBACK_URL` umgeschwenkt — nützlich wenn der GPU-Server (z.B. cuda.local) offline ist und die Host-Ollama-Instanz einspringen soll.
+Connect-Timeout (10s) verhindert Hänger bei unerreichbaren Hosts. Bei `ConnectError`/`ConnectTimeout` wird automatisch auf `OLLAMA_FALLBACK_URL` umgeschwenkt — nützlich wenn der GPU-Server (z.B. gpu-server.local) offline ist und die Host-Ollama-Instanz einspringen soll.
 
 ```env
 OLLAMA_FALLBACK_URL=http://host.docker.internal:11434

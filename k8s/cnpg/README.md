@@ -24,7 +24,7 @@ phase by phase, so nothing here touches prod until you run the step.
 | File | What |
 |---|---|
 | `00-storageclass-pg.yaml` | `longhorn-pg` SC — 1 Longhorn replica, node-local (PG replicates 3×) |
-| `10-objectstore.yaml` | Barman ObjectStore → Garage S3 (`192.168.1.9:30188`, bucket `renfield-pg-backups`) |
+| `10-objectstore.yaml` | Barman ObjectStore → Garage S3 (`192.0.2.9:30188`, bucket `renfield-pg-backups`) |
 | `20-cluster-renfield-pg.yaml` | The 3-instance `Cluster` — quorum sync, anti-affinity, pgvector image, import-from-legacy |
 | `30-scheduledbackup.yaml` | Nightly base backup via the Barman plugin |
 | `40-netpol-cnpg.yaml` | NetworkPolicy for the CNPG pods (app + intra-cluster + operator) |
@@ -35,7 +35,7 @@ phase by phase, so nothing here touches prod until you run the step.
 | `build-pgvector-job.yaml` | In-cluster kaniko Job that builds `Dockerfile.pgvector` and pushes it |
 
 ## Already done (Garage install)
-- Garage S3 RUNNING on `192.168.1.9:30188`, bucket `renfield-pg-backups`, key `renfield-cnpg` (rw).
+- Garage S3 RUNNING on `192.0.2.9:30188`, bucket `renfield-pg-backups`, key `renfield-cnpg` (rw).
 - Secret `renfield-pg-backup-s3` (ns `renfield`) with `ACCESS_KEY_ID` + `ACCESS_SECRET_KEY`.
 - Verified end-to-end: an in-cluster pod did `ListBuckets`/`ListObjects` against the bucket.
 
@@ -66,7 +66,7 @@ kubectl apply -f 40-netpol-cnpg.yaml
 ```
 
 ## Phase 2 — build the pgvector operand image
-The stock CNPG image has no pgvector. Build the thin image on `.159` and push to
+The stock CNPG image has no pgvector. Build the thin image on the build box and push to
 Harbor (see header of `Dockerfile.pgvector`). Re-pin the base tag to the current
 16.x minor. After the cluster is up, verify `\dx vector` is **≥ 0.8.1**.
 
@@ -173,7 +173,7 @@ write volume during soak; acceptable).
 - **Garage is on the NAS box itself:** external to the k8s *cluster* (survives a
   cluster loss) but NOT to a NAS-box loss. A later off-box/offsite sync of the
   bucket would complete 3-2-1. Deferred.
-- **Single control-plane node (`k8s-cp`):** the real availability ceiling. DB-HA
+- **Single control-plane node (`control-plane`):** the real availability ceiling. DB-HA
   is real but capped until the control plane is also HA. Separate track.
 - **Deferred:** Paperless + twin DB migration into CNPG; control-plane HA;
   ImageVolume-pgvector (needs k8s 1.33+/PG18).

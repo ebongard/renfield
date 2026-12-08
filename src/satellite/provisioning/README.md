@@ -103,7 +103,7 @@ delivery to renderers".
 
 ```bash
 cd src/satellite/provisioning
-# Login user is root (HiFiBerryOS has no sudo) → --ask-pass (password: hifiberry)
+# Login user is root (HiFiBerryOS has no sudo) → --ask-pass (the vendor default password; see the HiFiBerryOS documentation)
 ansible-playbook -i inventory.yml provision-hifiberry.yml --ask-pass --limit hifiberry-arbeitszimmer
 
 # Dry run
@@ -202,7 +202,7 @@ ansible satellite-<room> -i inventory.yml -m shell \
   -a "amixer -c 0 sget 'ADC HPF Cut-off' | grep Item"
 
 # False positives show up as wakes with empty transcriptions
-kubectl --context renfield-private -n renfield logs deploy/backend --since=12h \
+kubectl --context my-cluster -n renfield logs deploy/backend --since=12h \
   | grep empty_transcription | grep -oE "sat-[a-z]+" | sort | uniq -c | sort -rn
 ```
 

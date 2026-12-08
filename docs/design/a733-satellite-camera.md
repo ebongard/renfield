@@ -1,7 +1,7 @@
 # A733 (Orange Pi Zero 3W) satellite camera — hardware bring-up reference
 
 **Status: BROUGHT UP + WORKING 2026-08-09.** `/dev/video0` is live on the Esszimmer node
-(`orangepizero3w` / 192.168.1.82) with an IMX219 (Camera Module 2) on CAM1. This is the
+(`orangepizero3w` / 192.0.2.82) with an IMX219 (Camera Module 2) on CAM1. This is the
 authoritative camera reference for the Allwinner **A733** satellite. It supersedes earlier,
 wrong conclusions in this repo that said "CSI is a dead end, use RTSP" — the schematic (and
 now a working camera) show the opposite.
@@ -297,7 +297,7 @@ likely inert), and the PE6/PE5 reset-vs-pwdn assignment + polarity.
 ## Verification / provenance
 
 - Board identity, kernel config, DTB, i2c buses, absent `/dev/video`: read live on the
-  board over SSH (`root@192.168.1.82`), 2026-08-09.
+  board over SSH (`root@192.0.2.82`), 2026-08-09.
 - **IMX219 sensor live-confirmed:** with a Camera Module 2 + correctly-oriented Standard-Mini
   cable, `i2cdetect -y 11` shows the sensor answering at **0x10** on **TWI11** — the exact
   bus/address the schematic predicted and the overlay hard-codes. (The prior no-boot was a

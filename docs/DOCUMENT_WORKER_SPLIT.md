@@ -108,7 +108,7 @@ pattern is also used by `workers/pdf_split_worker.py` and
                     ┌──────────────────────┐         ┌──────────────┐
                     │ RWX PVC via NFS-CSI  │         │ Postgres DB  │
                     │ renfield-uploads     │         │ chunks +     │
-                    │ NFS: 192.168.1.9:    │         │ embeddings   │
+                    │ NFS: 192.0.2.9:    │         │ embeddings   │
                     │ /mnt/data/k8s/       │         └──────────────┘
                     │ renfield/uploads     │
                     └──────────────────────┘
@@ -162,7 +162,7 @@ driver mounts pod-local on-demand. Node replacement is transparent.
 
 **Server-side state** (already verified 2026-04-19):
 
-- `/mnt/data/k8s` is exported `*` from `192.168.1.9` and world-writable
+- `/mnt/data/k8s` is exported `*` from `192.0.2.9` and world-writable
   (`drwxrwxrwx`). Subdirectories created by the CSI provisioner land as
   `nobody:root 755`, which backend + worker (both container-root) can
   read/write through root_squash.
@@ -178,7 +178,7 @@ driver mounts pod-local on-demand. Node replacement is transparent.
    # nfs-csi-renfield-uploads
    provisioner: nfs.csi.k8s.io
    parameters:
-     server: 192.168.1.9
+     server: 192.0.2.9
      share: /mnt/data/k8s/renfield/uploads
    reclaimPolicy: Retain
    mountOptions: [nfsvers=4.2, hard, timeo=600]

@@ -152,7 +152,7 @@ From `CLAUDE.md`:
 - **Alembic** (only if Phase 3 adds a table): migrations run `transaction_per_migration=True`. For any
   `CREATE INDEX CONCURRENTLY`, use `op.get_context().autocommit_block()` and precede it with
   `DROP INDEX IF EXISTS` so the migration is rerunnable (see migration `pc20260528` as a pattern).
-- **Tests run on the `.159` build box, not CI.** GitHub CI is intentionally non-functional. See
+- **Tests run on the build box, not CI.** GitHub CI is intentionally non-functional. See
   `memory/reference_test_runner_159.md` for the ssh/docker-exec workflow.
 
 ---
@@ -204,7 +204,7 @@ From `CLAUDE.md`:
       pipeline missed (include this as an integration test fixture).
 - [ ] The tier-leak guard test passes for every pivot kind implemented.
 - [ ] `max_expanded` cap is provably enforced.
-- [ ] `make lint` and `make test-backend` are green (run on `.159` per §5).
+- [ ] `make lint` and `make test-backend` are green (run on the build box per §5).
 - [ ] Affected docs updated in the same PR (doc-update gate).
 - [ ] No `git push` performed without explicit permission.
 
@@ -219,7 +219,7 @@ make test-backend               # backend suite (3,400+ tests)
 make test-coverage              # coverage (fail-under=50%)
 ```
 
-(Actual execution path is the `.159` build box — see `memory/reference_test_runner_159.md`.)
+(Actual execution path is the build box — see `memory/reference_test_runner_159.md`.)
 
 ## 9. Risks & things to confirm against real source
 

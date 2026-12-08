@@ -40,7 +40,7 @@ and a satellite without a valid PSK is rejected.
    not known` for ~2-3s until Avahi's multicast cache warms, then resolve fine.
    The reconnect loop recovers from this (≥ v1.4.1) — see *In-process wedges*
    below for the strand bug where it didn't.
-   **In a separate VLAN (IoT, VLAN 90) mDNS never resolves at all** — multicast
+   **In a separate VLAN (IoT) mDNS never resolves at all** — multicast
    does not cross the VLAN boundary — and a DNS override on the router does not
    help either: `nsswitch.conf` has `files mdns4_minimal [NOTFOUND=return] dns`, so
    `.local` never reaches DNS. Set `server_static_ip` in the satellite's
@@ -81,7 +81,7 @@ satellite logs `BLE/Classic BT scan loop started` and `… known devices receive
   every satellite seeing the phone reported a constant synthetic `-50` → two
   satellites tied → the room flip-flopped. The satellite now reads a real RSSI
   via a short-lived ACL connection (`hcitool cc/rssi/dc` through passwordless
-  `sudo`, since the service runs as unprivileged `evdb`), **throttled** to once
+  `sudo`, since the service runs as an unprivileged service user), **throttled** to once
   per `ble.classic_rssi_interval` (default 300 s) — connecting every scan makes
   the phone stop answering `name` (presence drops to "absent"). Failed reads
   fall back to synthetic `-50`. Toggle with `ble.classic_rssi`.

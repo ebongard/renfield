@@ -78,14 +78,14 @@ nano .env  # oder vim, code, etc.
 POSTGRES_PASSWORD=dein_sicheres_passwort_hier
 
 # Home Assistant konfigurieren
-HOME_ASSISTANT_URL=http://192.168.1.100:8123
+HOME_ASSISTANT_URL=http://192.0.2.100:8123
 HOME_ASSISTANT_TOKEN=dein_long_lived_token
 
 # n8n (falls vorhanden)
-N8N_BASE_URL=http://192.168.1.100:5678
+N8N_BASE_URL=http://192.0.2.100:5678
 
 # Frigate (falls vorhanden)
-FRIGATE_URL=http://192.168.1.100:5000
+FRIGATE_URL=http://192.0.2.100:5000
 
 # Sprache und Modelle
 DEFAULT_LANGUAGE=de
@@ -95,7 +95,7 @@ PIPER_VOICES=de:de_DE-thorsten-high,en:en_US-amy-medium
 PIPER_DEFAULT_VOICE=de_DE-thorsten-high
 
 # Externe Ollama-Instanz (optional)
-# OLLAMA_URL=http://cuda.local:11434
+# OLLAMA_URL=http://gpu-server.local:11434
 
 # Satellite Konfiguration
 WAKE_WORD_DEFAULT=hey_renfield
@@ -396,7 +396,7 @@ docker compose logs backend | grep zeroconf
 # config/satellite.yaml:
 server:
   auto_discover: false
-  url: "ws://192.168.1.100:8000/ws/satellite"
+  url: "ws://192.0.2.100:8000/ws/satellite"
 ```
 
 ### Datenbank Probleme

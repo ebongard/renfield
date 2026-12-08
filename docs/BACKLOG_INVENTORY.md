@@ -48,7 +48,7 @@ Ausgewertete Quellen: `TODOS.md` (eingecheckter Stand), `docs/design/*.md` (42 D
 
 > Erhoben 2026-11-09 gegen den **eingecheckten** Stand (`git show HEAD:TODOS.md`, HEAD `cbe0da8f`, 782 Zeilen); alle `TODOS.md:<n>` beziehen sich auf diese Fassung. Die Zeilennummern der Erhebung vom 2026-09-18 gelten nicht mehr (die Datei wurde umgebaut: „Priorisierte Gesamtsicht" kam hinzu, die Tier-Abschnitte sind gewandert). Die Nummern #1–#71 sind neu vergeben und **nicht** mit denen der alten Erhebung vergleichbar.
 >
-> **Nicht gezählt:** die „Priorisierte Gesamtsicht" (`TODOS.md:30-92`) — sie ordnet nur. Einzelne Posten stehen allerdings NUR dort, z. B. Haushalt auth-on ohne HttpOnly-Sitzung `:46`, KV-Cache `cuda.local` `:48`, ungepinntes `ollama:latest` `:71`.
+> **Nicht gezählt:** die „Priorisierte Gesamtsicht" (`TODOS.md:30-92`) — sie ordnet nur. Einzelne Posten stehen allerdings NUR dort, z. B. Haushalt auth-on ohne HttpOnly-Sitzung `:46`, KV-Cache `gpu-server.local` `:48`, ungepinntes `ollama:latest` `:71`.
 >
 > **Uncommitted, nicht gezählt:** Die Arbeitskopie fügt in P3 drei Einträge „Chat-Bildanalyse" hinzu (CEO-Review 2026-11-08: D8 Vorschaubild, D4 Folgevorschläge, D5 `describe()`-Naht).
 
@@ -293,7 +293,7 @@ Neu und ohne offene Punkte:
 
 **Methode (Stand 2026-11-09):** `src/backend/utils/config.py` → alle `bool = False`-Vorgaben (**101 Flags**; per `grep` und
 unabhängig per AST-Zerlegung gezählt, beide 101), abgeglichen gegen die **LIVE**-ConfigMap `renfield-env`, die das
-Backend-Deployment per `envFrom` einbindet (Kontext `renfield-private`, Namensräume `renfield` und `renfield-xidra`),
+Backend-Deployment per `envFrom` einbindet (Kontext `my-cluster`, Namensräume `renfield` und `renfield-xidra`),
 plus die Literal-`env:`-Einträge des Deployments (dort steht genau ein Schalter: `WISSEN_WORKSPACE_ENABLED=true` im Haushalt,
 in der ConfigMap ebenfalls `true`). Das Secret `renfield-env-private` wurde auf Schlüsselnamen geprüft — es enthält
 keinen `config.py`-Schalter. Live an: Haushalt **70** von 101, xidra **58**. Die Git-Kopien `k8s/configmap.yaml` und
@@ -649,7 +649,7 @@ auf den Lieferstand gebracht.
 
 ## Überholt (28)
 
-- `satellite-iot-vlan-plan.md` — 18 von 20: VLAN 90 ist seit 2026-11-05 live, die Satelliten stehen auf `192.168.90.x`; die Datei hat nur ihren Kopf nachgezogen.
+- `satellite-iot-vlan-plan.md` — 18 von 20: das IoT-VLAN ist seit 2026-11-05 live, die Satelliten stehen auf `198.51.100.x`; die Datei hat nur ihren Kopf nachgezogen.
 - `scanner-ingest-plan.md` — 4: die Knopf-Tore und die Abfrageschleife sind gebaut (`scan-document-button-plan.md` vollständig) und der Knopfwächter danach bewusst abgeschaltet.
 - `satellite-turn-end-reason-plan.md` — 5: der Grund des Durchlauf-Endes wird benutzt (#1389, #1476).
 - `orangepi-baremetal-plan.md` — 1: die Doku-Zeile ist in `CLAUDE.md` und der Satelliten-Regel nachgezogen.

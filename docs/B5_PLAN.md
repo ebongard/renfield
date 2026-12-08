@@ -2,7 +2,7 @@
 
 > **As of 2026-12-08:** spike concluded — decision **stay on Piper** ([`docs/B5_XTTS_EVAL.md`](B5_XTTS_EVAL.md), 2026-05-07); XTTS-v2 was never adopted and Piper is still the TTS engine (`voice-server/voice_server/config.py`). Current voice pipeline: [`docs/VOICE_PIPELINE_DESIGN.md`](VOICE_PIPELINE_DESIGN.md). This plan is a historical record.
 
-**Status:** v4 — Step 0 executed (license clearance complete, exit (a) chosen 2026-05-07). Steps 1-5 code-complete. Steps 6-7 are operator-driven; see [`docs/B5_RUNBOOK.md`](B5_RUNBOOK.md) for the copy-paste sequence from "build on .159" through "report written."
+**Status:** v4 — Step 0 executed (license clearance complete, exit (a) chosen 2026-05-07). Steps 1-5 code-complete. Steps 6-7 are operator-driven; see [`docs/B5_RUNBOOK.md`](B5_RUNBOOK.md) for the copy-paste sequence from "build on the build box" through "report written."
 **Author:** ebongard (with Claude Code).
 **Date:** 2026-05-07.
 **Branch:** `spike/b5-xtts-eval`.
@@ -63,7 +63,7 @@ The check items below are kept as a forensic record of how the gate was structur
 - [x] **Discovery during Step 1: torch CPU→GPU swap required.** v0.1.5 ships CPU torch (`~150 MB`) because torch is used only for ECAPA's CPU-side feature preproc. XTTS-v2 needs GPU torch (`~1.5-2 GB compressed layer`) for CUDA inference. The spike Dockerfile uninstalls CPU torch and installs `torch>=2.4` from the cu124 wheel index. GPU torch is a superset of CPU torch — ECAPA's CPU ops continue working unchanged. This wasn't in the v3 plan; surfacing here so future readers know the v0.1.5 → spike delta is "more than adding a pip package." 2026-05-07.
 - [x] Bake XTTS-v2 model download into `voice-server/scripts/predownload_xtts.py`. Uses `huggingface_hub.snapshot_download` with `allow_patterns` for the four required files (model.pth, config.json, vocab.json, speakers_xtts.pth — skips ~50 MB of training-state and samples). Model lands at `$HF_HUB_CACHE/hub/models--coqui--XTTS-v2`. Reuses the existing `voice-server-hf-cache` Longhorn PVC; no extra storage allocation. 2026-05-07.
 - [x] Pre-accept CPML in non-interactive contexts via `ENV COQUI_TOS_AGREED=1` in the Dockerfile. The actual license text + rationale for accepting under CPML's testing/evaluation clause is documented in `docs/B5_LICENSE_NOTE.md`. 2026-05-07.
-- [ ] Build + push as `your-registry.example/renfield/voice-server:b5-spike-rc1` from `.159` per the existing `deploy-production` skill flow. (Pending — requires `.159` build box access.)
+- [ ] Build + push as `your-registry.example/renfield/voice-server:b5-spike-rc1` from the build box per the existing `deploy-production` skill flow. (Pending — requires build box access.)
 
 **Risks:** Coqui TTS pip install on CUDA 12.6 + Python 3.12 is non-trivial. PyPI confirms `coqui-tts==0.27.0` exists with `requires_python: <3.15,>=3.10` and a `py3-none-any` wheel (pure-Python wrapper). If install breaks at build time, fall back to `pip install git+https://github.com/idiap/coqui-ai-TTS.git@v0.27.0` source install. Add ~30 min if hit.
 
@@ -154,7 +154,7 @@ The window is announced separately by the user.
 - [ ] Run a 5-prompt smoke against `engine=piper` on the live production v0.1.5 pod. Record TTFB and total synth time per prompt. This is the parity baseline for the in-window regression check (T1 from review). If spike-Piper later runs >10 % slower than this baseline, the comparison is invalidated and we either rebuild the spike image or run XTTS-only and re-use these numbers for Piper.
 
 **Pre-flight (in window):**
-- [ ] Confirm no active voice sessions: `kubectl --context renfield-private logs -n renfield deploy/voice-server --tail=20`. Visually verify no `session_start` events in the last 60 s.
+- [ ] Confirm no active voice sessions: `kubectl --context my-cluster logs -n renfield deploy/voice-server --tail=20`. Visually verify no `session_start` events in the last 60 s.
 - [ ] **Satellite reconnect plan.** Pi Zero satellites hold persistent WS connections and will auto-reconnect when voice-server returns. Per `memory/CRITICAL: Satellite Deployment Safety`, satellite restarts carry brick risk so we do NOT stop satellite services. Instead: (a) accept the reconnect storm, (b) verify each satellite returns to healthy state in the post-window check, and (c) if a satellite fails to reconnect, it stays down until the next scheduled satellite-deploy window — do not remote-restart on the spot.
 
 **Window:**
@@ -272,7 +272,7 @@ Maintenance window: ~50 min, schedule TBD.
 
 - [ ] D1-D4 still right? Any locked-in decision I should reconsider?
 - [ ] Step ordering correct? Any missing dependency?
-- [ ] Risk #1 (Coqui install) mitigation strong enough, or should we proof-of-concept the install on .159 *before* committing to the spike branch?
+- [ ] Risk #1 (Coqui install) mitigation strong enough, or should we proof-of-concept the install on the build box *before* committing to the spike branch?
 - [ ] Step 6 maintenance window: announce-and-execute, or schedule via a dry-run on a non-prod cluster first? (We don't have a non-prod cluster — the alternative would be running benchmark against the spike pod *without* scaling production down, which violates D1.)
 - [ ] Anything missing from the deliverables list?
 

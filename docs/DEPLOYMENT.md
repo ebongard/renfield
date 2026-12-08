@@ -339,7 +339,7 @@ Falls Ollama auf einem anderen Server läuft:
 
 ```bash
 # In .env setzen:
-# OLLAMA_URL=http://cuda.local:11434
+# OLLAMA_URL=http://gpu-server.local:11434
 
 docker compose -f docker-compose.prod.yml up -d
 ```

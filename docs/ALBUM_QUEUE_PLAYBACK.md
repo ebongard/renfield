@@ -129,12 +129,12 @@ SSDP-Discovery im lokalen Netzwerk ergab 6 DLNA-MediaRenderer. Fuer jeden wurde 
 
 | Geraet | IP | Modell | SetNextAVTransportURI |
 |---|---|---|---|
-| **HiFiBerry** | 192.168.1.191 | HiFiBerryOS | **Ja** |
-| **Samsung TV 65"** | 192.168.1.254 | UE65MU8009 | **Ja** |
-| **Samsung Flip 55"** | 192.168.1.45 | WM55B | **Ja** |
-| **Denon AVR** | 192.168.1.185 | AVC-X4700H (HEOS) | **Ja** |
-| **Linn Majik DSM** | 192.168.1.121 | Wohnzimmer | **Nein** (OpenHome) |
-| **Linn Sneaky DSM** | 192.168.1.195 | Ben's Zimmer | **Nein** (OpenHome) |
+| **HiFiBerry** | 192.0.2.191 | HiFiBerryOS | **Ja** |
+| **Samsung TV 65"** | 192.0.2.254 | UE65MU8009 | **Ja** |
+| **Samsung Flip 55"** | 192.0.2.45 | WM55B | **Ja** |
+| **Denon AVR** | 192.0.2.185 | AVC-X4700H (HEOS) | **Ja** |
+| **Linn Majik DSM** | 192.0.2.121 | Wohnzimmer | **Nein** (OpenHome) |
+| **Linn Sneaky DSM** | 192.0.2.195 | Ben's Zimmer | **Nein** (OpenHome) |
 
 **Ergebnis:** 4 von 6 Renderern unterstuetzen `SetNextAVTransportURI`. Die Linn-Geraete nutzen stattdessen das OpenHome-Playlist-Protokoll.
 

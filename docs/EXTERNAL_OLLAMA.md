@@ -11,7 +11,7 @@ Diese Anleitung zeigt, wie du eine externe Ollama-Instanz (z.B. auf einem separa
 
 ## Voraussetzungen
 
-1. **Ollama auf externem Host installiert** (z.B. `cuda.local`)
+1. **Ollama auf externem Host installiert** (z.B. `gpu-server.local`)
 2. **Ollama läuft und ist erreichbar** über Port 11434
 3. **Gewünschtes Modell ist installiert** (z.B. `qwen3:8b`)
 
@@ -23,11 +23,11 @@ Bearbeite die `.env` Datei:
 
 ```bash
 # Ollama LLM
-OLLAMA_URL=http://cuda.local:11434
+OLLAMA_URL=http://gpu-server.local:11434
 OLLAMA_CHAT_MODEL=qwen3:8b
 ```
 
-**Wichtig:** Ersetze `cuda.local` mit dem Hostnamen oder IP-Adresse deines Ollama-Servers.
+**Wichtig:** Ersetze `gpu-server.local` mit dem Hostnamen oder IP-Adresse deines Ollama-Servers.
 
 ### 2. Renfield ohne lokalen Ollama-Container starten
 
@@ -48,10 +48,10 @@ Der Ollama-Container wird nun **nicht** gestartet, da er in einem Profil liegt (
 
 ```bash
 # Test von Host-System
-curl http://cuda.local:11434/api/tags
+curl http://gpu-server.local:11434/api/tags
 
 # Test vom Backend-Container aus
-docker exec renfield-backend curl http://cuda.local:11434/api/tags
+docker exec renfield-backend curl http://gpu-server.local:11434/api/tags
 ```
 
 Erwartete Antwort:
@@ -147,31 +147,31 @@ Falls Verbindungsprobleme auftreten:
 
 ```bash
 # Vom Host-System
-ping cuda.local
+ping gpu-server.local
 
 # Vom Backend-Container
-docker exec renfield-backend ping -c 4 cuda.local
+docker exec renfield-backend ping -c 4 gpu-server.local
 ```
 
-Falls `cuda.local` nicht auflösbar ist:
-- Option A: IP-Adresse statt Hostname verwenden: `OLLAMA_URL=http://192.168.1.100:11434`
+Falls `gpu-server.local` nicht auflösbar ist:
+- Option A: IP-Adresse statt Hostname verwenden: `OLLAMA_URL=http://192.0.2.100:11434`
 - Option B: Eintrag in `/etc/hosts` hinzufügen (auf Host-System und ggf. im Container)
 
 #### 2. Port-Erreichbarkeit testen
 
 ```bash
 # Von Host-System
-telnet cuda.local 11434
+telnet gpu-server.local 11434
 # oder
-nc -zv cuda.local 11434
+nc -zv gpu-server.local 11434
 
 # Von Backend-Container
-docker exec renfield-backend telnet cuda.local 11434
+docker exec renfield-backend telnet gpu-server.local 11434
 ```
 
 #### 3. Docker-Netzwerk prüfen
 
-Falls der Container `cuda.local` nicht erreichen kann, aber das Host-System schon:
+Falls der Container `gpu-server.local` nicht erreichen kann, aber das Host-System schon:
 
 **Lösung A: Host-Netzwerk-Modus** (nicht empfohlen, aber einfach)
 ```yaml
@@ -186,14 +186,14 @@ backend:
 # In docker-compose.yml beim backend-Service:
 backend:
   extra_hosts:
-    - "cuda.local:192.168.1.100"  # IP deines Ollama-Servers
+    - "gpu-server.local:192.0.2.100"  # IP deines Ollama-Servers
 ```
 
 **Lösung C: Docker-Bridge mit Host-Gateway**
 ```yaml
 backend:
   extra_hosts:
-    - "cuda.local:host-gateway"
+    - "gpu-server.local:host-gateway"
 ```
 
 ---
@@ -207,8 +207,8 @@ Falls du mehrere Ollama-Server hast, kannst du einen Load Balancer (z.B. nginx) 
 ```nginx
 # nginx.conf
 upstream ollama_backend {
-    server cuda1.local:11434;
-    server cuda2.local:11434;
+    server gpu-server-1.local:11434;
+    server gpu-server-2.local:11434;
     least_conn;
 }
 
@@ -286,10 +286,10 @@ docker logs -f renfield-backend | grep ollama
 
 ```bash
 # Modelle auflisten
-curl http://cuda.local:11434/api/tags
+curl http://gpu-server.local:11434/api/tags
 
 # Chat-Anfrage senden
-curl http://cuda.local:11434/api/chat -d '{
+curl http://gpu-server.local:11434/api/chat -d '{
   "model": "qwen3:8b",
   "messages": [
     {"role": "user", "content": "Hallo"}
@@ -297,7 +297,7 @@ curl http://cuda.local:11434/api/chat -d '{
 }'
 
 # Modell-Info abrufen
-curl http://cuda.local:11434/api/show -d '{
+curl http://gpu-server.local:11434/api/show -d '{
   "name": "qwen3:8b"
 }'
 ```

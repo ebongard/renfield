@@ -48,7 +48,7 @@ a mailbox's filing tier.
    #   owner = username/id the docs are owned by (empty → ownerless)
    #   tier  = circle tier at create (0=self … 4=public)
    #   kb    = target knowledge base (auto-created)
-   EMAIL_INGEST_MAILBOXES_JSON='[{"id":"buchhaltung","owner":"evdb","tier":0,"kb":"xidra"}]'
+   EMAIL_INGEST_MAILBOXES_JSON='[{"id":"buchhaltung","owner":"alice","tier":0,"kb":"xidra"}]'
    EMAIL_INGEST_TO_PAPERLESS=true
    ```
 

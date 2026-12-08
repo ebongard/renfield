@@ -23,12 +23,12 @@ git log origin/main..origin/spike/b5-xtts-eval --oneline
 # Step 2 dual-engine, Step 3 ref clip, Step 4 corpus, Step 5 benchmark.
 ```
 
-### 1.2  Build + push on `.159`
+### 1.2  Build + push on the build box
 
-The Renfield build box is `renfield.local` (192.168.1.159). It's the only host with the Harbor credentials cached and the bandwidth budget for ~3 GB image pushes.
+The Renfield build box is `renfield.local` (192.0.2.159). It's the only host with the Harbor credentials cached and the bandwidth budget for ~3 GB image pushes.
 
 ```bash
-ssh build@192.168.1.159
+ssh build@192.0.2.159
 cd /opt/renfield
 git fetch && git checkout spike/b5-xtts-eval
 cd voice-server
@@ -49,7 +49,7 @@ If any of the following fails, surface BEFORE the maintenance window — debuggi
 
 - **`coqui-tts==0.27.0` install** — if pip resolves but the wheel rejects on Python 3.12, fall back to source: `pip install git+https://github.com/idiap/coqui-ai-TTS.git@v0.27.0`. ~30 min added.
 - **GPU torch layer >2.5 GB** — if Harbor times out on push, edit `Dockerfile.spike` to split the torch install into two RUN lines (`nvidia-cudnn-cu12 nvidia-cublas-cu12` first, then `torch torchaudio`).
-- **Smoke import** (optional, on .159 with NVIDIA runtime):
+- **Smoke import** (optional, on the build box with NVIDIA runtime):
   ```bash
   docker run --rm --gpus all \
       your-registry.example/renfield/voice-server:b5-spike-rc1 \
@@ -69,36 +69,36 @@ The XTTS-v2 clone reference. Runs against the LIVE production voice-server pod (
 **Storage:** the production NFS mount `/mnt/llm` is **read-only** by design (production should not mutate the model store). The clip is generated to a writable `/tmp/` path inside the pod, copied out via `kubectl cp`, and delivered to the spike pod via a `ConfigMap` (the WAV is ~470 KB, well under the 1 MB ConfigMap limit).
 
 ```bash
-POD=$(kubectl --context renfield-private -n renfield get pod \
+POD=$(kubectl --context my-cluster -n renfield get pod \
     -l app.kubernetes.io/name=voice-server \
     -o jsonpath='{.items[0].metadata.name}')
 
 # Copy the script in
-kubectl --context renfield-private cp \
+kubectl --context my-cluster cp \
     voice-server/scripts/generate_thorsten_ref.py \
     renfield/$POD:/tmp/
 
 # Run it; XTTS_REF_OUTPUT redirects writes from the read-only /mnt/llm
 # default to the pod-local /tmp.
-kubectl --context renfield-private exec -n renfield $POD -- \
+kubectl --context my-cluster exec -n renfield $POD -- \
     env XTTS_REF_OUTPUT=/tmp/thorsten_ref.wav \
     python /tmp/generate_thorsten_ref.py
 # Expect: ~470 KB WAV, 22.05 kHz mono 16-bit, ~10-14s duration.
 
 # Pull out
 mkdir -p /tmp/b5-prep
-kubectl --context renfield-private cp \
+kubectl --context my-cluster cp \
     renfield/$POD:/tmp/thorsten_ref.wav \
     /tmp/b5-prep/thorsten_ref.wav
 
 # Create ConfigMap (use `create` not `apply` — `apply`'s
 # last-applied-configuration annotation hits the 256 KB limit on this
 # binary-data ConfigMap).
-kubectl --context renfield-private -n renfield create configmap xtts-thorsten-ref \
+kubectl --context my-cluster -n renfield create configmap xtts-thorsten-ref \
     --from-file=thorsten_ref.wav=/tmp/b5-prep/thorsten_ref.wav
 
 # Verify
-kubectl --context renfield-private -n renfield describe configmap xtts-thorsten-ref
+kubectl --context my-cluster -n renfield describe configmap xtts-thorsten-ref
 ```
 
 The spike Deployment manifest (`k8s/voice-server-spike.yaml`) already mounts this ConfigMap at `/etc/xtts-ref/` and sets `XTTS_CLONE_VOICE_REF=/etc/xtts-ref/thorsten_ref.wav`. No further action needed at deploy time.
@@ -107,7 +107,7 @@ The spike Deployment manifest (`k8s/voice-server-spike.yaml`) already mounts thi
 
 ```bash
 # Pull 30 candidate assistant messages from the last 7 days.
-kubectl --context renfield-private exec -n renfield postgres-0 -- \
+kubectl --context my-cluster exec -n renfield postgres-0 -- \
     psql -U renfield -d renfield -P pager=off -c "
     SELECT content
     FROM messages
@@ -134,7 +134,7 @@ The Step 6 in-window Piper-regression check needs a reference number from the li
 ```bash
 # 5-prompt smoke against production. Pick 5 prompts spanning the corpus
 # categories (any 5 distinct lengths). Adjust the for-loop prompts.
-POD=$(kubectl --context renfield-private -n renfield get pod \
+POD=$(kubectl --context my-cluster -n renfield get pod \
     -l app.kubernetes.io/name=voice-server \
     -o jsonpath='{.items[0].metadata.name}')
 
@@ -147,7 +147,7 @@ for i in 1 2 3 4 5; do
         5) TEXT="Der Termin ist am dreiundzwanzigsten Mai um neun Uhr fünfundvierzig." ;;
     esac
     echo -n "prompt $i: "
-    kubectl --context renfield-private exec -n renfield $POD -- \
+    kubectl --context my-cluster exec -n renfield $POD -- \
         sh -c "curl -s -o /dev/null -w 'HTTP=%{http_code} t=%{time_total}s\n' \
             -X POST http://localhost:8080/api/voice/tts \
             -H 'Content-Type: application/json' \
@@ -167,26 +167,26 @@ Record the 5 timings in a notebook. Anything outside ±10 % of these in the in-w
 
 ```bash
 # Confirm no active voice sessions in the last 60 s
-kubectl --context renfield-private logs -n renfield deploy/voice-server --tail=20 \
+kubectl --context my-cluster logs -n renfield deploy/voice-server --tail=20 \
     | grep -E "session_start|session_ready" || echo "no recent sessions"
 
 # Note the satellite count for the post-window reconnect check
-kubectl --context renfield-private get pods -A -l app=satellite -o wide || \
+kubectl --context my-cluster get pods -A -l app=satellite -o wide || \
     echo "(no satellite resources — they connect from outside the cluster)"
 ```
 
 ### 3.2  Scale prod down + verify VRAM idle (5 min)
 
 ```bash
-kubectl --context renfield-private scale -n renfield deploy/voice-server --replicas=0
-kubectl --context renfield-private wait -n renfield --for=delete \
+kubectl --context my-cluster scale -n renfield deploy/voice-server --replicas=0
+kubectl --context my-cluster wait -n renfield --for=delete \
     pod -l app.kubernetes.io/name=voice-server --timeout=60s
 
 # Wait 10s for CUDA cleanup, then probe VRAM. Expect <500 MB on a clean
-# k8s-gpu-3 (just CUDA runtime baseline). >500 MB means a leftover
+# gpu-node-3 (just CUDA runtime baseline). >500 MB means a leftover
 # allocation is still resident.
 sleep 10
-kubectl --context renfield-private debug node/k8s-gpu-3 \
+kubectl --context my-cluster debug node/gpu-node-3 \
     -it --image=nvidia/cuda:12.6.3-runtime-ubuntu24.04 -- \
     nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits
 ```
@@ -196,11 +196,11 @@ If VRAM stays >500 MB, investigate before deploying the spike — the contaminat
 ### 3.3  Deploy spike + wait for ready (8 min)
 
 ```bash
-kubectl --context renfield-private apply -f k8s/voice-server-spike.yaml
-kubectl --context renfield-private wait -n renfield --for=condition=Ready \
+kubectl --context my-cluster apply -f k8s/voice-server-spike.yaml
+kubectl --context my-cluster wait -n renfield --for=condition=Ready \
     pod -l app.kubernetes.io/variant=spike-b5 --timeout=900s
 
-SPIKE_POD=$(kubectl --context renfield-private -n renfield get pod \
+SPIKE_POD=$(kubectl --context my-cluster -n renfield get pod \
     -l app.kubernetes.io/variant=spike-b5 \
     -o jsonpath='{.items[0].metadata.name}')
 echo "spike pod: $SPIKE_POD"
@@ -209,7 +209,7 @@ echo "spike pod: $SPIKE_POD"
 ### 3.4  Predownload XTTS-v2 + verify (5 min)
 
 ```bash
-kubectl --context renfield-private exec -n renfield $SPIKE_POD -- \
+kubectl --context my-cluster exec -n renfield $SPIKE_POD -- \
     python /app/scripts/predownload_xtts.py
 # Expect: ~3-5 min download, ~1.8 GB total, "File sizes:" log line.
 ```
@@ -217,7 +217,7 @@ kubectl --context renfield-private exec -n renfield $SPIKE_POD -- \
 ### 3.5  Copy production corpus into pod (1 min)
 
 ```bash
-kubectl --context renfield-private cp \
+kubectl --context my-cluster cp \
     voice-server/tests/b5/corpus_production.txt \
     renfield/$SPIKE_POD:/app/tests/b5/corpus_production.txt
 ```
@@ -233,7 +233,7 @@ for ENGINE in piper xtts-default xtts-clone; do
         REF_ARG=',"voice_ref":"/mnt/llm/voice/xtts_refs/thorsten_ref.wav"'
     fi
     echo -n "$ENGINE: "
-    kubectl --context renfield-private exec -n renfield $SPIKE_POD -- \
+    kubectl --context my-cluster exec -n renfield $SPIKE_POD -- \
         sh -c "curl -s -o /tmp/smoke_${ENGINE}.wav -w 'HTTP=%{http_code} bytes=%{size_download}\n' \
             -X POST http://localhost:8080/api/voice/tts \
             -H 'Content-Type: application/json' \
@@ -249,7 +249,7 @@ done
 **If smoke fails:** capture logs, abort, jump to 3.10 rollback.
 
 ```bash
-kubectl --context renfield-private logs -n renfield $SPIKE_POD --tail=200 > /tmp/spike_smoke_failure.log
+kubectl --context my-cluster logs -n renfield $SPIKE_POD --tail=200 > /tmp/spike_smoke_failure.log
 ```
 
 ### 3.7  Piper-regression check (3 min)
@@ -259,7 +259,7 @@ Same 5 prompts as Phase 2.3, but against the spike pod's Piper path.
 ```bash
 for i in 1 2 3 4 5; do
     # ... same prompt cases as 2.3 ...
-    kubectl --context renfield-private exec -n renfield $SPIKE_POD -- \
+    kubectl --context my-cluster exec -n renfield $SPIKE_POD -- \
         sh -c "curl -s -o /dev/null -w 't=%{time_total}s\n' \
             -X POST http://localhost:8080/api/voice/tts \
             -H 'Content-Type: application/json' \
@@ -274,7 +274,7 @@ done
 ### 3.8  Run the full benchmark (15-25 min)
 
 ```bash
-kubectl --context renfield-private exec -n renfield $SPIKE_POD -- \
+kubectl --context my-cluster exec -n renfield $SPIKE_POD -- \
     python /app/scripts/b5_benchmark.py \
         --output-dir /tmp/b5_results \
         --voice-ref /mnt/llm/voice/xtts_refs/thorsten_ref.wav \
@@ -287,7 +287,7 @@ The harness logs progress per `(prompt, engine)` pair, prints a summary, and exi
 
 ```bash
 mkdir -p /tmp/b5_local
-kubectl --context renfield-private cp \
+kubectl --context my-cluster cp \
     renfield/$SPIKE_POD:/tmp/b5_results /tmp/b5_local/
 
 # Verify
@@ -300,13 +300,13 @@ ls /tmp/b5_local/b5_results/wavs/ | wc -l
 ### 3.10  Tear down + scale prod back up (5 min)
 
 ```bash
-kubectl --context renfield-private delete -f k8s/voice-server-spike.yaml
-kubectl --context renfield-private wait -n renfield --for=delete \
+kubectl --context my-cluster delete -f k8s/voice-server-spike.yaml
+kubectl --context my-cluster wait -n renfield --for=delete \
     pod -l app.kubernetes.io/variant=spike-b5 --timeout=60s
 
 # Restore production
-kubectl --context renfield-private scale -n renfield deploy/voice-server --replicas=1
-kubectl --context renfield-private wait -n renfield --for=condition=Ready \
+kubectl --context my-cluster scale -n renfield deploy/voice-server --replicas=1
+kubectl --context my-cluster wait -n renfield --for=condition=Ready \
     pod -l app.kubernetes.io/name=voice-server --timeout=600s
 ```
 
@@ -322,7 +322,7 @@ Per `memory/feedback_post_deploy_browser_e2e.md` — curl smoke alone does NOT v
 
 If browser E2E fails: roll forward (don't try to roll back to v0.1.5 — already at v0.1.5). Investigate logs:
 ```bash
-kubectl --context renfield-private logs -n renfield deploy/voice-server --tail=200
+kubectl --context my-cluster logs -n renfield deploy/voice-server --tail=200
 ```
 
 ### 3.12  Satellite reconnect verification (5 min)
@@ -330,7 +330,7 @@ kubectl --context renfield-private logs -n renfield deploy/voice-server --tail=2
 ```bash
 # Wait 60 s for satellites to auto-reconnect after voice-server is back.
 sleep 60
-kubectl --context renfield-private logs -n renfield deploy/voice-server --tail=100 \
+kubectl --context my-cluster logs -n renfield deploy/voice-server --tail=100 \
     | grep -E "session_start|register" \
     | sort -u
 ```
@@ -389,8 +389,8 @@ Three pre-planned outcomes per `docs/B5_PLAN.md` Step 8. The license context (`d
 If anything in Phase 3 goes sideways and you need production back NOW:
 
 ```bash
-kubectl --context renfield-private delete -f k8s/voice-server-spike.yaml --ignore-not-found
-kubectl --context renfield-private scale -n renfield deploy/voice-server --replicas=1
+kubectl --context my-cluster delete -f k8s/voice-server-spike.yaml --ignore-not-found
+kubectl --context my-cluster scale -n renfield deploy/voice-server --replicas=1
 # Wait for ready, then run the Phase 3.11 browser E2E
 ```
 

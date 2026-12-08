@@ -140,8 +140,8 @@ User-Agent), `created_at`.
   endpoint that is not already canonical is refused, never normalised, so the text that was checked
   is the text that is sent. On top, urllib3's parser (the one `requests` sends with) and the
   standard library must both name the checked host; a disagreement or a missing parser refuses.
-  (The first version decided with `urlsplit` alone and let `https://192.168.1.1\.push.apple.com/`
-  through, which `requests` sends to `192.168.1.1`.) Asked on subscribe, when selecting recipients,
+  (The first version decided with `urlsplit` alone and let `https://192.0.2.1\.push.apple.com/`
+  through, which `requests` sends to `192.0.2.1`.) Asked on subscribe, when selecting recipients,
   and once more inside the function that sends.
 - **No redirects.** `requests` would follow a 307/308 and repeat the POST wherever it points; the
   send uses a session with `max_redirects = 0`, so a redirect is a failed send.

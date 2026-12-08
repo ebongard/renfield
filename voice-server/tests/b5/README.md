@@ -15,7 +15,7 @@ The backend's `piper_service.py` does not log synth text (status-only logging). 
 
 ```bash
 # Connect to the backend Postgres
-kubectl --context renfield-private exec -n renfield -it postgres-0 -- \
+kubectl --context my-cluster exec -n renfield -it postgres-0 -- \
     psql -U renfield -d renfield -c "
     SELECT content
     FROM messages

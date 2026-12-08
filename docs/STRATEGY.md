@@ -30,7 +30,7 @@ Every PKM/second-brain product converges on clinical desk-bound single-user. Eve
 **[FOUNDER FILL-IN: in 2-3 sentences, what specifically convinces you that this gap is real and durable rather than a niche-trap?]**
 
 ### Bet 2 — Reva validates the framework thesis
-Reva (`/Users/evdb/projects.ai/reva`) is an Enterprise Teams chatbot built on top of Renfield as a git submodule. As of 2026-04-26 (PR #177), all 8 features Reva needed from Renfield are landed in `main` and verified on PRD. Reva works. That's a real signal — *the same framework actually does serve both Home and Enterprise* — not a thesis. See `~/.claude/projects/-Users-evdb-projects-ai-renfield/memory/project_reva_compatibility.md` for verification details.
+Reva (`~/projects.ai/reva`) is an Enterprise Teams chatbot built on top of Renfield as a git submodule. As of 2026-04-26 (PR #177), all 8 features Reva needed from Renfield are landed in `main` and verified on PRD. Reva works. That's a real signal — *the same framework actually does serve both Home and Enterprise* — not a thesis. See `~/.claude/projects/-Users-user-projects-ai-renfield/memory/project_reva_compatibility.md` for verification details.
 
 The strategic move from this validation: keep Reva and Renfield genuinely unified in `main` (don't fork) so future feature work in either repo amortizes across both. Cost: Renfield carries a few abstractions (`AgentRole.utterances`, `EpisodicMemory`, `ConversationMemory.team_id`) that Home doesn't strictly need. Worth it because forking would compound forever.
 
@@ -116,5 +116,5 @@ This doc should be **revised, not appended to.** When the bet shifts, rewrite th
 - `DESIGN.md` — visual + interaction system, household-product aesthetic positioning
 - `docs/CIRCLES.md` — circles v1 user-facing + architectural docs
 - `docs/private/feature-ideen.md` — feature backlog, paths not taken
-- `~/.claude/projects/-Users-evdb-projects-ai-renfield/memory/project_reva_compatibility.md` — Reva integration verified-on-PRD record
+- `~/.claude/projects/-Users-user-projects-ai-renfield/memory/project_reva_compatibility.md` — Reva integration verified-on-PRD record
 - `tasks/audit-findings-plan.md` — completed EMPFEHLUNG audit (E1–E18 closed 2026-04-30)

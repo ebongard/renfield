@@ -60,15 +60,15 @@ only the wake-word controls were), so xidra shows no mic until the flag flips.
    printed, only `shasum -a 256 | cut -c1-12`:
    ```bash
    # a) registry row xidra.verify_secret (ns voice)
-   kubectl --context renfield-private -n voice get secret voice-registry-auth -o json \
+   kubectl --context my-cluster -n voice get secret voice-registry-auth -o json \
      | jq -r '.data.AUTH_CLIENTS | @base64d | fromjson
               | (if type=="array" then (.[] | select(.id=="xidra")) else .xidra end) | .verify_secret' \
      | tr -d '\n' | shasum -a 256 | cut -c1-12
    # b) the backend's Secret (the source of the env var in k8s/backend.yaml)
-   kubectl --context renfield-private -n renfield-xidra get secret renfield-secrets -o json \
+   kubectl --context my-cluster -n renfield-xidra get secret renfield-secrets -o json \
      | jq -r '.data["internal-auth-verify-secret"] | @base64d' | tr -d '\n' | shasum -a 256 | cut -c1-12
    # c) what the RUNNING backend actually loaded
-   kubectl --context renfield-private -n renfield-xidra exec deploy/backend -c backend -- \
+   kubectl --context my-cluster -n renfield-xidra exec deploy/backend -c backend -- \
      sh -c 'printf %s "$INTERNAL_AUTH_VERIFY_SECRET"' | shasum -a 256 | cut -c1-12
    ```
    The env entry must also be present in x-ren `k8s/backend.yaml` (it was live
@@ -102,7 +102,7 @@ restart backend + workers; the browser code is inert without `FEATURE_VOICE`.
 ## No-credential E2E checks (after step 4, before the flag)
 
 ```bash
-LB=192.168.1.230
+LB=192.0.2.230
 # TLS: the right certificate by SNI
 echo | openssl s_client -connect $LB:443 -servername x-ren.local 2>/dev/null \
   | openssl x509 -noout -subject -ext subjectAltName
@@ -125,7 +125,7 @@ curl -sk -i -m 5 --http1.1 --resolve x-ren.local:443:$LB \
 curl -sk -o /dev/null -w 'app=%{http_code}\n' --resolve x-ren.local:443:$LB https://x-ren.local/
 curl -sk -w '\n' --resolve x-ren.local:443:$LB https://x-ren.local/api/auth/status | jq '.features.voice'
 # Verify endpoint reachable from the voice pod (opaque 401 expected)
-kubectl --context renfield-private -n voice exec deploy/voice-server -- \
+kubectl --context my-cluster -n voice exec deploy/voice-server -- \
   curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/json' \
   -d '{"token":"probe"}' http://backend.renfield-xidra:8000/api/internal/auth/verify
 ```

@@ -361,7 +361,7 @@ bestehenden, wird entschieden, wenn Stufe 2 ansteht.
 
 ## 11. Test-Strategie
 
-Nach `CLAUDE.md`: TDD, Läufe auf `.159`, echtes Postgres wo Migrationen berührt sind.
+Nach `CLAUDE.md`: TDD, Läufe auf der Build-Box, echtes Postgres wo Migrationen berührt sind.
 
 **Stufe 1**
 - Golden-SQL je Konsument: Flag aus / alle Spalten `NULL` ⇒ erzeugtes SQL und Ergebnis
@@ -407,7 +407,7 @@ Löschentscheidungen auf Basis eines LLM-Urteils.
   Der Zeitpunkt der Extraktion ist nicht der Zeitpunkt, ab dem ein Fakt galt — diese
   Unterscheidung IST das Vorhaben und darf nicht in der Migration verwischt werden.
 - Start-Allowlist als Prädikat**gruppen** `residence` + `employer` (§7.1), zweisprachig.
-- Flag aus = byte-identisch, Kreis-Filter auf jedem Pfad, TDD auf `.159`.
+- Flag aus = byte-identisch, Kreis-Filter auf jedem Pfad, TDD auf der Build-Box`.
 
 Die Zahl, die §13 nennt — wie oft Widersprüche überhaupt auftreten — ist nach Stufe 1 mit
 einer reinen Leseabfrage zu haben und die Grundlage für die Entscheidung über Stufe 2.

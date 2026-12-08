@@ -37,7 +37,7 @@ Vollständige Referenz aller Umgebungsvariablen für Renfield.
 
 ```bash
 # Der Name DIESER Instanz, wie die Gegenstellen ihn fuehren.
-# Haushalt: household · x-idra: xidra
+# Haushalt: household · xidra: xidra
 INSTANCE_ID=household
 ```
 
@@ -134,7 +134,7 @@ REDIS_URL=redis://redis:6379
 ```bash
 # Ollama URL (intern oder extern)
 OLLAMA_URL=http://ollama:11434
-OLLAMA_URL=http://cuda.local:11434  # Externe GPU-Instanz
+OLLAMA_URL=http://gpu-server.local:11434  # Externe GPU-Instanz
 
 # Optional: Fallback-URL wenn OLLAMA_URL nicht erreichbar (z.B. GPU-Host offline)
 # Empfohlen wenn OLLAMA_URL auf ein externes Gerät zeigt.
@@ -190,7 +190,7 @@ OLLAMA_VISION_MODEL=qwen3-vl:8b
 # Separate URL für den Vision-Tier. Die URL bestimmt das PROTOKOLL:
 #   …/v1        → OpenAI-kompatibler Adapter (llama-server, multimodal)
 #   Host:Port   → nativer Ollama-Client
-OLLAMA_VISION_URL=http://cuda.local:8081/v1
+OLLAMA_VISION_URL=http://gpu-server.local:8081/v1
 ```
 
 **Defaults:**
@@ -523,7 +523,7 @@ AGENT_MAX_PARALLEL_CALLS=5
 # AGENT_MODEL=qwen3:14b
 
 # Optionale separate Ollama-Instanz für Agent
-# AGENT_OLLAMA_URL=http://cuda.local:11434
+# AGENT_OLLAMA_URL=http://gpu-server.local:11434
 
 # 🛑 DIAGNOSE, dunkel: protokolliert den VOLLSTÄNDIGEN Vorauswahl-Prompt auf
 # INFO. Der Prompt trägt die Nachricht des Nutzers UNGEKÜRZT — die reguläre
@@ -541,7 +541,7 @@ AGENT_PRESELECT_PROMPT_DUMP=false
 # Warum es das gibt: ohne Bindung ist eine unparsbare Antwort bauartbedingt
 # moeglich, und sie kostet nicht die Genauigkeit der Vorauswahl, sondern ihre
 # ganze Wirkung — der Fehlerzweig gibt `None` zurueck und ALLE Werkzeuge landen
-# im Agent-Prompt. Am 2026-10-28 live beobachtet: auf „scanne nach x-idra"
+# im Agent-Prompt. Am 2026-10-28 live beobachtet: auf „scanne nach xidra"
 # antwortete das Modell in der Form eines Werkzeug-AUFRUFS statt mit der Liste.
 # Dieselbe Eingabe traf am Pruefstand 5/5 richtig — die freie Form war das
 # Problem, nicht der Prompt.
@@ -656,7 +656,7 @@ CARD_EMIT_INLINE=false
 # Agent-Tier (und standardmäßig chat + intent) diesen Endpoint statt Ollama.
 # Per-Tier abschaltbar: LLM_OPENAI_FOR_{AGENT,CHAT,INTENT}=false — RAG/KG/MEMORY
 # existieren als Flags, werden aber NICHT gelesen (s. Abschnitt unten).
-# LLM_OPENAI_BASE_URL=http://cuda.local:8081/v1
+# LLM_OPENAI_BASE_URL=http://gpu-server.local:8081/v1
 
 # Bearer-Key für externe APIs (OpenRouter, vLLM mit Auth). llama-server
 # ignoriert den Wert; ohne Key wird "no-key" gesendet.
@@ -666,7 +666,7 @@ CARD_EMIT_INLINE=false
 # LLM_OPENAI_MODEL=qwen3.6
 
 # Kontextfenster des externen Servers (MUSS dessen --ctx-size entsprechen,
-# z. B. 262144 auf cuda.local:8081). Weitet NUR das backendseitige
+# z. B. 262144 auf gpu-server.local:8081). Weitet NUR das backendseitige
 # Token-Budget des Agent-Loops (_enforce_token_budget) — der Server selbst
 # ignoriert client-seitiges num_ctx, sein --ctx-size gilt. Ungesetzt =>
 # Budget gegen OLLAMA_NUM_CTX (Legacy). Um das Fenster real zu füllen,
@@ -689,7 +689,7 @@ CARD_EMIT_INLINE=false
 # LLM_OPENAI_REASONING_EFFORT=low
 
 # In-Cluster-Fallback (Resilienz). Der OpenAI-compat-Primary
-# (LLM_OPENAI_BASE_URL, z. B. die externe cuda.local-llama-server-Box) ist ein
+# (LLM_OPENAI_BASE_URL, z. B. die externe gpu-server.local-llama-server-Box) ist ein
 # Single-Point-of-Failure: kann er nicht liefern, scheitert der ganze Turn
 # ("Connection error", Ausfall 2026-08-08). Ist dies an, wird auf das
 # In-Cluster-Ollama (OLLAMA_URL) umgeleitet, wenn der Primary NICHT LIEFERN KANN:
@@ -713,7 +713,7 @@ CARD_EMIT_INLINE=false
 
 # Boot-Gate (k8s wait-for-deps Init-Container, backend + document-worker):
 # Ist LLM_OPENAI_FALLBACK_ENABLED=true, wartet der Init NICHT unbegrenzt auf
-# cuda.local, sondern höchstens WAIT_CUDA_MAX_SECONDS (Default 180) und bootet
+# gpu-server.local, sondern höchstens WAIT_CUDA_MAX_SECONDS (Default 180) und bootet
 # dann trotzdem — der Runtime-Fallback deckt LLM-Aufrufe, bis cuda zurück ist.
 # So kommt das Backend auch dann hoch, wenn cuda beim Deploy weg ist (Ausfall
 # 2026-08-08). Bei =false bleibt das strikte Warten (kein 503 beim ersten Call).
@@ -2416,7 +2416,7 @@ EMAIL_INGEST_ENABLED=false            # Feature-Schalter (Push-Route)
 # Routing-Tabelle (server-autoritativ), JSON-String, ein Eintrag pro Mailbox.
 # id=Routing-Key (KEIN Credential), owner=Username/ID (leer → ownerless),
 # tier=Circle-Tier 0-4, kb=Ziel-Knowledge-Base (wird bei Bedarf angelegt).
-EMAIL_INGEST_MAILBOXES_JSON=          # z.B. [{"id":"buchhaltung","owner":"evdb","tier":0,"kb":"xidra"}]
+EMAIL_INGEST_MAILBOXES_JSON=          # z.B. [{"id":"buchhaltung","owner":"alice","tier":0,"kb":"xidra"}]
 EMAIL_INGEST_TO_PAPERLESS=true        # Anhänge zusätzlich in Paperless ablegen
 ```
 
@@ -3004,7 +3004,7 @@ WAKE_WORD_THRESHOLD=0.5
 # Zeroconf Service Advertisement
 ADVERTISE_HOST=renfield
 # Oder:
-ADVERTISE_IP=192.168.1.100
+ADVERTISE_IP=192.0.2.100
 ```
 
 **Defaults:**
@@ -3090,7 +3090,7 @@ verursachte; eine Verzweigung je Renderer verkompliziert den Auslieferungspfad.
   `renfield.local` per Router-DNS auf, kein Geräte-Setup. (Samsung erst nach dem
   DLNA-Compliance-Fix: HEAD-Support + `audio/x-wav` + `.wav` — vorher UPnP 716.)
 - **HiFiBerry (gmediarender/gstreamer):** braucht nur den `/etc/hosts`-Eintrag
-  `192.168.1.230 renfield.local` (systemd-resolved fängt `.local` als mDNS ab) —
+  `192.0.2.230 renfield.local` (systemd-resolved fängt `.local` als mDNS ab) —
   via `provision-hifiberry.yml`. **Über http keine CA nötig** (die war nur für die
   https-Episode da).
 - **55" Signage Flip:** eigener Quirk (404 im dlna-mcp-Confirm), separat.
@@ -4004,7 +4004,7 @@ HA_CACHE_TTL=300         # Sekunden (10–86400)
 N8N_API_URL=http://<n8n-host>:5678/api/v1
 
 # n8n Base URL — Settings-Feld, derzeit von keinem Code gelesen
-N8N_BASE_URL=http://192.168.1.78:5678
+N8N_BASE_URL=http://192.0.2.78:5678
 
 # n8n API Key (für MCP stdio-Server)
 N8N_API_KEY=your_n8n_api_key
@@ -4016,7 +4016,7 @@ N8N_MCP_ENABLED=true
 **Erforderlich:** Optional
 **Hinweis:** n8n wird über einen MCP stdio-Server angebunden (`npx -y n8n-mcp`). `N8N_API_URL` und `N8N_API_KEY` werden als Umgebungsvariablen an den Subprocess übergeben. `N8N_TIMEOUT` (Default `30.0`) existiert als Settings-Feld, wird aber derzeit von keinem Code gelesen.
 
-> ⚠️ **n8n läuft LAN-only — NIE ein öffentlicher Name.** Bis 2026-09-13 stand hier `n8n.home.example.dev`: ein Wildcard-A-Record-Rest beim Hoster, der auf eine Hostpoint-IP (`*.web.hostpoint.ch`) zeigte. Der TLS-Handschlag scheiterte, der API-Schlüssel wurde nie übertragen — und der MCP-Status meldete trotzdem grün (bis die A1-Funktionssonde es aufdeckte). Immer die LAN-IP verwenden: `http://192.168.1.78:5678`. Die n8n-Instanz ist **LXC-Container 102 auf Proxmox `192.168.1.7`**; Zugriff über `ssh root@192.168.1.7` → `pct exec 102 -- …`.
+> ⚠️ **n8n läuft LAN-only — NIE ein öffentlicher Name.** Bis 2026-09-13 stand hier `n8n.home.example.dev`: ein Wildcard-A-Record-Rest beim Hoster, der auf eine Hostpoint-IP (`*.web.hostpoint.ch`) zeigte. Der TLS-Handschlag scheiterte, der API-Schlüssel wurde nie übertragen — und der MCP-Status meldete trotzdem grün (bis die A1-Funktionssonde es aufdeckte). Immer die LAN-IP verwenden: `http://192.0.2.78:5678`. Die n8n-Instanz ist **LXC-Container 102 auf Proxmox `192.0.2.7`**; Zugriff über `ssh root@192.0.2.7` → `pct exec 102 -- …`.
 >
 > **Der Schlüssel im Haushalt liegt NICHT in `renfield-env`/`renfield-env-private`**, sondern im Secret `renfield-secrets` unter `n8n-api-key` (expliziter `secretKeyRef` am Backend-Deploy). Neuer Schlüssel: `kubectl -n renfield patch secret renfield-secrets` + `rollout restart deploy/backend`.
 
@@ -4252,16 +4252,16 @@ DLNA_MCP_URL=http://host.docker.internal:9091/mcp
 # Default: http://host.docker.internal:9092/mcp ; in k8s: http://samsung-mcp:9092/mcp
 SAMSUNG_MCP_URL=http://host.docker.internal:9092/mcp
 # Optional: feste TV-IP (überspringt SSDP) + Identität im Pairing-Popup
-# SAMSUNG_TV_HOST=192.168.1.47
+# SAMSUNG_TV_HOST=192.0.2.47
 # SAMSUNG_CLIENT_NAME=Renfield
 # Pairing-Token-Persistenz (in k8s: PVC samsung-mcp-state an /state gemountet)
 # RENFIELD_STATE_DIR=/state
 
 # n8n Base URL
-N8N_BASE_URL=http://192.168.1.78:5678
+N8N_BASE_URL=http://192.0.2.78:5678
 
 # SearXNG URL
-SEARXNG_API_URL=http://cuda.local:3002
+SEARXNG_API_URL=http://gpu-server.local:3002
 # Instanzliste (kommagetrennt, in Reihenfolge versucht) für den searxng-MCP-Server;
 # Vorgabe in mcp_servers.yaml: http://localhost:8080
 SEARXNG_INSTANCES=http://searxng:8080
@@ -4566,7 +4566,7 @@ OLLAMA_URL=http://localhost:11434
 LOG_LEVEL=DEBUG
 
 # Produktion (.env.production)
-OLLAMA_URL=http://cuda.local:11434
+OLLAMA_URL=http://gpu-server.local:11434
 LOG_LEVEL=INFO
 ```
 
@@ -4644,7 +4644,7 @@ WS_MAX_CONNECTIONS_PER_IP=10
 # -----------------------------------------------------------------------------
 # Ollama LLM (Multi-Modell)
 # -----------------------------------------------------------------------------
-OLLAMA_URL=http://cuda.local:11434
+OLLAMA_URL=http://gpu-server.local:11434
 OLLAMA_MODEL=qwen3:14b
 # OLLAMA_CHAT_MODEL=qwen3:14b
 # OLLAMA_RAG_MODEL=qwen3:14b
@@ -4703,7 +4703,7 @@ WAKE_WORD_THRESHOLD=0.5
 # Audio Output Routing
 # -----------------------------------------------------------------------------
 # Hostname/IP die externe Dienste (z.B. HA) erreichen können
-ADVERTISE_HOST=192.168.1.159
+ADVERTISE_HOST=192.0.2.159
 ADVERTISE_PORT=80
 
 # -----------------------------------------------------------------------------
@@ -4723,8 +4723,8 @@ EMAIL_MCP_ENABLED=true
 
 # MCP-Server URLs (nicht-sensitiv)
 # DLNA_MCP_URL=http://host.docker.internal:9091/mcp  # Default
-N8N_BASE_URL=http://192.168.1.78:5678
-SEARXNG_API_URL=http://cuda.local:3002
+N8N_BASE_URL=http://192.0.2.78:5678
+SEARXNG_API_URL=http://gpu-server.local:3002
 PAPERLESS_API_URL=http://paperless.local:8000
 # PAPERLESS_PUBLIC_URL=https://paperless.example.org  # Link-Basis für den Browser; leer = PAPERLESS_API_URL
 

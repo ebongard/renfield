@@ -648,7 +648,7 @@ The backend advertises itself on the network for satellite auto-discovery. Confi
 ADVERTISE_HOST=renfield
 
 # Option 2: Use specific IP
-ADVERTISE_IP=192.168.1.100
+ADVERTISE_IP=192.0.2.100
 ```
 
 ### Wake Word Configuration

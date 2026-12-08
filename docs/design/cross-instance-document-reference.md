@@ -6,7 +6,7 @@ Stufe 2: `FEDERATION_IDENTITY_LINKS_ENABLED` an (`k8s/configmap.yaml`, siehe `fe
 Stufe 3 (`peer.document_status` / `peer.document_fetch`, Proxy-Endpunkte): kein Code.
 
 **Status (ursprünglich):** Entwurf, 2026-10-27. Ausgelöst durch die Frage des Eigentümers beim Bau des
-Scan-Dokumentknopfes (`tasks/todo.md`): *„wenn ich aus dem Haushalt nach x-idra scanne?
+Scan-Dokumentknopfes (`tasks/todo.md`): *„wenn ich aus dem Haushalt nach xidra scanne?
 Wir haben doch eine Verbindung zwischen den Instanzen."*
 
 **Vorgabe des Eigentümers, wörtlich:** „Ich will keinen Deeplink. Wenn ich ein Dokument in
@@ -27,7 +27,7 @@ das ausdrücklich:
 > — `renfield-mcp-scanner/renfield_mcp_scanner/contract.py:29-31`
 
 ```
-Haushalt: „scanne nach x-idra"
+Haushalt: „scanne nach xidra"
    │
    ├─► Scanner ──► Dokument nach X-IDRA        → dort Kennung 515
    │
@@ -54,7 +54,7 @@ aber nur Fremdes — nicht das eigene falsche Dokument.
 🛑 **Drei Lücken, die den Zeitplan bestimmen:**
 
 1. **Die beiden Instanzen sind heute nicht gepaart.** Der Haushalt trägt
-   `FEDERATION_ADVERTISED_URL`, x-idra trägt **keine** Föderationsvariable.
+   `FEDERATION_ADVERTISED_URL`, xidra trägt **keine** Föderationsvariable.
 2. **Die Föderation föderiert ATOME, nicht REST-Ressourcen.** `FederationQueryResponder`
    beantwortet Atom-Abfragen. Ein Dokumentverweis ist keine Atom-Abfrage.
 3. **Es gibt keine global eindeutige Dokumentkennung.** `documents.atom_id` ist nullable;
@@ -166,12 +166,12 @@ Nachweises, nicht im Komfort.
 
 1. ~~`FEDERATION_IDENTITY_LINKS_ENABLED=true` in beiden Instanzen (heute `false`).~~ **Seit 2026-10-27 in beiden `true`.**
 2. Eine Verknüpfung je Person, die auf beiden Seiten ein Konto hat.
-3. Eine bestehende Paarung der beiden Instanzen — **die fehlt heute wirklich**: x-idra
+3. Eine bestehende Paarung der beiden Instanzen — **die fehlt heute wirklich**: xidra
    trägt keine einzige Föderationsvariable.
 
 🛑 **Ohne die Verknüpfung fällt die Anfrage auf die Instanz-Stufe zurück** — der Peer sieht
 dann „die andere Instanz fragt", nicht wer. Für einen Dokumentzugriff ist das zu grob:
-entweder sähe jede Person im Haushalt jedes x-idra-Dokument dieser Stufe, oder es bleibt
+entweder sähe jede Person im Haushalt jedes xidra-Dokument dieser Stufe, oder es bleibt
 bei „öffentlich" und der eigene Scan ist nie dabei. Die Verknüpfung ist deshalb keine
 Verfeinerung, sondern Voraussetzung.
 
@@ -180,7 +180,7 @@ Verfeinerung, sondern Voraussetzung.
 | Stufe | Inhalt | Abhängigkeit |
 |---|---|---|
 | **1 — jetzt** | `INSTANCE_ID`, Artefakt trägt `instance`, Knopf **nur bei eigener Instanz**; bei fremder ein ruhiger Hinweis „liegt in \<Instanz\>" ohne Link | keine |
-| **2 — danach** | Gegenseitige Paarung Haushalt ↔ x-idra; `FEDERATION_IDENTITY_LINKS_ENABLED=true`; Verknüpfung für die Person anlegen | nichts Ungebautes |
+| **2 — danach** | Gegenseitige Paarung Haushalt ↔ xidra; `FEDERATION_IDENTITY_LINKS_ENABLED=true`; Verknüpfung für die Person anlegen | nichts Ungebautes |
 | **3 — zuletzt** | Proxy-Endpunkte + `peer.document_status` / `peer.document_fetch` | Stufe 2 |
 
 Stufe 1 stellt den falschen Link sofort ab und legt die Selbstkennung, auf der die anderen
@@ -191,7 +191,7 @@ lediglich einen Hinweistext.
 
 1. **Name der Selbstkennung.** `INSTANCE_ID` ist neu; es gäbe auch den Weg, die
    Scan-Zielnamen aus einer Zielregistratur zu beziehen, die das Backend heute nicht hat.
-2. **Hinweistext in Stufe 1.** „liegt in x-idra" nennt die andere Instanz beim Namen. Ist
+2. **Hinweistext in Stufe 1.** „liegt in xidra" nennt die andere Instanz beim Namen. Ist
    das im Haushalt erwünscht, oder soll dort nur „liegt in einer anderen Instanz" stehen?
 3. **Reicht `document_status`, oder braucht es `document_fetch`?** Wenn der Knopf nur sagen
    soll „dort abgelegt", genügt der Status. Erst das Öffnen im eigenen Browser verlangt das

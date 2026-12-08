@@ -27,7 +27,7 @@ Zeile für Zeile ausgeführt, mit Blick auf die Ausgabe.
 Der P0-Bau ist vollständig und gemergt (#1305–#1318). Ohne ihn nicht anfangen.
 
 ```bash
-kubectl config use-context renfield-private
+kubectl config use-context my-cluster
 kubectl -n renfield get deploy backend -o jsonpath='{.spec.template.spec.containers[0].image}'; echo
 kubectl -n renfield get cm renfield-env -o jsonpath='{.data.AUTH_ENABLED}'; echo   # erwartet: false
 ```

@@ -1,17 +1,17 @@
 # Kubernetes Deployment
 
-Renfield on the private K8s cluster (`renfield-private` context) with GPU-accelerated LLM inference.
+Renfield on the private K8s cluster (`my-cluster` context) with GPU-accelerated LLM inference.
 
 ## Cluster Inventory
 
 | Node | IP | Role | GPU |
 |------|-----|------|-----|
-| k8s-cp | 192.168.1.213 | Control plane | — |
-| k8s-gpu-1 | 192.168.1.180 | Worker | 1× RTX 5070 Ti (16 GB) |
-| k8s-gpu-2 | 192.168.1.148 | Worker | **none** — the name is historical, no passthrough |
-| k8s-gpu-3 | 192.168.1.254 | Worker | 1× RTX 4060 Ti (16 GB), voice-server |
+| control-plane | 192.0.2.213 | Control plane | — |
+| gpu-node-1 | 192.0.2.180 | Worker | 1× RTX 5070 Ti (16 GB) |
+| gpu-node-2 | 192.0.2.148 | Worker | **none** — the name is historical, no passthrough |
+| gpu-node-3 | 192.0.2.254 | Worker | 1× RTX 4060 Ti (16 GB), voice-server |
 
-Re-measured 2026-09-18. The second card in k8s-gpu-1 (RTX 5060 Ti) died with **Xid 79**
+Re-measured 2026-09-18. The second card in gpu-node-1 (RTX 5060 Ti) died with **Xid 79**
 and is gone, so there is no free GPU slot. Full inventory, what runs where, and the two
 compatibility limits that decide which cards can be bought at all:
 [`GPU_TOPOLOGY.md`](GPU_TOPOLOGY.md).
@@ -20,18 +20,18 @@ compatibility limits that decide which cards can be bought at all:
 
 - K8s v1.35.3, containerd, Calico CNI
 - Storage: Longhorn (default `longhorn` SC, 3 replicas on the two worker disks)
-- Load Balancer: MetalLB L2 mode, IP pool `192.168.1.230–240`; Traefik LB at `192.168.1.230` on ports 80 and 443
+- Load Balancer: MetalLB L2 mode, IP pool `192.0.2.230–240`; Traefik LB at `192.0.2.230` on ports 80 and 443
 - Ingress: Traefik v3.3 with both the `kubernetesingress` and `kubernetescrd` providers enabled (lives in the sibling `private_k8s/` repo)
-- GPU: NVIDIA device plugin DaemonSet on k8s-gpu-3 (`nvidia.com/gpu: 1`); k8s-gpu-1 allocates via a **DRA claim** (`ollama-gpu-5070ti`) because the plugin could no longer allocate after the Xid 79 failure; k8s-gpu-2 has none
-- LLM models: NFS `192.168.1.9:/mnt/data/llm` → `/mnt/llm` on both workers, hostPath-mounted into Ollama pods
-- Chat/vision LLM: **not in the cluster** — llama.cpp on the 5090 host `cuda.local:8081` (systemd unit in `deploy/cuda-host/`, see `GPU_TOPOLOGY.md` §2); the backend's `wait-for-deps` init container waits for its `/health`
+- GPU: NVIDIA device plugin DaemonSet on gpu-node-3 (`nvidia.com/gpu: 1`); gpu-node-1 allocates via a **DRA claim** (`ollama-gpu-5070ti`) because the plugin could no longer allocate after the Xid 79 failure; gpu-node-2 has none
+- LLM models: NFS `192.0.2.9:/mnt/data/llm` → `/mnt/llm` on both workers, hostPath-mounted into Ollama pods
+- Chat/vision LLM: **not in the cluster** — llama.cpp on the 5090 host `gpu-server.local:8081` (systemd unit in `deploy/cuda-host/`, see `GPU_TOPOLOGY.md` §2); the backend's `wait-for-deps` init container waits for its `/health`
 
 Cluster-wide Traefik changes (entrypoints, TLS, CRDs) are tracked in `../private_k8s/traefik.yaml` and `../private_k8s/traefik-crds.yaml`; this document only covers the renfield-namespace workload.
 
 ## Architecture
 
 ```
-                        LAN (192.168.1.0/24)
+                        LAN (192.0.2.0/24)
                                │
                  ┌─────────────┼─────────────┐
           mDNS announce       LB IP       Satellites / browsers
@@ -196,7 +196,7 @@ Scope + status:
 Both clusters went down for ~21.5 h. Worth reading before touching node packages
 or the WAL sizing:
 
-1. `apt-daily-upgrade` restarted `iscsid` on k8s-gpu-1 and k8s-gpu-2
+1. `apt-daily-upgrade` restarted `iscsid` on gpu-node-1 and gpu-node-2
    (06:17:44 / 06:19:39 UTC). Longhorn attaches **every** volume through that
    initiator, so the sessions tore down and replicas faulted seconds later.
 2. `longhorn-pg` runs `numberOfReplicas: 1` (PG replicates at its own layer), so
@@ -269,8 +269,8 @@ OLLAMA_URL: http://ollama:11434
 REDIS_URL: redis://redis:6379
 DLNA_MCP_URL: http://dlna-mcp:9091/mcp
 SEARXNG_API_URL: http://searxng:8080   # this instance's own SearXNG (xidra → searxng.renfield-xidra.svc)
-HOME_ASSISTANT_URL: http://192.168.1.80:8123
-JELLYFIN_URL: http://192.168.1.123:8096
+HOME_ASSISTANT_URL: http://192.0.2.80:8123
+JELLYFIN_URL: http://192.0.2.123:8096
 OLLAMA_CHAT_MODEL: qwen3:14b
 OLLAMA_EMBED_MODEL: qwen3-embedding:4b
 # + feature flags (AGENT_ENABLED, MCP_ENABLED, *_MCP_ENABLED, RAG_ENABLED, …)
@@ -283,7 +283,7 @@ A separate ConfigMap `renfield-mcp-config` provides the runtime versions of `mcp
 
 ## TLS / HTTPS
 
-- Self-signed cert generated locally (CN=`renfield.local`, SANs include `*.renfield.local` and `192.168.1.230`) stored as `renfield-tls`.
+- Self-signed cert generated locally (CN=`renfield.local`, SANs include `*.renfield.local` and `192.0.2.230`) stored as `renfield-tls`.
 - Traefik's `websecure` entrypoint on `:443` is configured cluster-wide (`private_k8s/traefik.yaml`).
 - `renfield-http` ingress matches only the `web` entrypoint and attaches the `https-redirect` Middleware (`RedirectScheme { scheme: https, permanent: true }`).
 - `renfield-https` ingress matches only `websecure` and carries the `spec.tls` block + `router.tls: "true"` annotation.
@@ -293,13 +293,13 @@ A follow-up will introduce cert-manager with Let's Encrypt.
 
 ## LAN DNS
 
-Satellites and browsers resolve `renfield.local` via multicast DNS. The `mdns-responder` pod runs Avahi on a worker's host network and publishes `renfield.local → 192.168.1.230`; it is a singleton (only one Avahi per name on the LAN).
+Satellites and browsers resolve `renfield.local` via multicast DNS. The `mdns-responder` pod runs Avahi on a worker's host network and publishes `renfield.local → 192.0.2.230`; it is a singleton (only one Avahi per name on the LAN).
 
 For clients whose resolvers bypass mDNS (e.g., `getent hosts renfield.local` via DNS-only on some systems), the site's upstream DNS also carries the record.
 
 ## Cross-cluster service exposure (LLM / voice)
 
-Some GPU-backed services in the `renfield` namespace are exposed to **other clusters** on the LAN over Traefik `*.test.local` hostnames (VIP `192.168.1.230`), not just to in-cluster pods. Today the external consumer is the **Reva** prod cluster (`10.0.0.0/24`), which uses this cluster as its router/embeddings + voice tier:
+Some GPU-backed services in the `renfield` namespace are exposed to **other clusters** on the LAN over Traefik `*.test.local` hostnames (VIP `192.0.2.230`), not just to in-cluster pods. Today the external consumer is the **Reva** prod cluster (`10.0.0.0/24`), which uses this cluster as its router/embeddings + voice tier:
 
 | Hostname | Backend Service | Port | External consumer |
 |---|---|---|---|
@@ -308,8 +308,8 @@ Some GPU-backed services in the `renfield` namespace are exposed to **other clus
 
 The former `llama-agent.test.local` ingress (`llm-agent-external` → `llama-server-agent`) and the in-cluster
 `llama-server-agent` / `llama-server-embed` Deployments were retired on 2026-11-18: both sat at 0/0, the agent could
-not schedule (it requested 2 GPUs on k8s-gpu-1, which allocates none) and embeddings had long moved to Ollama. The
-chat/vision LLM runs **outside the cluster** on the 5090 host `cuda.local:8081` (see `docs/GPU_TOPOLOGY.md` §2).
+not schedule (it requested 2 GPUs on gpu-node-1, which allocates none) and embeddings had long moved to Ollama. The
+chat/vision LLM runs **outside the cluster** on the 5090 host `gpu-server.local:8081` (see `docs/GPU_TOPOLOGY.md` §2).
 
 > In-cluster Renfield (`backend`) reaches these same services via ClusterIP Services and does **not** use these ingresses: `ollama:11434`, and the shared voice-server through its anonymous listener `voice-server-anon.voice:8081` (the household's `VOICE_SERVER_URL` in `k8s/configmap.yaml`; fenced by a NetworkPolicy in namespace `voice`).
 >
@@ -352,7 +352,7 @@ kubectl -n renfield create secret generic renfield-secrets \
 # 4. TLS secret (self-signed for now)
 openssl req -x509 -nodes -newkey rsa:2048 -keyout tls.key -out tls.crt -days 3650 \
   -subj "/CN=renfield.local/O=Renfield" \
-  -addext "subjectAltName=DNS:renfield.local,DNS:*.renfield.local,IP:192.168.1.230"
+  -addext "subjectAltName=DNS:renfield.local,DNS:*.renfield.local,IP:192.0.2.230"
 kubectl -n renfield create secret tls renfield-tls --cert=tls.crt --key=tls.key
 rm tls.{crt,key}
 
@@ -421,7 +421,7 @@ kubectl -n renfield rollout status deploy/backend
 kubectl -n renfield delete pvc renfield-data  # now unbound
 ```
 
-Ollama model pulls: drop the model into the NFS share at `192.168.1.9:/mnt/data/llm/.ollama/` and it becomes visible to the Ollama pod; the `ollama-model-prepull` Job can also be re-applied to pull a specific list.
+Ollama model pulls: drop the model into the NFS share at `192.0.2.9:/mnt/data/llm/.ollama/` and it becomes visible to the Ollama pod; the `ollama-model-prepull` Job can also be re-applied to pull a specific list.
 
 ## Not Yet Included
 
