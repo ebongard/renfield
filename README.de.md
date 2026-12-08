@@ -119,65 +119,12 @@ Raumbasierte Präsenzerkennung aus drei Quellen:
 
 ## Architektur
 
-```mermaid
-flowchart TB
-  subgraph clients["Clients"]
-    sat["Sprach-Satelliten<br/>Pi Zero 2 W · Orange Pi Zero 3W"]
-    pwa["Frontend (React PWA)<br/>Chat · Wissen · Admin"]
-    kiosk["Wandanzeige<br/>/kiosk"]
-    phone["Telefonnetz"]
-  end
-
-  gw["Telephony-Gateway<br/>(Asterisk, DMZ)"]
-  phone --- gw
-
-  subgraph core["Backend (FastAPI)"]
-    router["Intent-Erkennung<br/>+ Agent Router"]
-    agent["ReAct Agent Loop<br/>Rollen · Werkzeuge"]
-    know["Wissen<br/>RAG · Graph · Notizen · Gedächtnis"]
-    auth["Auth + Circles<br/>RPBAC · Zugriffsstufen"]
-    notif["Benachrichtigungen<br/>Erinnerungen · Push · Glocke"]
-    presence["Präsenz<br/>+ Output-Routing"]
-    tel["Telefonie<br/>Anrufe · Anrufbeantworter · Agent"]
-    sched["Geplante Aufgaben<br/>+ Funktionssonden"]
-  end
-
-  subgraph workers["Worker (gleiches Image)"]
-    docw["document-worker"]
-    meetw["meeting-worker"]
-    splitw["pdf-split-worker"]
-  end
-
-  subgraph infer["Inferenz (GPU)"]
-    llm["LLM-Server<br/>OpenAI-kompatibel"]
-    emb["Embeddings"]
-    voice["voice-server<br/>STT · TTS · Sprechererkennung"]
-  end
-
-  subgraph data["Daten"]
-    pg[("PostgreSQL 16<br/>pgvector")]
-    redis[("Redis 7")]
-  end
-
-  subgraph mcp["MCP-Server (15)"]
-    mcpin["Im Backend-Image (stdio)<br/>weather · search · news · calendar · jellyfin<br/>radio · n8n · paperless · email · tracking"]
-    mcpout["Eigene Deployments (HTTP)<br/>Home Assistant · DLNA · Samsung TV<br/>files · scanner"]
-  end
-
-  peer["Gekoppelte Renfield-Instanz<br/>(Föderation)"]
-
-  sat -- "WebSocket" --> core
-  pwa -- "WebSocket + REST" --> core
-  kiosk -- "WebSocket" --> core
-  core -- "WebSocket (ausgehend)" --> gw
-  core --> infer
-  core --> data
-  core --> mcp
-  core <--> peer
-  workers --> data
-  workers --> infer
-  redis -. "Job-Streams" .-> workers
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture.png">
+    <img src="docs/assets/architecture-light.svg" width="900" alt="Renfield-Architektur">
+  </picture>
+</p>
 
 - **Request Flow:** Client → WebSocket/REST → Intent-Erkennung → Agent Loop oder direkte Aktion → MCP-Werkzeug oder Wissenssuche → gestreamte Antwort (und TTS auf dem Gerät, das gefragt hat).
 - **Sprach-Zug:** Der Satellit erkennt das Wake-Word und streamt Audio; der `voice-server` verschriftet und erkennt die Stimme; das Backend antwortet und gibt die Sprachantwort auf dem besten Gerät im Raum aus.

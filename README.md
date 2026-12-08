@@ -181,65 +181,12 @@ Open **http://localhost:3000** and start chatting.
 
 ## Architecture
 
-```mermaid
-flowchart TB
-  subgraph clients["Clients"]
-    sat["Voice satellites<br/>Pi Zero 2 W · Orange Pi Zero 3W"]
-    pwa["Frontend (React PWA)<br/>chat · knowledge · admin"]
-    kiosk["Wall display<br/>/kiosk"]
-    phone["Telephone network"]
-  end
-
-  gw["Telephony gateway<br/>(Asterisk, DMZ)"]
-  phone --- gw
-
-  subgraph core["Backend (FastAPI)"]
-    router["Intent recognition<br/>+ agent router"]
-    agent["ReAct agent loop<br/>roles · tools"]
-    know["Knowledge<br/>RAG · graph · notes · memory"]
-    auth["Auth + circles<br/>RPBAC · access tiers"]
-    notif["Notifications<br/>reminders · push · bell"]
-    presence["Presence<br/>+ output routing"]
-    tel["Telephony<br/>calls · voicemail · agent"]
-    sched["Scheduled tasks<br/>+ health probes"]
-  end
-
-  subgraph workers["Workers (same image)"]
-    docw["document-worker"]
-    meetw["meeting-worker"]
-    splitw["pdf-split-worker"]
-  end
-
-  subgraph infer["Inference (GPU)"]
-    llm["LLM server<br/>OpenAI-compatible"]
-    emb["Embeddings"]
-    voice["voice-server<br/>STT · TTS · speaker ID"]
-  end
-
-  subgraph data["Data"]
-    pg[("PostgreSQL 16<br/>pgvector")]
-    redis[("Redis 7")]
-  end
-
-  subgraph mcp["MCP servers (15)"]
-    mcpin["In the backend image (stdio)<br/>weather · search · news · calendar · jellyfin<br/>radio · n8n · paperless · email · tracking"]
-    mcpout["Own deployments (HTTP)<br/>Home Assistant · DLNA · Samsung TV<br/>files · scanner"]
-  end
-
-  peer["Paired Renfield instance<br/>(federation)"]
-
-  sat -- "WebSocket" --> core
-  pwa -- "WebSocket + REST" --> core
-  kiosk -- "WebSocket" --> core
-  core -- "WebSocket (outbound)" --> gw
-  core --> infer
-  core --> data
-  core --> mcp
-  core <--> peer
-  workers --> data
-  workers --> infer
-  redis -. "job streams" .-> workers
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture.png">
+    <img src="docs/assets/architecture-light.svg" width="900" alt="Renfield architecture">
+  </picture>
+</p>
 
 - **Request flow:** client → WebSocket/REST → intent recognition → agent loop or direct action → MCP tool or knowledge retrieval → streamed answer (and TTS on the device that asked).
 - **Voice turn:** the satellite detects the wake word and streams audio; the `voice-server` transcribes and identifies the speaker; the backend answers and routes the spoken reply to the best output device in the room.

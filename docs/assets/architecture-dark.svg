@@ -1,0 +1,145 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 830" width="1600" height="830">
+<defs><radialGradient id="g" cx="45%" cy="50%" r="70%"><stop offset="0%" stop-color="#3a1a14"/><stop offset="100%" stop-color="#0c0d0c"/></radialGradient>
+<marker id="ah" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0 0, 9 3.5, 0 7" fill="#f4efe6"/></marker>
+<style>text{font-family:'Helvetica Neue',Helvetica,Arial,sans-serif} .t{font-size:21px;letter-spacing:5px;fill:#2dd4bf;font-weight:500} .s{font-size:15px;font-weight:600;fill:#2dd4bf;letter-spacing:.5px} .l{font-size:18px;font-weight:500;fill:#f4efe6} .m{font-size:12px;fill:#a8a29a} .n{font-size:13px;fill:#a8a29a}</style></defs>
+<rect width="1600" height="830" fill="url(#g)"/>
+<text x="800.0" y="52" text-anchor="middle" class="t">THE ARCHITECTURE   ·   EVERYTHING ON ONE PAGE</text>
+<text x="60" y="92" class="s">CLIENTS</text>
+<rect x="60" y="102" width="228" height="58" rx="5" fill="rgba(20,80,72,0.45)" stroke="#2dd4bf" stroke-width="1.4"/>
+<text x="174.0" y="128.0" text-anchor="middle" class="l">Voice Satellites</text>
+<text x="174.0" y="147.0" text-anchor="middle" class="m">Pi Zero 2 W · Orange Pi Zero 3W</text>
+<rect x="304" y="102" width="228" height="58" rx="5" fill="rgba(20,80,72,0.45)" stroke="#2dd4bf" stroke-width="1.4"/>
+<text x="418.0" y="128.0" text-anchor="middle" class="l">Frontend (PWA)</text>
+<text x="418.0" y="147.0" text-anchor="middle" class="m">React 18 · TypeScript</text>
+<rect x="548" y="102" width="228" height="58" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="662.0" y="128.0" text-anchor="middle" class="l">Wall Display</text>
+<text x="662.0" y="147.0" text-anchor="middle" class="m">/kiosk</text>
+<rect x="792" y="102" width="228" height="58" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="906.0" y="128.0" text-anchor="middle" class="l">Telephone</text>
+<text x="906.0" y="147.0" text-anchor="middle" class="m">via telephony gateway</text>
+<line x1="540" y1="160" x2="540" y2="186" stroke="#f4efe6" stroke-width="1.2" marker-end="url(#ah)"/>
+<text x="552" y="178" class="n">WebSocket · REST</text>
+<rect x="44" y="190" width="996" height="420" rx="10" fill="none" stroke="#2dd4bf" stroke-width="1.3"/>
+<text x="60" y="216" class="s">BACKEND – FASTAPI</text>
+<rect x="62" y="236" width="176" height="64" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="150.0" y="265.0" text-anchor="middle" class="l">Intent Recog.</text>
+<text x="150.0" y="284.0" text-anchor="middle" class="m">ranked + feedback</text>
+<rect x="254" y="236" width="176" height="64" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="342.0" y="265.0" text-anchor="middle" class="l">Agent Router</text>
+<text x="342.0" y="284.0" text-anchor="middle" class="m">roles · ReAct</text>
+<rect x="446" y="236" width="176" height="64" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="534.0" y="265.0" text-anchor="middle" class="l">Agent Loop</text>
+<text x="534.0" y="284.0" text-anchor="middle" class="m">tools · skills</text>
+<rect x="638" y="236" width="176" height="64" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="726.0" y="265.0" text-anchor="middle" class="l">Knowledge</text>
+<text x="726.0" y="284.0" text-anchor="middle" class="m">RAG · graph · notes</text>
+<rect x="830" y="236" width="176" height="64" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="918.0" y="265.0" text-anchor="middle" class="l">Memory</text>
+<text x="918.0" y="284.0" text-anchor="middle" class="m">long-term recall</text>
+<rect x="62" y="320" width="176" height="64" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="150.0" y="349.0" text-anchor="middle" class="l">Auth + Circles</text>
+<text x="150.0" y="368.0" text-anchor="middle" class="m">RPBAC · access tiers</text>
+<rect x="254" y="320" width="176" height="64" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="342.0" y="349.0" text-anchor="middle" class="l">Notifications</text>
+<text x="342.0" y="368.0" text-anchor="middle" class="m">reminders · push · bell</text>
+<rect x="446" y="320" width="176" height="64" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="534.0" y="349.0" text-anchor="middle" class="l">Presence</text>
+<text x="534.0" y="368.0" text-anchor="middle" class="m">BLE · voice · auth</text>
+<rect x="638" y="320" width="176" height="64" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="726.0" y="349.0" text-anchor="middle" class="l">Output Routing</text>
+<text x="726.0" y="368.0" text-anchor="middle" class="m">room devices · media</text>
+<rect x="830" y="320" width="176" height="64" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="918.0" y="349.0" text-anchor="middle" class="l">Telephony</text>
+<text x="918.0" y="368.0" text-anchor="middle" class="m">calls · voicemail · agent</text>
+<rect x="62" y="404" width="176" height="64" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="150.0" y="433.0" text-anchor="middle" class="l">Scheduled Tasks</text>
+<text x="150.0" y="452.0" text-anchor="middle" class="m">jobs · failure alarm</text>
+<rect x="254" y="404" width="176" height="64" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="342.0" y="433.0" text-anchor="middle" class="l">MCP Health</text>
+<text x="342.0" y="452.0" text-anchor="middle" class="m">functional probes</text>
+<rect x="446" y="404" width="176" height="64" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="534.0" y="433.0" text-anchor="middle" class="l">Federation</text>
+<text x="534.0" y="452.0" text-anchor="middle" class="m">paired instances</text>
+<rect x="638" y="404" width="176" height="64" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="726.0" y="433.0" text-anchor="middle" class="l">Hook System</text>
+<text x="726.0" y="452.0" text-anchor="middle" class="m">extension API</text>
+<rect x="830" y="404" width="176" height="64" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="918.0" y="433.0" text-anchor="middle" class="l">Kiosk Hub</text>
+<text x="918.0" y="452.0" text-anchor="middle" class="m">live system state</text>
+<rect x="62" y="496" width="944" height="94" rx="6" fill="rgba(20,80,72,0.45)" stroke="#2dd4bf" stroke-width="1.2"/>
+<text x="78" y="518" class="s">WORKERS · SAME IMAGE</text>
+<rect x="78" y="528" width="300" height="50" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="228.0" y="550.0" text-anchor="middle" class="l">document-worker</text>
+<text x="228.0" y="569.0" text-anchor="middle" class="m">ingest · OCR · filing</text>
+<rect x="390" y="528" width="300" height="50" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="540.0" y="550.0" text-anchor="middle" class="l">meeting-worker</text>
+<text x="540.0" y="569.0" text-anchor="middle" class="m">transcription · minutes</text>
+<rect x="702" y="528" width="300" height="50" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="852.0" y="550.0" text-anchor="middle" class="l">pdf-split-worker</text>
+<text x="852.0" y="569.0" text-anchor="middle" class="m">batch-scan splitting</text>
+<line x1="540" y1="610" x2="540" y2="636" stroke="#f4efe6" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="44" y="640" width="996" height="74" rx="8" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.3"/>
+<text x="60" y="662" class="s">DATA</text>
+<text x="92" y="694" class="l" style="font-size:21px">PostgreSQL 16</text>
+<text x="262" y="693" class="n" style="font-size:14px">pgvector · conversations · documents · graph · memories · rooms</text>
+<text x="930" y="694" class="l" style="font-size:21px">Redis 7</text>
+<rect x="44" y="736" width="320" height="58" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="204.0" y="762.0" text-anchor="middle" class="l">Telephony Gateway</text>
+<text x="204.0" y="781.0" text-anchor="middle" class="m">Asterisk · DMZ · outbound WebSocket from backend</text>
+<rect x="380" y="736" width="320" height="58" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="540.0" y="762.0" text-anchor="middle" class="l">Paired Renfield Instance</text>
+<text x="540.0" y="781.0" text-anchor="middle" class="m">federation · signed queries</text>
+<rect x="716" y="736" width="324" height="58" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="878.0" y="762.0" text-anchor="middle" class="l">Web Push</text>
+<text x="878.0" y="781.0" text-anchor="middle" class="m">personal notifications to own devices</text>
+<text x="1080" y="118" class="s">INFERENCE · GPU</text>
+<rect x="1080" y="128" width="464" height="58" rx="5" fill="rgba(20,80,72,0.45)" stroke="#f0506e" stroke-width="1.4"/>
+<text x="1312.0" y="154.0" text-anchor="middle" class="l">LLM Server</text>
+<text x="1312.0" y="173.0" text-anchor="middle" class="m">OpenAI-compatible · chat · agent · RAG · vision</text>
+<rect x="1080" y="196" width="224" height="52" rx="5" fill="rgba(20,80,72,0.45)" stroke="#f0506e" stroke-width="1.4"/>
+<text x="1192.0" y="219.0" text-anchor="middle" class="l">Embeddings</text>
+<text x="1192.0" y="238.0" text-anchor="middle" class="m">OpenAI-compatible</text>
+<rect x="1320" y="196" width="224" height="52" rx="5" fill="rgba(20,80,72,0.45)" stroke="#f0506e" stroke-width="1.4"/>
+<text x="1432.0" y="219.0" text-anchor="middle" class="l">voice-server</text>
+<text x="1432.0" y="238.0" text-anchor="middle" class="m">STT · TTS · speaker ID</text>
+<line x1="1040" y1="250" x2="1076" y2="170" stroke="#f0506e" stroke-width="1.2" marker-end="url(#ah)"/>
+<text x="1080" y="286" class="s">MCP SERVERS (15)</text>
+<rect x="1080" y="298" width="224" height="39" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="1192.0" y="323.5" text-anchor="middle" class="l">Home Assistant</text>
+<rect x="1320" y="298" width="224" height="39" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="1432.0" y="323.5" text-anchor="middle" class="l">n8n</text>
+<rect x="1080" y="347" width="224" height="39" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="1192.0" y="372.5" text-anchor="middle" class="l">Weather</text>
+<rect x="1320" y="347" width="224" height="39" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="1432.0" y="372.5" text-anchor="middle" class="l">Search</text>
+<rect x="1080" y="396" width="224" height="39" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="1192.0" y="421.5" text-anchor="middle" class="l">News</text>
+<rect x="1320" y="396" width="224" height="39" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="1432.0" y="421.5" text-anchor="middle" class="l">Calendar</text>
+<rect x="1080" y="445" width="224" height="39" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="1192.0" y="470.5" text-anchor="middle" class="l">Jellyfin</text>
+<rect x="1320" y="445" width="224" height="39" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="1432.0" y="470.5" text-anchor="middle" class="l">Radio</text>
+<rect x="1080" y="494" width="224" height="39" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="1192.0" y="519.5" text-anchor="middle" class="l">DLNA</text>
+<rect x="1320" y="494" width="224" height="39" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="1432.0" y="519.5" text-anchor="middle" class="l">Samsung TV</text>
+<rect x="1080" y="543" width="224" height="39" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="1192.0" y="568.5" text-anchor="middle" class="l">Paperless</text>
+<rect x="1320" y="543" width="224" height="39" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="1432.0" y="568.5" text-anchor="middle" class="l">Email</text>
+<rect x="1080" y="592" width="224" height="39" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="1192.0" y="617.5" text-anchor="middle" class="l">Files</text>
+<rect x="1320" y="592" width="224" height="39" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="1432.0" y="617.5" text-anchor="middle" class="l">Scanner</text>
+<rect x="1080" y="641" width="224" height="39" rx="5" fill="rgba(0,0,0,0.35)" stroke="#f4efe6" stroke-width="1.4"/>
+<text x="1192.0" y="666.5" text-anchor="middle" class="l">Tracking</text>
+<line x1="1040" y1="400" x2="1076" y2="400" stroke="#f4efe6" stroke-width="1.2" marker-end="url(#ah)"/>
+<text x="1046" y="390" class="n">MCP</text>
+<text x="1320" y="665" class="n">stdio servers run in the backend image;</text>
+<text x="1320" y="682" class="n">HTTP servers are own deployments</text>
+<text x="1080" y="722" class="s">VOICE TURN</text>
+<rect x="1080" y="732" width="464" height="62" rx="6" fill="rgba(20,80,72,0.45)" stroke="#2dd4bf" stroke-width="1.2"/>
+<text x="1312" y="758" text-anchor="middle" class="n" style="font-size:14px">wake word » audio stream » STT + speaker ID</text>
+<text x="1312" y="780" text-anchor="middle" class="n" style="font-size:14px">» intent / agent » action » TTS on the room device</text>
+</svg>
