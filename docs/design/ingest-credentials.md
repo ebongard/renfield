@@ -119,7 +119,7 @@ Authorization: Bearer <current token>
 Authenticated by the credential being rotated: no admin session, no second
 channel. The old token is invalidated only after the client acknowledges, so a
 crash mid-rotation cannot lock the client out — **both tokens are accepted
-during a bounded overlap window** (`INGEST_CREDENTIAL_ROTATION_GRACE_SECONDS`),
+during a bounded overlap window** (`INGEST_CREDENTIAL_ROTATION_GRACE_SECONDS`, planned — see the note in the settings table),
 after which the old one is dropped. Without the overlap, a client that dies
 between "server rotated" and "client persisted" is permanently locked out and
 needs manual re-provisioning.

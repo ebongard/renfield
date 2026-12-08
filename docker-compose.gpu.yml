@@ -8,6 +8,10 @@
 #   docker compose -f docker-compose.prod.yml -f docker-compose.gpu.yml up -d
 #
 # Needs the NVIDIA Container Toolkit on the host.
+#
+# Known gap: Dockerfile.gpu does not build the vendored search MCP server
+# (mcp-server-searxng), which the CPU Dockerfile does. With SEARCH_ENABLED=true
+# the search server cannot start in this image; leave it off here.
 
 services:
   backend:
