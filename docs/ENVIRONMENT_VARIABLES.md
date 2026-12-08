@@ -4075,19 +4075,12 @@ KG_MAX_ENTITIES_PER_USER=5000
 KG_MAX_CONTEXT_TRIPLES=15
 ```
 
-### Entity-Scoping
+### Sichtbarkeit von Entitäten
 
-Entitäten können verschiedene Sichtbarkeits-Scopes haben:
-
-- **`personal`** (built-in): Nur für den Besitzer sichtbar (Standard)
-- **Custom Scopes**: Definiert in `config/kg_scopes.yaml` mit rollenbasierter Zugriffskontrolle
-  - Beispiele: `family` (sichtbar für Familie-Rolle), `public` (für alle sichtbar)
-  - Jeder Scope definiert, welche Rollen darauf zugreifen können
-  - Erweiterbar: Neue Scopes können per YAML hinzugefügt werden ohne Code-Änderungen
-
-**Entity-Auflösung:** Custom Scopes werden vor Erstellung neuer persönlicher Entitäten geprüft → verhindert Duplikate.
-
-**Limit-Verhalten:** Nur `personal` Entitäten zählen zum `KG_MAX_ENTITIES_PER_USER` Limit. Family/Public Entitäten verbrauchen kein Benutzer-Kontingent.
+Die Sichtbarkeit einer Entität bestimmt ihre Zugriffsstufe (`circle_tier`, Stufen 0–4), siehe
+[CIRCLES.md](CIRCLES.md). Die früheren Scopes (`personal`, eigene Scopes aus `config/kg_scopes.yaml`)
+gibt es nicht mehr: Die Spalte `kg_entities.scope` wurde mit der Einführung der Stufen entfernt, die
+Datei wird weder gelesen noch eingebunden (#1733).
 
 ---
 

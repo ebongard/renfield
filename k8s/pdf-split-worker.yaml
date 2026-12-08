@@ -91,10 +91,6 @@ spec:
               mountPath: /app/config/agent_roles.yaml
               subPath: agent_roles.yaml
               readOnly: true
-            - name: mcp-config
-              mountPath: /app/config/kg_scopes.yaml
-              subPath: kg_scopes.yaml
-              readOnly: true
           # No livenessProbe — the Redis heartbeat key is the real liveness
           # signal (checked by the inline pre-stage's routing gate). Same
           # rationale as the other workers; keep the image lean (no procps).

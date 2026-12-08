@@ -35,14 +35,14 @@ renfield-mcp-paperless wrapped its list into `{"summary", "results"}`. So:
 `agent_roles.yaml`, `mcp_servers.yaml`, `mail_accounts.yaml` and
 `calendar_accounts.yaml` are **runtime config** owned by the top-level
 [`config/`](../../../config/) directory. (`kg_scopes.yaml` is no longer read by
-the code and no longer in `config/`; the k8s manifests still mount the key.)
+the code, no longer in `config/` and no longer mounted, #1733.)
 
 Both deployment modes overlay them at runtime:
 - **Docker Compose:** bind-mounts declared in `docker-compose.yml` —
   `mcp_servers.yaml` and `agent_roles.yaml` at `/app/config/`,
   `mail_accounts.yaml` and `calendar_accounts.yaml` at `/config/`
 - **Kubernetes:** the `renfield-mcp-config` ConfigMap mounted at
-  `/app/config/{mcp_servers,agent_roles,kg_scopes,mail_accounts}.yaml`
+  `/app/config/{mcp_servers,agent_roles,mail_accounts}.yaml`
 
 The duplicates that used to live here drifted from the canonical top-level
 copies and silently broke a deploy in 2026-04 (#436, #437). Don't bring them
