@@ -87,7 +87,7 @@ Most features are **dark by default** (`*_ENABLED=false`) and switched on per in
 
 | Server | Description | Transport |
 |--------|-------------|-----------|
-| Weather | OpenWeatherMap forecasts | stdio |
+| Weather | Open-Meteo forecasts (no API key) | stdio |
 | Search | SearXNG metasearch | stdio |
 | News | NewsAPI headlines | stdio |
 | Calendar | Exchange, Google, CalDAV (multi-account) | stdio |

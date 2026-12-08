@@ -1,5 +1,10 @@
 # Konsolidierter Plan: Unified Calendar MCP Server
 
+> **Stand 2026-12-08:** Phase 1 und 2 sind umgesetzt — `renfield-mcp-calendar` (EWS/Google/CalDAV) ist als Server
+> `calendar` in `config/mcp_servers.yaml` eingebunden (`CALENDAR_ENABLED`, Vorgabe aus), der
+> `NotificationPollerService` pollt `get_pending_notifications` (`NOTIFICATION_POLLER_ENABLED`). Aktuelle Beschreibung:
+> [FEATURES.md](FEATURES.md) (MCP-Server-Tabelle) und [OBLIGATION_CALENDAR_SYNC.md](OBLIGATION_CALENDAR_SYNC.md).
+
 ## Context
 
 Renfield weiß aktuell nicht, was der User vorhat. Eine Kalender-Integration macht Renfield zum Tagesbegleiter: Morgen-Briefing mit Terminen, Erinnerungen per TTS auf Satellites, Termin-Erstellung per Sprache.

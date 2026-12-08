@@ -323,7 +323,7 @@ A service restart did not reset the stalled XVF3800; a reboot of the Pi did.
 
 ### Satellite Not Appearing in Dashboard
 
-1. Check WebSocket connection: `docker logs renfield-satellite`
+1. Check WebSocket connection: `systemctl is-active renfield-satellite` on the satellite, and the backend logs for its connect (never follow logs over SSH on a Pi Zero — it reboots)
 2. Verify server URL in satellite config
 3. Check network connectivity
 

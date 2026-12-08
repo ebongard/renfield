@@ -56,8 +56,8 @@ Cluster-wide Traefik changes (entrypoints, TLS, CRDs) are tracked in `../private
       ▼           ▼               ▼
  ┌────────┐  ┌────────┐     ┌──────────┐
  │Postgres│  │ Redis  │     │  Ollama  │
- │ (PVC)  │  │ (PVC)  │     │ 2 pods,  │
- └────────┘  └────────┘     │ 1 GPU ea │
+ │ (PVC)  │  │ (PVC)  │     │ 1 pod,   │
+ └────────┘  └────────┘     │ DRA GPU  │
                             └──────────┘
       ▲           ▲
       │ http      │ streamable-http (9091/mcp)
@@ -98,34 +98,52 @@ The backend image had ballooned to 7.5 GB because transitive deps in `docling`, 
 ```
 k8s/
 ├── namespace.yaml                  Namespace renfield
-├── secrets.yaml.example            12 app secrets + harbor-pull-secret (TEMPLATE)
+├── secrets.yaml.example            16 app secret keys + harbor-pull-secret (TEMPLATE)
 ├── configmap.yaml                  Env vars (endpoints, models, feature flags)
 ├── postgres.yaml                   StatefulSet + Service + PVC (single-node; still
 │                                    serves Paperless + digital-twin DBs)
 ├── cnpg/                            HA CloudNativePG track for the app DB (applied
 │                                    by hand, NOT in kustomization) — see below
 ├── redis.yaml                      Deployment + Service + PVC
-├── ollama.yaml                     Deployment (2 replicas, GPU-only workers,
-│                                    anti-affinity) + Service + model pre-pull Job
+├── ollama.yaml                     Deployment (1 replica, pinned to one GPU node, GPU
+│                                    via the DRA claim) + Service
+├── ollama-model-prepull-job.yaml   One-shot model pre-pull Job (by hand, NOT in
+│                                    kustomization)
 ├── searxng.yaml                    Deployment + Service + settings ConfigMap
 ├── dlna-mcp.yaml                   hostNetwork Deployment + ClusterIP Service
+├── samsung-mcp.yaml                Samsung TV MCP Deployment + Service
 ├── mdns-responder.yaml             hostNetwork Deployment (Avahi singleton)
 ├── backend.yaml                    Deployment + Service + PVC; mounts the
 │                                    renfield-mcp-config ConfigMap over
-│                                    /app/config/{mcp_servers,agent_roles,kg_scopes}.yaml
+│                                    /app/config/{mcp_servers,agent_roles,kg_scopes,mail_accounts}.yaml
+├── document-worker.yaml            Document worker (see DOCUMENT_WORKER_SPLIT.md)
+├── pdf-split-worker.yaml           PDF-split worker
+├── meeting-worker.yaml             Meeting-transcription worker (NOT in kustomization)
+├── shared-pvcs.yaml                RWX NFS PVCs shared by backend + workers
+├── redis-postgres-netpol.yaml      NetworkPolicy: only app pods reach Redis/Postgres
 ├── frontend.yaml                   Deployment + Service
 ├── ingress.yaml                    Two Ingresses: renfield-http (redirect) and
 │                                    renfield-https (TLS termination + routing)
 ├── middleware-https-redirect.yaml  Traefik Middleware CRD (namespace-scoped)
+├── backend-tts-cache-route.yaml    Plain-http IngressRoute for the DLNA TTS cache
 ├── alembic-upgrade-job.yaml        Opt-in Job (NOT applied by default) for
 │                                   incremental migrations. Carries NO namespace:
 │                                   field — one would override -n and migrate the
 │                                   WRONG instance. Pass -n explicitly.
-│                                    incremental migrations on an existing DB
+├── legacy-postgres-dump-cronjob.yaml  Nightly pg_dump of the legacy StatefulSet DBs
+│                                    (NOT in kustomization)
 └── kustomization.yaml              `kubectl apply -k k8s/`
 ```
 
 ## Bootstrap vs. Migration — Fresh Install Story
+
+> **As of 2026-12-08:** superseded. `init_db()` (`src/backend/services/database.py`) no
+> longer runs `create_all`. An **empty** database is stamped to the revision before the
+> schema baseline (`pc20260926_schema_baseline`) and then run through `alembic upgrade head`,
+> so the baseline creates tables and raw-SQL indexes alike. An **existing** database is
+> never migrated at startup: migrations run as their own Job **before** the rollout
+> (`bin/deploy-production.sh … --migrate`, which runs the alembic-upgrade Job with the
+> new image). The text below is the earlier state.
 
 Renfield's database bootstrap is **not** `alembic upgrade head`. Old prod used `Base.metadata.create_all()` at startup to materialise the schema from SQLAlchemy models, and applied individual alembic migrations later on top of an already-populated DB. The 41-migration history cannot replay from an empty DB because the baseline revision (`9a0d8ccea5b0`) is an empty stub — all subsequent migrations assume a rich pre-existing schema.
 
@@ -227,6 +245,9 @@ The `renfield-secrets` Secret holds:
 | `paperless-api-token` | Paperless-ngx |
 | `mail-regfish-password` | Email (Regfish) |
 | `mail-primary-password` | Primary mail account (IMAP/SMTP, read by the backend + mail MCP) |
+| `internal-auth-verify-secret` | Optional; gates `POST /api/internal/auth/verify` — must match the voice-server side (see `SECRETS_MANAGEMENT.md`) |
+| `llm-openai-api-key` | Optional; key for an OpenAI-compatible LLM endpoint (llama-server accepts any non-empty string) |
+| `secret-key-previous` | Optional; previous signing key during a `SECRET_KEY` rotation |
 | `presence-webhook-secret` | Shared secret signed into the `X-Webhook-Secret` header when the backend dispatches presence events to `PRESENCE_WEBHOOK_URL` — only required if presence webhooks are enabled |
 
 Apply imperatively with real values rather than committing `secrets.yaml`:
@@ -243,7 +264,7 @@ kubectl -n renfield create secret generic renfield-secrets \
 Environment variables in `renfield-env` (excerpt):
 
 ```yaml
-DATABASE_URL: postgresql+asyncpg://renfield:…@postgres:5432/renfield
+DATABASE_URL: postgresql+asyncpg://renfield:…@renfield-pg-r1-rw:5432/renfield   # CNPG primary
 OLLAMA_URL: http://ollama:11434
 REDIS_URL: redis://redis:6379
 DLNA_MCP_URL: http://dlna-mcp:9091/mcp
@@ -257,6 +278,8 @@ OLLAMA_EMBED_MODEL: qwen3-embedding:4b
 ```
 
 A separate ConfigMap `renfield-mcp-config` provides the runtime versions of `mcp_servers.yaml`, `agent_roles.yaml`, `kg_scopes.yaml`, and `mail_accounts.yaml` mounted at `/app/config/`. The image no longer ships duplicates of these files (#437) — the ConfigMap is the only source on the cluster, the top-level `config/` directory is the only source in the repo. Rebuild the ConfigMap from `config/*.yaml` whenever the top-level files change.
+
+> **`kg_scopes.yaml`:** the code no longer reads it and `config/` no longer carries it, but `backend.yaml` and the worker manifests still mount the key by `subPath` — so the ConfigMap must still have a `kg_scopes.yaml` key (an existing one, or an empty file), or the pods hang in `ContainerCreating`. The `--from-file=config/kg_scopes.yaml` lines below fail on a fresh checkout for that reason.
 
 ## TLS / HTTPS
 
@@ -364,7 +387,7 @@ kubectl -n renfield rollout restart deploy/backend
 kubectl -n renfield set image deploy/backend backend=your-registry.example/renfield/backend:v1.3.1
 ```
 
-When the new version contains migrations:
+When the new version contains migrations, the normal path is `bin/deploy-production.sh … --migrate` (it runs the Job below with the NEW image before the rollout and aborts when the image's head and the live revision diverge without `--migrate`). By hand:
 
 ```bash
 kubectl -n <namespace> apply -f k8s/alembic-upgrade-job.yaml
@@ -398,18 +421,16 @@ kubectl -n renfield rollout status deploy/backend
 kubectl -n renfield delete pvc renfield-data  # now unbound
 ```
 
-Ollama model pulls: drop the model into the NFS share at `192.168.1.9:/mnt/data/llm/.ollama/` and it becomes visible to both Ollama pods; the `ollama-model-prepull` Job can also be re-applied to pull a specific list.
+Ollama model pulls: drop the model into the NFS share at `192.168.1.9:/mnt/data/llm/.ollama/` and it becomes visible to the Ollama pod; the `ollama-model-prepull` Job can also be re-applied to pull a specific list.
 
 ## Not Yet Included
 
 - **cert-manager / real TLS certs** — current deploy uses self-signed
-- **Migration chain consolidation** — the 41-migration history is bypassed by `Base.metadata.create_all` for fresh installs; a clean baseline that replaces the empty stub is still pending
 - **HPA** — horizontal scaling for backend
-- **NetworkPolicy** — pod-to-pod traffic restrictions
-- **Backup** — the legacy single-node `postgres` PVC still has no backup (Longhorn
-  snapshot schedule pending). The **CNPG app-DB track adds real backups** (Barman
-  base backups + WAL archiving to Garage S3 for PITR, plus a nightly `pg_dump` →
-  NFS) once the Phase-4 cutover lands — see "Postgres HA (CloudNativePG)". Paperless
-  + twin DBs on the legacy StatefulSet remain unbacked until migrated.
+- **NetworkPolicy** — only Redis/Postgres ingress is restricted (`redis-postgres-netpol.yaml`); other pod-to-pod traffic is not
+- **Backup** — the app DB has real backups on CNPG (Barman base backups + WAL
+  archiving to Garage S3 for PITR, plus a nightly `pg_dump` → NFS) — see
+  "Postgres HA (CloudNativePG)". The databases left on the legacy StatefulSet get a
+  nightly `pg_dump -Fc` to NFS (`legacy-postgres-dump-cronjob.yaml`), no PITR.
 - **Evolution API / WhatsApp** — optional profile
 - **Satellite management CRDs** — rollout orchestration for Pi Zero fleet

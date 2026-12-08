@@ -1,5 +1,7 @@
 # Voice Pipeline Design — Phase B (Streaming) and Phase C (Speech-to-Speech)
 
+> **As of 2026-12-08:** historical design record. Current state: ONE shared voice-server in the `voice` namespace (household via `VOICE_SERVER_URL`, anon tier); it also computes the speaker embeddings (ONNX ECAPA) — the backend's in-process SpeechBrain embeddings are off (`SPEAKER_INPROCESS_EMBEDDINGS_ENABLED=false`). Defaults in `voice-server/voice_server/config.py`: STT `Systran/faster-whisper-medium`, Piper voice `de_DE-thorsten-medium`. Releases: `voice-server/CHANGELOG.md` / `RELEASES.md`.
+
 > **Status:** Design v1.4, 2026-05-05. v1.3 → v1.4 lands the **Speaches build-vs-buy spike** (`docs/spike-speaches/`) and locks the verdict: **Build, not buy.** Custom voice-server stays. See § Changelog at the end.
 > **Hardware ready:** k8s-gpu-3 (RTX 4060 Ti 16 GB Ada Lovelace, sm_89), labeled `renfield.io/role=voice-llm`. NFS `/mnt/llm` mounted. Driver 580.142, CUDA 13.0.
 > **Companion:** [`tasks/todo.md`](../tasks/todo.md) § 0 ("Voice-Pipeline Streaming + GPU").

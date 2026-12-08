@@ -5,6 +5,9 @@ Kommandofolge für den Cutover der Haushalts-Instanz (`renfield`) von
 `docs/design/household-auth-on-cutover.md` — dieser Runbook wiederholt sie nicht,
 er führt aus.
 
+Stand 2026-12-08: der Cutover ist am 2026-09-23 erfolgt; der Haushalt läuft seither auth-on, seit 2026-11-27 auch
+mit HttpOnly-Cookie-Sitzung + CSRF. Dieses Dokument ist der Ablauf, wie er ausgeführt wurde.
+
 **Der Schalter ist klein, der Datenbesitz ist das Projekt.** Unter auth-off
 schrieb der Haushalt alles auf einen Rückfall-Eigentümer mit Stufe 0 und wertete
 die Zugriffsfilter nie aus. Wer nur den Schalter umlegt, nimmt allen außer dem
@@ -153,6 +156,7 @@ wurden im Haushalt-Cutover einzeln nachgesetzt.
 
 `AUTH_COOKIE_ENABLED` bleibt **aus** und folgt als P4 nach
 `docs/runbooks/cookie-auth-flag-flip-xidra.md` (D-8).
+(Stand 2026-12-08: P4 ist am 2026-11-27 erfolgt, `k8s/configmap.yaml` trägt `AUTH_COOKIE_ENABLED: "true"`.)
 
 ### 1.2 `MEMORY_SUBSUME_TO_KG` muss auf `false` — VOR dem Flag-Wechsel
 

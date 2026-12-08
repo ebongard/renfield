@@ -1,6 +1,11 @@
 # Design — Dokumentverweise über Instanzgrenzen (Proxy statt Deeplink)
 
-**Status:** Entwurf, 2026-10-27. Ausgelöst durch die Frage des Eigentümers beim Bau des
+**Status (2026-12-08): Stufe 1 und 2 umgesetzt, Stufe 3 nicht gebaut** (§5). Stufe 1: `instance_id` (`INSTANCE_ID`,
+Vorgabe leer = jeder Verweis gilt als fremd) in `services/scanner_jobs.py`, Hinweis „liegt in …" statt Link im Frontend.
+Stufe 2: `FEDERATION_IDENTITY_LINKS_ENABLED` an (`k8s/configmap.yaml`, siehe `federation-identity-mapping.md`).
+Stufe 3 (`peer.document_status` / `peer.document_fetch`, Proxy-Endpunkte): kein Code.
+
+**Status (ursprünglich):** Entwurf, 2026-10-27. Ausgelöst durch die Frage des Eigentümers beim Bau des
 Scan-Dokumentknopfes (`tasks/todo.md`): *„wenn ich aus dem Haushalt nach x-idra scanne?
 Wir haben doch eine Verbindung zwischen den Instanzen."*
 

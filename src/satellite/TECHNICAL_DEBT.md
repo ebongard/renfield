@@ -143,7 +143,7 @@ curl -L -o /opt/renfield-satellite/models/silero_vad.onnx \
 | Noise Reduction | ✅ | noisereduce |
 | Beamforming (DAS) | ✅ | numpy |
 | Wake Word (TFLite) | ✅ | pymicro-wakeword |
-| Wake Word (ONNX) | ✅ | pyopen-wakeword |
+| Wake Word (ONNX) | ✅ | openwakeword |
 
 ### Installation auf 64-bit
 ```bash

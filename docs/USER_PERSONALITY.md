@@ -65,7 +65,7 @@ Die bestehenden User-Routen (`/api/users`) werden erweitert:
 
 ### Frontend
 
-UsersPage.jsx erhaelt im Create/Edit-Modal:
+UsersPage.tsx erhaelt im Create/Edit-Modal:
 - Dropdown fuer `personality_style`
 - Textarea fuer `personality_prompt`
 
@@ -74,7 +74,7 @@ UsersPage.jsx erhaelt im Create/Edit-Modal:
 | Datei | Aenderung |
 |-------|-----------|
 | `src/backend/models/database.py` | Neue Felder auf User |
-| `alembic/versions/..._add_user_personality.py` | Migration |
+| `src/backend/alembic/versions/t4c5d6e7f8g9_add_user_personality_fields.py` | Migration |
 | `src/backend/prompts/chat.yaml` | Personality Templates + Stil-Texte |
 | `src/backend/prompts/agent.yaml` | `{personality_context}` Variable |
 | `src/backend/services/ollama_service.py` | `get_system_prompt()` + `chat_stream()` erweitern |
@@ -82,6 +82,6 @@ UsersPage.jsx erhaelt im Create/Edit-Modal:
 | `src/backend/api/websocket/chat_handler.py` | Personality laden und durchreichen |
 | `src/backend/api/routes/users.py` | Request/Response Models + Handler |
 | `src/backend/api/routes/auth.py` | Auth UserResponse erweitern |
-| `src/frontend/src/pages/UsersPage.jsx` | Dropdown + Textarea |
+| `src/frontend/src/pages/UsersPage.tsx` | Dropdown + Textarea |
 | `src/frontend/src/i18n/locales/de.json` | Uebersetzungen |
 | `src/frontend/src/i18n/locales/en.json` | Uebersetzungen |

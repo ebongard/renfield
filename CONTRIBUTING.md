@@ -39,6 +39,9 @@ Thank you for your interest in contributing to Renfield! This guide will help yo
 
    # Standard
    docker compose up -d
+
+   # Add --profile ollama to either command to run Ollama in a container
+   # (otherwise point OLLAMA_URL in .env at an external instance)
    ```
 
 5. **Download an LLM model**
@@ -60,9 +63,9 @@ Thank you for your interest in contributing to Renfield! This guide will help yo
 
 ### Frontend (React/TypeScript)
 
-- **Linter:** ESLint — configured in `eslint.config.js`
+- **Linter:** ESLint — configured in `src/frontend/.eslintrc.cjs`
 - **Styling:** Tailwind CSS with `dark:` variants for dark mode
-- **i18n:** All user-facing strings via `react-i18next` (add to both `de.json` and `en.json`)
+- **i18n:** All user-facing strings via `react-i18next` (add to both `de.json` and `en.json`, and to `it.json` / `fr.json` where the neighbouring keys exist)
 
 ## Testing
 
@@ -74,6 +77,14 @@ make test-backend            # backend tests (pytest)
 make test-frontend-react     # frontend tests (Vitest + RTL)
 make test-coverage           # with coverage report
 ```
+
+The backend test database is **real PostgreSQL**, never sqlite. Without
+`RENFIELD_TEST_PG_URL` the `database` tests skip instead of passing on a
+substitute. `bin/run-backend-tests.sh <root> [pytest args]` (run inside the
+backend container) derives that URL for a dedicated test database
+(`renfield_test`, or a throwaway `renfield_test_<name>` with
+`RENFIELD_TEST_DB_SUFFIX=<name>`) and sets the pytest options; see its header.
+Backend lint runs `ruff` on the host via `bin/lint-backend.sh` (`make lint-backend`).
 
 ### Test markers
 
@@ -152,7 +163,7 @@ All external integrations run via MCP servers. To add one:
 2. Add the server to `config/mcp_servers.yaml`
 3. Tools are auto-discovered as `mcp.<server>.<tool>` intents — no code changes needed
 
-See [CLAUDE.md](CLAUDE.md) for the full YAML schema and examples.
+See [.claude/skills/add-integration/SKILL.md](.claude/skills/add-integration/SKILL.md) and its [YAML field reference](.claude/skills/add-integration/references/yaml-fields.md) for the full schema and examples.
 
 ## Project Structure
 

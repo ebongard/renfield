@@ -62,6 +62,14 @@ Still open:
   chat UI needs the change for other reasons. The background
   auto-index path (the hot one) is on the worker.
 
+*As of 2026-12-08:* the backend memory limit in `k8s/backend.yaml` is
+**6 GiB** (it leaves room for one concurrent sync `/index`, which is still
+inline); the document worker runs with a 2 GiB request / 10 GiB limit
+(`k8s/document-worker.yaml`). The frontend page is now
+`src/frontend/src/pages/KnowledgePage.tsx`. The same Redis-Streams worker
+pattern is also used by `workers/pdf_split_worker.py` and
+`workers/meeting_worker.py`.
+
 ## Why a separate deployment
 
 - Isolates a heavyweight, spiky memory consumer from the steady-state API path.

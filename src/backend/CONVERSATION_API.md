@@ -30,6 +30,14 @@ Nutzer: "Mach es wieder aus"
 
 ## Neue API-Endpoints
 
+> **Zugriff bei `AUTH_ENABLED=true` (Stand 2026-12-08, `api/routes/chat.py`):** `GET /conversations` liefert nur
+> eigene Konversationen; `history`, `summary` und `search` zeigen, was der Leser über die Kreise erreicht;
+> `DELETE /session/{session_id}` darf nur der Eigentümer oder `chat.all`; `GET /stats` und
+> `DELETE /conversations/cleanup` verlangen `admin`. Weitere Routen hier nicht beschrieben:
+> `GET /api/chat/messages/search`, `PUT /api/chat/{session_id}/active-leaf`,
+> `DELETE /api/chat/{session_id}/branch/{message_id}`. `POST /api/chat/send` führt ohne Agent-Schleife nur Intents
+> aus, die der Einstufung angeboten wurden (`intent_registry.is_offered`).
+
 ### 1. Liste aller Konversationen
 
 **Endpoint:** `GET /api/chat/conversations`

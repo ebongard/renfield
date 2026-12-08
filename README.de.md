@@ -37,7 +37,7 @@ Die meisten Funktionen sind in der Vorgabe **aus** (`*_ENABLED=false`) und werde
 ### Integrationen (15 MCP-Server)
 | Server | Beschreibung | Transport | Aktivierung |
 |--------|-------------|-----------|-------------|
-| Weather | OpenWeatherMap | stdio | `WEATHER_ENABLED=true` |
+| Weather | Open-Meteo (kein API-Key) | stdio | `WEATHER_ENABLED=true` |
 | Search | SearXNG Metasearch | stdio | `SEARCH_ENABLED=true` |
 | News | NewsAPI | stdio | `NEWS_ENABLED=true` |
 | Calendar | Exchange, Google, CalDAV (Multi-Account) | stdio | `CALENDAR_ENABLED=true` |
@@ -300,7 +300,7 @@ AGENT_OLLAMA_URL=                 # Optional: Separate Ollama-Instanz
 
 ```env
 MCP_ENABLED=true                  # Master-Switch
-WEATHER_ENABLED=true              # + OPENWEATHER_API_KEY
+WEATHER_ENABLED=true              # Open-Meteo, kein API-Key
 SEARCH_ENABLED=true               # + SEARXNG_API_URL
 NEWS_ENABLED=true                 # + NEWSAPI_KEY
 JELLYFIN_ENABLED=true             # + JELLYFIN_URL, JELLYFIN_API_KEY

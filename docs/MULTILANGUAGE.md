@@ -466,7 +466,7 @@ node -e "
 **Lösung:**
 1. `localStorage` prüfen: `localStorage.getItem('renfield_language')`
 2. Browser-Konsole auf Fehler prüfen
-3. i18n Import in `main.jsx` prüfen
+3. i18n Import in `main.tsx` prüfen
 
 ### Interpolation funktioniert nicht
 

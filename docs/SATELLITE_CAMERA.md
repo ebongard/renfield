@@ -48,9 +48,10 @@ camera:
   enabled: true
   resolution: "1280x720"  # optional, default
   quality: 85             # JPEG quality, optional
+  backend: rpicam         # "rpicam" (Pi, default) | "sunxi_isp" (Orange Pi A733 + Allwinner ISP)
 ```
 
-Requires `rpicam-still` to be available on the Pi (standard with Raspberry Pi OS).
+The `rpicam` backend requires `rpicam-still` to be available on the Pi (standard with Raspberry Pi OS).
 
 ### 2. Backend Configuration
 
@@ -84,6 +85,9 @@ The Ansible provisioning supports camera via `camera_enabled`:
 
 - `group_vars/satellites.yml`: `camera_enabled: false` (default for all satellites)
 - `host_vars/satellite-arbeitszimmer.yml`: `camera_enabled: true` (per-satellite override)
+- `camera_backend: rpicam` (default) or `sunxi_isp` (Orange Pi A733). `provision-camera.yml`
+  provisions the host side only for `sunxi_isp` (DT overlay, ISP userspace); for `rpicam`
+  it is a no-op check. See `docs/design/a733-satellite-camera.md`.
 
 ## Supported Hardware
 

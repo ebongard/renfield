@@ -32,12 +32,15 @@ renfield-mcp-paperless wrapped its list into `{"summary", "results"}`. So:
 
 ## What does NOT live here
 
-`agent_roles.yaml`, `mcp_servers.yaml`, `kg_scopes.yaml`, `mail_accounts.yaml`,
-and `calendar_accounts.yaml` are **runtime config** owned by the top-level
-[`config/`](../../../config/) directory.
+`agent_roles.yaml`, `mcp_servers.yaml`, `mail_accounts.yaml` and
+`calendar_accounts.yaml` are **runtime config** owned by the top-level
+[`config/`](../../../config/) directory. (`kg_scopes.yaml` is no longer read by
+the code and no longer in `config/`; the k8s manifests still mount the key.)
 
-Both deployment modes overlay them onto `/app/config/` at runtime:
-- **Docker Compose:** bind-mount declared in `docker-compose.yml`
+Both deployment modes overlay them at runtime:
+- **Docker Compose:** bind-mounts declared in `docker-compose.yml` —
+  `mcp_servers.yaml` and `agent_roles.yaml` at `/app/config/`,
+  `mail_accounts.yaml` and `calendar_accounts.yaml` at `/config/`
 - **Kubernetes:** the `renfield-mcp-config` ConfigMap mounted at
   `/app/config/{mcp_servers,agent_roles,kg_scopes,mail_accounts}.yaml`
 
@@ -49,7 +52,7 @@ list and the k8s ConfigMap include it.
 
 ## What if I run the bare image without overlay?
 
-You shouldn't, but if you do, the backend will fail at startup with
-`FileNotFoundError: config/agent_roles.yaml`. That's intentional — running
-without one of the overlays would silently fall back to a stale snapshot,
-which is exactly the bug we eliminated.
+You shouldn't. There is no stale snapshot in the image to fall back to — that
+is exactly the bug we eliminated. Without `agent_roles.yaml` the backend still
+starts but logs `Agent roles config empty or not found: config/agent_roles.yaml`
+and runs without the agent router.

@@ -117,8 +117,10 @@ Empfängt Benachrichtigungen von HA-Automationen.
 | `tts` | boolean | Nein | TTS-Ausgabe (default: `PROACTIVE_TTS_DEFAULT`) |
 | `enrich` | boolean | Nein | Wird angenommen, ist für Webhook-Meldungen aber **wirkungslos**: die LLM-Aufbereitung läuft nur für serverseitig verbürgte technische Meldungen (siehe „LLM-Gate je Meldungsart") |
 | `data` | object | Nein | Zusätzliche Metadaten |
+| `privacy` | string | Nein | `public` (default), `personal`, `confidential` — steuert Sichtbarkeit und Vorlesen |
+| `target_user_id` | int | Nein | Empfänger (leer = an niemanden adressiert) |
 
-**Response:** `201 Created`
+**Response:** `200 OK`
 ```json
 {
   "notification_id": 42,
@@ -128,7 +130,8 @@ Empfängt Benachrichtigungen von HA-Automationen.
 ```
 
 **Fehler:**
-- `401` — Ungültiger Token
+- `401` — Fehlender oder ungültiger `Authorization`-Header
+- `403` — Ungültiger Webhook-Token
 - `429` — Duplikat innerhalb des Suppressions-Fensters
 - `503` — Proaktive Benachrichtigungen deaktiviert
 
@@ -172,7 +175,7 @@ Gleiche Schalter- und Auth-Regel wie oben.
 
 Bestätigt eine Benachrichtigung (nur eine sichtbare, sonst `404`).
 
-**Query-Parameter:** `acknowledged_by` (optional)
+`acknowledged_by` setzt der Server aus dem angemeldeten Nutzer (kein Parameter).
 
 ### DELETE /api/notifications/{id}
 
@@ -264,7 +267,7 @@ Die Toast-Komponente (`NotificationToast`) erscheint oben rechts im Browser:
 - **Auto-Dismiss:** 10 Sekunden für info/low, persistent für critical
 - **Max 3 sichtbar:** Restliche werden gequeued
 - **Dark Mode:** Volle Unterstützung
-- **i18n:** Deutsch + Englisch
+- **i18n:** alle Oberflächensprachen (de, en, fr, it)
 
 **Glocke im Header (#1653, `NOTIFICATION_BELL_ENABLED`, dark):** `components/NotificationBell.tsx` zeigt die
 Zahl der ungelesenen eigenen Meldungen und öffnet die letzten 20 (`mine=true`). Einzelne oder alle lassen sich

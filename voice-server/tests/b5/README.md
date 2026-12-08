@@ -11,6 +11,8 @@ The backend's `piper_service.py` does not log synth text (status-only logging). 
 
 ### One-shot extraction (operator action, before the maintenance window)
 
+> **As of 2026-12-08:** `postgres-0` is no longer the live database; the backend uses the CloudNativePG cluster (`renfield-pg-r1-rw`, see `k8s/cnpg/`). Run the query against its current primary, not `postgres-0`.
+
 ```bash
 # Connect to the backend Postgres
 kubectl --context renfield-private exec -n renfield -it postgres-0 -- \

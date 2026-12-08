@@ -24,7 +24,7 @@ Bearbeite die `.env` Datei:
 ```bash
 # Ollama LLM
 OLLAMA_URL=http://cuda.local:11434
-OLLAMA_MODEL=qwen3:8b
+OLLAMA_CHAT_MODEL=qwen3:8b
 ```
 
 **Wichtig:** Ersetze `cuda.local` mit dem Hostnamen oder IP-Adresse deines Ollama-Servers.
@@ -42,7 +42,7 @@ docker compose -f docker-compose.prod.yml up -d
 docker compose up -d
 ```
 
-Der Ollama-Container wird nun **nicht** gestartet, da er im `ollama`-Profil ist.
+Der Ollama-Container wird nun **nicht** gestartet, da er in einem Profil liegt (`ollama` in `docker-compose.yml` / `docker-compose.dev.yml`, `ollama-gpu` in `docker-compose.prod.yml`).
 
 ### 3. Verbindung testen
 
@@ -227,17 +227,16 @@ OLLAMA_URL=http://loadbalancer.local:11434
 
 ### Ollama mit Authentifizierung
 
-Falls deine Ollama-Instanz hinter einem Auth-Proxy liegt:
+Falls deine Ollama-Instanz hinter einem Auth-Proxy liegt: Alle Ollama-Clients entstehen in
+`create_llm_client()` (`src/backend/utils/llm_client.py`); dort müsste der Header ergänzt werden:
 
 ```python
-# backend/services/ollama_service.py anpassen:
-def __init__(self):
-    self.client = ollama.AsyncClient(
-        host=settings.ollama_url,
-        headers={
-            "Authorization": "Bearer YOUR_TOKEN"
-        }
-    )
+# src/backend/utils/llm_client.py, create_llm_client():
+_client_cache[key] = ollama.AsyncClient(
+    host=host,
+    timeout=timeout,
+    headers={"Authorization": "Bearer YOUR_TOKEN"},
+)
 ```
 
 ### Performance-Optimierung
@@ -258,9 +257,9 @@ systemctl restart ollama
 
 ```env
 # .env
-OLLAMA_MODEL=qwen3:8b  # Kleineres Modell für schnellere Antworten
+OLLAMA_CHAT_MODEL=qwen3:8b  # Kleineres Modell für schnellere Antworten
 # oder
-OLLAMA_MODEL=llama3.2:1b  # Noch kleiner, aber weniger akkurat
+OLLAMA_CHAT_MODEL=llama3.2:1b  # Noch kleiner, aber weniger akkurat
 ```
 
 ---
@@ -330,12 +329,10 @@ ollama list
 ```
 
 #### Fehler: "Timeout"
-```bash
-# Timeout in Backend erhöhen (backend/services/ollama_service.py)
-self.client = ollama.AsyncClient(
-    host=settings.ollama_url,
-    timeout=300  # 5 Minuten
-)
+```env
+# .env — Timeouts des Backends (Sekunden)
+OLLAMA_CONNECT_TIMEOUT=10.0   # Verbindungsaufbau (Default 10)
+OLLAMA_READ_TIMEOUT=300.0     # Lesen langer Antworten (Default 300)
 ```
 
 ---
@@ -436,7 +433,7 @@ Bei Problemen:
 
 1. Prüfe die Logs (siehe Monitoring-Sektion)
 2. Teste die Verbindung (siehe Troubleshooting)
-3. Erstelle ein Issue auf GitHub: https://github.com/yourusername/renfield/issues
+3. Erstelle ein Issue auf GitHub: https://github.com/ebongard/renfield/issues
 4. Discord/Community-Forum nutzen
 
 ---

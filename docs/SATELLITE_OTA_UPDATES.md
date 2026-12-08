@@ -15,7 +15,7 @@ Over-the-Air (OTA) Updates für Renfield Satellites ermöglichen die Aktualisier
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │                     Admin-Frontend                          │
-│                   (SatellitesPage.jsx)                      │
+│                   (SatellitesPage.tsx)                      │
 │  - Version anzeigen pro Satellite                           │
 │  - "Update verfügbar" Badge                                 │
 │  - Update-Button + Fortschrittsanzeige                      │
@@ -153,7 +153,7 @@ curl -X POST http://localhost:8000/api/satellites/sat-wohnzimmer/update
 | Stage | Fortschritt | Beschreibung |
 |-------|-------------|--------------|
 | `downloading` | 0-40% | Paket vom Server herunterladen |
-| `verifying` | 40-45% | SHA256 Checksum prüfen |
+| `verifying` | 40-55% | SHA256 Checksum prüfen; nach dem Entpacken die Signatur des Release-Manifests (Ed25519) |
 | `backing_up` | 45-55% | Aktuelle Installation sichern |
 | `extracting` | 55-70% | Paket entpacken |
 | `installing` | 70-90% | Neue Version installieren |
@@ -379,7 +379,8 @@ Für Entwicklung oder schnelle Updates ohne OTA:
 
 ### Update schlägt fehl
 
-1. Satellite-Logs prüfen:
+1. Satellite-Logs prüfen (NICHT auf einem Pi Zero — Log-Lesen über SSH kann ihn neu starten;
+   dort den Update-Status in der Admin-UI und die Backend-Logs verfolgen):
    ```bash
    ssh user@satellite.local "sudo journalctl -u renfield-satellite -n 50"
    ```
@@ -409,6 +410,7 @@ sudo systemctl start renfield-satellite
 ## Sicherheit
 
 - **Checksum-Verifikation**: SHA256 vor Installation
+- **Signiertes Release-Manifest** (H6): Ed25519-Signatur gegen die per Ansible gepinnten Public Keys (`satellite_release_pubkeys`); mit `satellite_ota_require_signature: true` wird ein unsigniertes Paket abgelehnt (s. u.)
 - **Automatisches Backup**: Vor jeder Installation
 - **Automatischer Rollback**: Bei jedem Fehler nach Backup
 - **Keine Root-Installation**: Update läuft als normaler User
@@ -483,7 +485,7 @@ OTA-Paket enthält keine Links; `src/satellite` darf deshalb keine enthalten.
 |-------|--------------|
 | `src/backend/ha_glue/services/satellite_update_service.py` | Backend Update-Service |
 | `src/satellite/renfield_satellite/update/update_manager.py` | Satellite Update-Manager |
-| `src/frontend/src/pages/SatellitesPage.jsx` | Frontend Update-UI |
+| `src/frontend/src/pages/SatellitesPage.tsx` | Frontend Update-UI |
 | `bin/deploy-satellite.sh` | Manuelles Deployment-Script |
 
 ## Background moved from CLAUDE.md (2026-09-20)

@@ -21,6 +21,10 @@ openWakeWord model on a k8s GPU pod. The shipped German model `renfield_de.onnx`
 
 ## Result (renfield_de)
 
+> As of 2026-12-08: the `renfield_de.onnx` in the repo is **v5**
+> (`md5 = e11f769cd141c303b87d602acc39910a`, see the v5 section below); the
+> v3 line here is the earlier state.
+
 - Arch: `layer_size=48`, `max_negative_weight=700`, concentrated multi-voice
   positives, German adversarial near-miss negatives.
 - Offline: ~76 % recall / ~16.6 false-positives-per-hour @ threshold 0.9 on

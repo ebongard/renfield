@@ -1,5 +1,7 @@
 # Handover — Graph-Expansion Retrieval Stage ("MemGraphRAG" fusion)
 
+> **As of 2026-12-08:** implemented — `services/graph_expansion.py::expand_fused` runs post-RRF in `PolymorphicAtomStore.query` (PR #707, built on §4 of this brief), the agent context path goes through it since #1196, behind `GRAPH_EXPANSION_ENABLED` (on in the household ConfigMap). The "not yet implemented" status below is the brief's original state. Current reference: [`.claude/rules/kg-memory.md`](../.claude/rules/kg-memory.md), [`docs/design/structured-memory.md`](design/structured-memory.md).
+
 **Repo:** `ebongard/renfield`
 **Feature working name:** `graph_expansion` (a.k.a. wiring true GraphRAG traversal into the existing cross-source RRF)
 **Audience:** a local Claude Code agent with write access to the repo

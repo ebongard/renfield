@@ -188,6 +188,8 @@ Eingabe-Adapter und gibt sie aus dem Paar berechnet zurück
 
 DLNA-Renderer werden über den **DLNA MCP Server** erkannt. Dieser läuft als eigenständiger Host-Service (nicht im Docker-Container), da SSDP-Multicast (`239.255.255.250:1900`) LAN-Zugang benötigt.
 
+**Kubernetes:** Dort läuft der Server als eigenes Deployment mit `hostNetwork: true` (`k8s/dlna-mcp.yaml`, Service `dlna-mcp`); das Backend erreicht ihn über `DLNA_MCP_URL=http://dlna-mcp:9091/mcp` (`k8s/configmap.yaml`). Das folgende Host-/systemd-Setup gilt für Docker Compose.
+
 ### Architektur
 
 ```
@@ -329,15 +331,15 @@ Der Service hat einen 30-Sekunden-Timeout. Bei sehr langsamen Netzwerken oder gr
 
 | Datei | Beschreibung |
 |-------|--------------|
-| `backend/models/database.py` | `RoomOutputDevice` Model |
-| `backend/services/output_routing_service.py` | Routing-Logik |
-| `backend/services/audio_output_service.py` | Audio-Delivery |
-| `backend/api/routes/rooms.py` | API Endpoints |
+| `backend/ha_glue/models/database.py` | `RoomOutputDevice` Model |
+| `backend/ha_glue/services/output_routing_service.py` | Routing-Logik |
+| `backend/ha_glue/services/audio_output_service.py` | Audio-Delivery |
+| `backend/ha_glue/api/routes/rooms.py` | API Endpoints |
 | `backend/api/routes/voice.py` | TTS Cache Endpoint |
 | `backend/main.py` | WebSocket Integration |
-| `frontend/src/components/RoomOutputSettings.jsx` | UI Komponente |
-| `frontend/src/pages/RoomsPage.jsx` | Integration |
-| `frontend/src/pages/ChatPage/index.jsx` | `tts_handled` Flag Handling |
+| `frontend/src/components/RoomOutputSettings.tsx` | UI Komponente |
+| `frontend/src/pages/RoomsPage.tsx` | Integration |
+| `frontend/src/pages/ChatPage/hooks/useChatWebSocket.ts` | `tts_handled` Flag Handling |
 
 ### WebSocket Protocol Erweiterung
 

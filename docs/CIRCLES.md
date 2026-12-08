@@ -368,9 +368,9 @@ Jedes Subsystem, das Inhalte dem LLM präsentiert, wendet den Circle-Filter an:
 
 | Modul | Eingang | Filterstelle |
 |---|---|---|
-| `services/rag_retrieval.py` | `rag.search(query, user_id=asker)` | SQL-WHERE über `circle_sql.build_filter()` |
-| `services/kg_retrieval.py` | KG-Entity-Lookup aus Agent-Prompt | dieselbe `build_filter()`-Funktion |
-| `services/memory_retrieval.py` | `ConversationMemoryService.retrieve(user_id=asker)` | dito |
+| `services/rag_retrieval.py` | `rag.search(query, user_id=asker)` | SQL-WHERE über `circle_sql.document_chunks_circles_filter()` |
+| `services/kg_retrieval.py` | KG-Entity-Lookup aus Agent-Prompt | `kg_entities_circles_filter()` / `kg_relations_circles_filter()` |
+| `services/memory_retrieval.py` | `ConversationMemoryService.retrieve(user_id=asker)` | `conversation_memories_circles_filter()` |
 | `services/polymorphic_atom_store.py` | `/api/atoms` Cross-Source-Suche | Reciprocal Rank Fusion über alle vier Atom-Typen mit Filter pro Source |
 
 **Verhaltensänderung vor/nach Circles**: `ConversationMemoryService.retrieve()` respektiert nun Circle-Reichweite — Tier-2-Haushaltsmitglieder sehen die Memories der anderen auf Tier 2. Vorher war der Filter strikt `user_id == asker_id`. Aufrufer **müssen** `user_id=asker_id` übergeben; `None` reduziert im auth-enabled Modus auf `public` (Tier 4) allein.
@@ -393,7 +393,7 @@ Jedes Subsystem, das Inhalte dem LLM präsentiert, wendet den Circle-Filter an:
 |---|---|
 | `services/atom_service.py` | `upsert_atom`, Tier-Cascade, Atom-Löschung |
 | `services/circle_resolver.py` | `PolicyEvaluator` + Cache, Access-Checks außerhalb von SQL |
-| `services/circle_sql.py` | `build_filter(user_id)` — die zentrale WHERE-Klausel-Factory |
+| `services/circle_sql.py` | `circles_filter_clause()` — die zentrale WHERE-Klausel-Factory, dazu je Tabelle ein Wrapper (`*_circles_filter`) |
 | `services/polymorphic_atom_store.py` | Cross-Source-Retrieval mit RRF für `/api/atoms` |
 | `services/kb_shares_service.py` | KB-Freigabe: `kb_shares`-Zeile schreiben/entziehen, KB-Rechtestufe NUR aus `kb_shares` (#1446), Backfill aus Alt-Grants mit Verdachtsprüfung + `--adopt` |
 

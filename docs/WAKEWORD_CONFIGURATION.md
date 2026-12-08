@@ -19,7 +19,7 @@ Wake word settings are managed centrally in the backend and automatically pushed
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │                     Admin UI                                │
-│                  (SettingsPage.jsx)                         │
+│                  (SettingsPage.tsx)                         │
 └─────────────────────┬───────────────────────────────────────┘
                       │ PUT /api/settings/wakeword
                       ▼
@@ -234,7 +234,7 @@ When a satellite receives a config_update for a wake word it doesn't have locall
 
 1. Satellite checks if model exists locally
 2. If missing, downloads from `/api/settings/wakeword/models/{model_id}`
-3. Saves to `~/.cache/renfield/models/`
+3. Saves to `/opt/renfield-satellite/models/` (default `models_path`)
 4. Loads the new model
 5. Sends config_ack with success/failure
 
@@ -269,7 +269,7 @@ Features:
 Web devices (panels, browsers) receive config updates and apply them to their local wake word detection:
 
 ```javascript
-// In useDeviceConnection.js
+// In useDeviceConnection.ts
 case 'config_update':
   window.dispatchEvent(new CustomEvent('wakeword-config-update', {
     detail: data.config
@@ -365,7 +365,7 @@ make test-backend ARGS="tests/backend/test_wakeword_config.py -v"
 
 ### Model Download Fails
 
-1. Verify backend has model files in `src/frontend/node_modules/openwakeword-wasm-browser/models/`
+1. Verify backend has model files in `/app/wakeword-models/` (staged from `data/wakeword-models/` into the image)
 2. Check network connectivity from satellite to backend
 3. Check available disk space on satellite
 

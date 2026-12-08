@@ -2,7 +2,9 @@
 
 Dieses Dokument enthält eine umfassende Analyse der technischen Schulden im gesamten Renfield-System.
 
-**Letzte Aktualisierung:** 2026-09-27 (Lint-Tor reparierbar gemacht — es lief seit seiner Einführung **nie**: `pyproject.toml` fehlt im Backend-Bild UND `ruff` ist dort nicht installiert; siehe `bin/lint-backend.sh`. Damit sichtbar geworden: eine Fail-Closed-Sicherheitsprüfung, die eine doppelte Testmethode verdeckte, drei tote Mocks, ein Test, der den Fehlerpfad für Erfolg nahm, und der latente Hook-Fehler im `TierPicker`. Beide Torhälften stehen jetzt auf 0 Fehlern. Dazu drei Flags, die das Einschalten nicht überlebten.)
+**Letzte Aktualisierung:** 2026-12-08 (Release v2.25.0: Übersicht um den offenen WebSocket-Posten #1570 ergänzt, Zeilenzahlen Backend #3 und Frontend #6, Error Boundaries Frontend #7 und Test-Coverage nachgemessen.)
+
+**Vorher, 2026-09-27** (Lint-Tor reparierbar gemacht — es lief seit seiner Einführung **nie**: `pyproject.toml` fehlt im Backend-Bild UND `ruff` ist dort nicht installiert; siehe `bin/lint-backend.sh`. Damit sichtbar geworden: eine Fail-Closed-Sicherheitsprüfung, die eine doppelte Testmethode verdeckte, drei tote Mocks, ein Test, der den Fehlerpfad für Erfolg nahm, und der latente Hook-Fehler im `TierPicker`. Beide Torhälften stehen jetzt auf 0 Fehlern. Dazu drei Flags, die das Einschalten nicht überlebten.)
 
 **Vorher, 2026-07-23** (Infrastruktur I1 KORRIGIERT: Harbor-Slowness vom Heim-Netz = **WAN-Hairpin über die Public-IP**, upload-gedeckelt ~72 Mbit/s — KEIN PMTUD-Blackhole [sauberer Push: 0 Retrans, 0 frag-needed]. `.159` löst Harbor auf die Public-IP auf, weil der einzige TLS-Endpoint öffentlich ist. Fix: LAN-direkter `ctr import` › interner TLS-Endpoint + Split-Horizon-DNS. KEINE Firewall-Änderung. Vollanalyse: `../public_k8s/docs/harbor-slow-from-home-lan.md`)
 
@@ -12,13 +14,13 @@ Dieses Dokument enthält eine umfassende Analyse der technischen Schulden im ges
 
 | Bereich | Kritisch | Mittel | Niedrig | Offen | Behoben |
 |---------|----------|--------|---------|-------|---------|
-| Backend | 0 | 2 | 0 | 2 | 13 |
+| Backend | 0 | 2 | 1 | 3 | 13 |
 | Frontend | 0 | 0 | 2 | 2 | 6 |
 | Satellite | 0 | 0 | 0 | 0 | 6 |
 | Infrastruktur | 0 | 1 | 0 | 1 | 6 |
-| **Gesamt** | **0** | **3** | **2** | **5** | **31** |
+| **Gesamt** | **0** | **3** | **3** | **6** | **31** |
 
-Stand 2026-09-20 — gezählt sind die nicht durchgestrichenen Posten (Backend #3, #12; Frontend #6, #7; Infrastruktur I1).
+Stand 2026-12-08 — gezählt sind die nicht durchgestrichenen Posten (Backend #3, #12, WebSocket #1570; Frontend #6, #7; Infrastruktur I1).
 
 **Offen (🟡):** Infrastruktur **I1** — Harbor push/pull vom Heim-Netz langsam (**WAN-Hairpin über die Public-IP**, upload-gedeckelt ~72 Mbit/s; KEIN MTU/Blackhole — sauberer Push 0 Retrans/0 frag-needed). Ursache: `.159` löst Harbor auf die Public-IP auf (einziger TLS-Endpoint ist öffentlich). Fix: LAN-direkter `ctr import` › interner TLS-Endpoint + Split-Horizon-DNS. Siehe §Infrastruktur + `../public_k8s/docs/harbor-slow-from-home-lan.md`.
 
@@ -84,11 +86,11 @@ api/
 
 #### 3. Große API-Route-Dateien (teilweise behoben)
 
-| Datei | Vorher | 2026-01-25 | 2026-09-20 | Status |
-|-------|--------|------------|------------|--------|
-| `ha_glue/api/routes/rooms.py` (umgezogen aus `routes/rooms.py`) | 1024 | 875 | 964 | ✅ Schemas extrahiert; beobachten |
-| `routes/knowledge.py` | 1019 | 1076 | 1665 | ⬜ über der Schwelle — Split ist ein eigenes Arbeitspaket (M) |
-| `routes/speakers.py` | 650 | 650 | 865 | beobachten |
+| Datei | Vorher | 2026-01-25 | 2026-09-20 | 2026-12-08 | Status |
+|-------|--------|------------|------------|------------|--------|
+| `ha_glue/api/routes/rooms.py` (umgezogen aus `routes/rooms.py`) | 1024 | 875 | 964 | 965 | ✅ Schemas extrahiert; beobachten |
+| `routes/knowledge.py` | 1019 | 1076 | 1665 | 1977 | ⬜ über der Schwelle — Split ist ein eigenes Arbeitspaket (M) |
+| `routes/speakers.py` | 650 | 650 | 865 | 876 | beobachten |
 
 **Schwelle:** ab ~1500 Zeilen wird ein Split zum Arbeitspaket (Sub-Router je Fachbereich, wie bei `rooms.py`).
 
@@ -382,15 +384,15 @@ Kommentar wurde erweitert um die Begründung zu dokumentieren.
 
 Stand 2026-05-26 (nach W10-Migration, Endungen jetzt `.tsx`/`.ts`):
 
-- `pages/SpeakersPage.tsx` (929 Zeilen — leicht geschrumpft seit dem Audit)
-- `pages/RoomsPage.tsx` (721 Zeilen — leicht geschrumpft)
-- `hooks/useDeviceConnection.ts` (637 Zeilen — leicht **gewachsen**; nächste Wartungsrunde aufteilen)
+- `pages/SpeakersPage.tsx` (929 Zeilen — leicht geschrumpft seit dem Audit; 2026-12-08: 961)
+- `pages/RoomsPage.tsx` (721 Zeilen — leicht geschrumpft; 2026-12-08: 721)
+- `hooks/useDeviceConnection.ts` (637 Zeilen — leicht **gewachsen**; nächste Wartungsrunde aufteilen; 2026-12-08: 727)
 
 **Empfehlung:** Sub-Hook-Extraktion bei `useDeviceConnection.ts` priorisieren (Reconnect-Logik, Health-Probe, Capability-Sync sind drei unabhängige Verantwortlichkeiten in einer Datei).
 
 #### 7. Fehlende Error Boundaries
 
-Nur eine zentrale ErrorBoundary (in `App.tsx`); keine Feature-spezifischen. Eine fehlgeschlagene Komponente — z.B. ein Payload-Parse-Bug auf `/admin/curator` — nimmt das gesamte SPA mit, statt nur den betroffenen Bereich. Vorschlag: pro Top-Level-Route eine eigene Boundary (Render-Fallback `<RouteErrorFallback />` + automatischer Logout-Reset-Pfad).
+Nur eine zentrale ErrorBoundary (in `App.tsx`) und eine je Chat-Artefakt (`ArtifactErrorBoundary` in `components/chat/artifacts/ArtifactRenderer.tsx`, Stand 2026-12-08); keine je Route. Eine fehlgeschlagene Komponente — z.B. ein Payload-Parse-Bug auf `/admin/curator` — nimmt das gesamte SPA mit, statt nur den betroffenen Bereich. Vorschlag: pro Top-Level-Route eine eigene Boundary (Render-Fallback `<RouteErrorFallback />` + automatischer Logout-Reset-Pfad).
 
 #### ~~8. Keine Unit Tests für Hooks~~ ✅ Behoben
 
@@ -639,19 +641,19 @@ Bereits gepinnte Images:
 
 ## Test-Coverage
 
-| Bereich (gemessen 2026-09-27) | Test Files | Tests | Source Files |
+| Bereich (gemessen 2026-12-08, Stand v2.25.0) | Test Files | Tests | Source Files |
 |---------|------------|-------|--------------|
-| Backend (`tests/backend`) | 385 | 7167 `def test_` → **7604 gesammelt** (Vollsuite 2026-09-27, 37:57, 30 übersprungen) | 323 `.py` (ohne alembic) |
-| Frontend (`tests/frontend/react`, Vitest/TS — keine `.jsx` mehr) | 120 | 977 `it()/test()` | 245 `.ts/.tsx` |
-| Satellite (`tests/satellite`) | 34 | – | 36 `.py` (Paket `renfield_satellite/`) |
+| Backend (`tests/backend`) | 570 | 10604 `def test_` → **12847 grün** (Vollsuite auf dem Release-Commit v2.25.0, ~14 min mit 4 Workern, 34 übersprungen, 0 rot) | 372 `.py` (ohne alembic) |
+| Frontend (`tests/frontend/react`, Vitest/TS — keine `.jsx` mehr) | 165 | 1597 `it()/test()` | 287 `.ts/.tsx` |
+| Satellite (`tests/satellite`) | 52 | – | 36 `.py` (Paket `renfield_satellite/`) |
 
 Zählung: `find tests/backend -name 'test_*.py' | wc -l`, `grep -rhc 'def test_' tests/backend --include='test_*.py' | awk '{s+=$1} END{print s}'`; Frontend mit `-not -path '*/node_modules/*'` bzw. `--exclude-dir=node_modules` (ohne den Ausschluss zählt man die Tests der Abhängigkeiten mit).
 
 🛑 **`def test_` ist eine UNTERGRENZE, nicht die Zahl der Testfälle.** Ein
 `@pytest.mark.parametrize` erzeugt aus einer Definition mehrere Fälle. Die Tabelle nennt
 deshalb beides: die Definitionen, weil sie ohne Testbank messbar sind, und die gesammelte
-Zahl aus dem letzten Vollauf (7604 gegen 7167 Definitionen — 437 Fälle kommen aus
-`parametrize`). Wer eine Fallzahl braucht, muss sammeln oder laufen lassen.
+Zahl aus dem letzten Vollauf (2026-12-08: 12847 grün + 34 übersprungen gegen 10604
+Definitionen — der Rest kommt aus `parametrize`; 2026-09-27 waren es 7604 gegen 7167). Wer eine Fallzahl braucht, muss sammeln oder laufen lassen.
 
 Und dies ist die EINZIGE Stelle, die eine Testzahl führt: `CLAUDE.md` nannte bis
 2026-09-27 „backend 3.400+" — weniger als die Hälfte — und verweist jetzt hierher,

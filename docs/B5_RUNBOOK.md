@@ -1,5 +1,7 @@
 # B.5 Operator Runbook
 
+> **As of 2026-12-08:** historical — the spike ran and concluded **stay on Piper** ([`docs/B5_XTTS_EVAL.md`](B5_XTTS_EVAL.md)); Piper is still the TTS engine. Kept only for a future TTS evaluation that reuses the harness (`voice-server/scripts/b5_benchmark.py`, `voice-server/tests/b5/`).
+
 Single-doc walkthrough from "code is on the spike branch" to "decision artefact in `docs/B5_XTTS_EVAL.md`." Each phase has copy-paste commands, an estimated time, and the decision points that gate moving forward.
 
 **Branch:** `spike/b5-xtts-eval`. **PR:** `#538`. **Plan:** [`docs/B5_PLAN.md`](B5_PLAN.md).

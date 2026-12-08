@@ -1,5 +1,7 @@
 # Memory v1 Baseline Harness — Phase 0 of the Mem0 v2 upgrade
 
+> **As of 2026-12-08:** the harness is still in the repo (`bin/memory_v1_baseline.py`, `tests/eval/`). The v2 extractor runs in shadow mode in the household (`MEMORY_EXTRACTION_V2_SHADOW`); `MEMORY_EXTRACTION_V2_AUTHORITATIVE` is not set there (default off), so v1 is still authoritative. The Reva-repo design link below points outside this repository. Current reference: [`.claude/rules/memory-extraction.md`](../.claude/rules/memory-extraction.md).
+
 This harness measures the empirical behaviour of the current
 `ConversationMemoryService.extract_and_save` v1 path against a
 hand-curated corpus. The numbers it produces are the **quality bar v2

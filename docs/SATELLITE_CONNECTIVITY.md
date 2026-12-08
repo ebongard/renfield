@@ -1,6 +1,6 @@
 # Satellite Connectivity & Robustness
 
-How a voice satellite (Pi Zero 2 W + ReSpeaker) connects to Renfield, the failure
+How a voice satellite (Pi Zero 2 W or Orange Pi, bare-metal) connects to Renfield, the failure
 modes that make it flaky, and the robustness knobs that let a blip self-heal
 instead of wedging.
 
@@ -17,8 +17,13 @@ backend  ha_glue/api/websocket/satellite_handler.py  (/ws/satellite)
   • SatelliteManager tracks live connections IN MEMORY (lost on a backend restart)
 ```
 
-There is no pre-registration: any satellite may connect and is registered fresh
-each time; the room row is created on first connect (`ROOMS_AUTO_CREATE_FROM_SATELLITE`).
+Each connection registers fresh; the room row is created on first connect
+(`ROOMS_AUTO_CREATE_FROM_SATELLITE`). With `SATELLITE_ENROLLMENT_ENABLED` the
+satellite must prove its per-satellite enrollment PSK (`satellite_enrollment_token`,
+minted with `bin/enroll_satellite.py`) — as the handshake credential
+(`sat.<satellite_id>.<secret>`) or in the `register` frame; once the fleet is
+enrolled the gate latches to enforcing (`SATELLITE_ENROLLMENT_AUTOFLIP_ENABLED`)
+and a satellite without a valid PSK is rejected.
 
 ## Failure modes (why it gets flaky)
 
@@ -151,7 +156,8 @@ Disable with `net_watchdog_enabled: false`.
 kubectl -n renfield logs deploy/backend --since=24h | grep -i "sat-<room>\|📡\|👋"
 # 2. Is the device even on the network? (read-only, safe)
 ping <satellite-ip>;  arp -n <satellite-ip>
-# 3. The device's own view (read-only):
+# 3. The device's own view (read-only; NOT on a Pi Zero — log reads over SSH can
+#    make it reboot; follow a voice turn in the backend + voice-server logs instead):
 ssh <pi> journalctl -u renfield-satellite -n 200 --no-pager
 #    grep: "Connecting to", "Registered successfully", "Reconnecting in",
 #          "timed out during opening handshake", "register ack not received"

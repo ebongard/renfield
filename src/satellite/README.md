@@ -4,8 +4,8 @@ Raspberry Pi-based satellite voice assistant for the Renfield ecosystem. Enables
 
 ## Hardware Requirements
 
-- **Raspberry Pi Zero 2 W** (or any Pi with WiFi)
-- **ReSpeaker 2-Mics Pi HAT V2.0** or **ReSpeaker 4-Mic Array**
+- **Raspberry Pi Zero 2 W** (or any Pi with WiFi), or an **Orange Pi** (arm64) — both bare-metal
+- **ReSpeaker 2-Mics Pi HAT** (V1/V2), **ReSpeaker 4-Mic Array**, **Whisplay HAT** or **ReSpeaker XVF3800 (USB)**
 - MicroSD Card (16GB+)
 - 5V/2A Power Supply
 - 3.5mm Speaker or HDMI audio output
@@ -42,6 +42,8 @@ Raspberry Pi-based satellite voice assistant for the Renfield ecosystem. Enables
 Architecture inspired by [OHF-Voice/linux-voice-assistant](https://github.com/OHF-Voice/linux-voice-assistant).
 
 ## Quick Start
+
+> **Recommended:** provision with the Ansible playbook in [`provisioning/`](provisioning/README.md) — it covers Pi and Orange Pi, all supported HATs, the enrollment key and the signed-OTA public keys. The manual steps below describe the Pi + ReSpeaker path.
 
 ### 1. Flash Raspberry Pi OS
 
@@ -330,6 +332,8 @@ ssh user@satellite.local "sudo systemctl daemon-reload && \
 ```bash
 journalctl -u renfield-satellite -f
 ```
+
+> **Warning (Pi Zero 2 W):** do not follow logs over SSH on a Pi Zero in production — the load can make it reboot. Follow a voice turn in the backend and voice-server logs instead.
 
 ## Monitoring & Debugging
 
@@ -626,7 +630,7 @@ sudo /opt/renfield-satellite/venv/bin/python -m renfield_satellite config/satell
 
 If the satellite gets stuck in "processing" state:
 
-The satellite now has automatic timeout recovery (30 seconds). If the server doesn't respond, the satellite will automatically return to idle state.
+The satellite now has automatic timeout recovery (60 seconds). If the server doesn't respond, the satellite will automatically return to idle state.
 
 Check server logs for errors:
 ```bash
@@ -649,10 +653,10 @@ ADVERTISE_IP=192.168.1.100
 
 ### Wake Word Configuration
 
-The default wake word is "alexa". To change it, set in backend `.env`:
+The default wake word is "hey_renfield". To change it, set in backend `.env`:
 
 ```bash
-WAKE_WORD_DEFAULT=alexa
+WAKE_WORD_DEFAULT=hey_renfield
 WAKE_WORD_THRESHOLD=0.5
 ```
 

@@ -11,6 +11,15 @@ StatefulSet — it keeps running for them. xidra is Phase 6, after a household s
 These files are **NOT in `kustomization.yaml`** — they are applied by hand,
 phase by phase, so nothing here touches prod until you run the step.
 
+> **Status (as of 2026-12-08):** Phases 4 and 6 are done — the app DB of both
+> instances runs on CNPG (cutover 2026-08-25). Since the 2026-09-12 restore the
+> live cluster is **`renfield-pg-r1`** (built from `90-recovery-cluster.yaml`),
+> so the app connects to `@renfield-pg-r1-rw`, `30-scheduledbackup.yaml` targets
+> `renfield-pg-r1` and `91-netpol-recovery.yaml` is its NetworkPolicy. The
+> phases below are the original runbook, kept as written (they say
+> `renfield-pg` / `renfield-pg-rw`); the line numbers in Phase 4 step 5 are
+> from that time.
+
 ## Files
 | File | What |
 |---|---|
@@ -20,7 +29,10 @@ phase by phase, so nothing here touches prod until you run the step.
 | `30-scheduledbackup.yaml` | Nightly base backup via the Barman plugin |
 | `40-netpol-cnpg.yaml` | NetworkPolicy for the CNPG pods (app + intra-cluster + operator) |
 | `50-pgdump-cronjob.yaml` | Nightly `pg_dump -Fc` → NFS (image-independent fallback) |
+| `90-recovery-cluster.yaml` | Disaster recovery: bootstraps `renfield-pg-r1` from the S3 backup (runbook in its header) |
+| `91-netpol-recovery.yaml` | NetworkPolicy for the `renfield-pg-r1` pods |
 | `Dockerfile.pgvector` | Thin CNPG-16 + pgvector image (Phase 2 build) |
+| `build-pgvector-job.yaml` | In-cluster kaniko Job that builds `Dockerfile.pgvector` and pushes it |
 
 ## Already done (Garage install)
 - Garage S3 RUNNING on `192.168.1.9:30188`, bucket `renfield-pg-backups`, key `renfield-cnpg` (rw).

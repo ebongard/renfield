@@ -1,6 +1,6 @@
 # Renfield Satellite Provisioning
 
-Ansible playbook for provisioning Raspberry Pi Zero 2 W satellites with ReSpeaker audio HATs.
+Ansible playbook for provisioning Raspberry Pi Zero 2 W and Orange Pi (arm64, `satellite_platform: orangepi`) satellites — bare-metal, same playbook. A fresh Orange Pi first gets `orangepi-first-boot.sh` (as root).
 
 ## Supported Hardware
 
@@ -9,6 +9,8 @@ Ansible playbook for provisioning Raspberry Pi Zero 2 W satellites with ReSpeake
 | ReSpeaker 2-Mic HAT V1 (WM8960) | `2mic` | 3 | 0:0 | — | `seeed2micvoicec` |
 | ReSpeaker 2-Mic HAT V2 (TLV320AIC3104) | `2mic-v2` | 3 | 0:0 | — | `seeed2micvoicec` |
 | ReSpeaker 4-Mic Array | `4mic` | 12 | 0:1 | GPIO 5 | `seeed4micvoicec` |
+| Whisplay HAT (WM8960) | `whisplay` | — | — | — | `wm8960soundcard` |
+| ReSpeaker XVF3800 (USB) | `xvf3800-usb` | ring via `xvf_host` | — | — | `Array` |
 
 ## Prerequisites
 
@@ -56,7 +58,7 @@ ansible-playbook -i inventory.yml provision.yml --limit satellite-hobbyraum --ta
 ansible-playbook -i inventory.yml provision.yml --limit satellite-wohnzimmer --tags audio
 ```
 
-Available tags: `system`, `boot`, `driver`, `python`, `app`, `config`, `models`, `service`, `audio`
+Available tags: `system`, `network`, `watchdog`, `boot`, `driver`, `python`, `app`, `config`, `wifi`, `bluetooth`, `journald`, `models`, `service`, `audio`
 
 ### WM8960 audio tuning (`2mic` / Whisplay)
 
@@ -146,7 +148,9 @@ thresholds, and the per-room event checklist are in the commissioning doc.
 
 | Variable | Description | 2-mic default | 4-mic default |
 |----------|-------------|---------------|---------------|
-| `hat_type` | `"2mic"`, `"2mic-v2"`, or `"4mic"` | `"2mic"` | `"4mic"` |
+| `hat_type` | `"2mic"`, `"2mic-v2"`, `"4mic"`, `"whisplay"`, or `"xvf3800-usb"` | `"2mic"` | `"4mic"` |
+| `satellite_platform` | `"raspberrypi"` or `"orangepi"` | `"raspberrypi"` | `"raspberrypi"` |
+| `satellite_enrollment_token` | Enrollment PSK (mint with `bin/enroll_satellite.py`; only in gitignored host_vars) | `""` | `""` |
 | `satellite_id` | Unique satellite ID | — | — |
 | `satellite_room` | Room name | — | — |
 | `led_num` | Number of APA102 LEDs | `3` | `12` |

@@ -37,6 +37,8 @@ The strategic move from this validation: keep Reva and Renfield genuinely unifie
 ### Bet 3 — Federation matters even before there's a second peer
 Circles v1 ships peer-to-peer federation infrastructure: pairing handshake, signed query/response, audit trail, tier-reach across instances. As of this writing, **no second Renfield instance has paired with the user's**. The infrastructure exists for a population of 1.
 
+*As of 2026-12-08:* the owner's own two instances (household and the business instance) are paired with each other, live on both sides since 2026-10-28 (`docs/FEDERATION_PAIRING.md`). No instance run by a second operator has paired.
+
 This is the most honest place in the doc. The bet here is that:
 - The cost of building federation *into* the data model from day one is much lower than retrofitting it later (the polymorphic `atom_id` + `circle_tier` columns on every retrieval table, the `circle_resolver` policy evaluator, the per-row tier filter in `circle_sql.py` — all of these would be much harder to add to a system that already has data).
 - The product use-case (asking your sister's Renfield for a recipe; asking a friend's Renfield for a contact recommendation) is a ten-year horizon, not a six-month one.

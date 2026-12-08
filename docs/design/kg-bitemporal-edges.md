@@ -1,7 +1,8 @@
 # Bi-temporale KG-Kanten — Gültigkeitsintervalle auf `kg_relations`
 
 **Issue:** [#875](https://github.com/ebongard/renfield/issues/875)
-**Status:** Review-Entscheidungen getroffen 2026-09-13 (§12) — **kein Go zum Bauen**; Stufe 1 braucht ein ausdrückliches Go
+**Status (2026-12-08):** **Stufe 1 gebaut** nach dem Go vom 2026-09-29 (§12.1): Migration `pc20260929_kg_relation_validity`, Filterbaustein `services/kg_validity_sql.py`, Schalter `KG_VALIDITY_FILTER_ENABLED` (Vorgabe `false`, in `k8s/configmap.yaml` nicht gesetzt). Stufe 1 setzt `valid_to` nie. **Stufe 2 nicht gebaut** (eigenes Go nötig), Stufe 3 zurückgestellt. Invarianten: `.claude/rules/kg-memory.md`.
+**Status (ursprünglich):** Review-Entscheidungen getroffen 2026-09-13 (§12) — **kein Go zum Bauen**; Stufe 1 braucht ein ausdrückliches Go
 **Datum:** 2026-09-04
 **Autor:** Claude Opus 5
 **Plan-Bezug:** `tasks/structured-memory-plan.md` §Phase 5 (zurückgestellt)

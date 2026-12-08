@@ -89,6 +89,9 @@ weiterhin (`replicas: 0`).
   | Einbindungen (nur lesend) | `/mnt/llm/Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf` → `/models/qwen3.6-35b-a3b.gguf`, `/mnt/llm/mmproj-F16.gguf` → `/models/qwen3.6-35b-a3b-mmproj.gguf` |
   | Argumente | `--model /models/qwen3.6-35b-a3b.gguf --mmproj /models/qwen3.6-35b-a3b-mmproj.gguf --alias qwen3.6 --host 0.0.0.0 --port 8081 --ctx-size 262144 --n-gpu-layers 99 --cache-type-k q8_0 --cache-type-v q8_0 --flash-attn on --reasoning off --temp 0.6 --top-p 0.95 --top-k 20 --jinja --metrics` |
 
+  *Stand 2026-12-08:* Die Unit in git setzt zusätzlich `--batch-size 4096 --ubatch-size 4096`
+  (§4.6); sonst gleichen ihre Argumente der Tabelle.
+
   Die 4 Slots kommen aus der Voreinstellung, nicht aus `--parallel` (`/props`:
   `total_slots 4`). Wer den Container neu anlegt, nimmt die **Digest-Referenz**, nicht
   `server-cuda`: ein `docker pull` des Tags holte heute einen anderen Build. Dazu ein
@@ -583,6 +586,9 @@ sequenziellen Client gehört. llama.cpp statt Strata. Qualität gleich der 5090,
 **Nebenbefund:** Der Kommentar in `agent_router.py`, eine `/v1`-URL wähle den
 OpenAI-Adapter, stimmt nicht — `create_llm_client` baut immer einen Ollama-Client, eine
 llama-server-URL in `AGENT_ROUTER_URL` endet in 404.
+*Stand 2026-12-08: behoben — der Router holt seinen Client über `get_dedicated_client` →
+`client_for_endpoint` (`src/backend/utils/llm_client.py`), eine URL mit `/v1` bekommt den
+OpenAI-kompatiblen Adapter.*
 
 ## 5. Der eigentliche Engpass: das geteilte LLM-Tier
 

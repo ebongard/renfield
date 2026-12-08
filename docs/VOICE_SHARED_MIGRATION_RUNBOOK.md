@@ -1,5 +1,7 @@
 # Runbook: migrate the renfield household onto the shared voice-server
 
+> **As of 2026-12-08:** done. `k8s/configmap.yaml` points the household at the shared instance (`VOICE_SERVER_URL: http://voice-server-anon.voice:8081`, live value since 2026-07-25). The PENDING status below is historical.
+
 **Status:** PENDING — do this in a maintenance window. Tracked as T31 in the
 Reva voice-server extraction plan (`reva:docs/architecture/voice-server-extraction-plan.md`).
 **Owner:** whoever runs the renfield-private cluster.

@@ -2,7 +2,8 @@
 
 **Status:** PR1 (core auto-split) + PR2 (owner review flow) + PR3 (slow-lane
 split worker with VLM page transcription) implemented. Dark by default
-(`PDF_SPLIT_ENABLED=false`).
+(`PDF_SPLIT_ENABLED=false`). *(2026-12-08: on in the household, `k8s/configmap.yaml`, worker
+`k8s/pdf-split-worker.yaml`. Invariants: `.claude/rules/pdf-split.md`.)*
 
 Closes the "multi-document files" deferral in
 `docs/design/paperless-llm-metadata.md` (open question 3).

@@ -1,5 +1,7 @@
 # Phase B.5 — XTTS-v2 Evaluation Spike — Plan
 
+> **As of 2026-12-08:** spike concluded — decision **stay on Piper** ([`docs/B5_XTTS_EVAL.md`](B5_XTTS_EVAL.md), 2026-05-07); XTTS-v2 was never adopted and Piper is still the TTS engine (`voice-server/voice_server/config.py`). Current voice pipeline: [`docs/VOICE_PIPELINE_DESIGN.md`](VOICE_PIPELINE_DESIGN.md). This plan is a historical record.
+
 **Status:** v4 — Step 0 executed (license clearance complete, exit (a) chosen 2026-05-07). Steps 1-5 code-complete. Steps 6-7 are operator-driven; see [`docs/B5_RUNBOOK.md`](B5_RUNBOOK.md) for the copy-paste sequence from "build on .159" through "report written."
 **Author:** ebongard (with Claude Code).
 **Date:** 2026-05-07.
