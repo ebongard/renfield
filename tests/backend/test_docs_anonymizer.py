@@ -16,8 +16,9 @@ _spec = importlib.util.spec_from_file_location("anonymize_docs", _SCRIPT)
 anonymize_docs = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(anonymize_docs)
 
-PRIVATE = [("gpubox.local", "gpu-server.local"), ("gpubox1.local", "gpu-server-1.local"), ("jdoe", "user")]
-PRIVATE.sort(key=lambda pair: len(pair[0]), reverse=True)
+PRIVATE = anonymize_docs.PrivateMap(
+    [("gpubox.local", "gpu-server.local"), ("gpubox1.local", "gpu-server-1.local"), ("jdoe", "user")]
+)
 
 
 @pytest.mark.unit
@@ -31,6 +32,12 @@ PRIVATE.sort(key=lambda pair: len(pair[0]), reverse=True)
         ("http://gpubox.local:8081/health", "http://gpu-server.local:8081/health"),
         ("gpubox1.local and gpubox.local", "gpu-server-1.local and gpu-server.local"),
         ("rsync jdoe@host:/tmp", "rsync user@host:/tmp"),
+        ("cd /Users/jane", "cd ~"),
+        ("the path `/Users/jane` is local", "the path `~` is local"),
+        ("open file:///Users/j.doe/notes.md.", "open file://~/notes.md."),
+        ("It runs on 192.168.1.5.", "It runs on 192.0.2.5."),
+        ("node.192.168.1.5.example", "node.192.0.2.5.example"),
+        ("login JDOE on Gpubox.local", "login user on gpu-server.local"),
     ],
 )
 def test_internal_details_are_replaced(line, expected):
@@ -49,6 +56,8 @@ def test_internal_details_are_replaced(line, expected):
         "the word jdoextra contains the name but is another word",
         "https://github.com/jdoe/some-repo keeps working",
         "/usr/share/piper/voices is not a home directory",
+        "GET /api/v2/Users/42/roles is an API path",
+        "7.192.168.1.5 is the tail of a longer dotted number",
         "a deliberate example 192.168.1.1 <!-- anonymize-ok -->",
     ],
 )
@@ -70,7 +79,23 @@ def test_a_second_run_changes_nothing():
 def test_the_private_map_is_read_longest_name_first(tmp_path):
     path = tmp_path / "map.private"
     path.write_text("# comment\n\nbox\tserver\nbox-two\tserver-2\n", encoding="utf-8")
-    assert anonymize_docs.load_private_map(path) == [("box-two", "server-2"), ("box", "server")]
+    assert anonymize_docs.load_private_map(path).pairs == [("box-two", "server-2"), ("box", "server")]
+
+
+@pytest.mark.unit
+def test_a_map_whose_neutral_value_contains_an_internal_name_is_refused():
+    with pytest.raises(ValueError, match="second run would change it again"):
+        anonymize_docs.PrivateMap([("box", "box-example")])
+    with pytest.raises(ValueError, match="second run would change it again"):
+        anonymize_docs.PrivateMap([("alpha", "beta"), ("beta", "gamma")])
+
+
+@pytest.mark.unit
+def test_line_endings_are_kept():
+    text = "host 192.168.1.5\r\nplain line\r\n"
+    new, changed = anonymize_docs.anonymize_text(text)
+    assert new == "host 192.0.2.5\r\nplain line\r\n"
+    assert changed == [1]
 
 
 @pytest.mark.unit

@@ -49,19 +49,59 @@ EXCLUDED = (
 )
 
 _OCTET = r"(?:25[0-5]|2[0-4]\d|1?\d?\d)"
-_NOT_IN_NUMBER = r"(?<![\d.])"
+# Not the tail of a longer number or of a longer dotted number ("1192.168.1.5",
+# "7.192.168.1.5"), but fine after a sentence's full stop or a host label.
+_NOT_IN_NUMBER = r"(?<!\d)(?<!\d\.)"
 _END_OF_ADDRESS = r"(?![\d]|\.\d)"
+_NAME = r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*"
 
 # (pattern, replacement) — the main LAN and every other subnet land in different
 # RFC 5737 blocks; the host part is kept so two machines stay distinguishable.
 _BUILTIN: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(rf"{_NOT_IN_NUMBER}192\.168\.1\.({_OCTET}){_END_OF_ADDRESS}"), r"192.0.2.\1"),
     (re.compile(rf"{_NOT_IN_NUMBER}192\.168\.{_OCTET}\.({_OCTET}){_END_OF_ADDRESS}"), r"198.51.100.\1"),
-    (re.compile(r"/Users/[A-Za-z0-9._-]+/"), "~/"),
+    # A home directory, with or without something after it. The left boundary
+    # keeps an API path such as /api/v2/Users/42 out of it.
+    (re.compile(rf"(?<![\w.~-])/Users/{_NAME}"), "~"),
 )
 
 
-def load_private_map(path: Path) -> list[tuple[str, str]]:
+class PrivateMap:
+    """The names of this deployment and their neutral replacements.
+
+    All names are matched in ONE pass, so a replacement is never fed to the
+    next rule. A name only matches as a whole word, in any letter case, and not
+    as the owner in a GitHub address: rewriting that would break a working link.
+    """
+
+    def __init__(self, pairs: list[tuple[str, str]]):
+        # Longest first, so that a longer name wins over a name it contains.
+        self.pairs = sorted(pairs, key=lambda pair: len(pair[0]), reverse=True)
+        self._neutral = {internal.lower(): neutral for internal, neutral in self.pairs}
+        self._pattern: re.Pattern[str] | None = None
+        if self.pairs:
+            names = "|".join(re.escape(internal) for internal, _ in self.pairs)
+            self._pattern = re.compile(
+                rf"(?<![A-Za-z0-9])(?<!github\.com/)(?:{names})(?![A-Za-z0-9])", re.IGNORECASE
+            )
+            for internal, neutral in self.pairs:
+                # Otherwise every run would rewrite its own output again.
+                if self._pattern.search(neutral):
+                    raise ValueError(
+                        f"neutral value {neutral!r} (for {internal!r}) still contains an "
+                        "internal name — a second run would change it again"
+                    )
+
+    def apply(self, line: str) -> str:
+        if self._pattern is None:
+            return line
+        return self._pattern.sub(lambda m: self._neutral[m.group(0).lower()], line)
+
+
+NO_PRIVATE_MAP = PrivateMap([])
+
+
+def load_private_map(path: Path) -> PrivateMap:
     """Read ``internal<TAB>neutral`` pairs; blank lines and ``#`` comments are skipped."""
     pairs: list[tuple[str, str]] = []
     for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
@@ -74,31 +114,22 @@ def load_private_map(path: Path) -> list[tuple[str, str]]:
         if not internal:
             raise ValueError(f"{path}:{number}: empty internal value")
         pairs.append((internal, neutral))
-    # Longest first, so that a longer name wins over a name it contains.
-    pairs.sort(key=lambda pair: len(pair[0]), reverse=True)
-    return pairs
+    return PrivateMap(pairs)
 
 
-def _private_pattern(internal: str) -> re.Pattern[str]:
-    # A name must not match inside a longer word or number, and not as the owner
-    # in a GitHub address: rewriting that would break a link that works.
-    return re.compile(
-        rf"(?<![A-Za-z0-9])(?<!github\.com/){re.escape(internal)}(?![A-Za-z0-9])"
-    )
-
-
-def anonymize_line(line: str, private_map: list[tuple[str, str]]) -> str:
+def anonymize_line(line: str, private_map: PrivateMap = NO_PRIVATE_MAP) -> str:
     if ALLOW_MARKER in line:
         return line
     for pattern, replacement in _BUILTIN:
         line = pattern.sub(replacement, line)
-    for internal, neutral in private_map:
-        line = _private_pattern(internal).sub(lambda _m, n=neutral: n, line)
-    return line
+    return private_map.apply(line)
 
 
-def anonymize_text(text: str, private_map: list[tuple[str, str]]) -> tuple[str, list[int]]:
-    """Return the anonymised text and the 1-based numbers of the lines that changed."""
+def anonymize_text(text: str, private_map: PrivateMap = NO_PRIVATE_MAP) -> tuple[str, list[int]]:
+    """Return the anonymised text and the 1-based numbers of the lines that changed.
+
+    Line endings are kept exactly as they are.
+    """
     changed: list[int] = []
     out: list[str] = []
     for number, line in enumerate(text.splitlines(keepends=True), start=1):
@@ -119,6 +150,10 @@ def _git(*args: str, cwd: Path) -> str:
     return subprocess.run(
         ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
     ).stdout
+
+
+def _git_bytes(*args: str, cwd: Path) -> bytes:
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True).stdout
 
 
 def find_private_map(root: Path) -> Path | None:
@@ -142,7 +177,7 @@ def main(argv: list[str] | None = None) -> int:
 
     root = Path(_git("rev-parse", "--show-toplevel", cwd=Path.cwd()).strip())
     map_path = find_private_map(root)
-    private_map = load_private_map(map_path) if map_path else []
+    private_map = load_private_map(map_path) if map_path else NO_PRIVATE_MAP
 
     if args.staged:
         names = _git("diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z", cwd=root).split("\0")
@@ -156,23 +191,31 @@ def main(argv: list[str] | None = None) -> int:
     blocked = 0
     for name in names:
         path = root / name
+        if path.is_symlink():
+            continue  # the target is checked under its own name, or is not ours
         if args.staged:
             # The commit takes the INDEX, not the working tree.
-            text = _git("show", f":{name}", cwd=root)
-            partly_staged = bool(_git("diff", "--name-only", "--", name, cwd=root).strip())
+            raw = _git_bytes("show", f":{name}", cwd=root)
+            partly_staged = bool(_git("diff", "--name-only", "--", f":(literal){name}", cwd=root).strip())
         else:
             if not path.is_file():
                 continue
-            text = path.read_text(encoding="utf-8")
+            raw = path.read_bytes()
             partly_staged = False
+        try:
+            # Bytes in, bytes out: no newline translation, a CRLF file stays CRLF.
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            print(f"⚠ {name}: not UTF-8 — NOT checked", file=sys.stderr)
+            continue
         new, changed = anonymize_text(text, private_map)
         if not changed:
             continue
         findings += len(changed)
         if args.fix and not partly_staged:
-            path.write_text(new, encoding="utf-8")
+            path.write_bytes(new.encode("utf-8"))
             if args.staged:
-                _git("add", "--", name, cwd=root)
+                _git("add", "--", f":(literal){name}", cwd=root)
             print(f"anonymised {name}: line {', '.join(map(str, changed))}")
             continue
         if args.fix:
