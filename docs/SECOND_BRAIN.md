@@ -53,7 +53,7 @@ Jeder Schreibzugriff auf eine der Quell-Tabellen läuft über `services/atom_ser
 
 ## Retrieval — Cross-Source mit Rang-Fusion
 
-Wenn ein Nutzer fragt *„Was weiß ich über Am Stirkenbend 20?"*, will er keine Treffer-Liste pro Subsystem — er will **eine** Antwort, in der alle vier Informationsarten vertreten sein können.
+Wenn ein Nutzer fragt *„Was weiß ich über Am Birkenhain 20?"*, will er keine Treffer-Liste pro Subsystem — er will **eine** Antwort, in der alle vier Informationsarten vertreten sein können.
 
 `services/polymorphic_atom_store.py` löst das per **Reciprocal Rank Fusion (RRF)**:
 
