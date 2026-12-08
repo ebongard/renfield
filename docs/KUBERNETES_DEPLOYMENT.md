@@ -41,14 +41,14 @@ Cluster-wide Traefik changes (entrypoints, TLS, CRDs) are tracked in `../private
                          ┌───────────┐
                          │  Traefik  │ :80 → RedirectScheme → :443
                          │  (ingress)│ :443 → TLS (renfield-tls)
-                         └─────┬─────┘
-                  /api,/ws,/health │ /
-                  ┌───────────────┬┴─────────┐
-                  ▼               ▼          ▼
-           ┌────────────┐  ┌───────────┐  ┌──────────┐
-           │  Backend   │  │  Frontend │  │ Traefik  │
-           │  (FastAPI) │  │  (Nginx)  │  │  serves  │
-           │   :8000    │  │    :80    │  │  static  │
+                         └─────┬─────┘ (:80 /api/voice/tts-cache stays http)
+              /api,/ws,/health │ /
+                  ┌────────────┴───┐
+                  ▼                ▼
+           ┌────────────┐  ┌───────────┐
+           │  Backend   │  │  Frontend │
+           │  (FastAPI) │  │  (Nginx)  │
+           │   :8000    │  │    :80    │
            └─┬────┬────┬┘  └───────────┘
              │    │    │
       ┌──────┘    │    └──────────┐
@@ -56,14 +56,22 @@ Cluster-wide Traefik changes (entrypoints, TLS, CRDs) are tracked in `../private
       ▼           ▼               ▼
  ┌────────┐  ┌────────┐     ┌──────────┐
  │Postgres│  │ Redis  │     │  Ollama  │
- │ (PVC)  │  │ (PVC)  │     │ 1 pod,   │
- └────────┘  └────────┘     │ DRA GPU  │
-                            └──────────┘
-      ▲           ▲
-      │ http      │ streamable-http (9091/mcp)
-  SearXNG    ┌────┴───────┐
-  (cluster)  │ DLNA-MCP   │ hostNetwork → SSDP multicast on LAN
-             └────────────┘
+ │CNPG 3× │  │ (PVC)  │     │ 1 pod,   │
+ │ -r1-rw │  └────────┘     │ DRA GPU  │
+ └────────┘       ▲         └──────────┘
+      ▲           │ Streams
+      └─────┬─────┘
+  document-worker, pdf-split-worker (same image, no ingress)
+
+  Backend ──http──► llama-server gpu-server.local:8081 (chat + vision,
+                    outside the cluster, see GPU_TOPOLOGY.md §2)
+
+  Backend calls:
+      ▲           ▲               ▲
+      │ http      │ 9091/mcp      │ 9092/mcp   (streamable-http)
+  SearXNG    ┌────┴───────┐  ┌────┴────────┐
+  (cluster)  │ DLNA-MCP   │  │ Samsung-MCP │  both hostNetwork (LAN
+             └────────────┘  └─────────────┘  discovery / TV control)
              ┌────────────┐
              │ mDNS       │ hostNetwork → publishes renfield.local
              │ Responder  │ to LAN (singleton)
@@ -74,13 +82,14 @@ Cluster-wide Traefik changes (entrypoints, TLS, CRDs) are tracked in `../private
 
 | Service | Image | Notes |
 |---------|-------|-------|
-| Backend | `your-registry.example/renfield/backend:latest` | CPU image (~3.5 GB). Includes wake-word models and renfield-mcp-dlna entrypoint |
+| Backend | `your-registry.example/renfield/backend:latest` | CPU image (~3.5 GB). Includes wake-word models and the satellite sources (OTA) |
 | Frontend | `your-registry.example/renfield/frontend:latest` | Nginx serving React SPA (vite-plugin-pwa PWA). `nginx.conf` serves `sw.js`/`registerSW.js`/`index.html`/manifest `no-cache` and content-hashed bundles `immutable` — required for new deploys to reach the browser; see deploy-production skill → "Frontend PWA cache propagation" |
 | PostgreSQL | `pgvector/pgvector:pg16` | pgvector for embedding search. Single-node StatefulSet, now only for Paperless + the digital twin; the app DB runs on the HA CloudNativePG cluster — see "Postgres HA (CloudNativePG)" below |
 | Redis | `redis:7-alpine` | Message queue + cache (AOF enabled) |
 | Ollama | `ollama/ollama:latest` | LLM inference, requires GPU |
 | SearXNG | `searxng/searxng` (digest-pinned, == `2026.8.29`) | In-cluster metasearch. Engine set tuned for a datacenter egress IP (scraper engines CAPTCHA-block → backbone is Bing + Google-CSE, the rest best-effort; limiter stays OFF — it rejects the backend's `format=json`). **Per-instance — see note below.** |
-| DLNA-MCP | reuses backend image | Runs `/opt/venv/bin/renfield-mcp-dlna` as main entrypoint |
+| DLNA-MCP | `your-registry.example/renfield/dlna-mcp:v0.1.1` | Dedicated small image; ENTRYPOINT `renfield-mcp-dlna` (streamable-http) |
+| Samsung-MCP | `your-registry.example/renfield/samsung-mcp:v0.1.0` | hostNetwork Samsung TV MCP |
 | mDNS responder | `debian:bookworm-slim` | Installs avahi at container start; small, runs once per lifecycle |
 
 Harbor is the registry. A `harbor-pull-secret` of type `kubernetes.io/dockerconfigjson` lives in the renfield namespace and is referenced by every pod that pulls from there.
@@ -218,6 +227,12 @@ unable to reschedule the faulted replica in the first place).
 Still open: **alerting**. Nothing noticed for 21.5 hours. That gap matters more
 than any of the above.
 
+*As of 2026-12-08:* the scheduled-task engine now alerts once per streak of
+consecutive task failures (with a recovery notice), and the built-in task
+"Externe Erreichbarkeitsprüfung" (`watchdog`, targets in `WATCHDOG_TARGETS`)
+probes configured endpoints and feeds that alerting. See
+`.claude/rules/scheduled-tasks.md`.
+
 > **Auth-on instances (`AUTH_ENABLED=true` / `RENFIELD_ENV=production`):** the v2.20.0 boot
 > guard (`fail_closed_on_insecure_jwt_key`) validates `SECRET_KEY` at `Settings()` init, which
 > fires for *every* backend-image workload — not just the API, but the `document-worker` and the
@@ -238,7 +253,7 @@ The `renfield-secrets` Secret holds:
 | `secret-key` | FastAPI session signing key |
 | `default-admin-password` | Initial admin password (surface once; rotate on first login) |
 | `home-assistant-token` | HA long-lived access token |
-| `openweather-api-key` | OpenWeather API key (for the weather MCP) |
+| `openweather-api-key` | OpenWeather API key — injected, but no current consumer (the weather MCP uses Open-Meteo, no key) |
 | `newsapi-key` | NewsAPI |
 | `jellyfin-api-key` / `jellyfin-token` / `jellyfin-base-url` / `jellyfin-user-id` | Jellyfin |
 | `n8n-api-key` | n8n workflow API |

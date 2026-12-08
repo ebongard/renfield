@@ -691,7 +691,7 @@ NEW_TOKENS=$(curl -X POST http://localhost:8000/api/auth/refresh \
 ### Szenario 1: Familien-Haushalt
 
 ```
-Admin-Benutzer "Erik"
+Admin-Benutzer "Max"
 ├── Rolle: Admin
 ├── Vollzugriff auf alles
 └── Verwaltet Benutzer und Rollen
@@ -851,8 +851,8 @@ Der Endpoint `GET /api/roles/permissions/all` liefert auch dynamische MCP-Permis
 
 Bei Satellites wird die Permission des erkannten Sprechers verwendet:
 1. OpenWakeWord erkennt Wake Word
-2. Audio wird transkribiert (Whisper)
-3. Sprecher wird identifiziert (SpeechBrain)
+2. Audio wird transkribiert — mit `VOICE_SERVER_URL` vom voice-server, sonst in-process (Whisper)
+3. Sprecher wird identifiziert (mit voice-server: über die von ihm gelieferte Einbettung, `whisper_service._transcribe_bytes_with_speaker_via_voice_server`)
 4. Verknüpfter User wird geladen → `user.get_permissions()` + `user.id`
 5. Permission-Check bei MCP-Tool-Ausführung
 6. `user_id` wird als `user_id` in MCP-Tool-Parameter injiziert (für per-User-Filterung)

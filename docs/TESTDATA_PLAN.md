@@ -26,6 +26,8 @@ Generierungs-Script: `/tmp/generate_testdata.py`
 > **Hinweis: TXT wird NICHT unterstützt.** Der Docling-basierte Document Processor akzeptiert kein `.txt`-Format.
 > Alle ursprünglich als TXT geplanten Dateien wurden als **Markdown (.md)** hochgeladen.
 > Unterstützte Formate: PDF, DOCX, PPTX, HTML, MD, CSV, XLSX, ASCIIDOC, XML, AUDIO, VTT, LATEX.
+>
+> **Stand 2026-12-08:** Der Upload nimmt `.txt` an (`ALLOWED_EXTENSIONS` enthält `txt`, `api/routes/knowledge.py` prüft nur diese Liste) und reiht die Datei für den Dokument-Worker ein. Dort geht sie ohne eigenen Textpfad an Docling (`DocumentProcessor.process_document` → `DocumentConverter().convert`); lehnt Docling das Format ab, endet das Dokument mit Status `failed` (`conversion_failed`). Nur `extract_text_only` liest `.txt` direkt. Ob die eingebaute Docling-Version `.txt` annimmt, ist aus dem Repo nicht prüfbar (`docling>=2.0.0`, ungepinnt).
 
 | Format | Geplant | Tatsächlich | Bibliothek |
 |--------|---------|-------------|------------|

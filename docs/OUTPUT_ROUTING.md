@@ -336,7 +336,7 @@ Der Service hat einen 30-Sekunden-Timeout. Bei sehr langsamen Netzwerken oder gr
 | `backend/ha_glue/services/audio_output_service.py` | Audio-Delivery |
 | `backend/ha_glue/api/routes/rooms.py` | API Endpoints |
 | `backend/api/routes/voice.py` | TTS Cache Endpoint |
-| `backend/main.py` | WebSocket Integration |
+| `backend/api/websocket/chat_handler.py` | WebSocket Integration (`tts_handled`) |
 | `frontend/src/components/RoomOutputSettings.tsx` | UI Komponente |
 | `frontend/src/pages/RoomsPage.tsx` | Integration |
 | `frontend/src/pages/ChatPage/hooks/useChatWebSocket.ts` | `tts_handled` Flag Handling |

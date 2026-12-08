@@ -164,7 +164,7 @@ Im Kopf als „bewusst nicht implementiert" weiter vermerkt (Tracker, kein Arbei
 | 47 | Bulk-Approve in der Skills-Inbox | — | ≥2 Wochen Burn-in | `TODOS.md:363` |
 | 48 | Partielle Indexe für `procedural_skills.status` | `docs/TECHNICAL_DEBT.md` #12 | Tabelle muss wachsen | `TODOS.md:365` |
 | 49 | Wurzelbefund: Self-Learning hungert, Sprecher→User-Identität ungenutzt | operativ | Messung 2026-07-05 | `TODOS.md:367` |
-| 50 | Speaker Phase 0.5 | `audio_duration_s` auf den Chat-WS-Frame | Backend-Feld existiert (`models/websocket_messages.py:232`); Frontend/voice-server reichen es nicht weiter | `TODOS.md:372` |
+| 50 | Speaker Phase 0.5 | `audio_duration_s` auf den Chat-WS-Frame | Backend-Feld existiert (`models/websocket_messages.py:232`); Frontend/voice-server reichen es nicht weiter. **Nachtrag 2026-12-08:** der voice-server liefert `audio_duration_s` im `final_transcript`, das Frontend schickt es seit #1622 aber nur in `voice_turn` (Zug-Spur) mit, nicht als `speaker_audio_duration_s` — weiter offen | `TODOS.md:372` |
 | 51 | Speaker operativ | 3 Mitglieder einlernen, `purge_unknown_speakers.py --commit` | aus dem Repo nicht prüfbar | `TODOS.md:375` |
 | 52 | Speaker Phase 3 umlegen | einlernen ≥2, kalibrieren; kein Code offen | Flag steht bereits `true` (`k8s/configmap.yaml:621`) | `TODOS.md:378` |
 | 53 | Speaker Phase 4 (optional) | Far-Field, AS-Norm, Upstream-Capture | — | `TODOS.md:379` |
@@ -370,7 +370,7 @@ und auf xidra: `HA/N8N/SAMSUNG/DLNA_MCP_ENABLED`, `PRESENCE_ENABLED`, `MEDIA_FOL
 ## 5. Sonstige Dokumente
 
 ### `docs/TECHNICAL_DEBT.md` — 5 offene Posten (Stand 2026-09-20/-27; Übersicht `:13-21`: 5 offen / 0 kritisch / 31 behoben)
-1. **I1 Harbor push/pull vom Heim-Netz langsam** — WAN-Hairpin über die Public-IP (~72 Mbit/s), kein MTU-Problem; weiter offen — `:23`, `:487-514`.
+1. **I1 Harbor push/pull vom Heim-Netz langsam** — WAN-Hairpin über die Public-IP (~72 Mbit/s), kein MTU-Problem; weiter offen — `:23`, `:487-514`. **Nachtrag 2026-12-08:** laut `CHANGELOG.md` (v2.25.0, „Infrastruktur“, eingetragen 2026-07-23 mit #1034) behoben; der Fix liegt im privaten Infrastruktur-Repo, `TECHNICAL_DEBT.md` I1 ist nachgezogen.
 2. **#12 `procedural_skills.status` → Partial-Indexe** — „**Geparkt** (2026-09-20) — kein Arbeitspaket, solange kein Seq-Scan gemessen ist" — `:168-183`.
 3. **#3 Große API-Route-Dateien** — `routes/knowledge.py` über der Split-Schwelle (~1500), „eigenes Arbeitspaket (M)"; Doku nennt 1665 Zeilen, **heute 1940**. `routes/speakers.py` 875 (Doku 865), „beobachten" — `:85-93`.
 4. **Frontend #6 Große Komponenten** — `useDeviceConnection.ts` in Sub-Hooks zerlegen; Doku 637 Zeilen, **heute 727**. `SpeakersPage.tsx` 961 — `:364-372`.

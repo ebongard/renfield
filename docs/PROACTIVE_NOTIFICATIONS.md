@@ -12,11 +12,12 @@ Renfield empfängt Webhook-Benachrichtigungen von Home Assistant Automationen un
 HA Automation fires
   → POST /api/notifications/webhook (Bearer Token)
   → NotificationService.process_webhook()
-      → Hash-basierte Deduplizierung
+      → Hash-basierte Deduplizierung (+ Feedback-Unterdrückung, opt. semantisch)
       → DB: Notification erstellen (status=pending)
-      → Deliver:
-          → Web-Clients: DeviceManager broadcast mit WS-Message
+      → Deliver (Hook `deliver_notification`, ha_glue):
+          → Web-Clients: DeviceManager broadcast mit WS-Message (Privacy-Gate)
           → TTS: PiperService → OutputRoutingService → AudioOutputService
+      → Web Push: schedule_push() (nur mit PUSH_NOTIFICATIONS_ENABLED)
       → DB: status=delivered
 ```
 

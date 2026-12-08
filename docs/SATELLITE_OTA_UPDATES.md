@@ -257,6 +257,8 @@ drei scharf, deshalb sind die beiden älteren dabei kalibriert worden:
   "package_url": "/api/satellites/update-package",
   "checksum": "sha256:abc123...",
   "size_bytes": 108544,
+  "manifest": "…",
+  "signature": "…",
   "run_id": "3f2a9c…"
 }
 ```
@@ -492,7 +494,7 @@ OTA-Paket enthält keine Links; `src/satellite` darf deshalb keine enthalten.
 
 The hard rules for this code live in `.claude/rules/satellite-trust-ota.md`. This section keeps the
 "why" and the rollout history of the two satellite-trust fixes from the security review (H1 + H6).
-Design + the 4 resolved decisions: `docs/private/security/satellite-trust-design.md`.
+Design + the 4 resolved decisions: `docs/private/security/satellite-trust-design.md` (private, not part of this repository); the invariants are in `.claude/rules/satellite-trust-ota.md`.
 
 ### Signed OTA packages (security review H6 — full fix)
 

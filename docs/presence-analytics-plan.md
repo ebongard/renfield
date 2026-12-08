@@ -10,7 +10,7 @@
 
 Presence detection tracks room occupancy in real-time via BLE, voice, and web auth — but all data is **in-memory only** and lost on restart. No historical data is persisted. There's no way to analyze occupancy patterns or predict future presence.
 
-**Goal:** Persist presence events to PostgreSQL, provide a room x hour heatmap, and frequency-based predictions ("Montags um 14:00 ist Erik meist im Büro").
+**Goal:** Persist presence events to PostgreSQL, provide a room x hour heatmap, and frequency-based predictions ("Montags um 14:00 ist Max meist im Büro").
 
 ## Architecture
 

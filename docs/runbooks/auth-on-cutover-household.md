@@ -212,6 +212,8 @@ asyncio.run(main())"
 ```
 
 **Stand 2026-09-23: der Schlüssel ist LEER und kein Nutzer trägt das Kennzeichen.**
+(Stand 2026-12-08: `k8s/configmap.yaml` setzt `SATELLITE_DEVICE_ACCOUNT`; ob das Konto in der Datenbank das
+Kennzeichen trägt, ist aus dem Repo nicht prüfbar.)
 Das ist kein Randfall, sondern eine Vorbedingung, ohne die ein gebautes Feature
 nicht wirkt: ein Raumverlauf GEHÖRT dem Gerätekonto (§8.1). Ohne eines gibt es
 keinen Eigentümer, und weil eine eigentümerlose Zeile auf Stufe 2 niemanden

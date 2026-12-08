@@ -350,7 +350,7 @@ When the satellite is running and connected, you can monitor it via the Renfield
    - Wake word detection history
    - Session statistics
 
-The dashboard auto-refreshes every 5 seconds.
+The dashboard auto-refreshes every 2 seconds (toggle with the checkbox in the header).
 
 ### CLI Monitor Tool
 

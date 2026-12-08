@@ -129,6 +129,11 @@ GET /api/satellites
       "uptime_seconds": 9165,
       "heartbeat_ago_seconds": 2,
       "has_active_session": false,
+      "language": "de",
+      "version": "1.4.23",
+      "update_available": false,
+      "update_status": null,
+      "capture_stalled_seconds": null,
       "capabilities": {
         "local_wakeword": true,
         "speaker": true,
@@ -154,7 +159,8 @@ GET /api/satellites
   ],
   "total_count": 1,
   "online_count": 1,
-  "active_sessions": 0
+  "active_sessions": 0,
+  "latest_version": "1.4.23"
 }
 ```
 
@@ -235,6 +241,7 @@ Heartbeat messages now include optional metrics:
   "type": "heartbeat",
   "status": "idle",
   "uptime_seconds": 3600,
+  "version": "1.4.23",
   "metrics": {
     "audio_rms": 1234.5,
     "audio_db": -18.3,

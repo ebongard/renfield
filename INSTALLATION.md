@@ -480,7 +480,7 @@ rm -rf renfield
 docker exec renfield-postgres pg_dump -U renfield renfield > backup_db.sql
 
 # Uploads & Modelle
-docker run --rm -v renfield_whisper_models:/data -v $(pwd):/backup alpine tar czf /backup/whisper_models_backup.tar.gz /data
+docker run --rm -v renfield_huggingface_cache:/data -v $(pwd):/backup alpine tar czf /backup/huggingface_cache_backup.tar.gz /data  # Whisper-Modelle (faster-whisper)
 docker run --rm -v renfield_ollama_data:/data -v $(pwd):/backup alpine tar czf /backup/ollama_backup.tar.gz /data
 ```
 
@@ -491,7 +491,7 @@ docker run --rm -v renfield_ollama_data:/data -v $(pwd):/backup alpine tar czf /
 cat backup_db.sql | docker exec -i renfield-postgres psql -U renfield renfield
 
 # Modelle
-docker run --rm -v renfield_whisper_models:/data -v $(pwd):/backup alpine sh -c "cd /data && tar xzf /backup/whisper_models_backup.tar.gz --strip 1"
+docker run --rm -v renfield_huggingface_cache:/data -v $(pwd):/backup alpine sh -c "cd /data && tar xzf /backup/huggingface_cache_backup.tar.gz --strip 1"
 ```
 
 ## Support

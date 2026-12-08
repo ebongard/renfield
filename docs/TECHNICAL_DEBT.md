@@ -2,7 +2,7 @@
 
 Dieses Dokument enthält eine umfassende Analyse der technischen Schulden im gesamten Renfield-System.
 
-**Letzte Aktualisierung:** 2026-12-08 (Release v2.25.0: Übersicht um den offenen WebSocket-Posten #1570 ergänzt, Zeilenzahlen Backend #3 und Frontend #6, Error Boundaries Frontend #7 und Test-Coverage nachgemessen.)
+**Letzte Aktualisierung:** 2026-12-08 (Release v2.25.0: Übersicht um den offenen WebSocket-Posten #1570 ergänzt, Zeilenzahlen Backend #3 und Frontend #6, Error Boundaries Frontend #7 und Test-Coverage nachgemessen; Infrastruktur I1 laut `CHANGELOG.md` als behoben vermerkt.)
 
 **Vorher, 2026-09-27** (Lint-Tor reparierbar gemacht — es lief seit seiner Einführung **nie**: `pyproject.toml` fehlt im Backend-Bild UND `ruff` ist dort nicht installiert; siehe `bin/lint-backend.sh`. Damit sichtbar geworden: eine Fail-Closed-Sicherheitsprüfung, die eine doppelte Testmethode verdeckte, drei tote Mocks, ein Test, der den Fehlerpfad für Erfolg nahm, und der latente Hook-Fehler im `TierPicker`. Beide Torhälften stehen jetzt auf 0 Fehlern. Dazu drei Flags, die das Einschalten nicht überlebten.)
 
@@ -17,12 +17,12 @@ Dieses Dokument enthält eine umfassende Analyse der technischen Schulden im ges
 | Backend | 0 | 2 | 1 | 3 | 13 |
 | Frontend | 0 | 0 | 2 | 2 | 6 |
 | Satellite | 0 | 0 | 0 | 0 | 6 |
-| Infrastruktur | 0 | 1 | 0 | 1 | 6 |
-| **Gesamt** | **0** | **3** | **3** | **6** | **31** |
+| Infrastruktur | 0 | 0 | 0 | 0 | 7 |
+| **Gesamt** | **0** | **2** | **3** | **5** | **32** |
 
-Stand 2026-12-08 — gezählt sind die nicht durchgestrichenen Posten (Backend #3, #12, WebSocket #1570; Frontend #6, #7; Infrastruktur I1).
+Stand 2026-12-08 — gezählt sind die nicht durchgestrichenen Posten (Backend #3, #12, WebSocket #1570; Frontend #6, #7). Infrastruktur I1 ist laut `CHANGELOG.md` behoben (siehe §Infrastruktur).
 
-**Offen (🟡):** Infrastruktur **I1** — Harbor push/pull vom Heim-Netz langsam (**WAN-Hairpin über die Public-IP**, upload-gedeckelt ~72 Mbit/s; KEIN MTU/Blackhole — sauberer Push 0 Retrans/0 frag-needed). Ursache: the build box löst Harbor auf die Public-IP auf (einziger TLS-Endpoint ist öffentlich). Fix: LAN-direkter `ctr import` › interner TLS-Endpoint + Split-Horizon-DNS. Siehe §Infrastruktur + `../public_k8s/docs/harbor-slow-from-home-lan.md`.
+**~~Offen (🟡):~~ ✅ Behoben laut `CHANGELOG.md` (v2.25.0, „Infrastruktur“; dokumentiert 2026-07-23, #1034):** Infrastruktur **I1** — Harbor push/pull vom Heim-Netz langsam (**WAN-Hairpin über die Public-IP**, upload-gedeckelt ~72 Mbit/s; KEIN MTU/Blackhole — sauberer Push 0 Retrans/0 frag-needed). Ursache: the build box löst Harbor auf die Public-IP auf (einziger TLS-Endpoint ist öffentlich). Fix: LAN-direkter `ctr import` › interner TLS-Endpoint + Split-Horizon-DNS. Siehe §Infrastruktur + `../public_k8s/docs/harbor-slow-from-home-lan.md`.
 
 ---
 
@@ -501,9 +501,11 @@ Nur eine zentrale ErrorBoundary (in `App.tsx`) und eine je Chat-Artefakt (`Artif
 
 ## Infrastruktur
 
-### 🟡 Offen
+### ~~🟡 Offen~~ → ✅ Behoben
 
-#### I1. Harbor push/pull vom Heim-Netz langsam — WAN-Hairpin (Public-IP-Pfad), KEIN MTU-Problem
+#### ~~I1. Harbor push/pull vom Heim-Netz langsam — WAN-Hairpin (Public-IP-Pfad), KEIN MTU-Problem~~ ✅ Behoben
+
+**Status (nachgetragen 2026-12-08):** ✅ Behoben laut `CHANGELOG.md` (v2.25.0, Abschnitt „Infrastruktur“, eingetragen 2026-07-23 mit #1034): LAN-Hosts lösen die Registry per `/etc/hosts`-Pin je Node auf den internen Pfad auf, ~200 Mbit/s statt ~72 (100 MB Push 11 s → 3 s); Ansible-Playbook im privaten Infrastruktur-Repo. Der Fix liegt außerhalb dieses Repos und ist von hier aus nicht prüfbar. Der Befund unten bleibt als Analyse stehen.
 
 **Status:** Root Cause per sauberer Nachmessung bestätigt (2026-07-23). Kein Datenverlust; ein Backend-Deploy vom Heim-Netz ist WAN-upload-gebremst (~72 Mbit/s), daher der ~5-min Pod-Pull-Recreate-Blip. **Fix = Routing/DNS + interner TLS-Endpoint, NICHT Firewall/MTU.** Volle Analyse: **`../public_k8s/docs/harbor-slow-from-home-lan.md`**.
 

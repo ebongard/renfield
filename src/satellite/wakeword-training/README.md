@@ -155,7 +155,7 @@ phonetic near-miss eventually crosses threshold.
 Fix = the same recipe with the audiobook added as a new hard-negative class:
 capture the live audiobook off the HAT (`arecord`, concurrent — no service stop),
 drop the wav(s) into `/work/ambient/` **alongside** the v3 room-ambient (preserve
-it), re-run `gen_hard_negs.py`, retrain (`renfield_de_v4.yaml` = v3 config; only
+it), re-run `gen_hard_negs.py`, retrain (`renfield_de_v4.yaml` = v3 config, not checked into `scripts/`; only
 the ambient data changed). Capture at the **deployment mic gain** — negatives must
 match what the model actually hears. A/B on the held-out set (now including the
 audiobook): v3 **22.7 FP/h** @0.8 → v4 **0 FP/h**, German recall **69%** @0.8
@@ -191,7 +191,7 @@ on-device with `xvf_host SAVE_CONFIGURATION 1`.
 ### v5 — Badezimmer in-use ambient (2026-09-05)
 
 `md5 = e11f769cd141c303b87d602acc39910a`. Config identical to v4
-(`renfield_de_v5.yaml` = `renfield_de_v4.yaml`); the only change is the ambient
+(`renfield_de_v5.yaml` = `renfield_de_v4.yaml`; neither is in `scripts/`); the only change is the ambient
 corpus, which gained 45 min of **in-use** Badezimmer audio (`ambient_badezimmer_inuse_{a,b}.wav`,
 split so part of it stays held out). Augmentation was skipped — the positive/negative
 clips from June are unchanged, only `--train_model` was re-run (~9 min).

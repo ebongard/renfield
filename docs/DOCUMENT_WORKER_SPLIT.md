@@ -93,23 +93,25 @@ pattern is also used by `workers/pdf_split_worker.py` and
                     ┌───────────────┐              ┌────────────────┐
                     │     Redis     │              │   Doc-Worker   │
                     │ stream+group: │◄──XREADGROUP─│  (1 replica)   │
-                    │ renfield:doc  │──XACK──      │                │
-                    │ heartbeat key │              │   Docling      │
-                    │ stage key     │              │   EasyOCR      │
-                    │ progress key  │──SET─────────│   → embedder   │
+                    │ renfield:tasks│──XACK──      │                │
+                    │ :document     │              │   Docling      │
+                    │ heartbeat key │              │   OCR (Tess./  │
+                    │ stage+progress│──SET─────────│   EasyOCR)     │
+                    │ keys          │              │   → embedder   │
                     └───────┬───────┘              │     (Ollama)   │
                             │ heartbeat            └────────┬───────┘
-                            │ SET renfield:                 │
-                            │ worker:hb EX 90s              │
+                            │ SET renfield:worker:          │
+                            │ document:heartbeat EX 90      │
                             │  ◄─────────────────── every 30s
                             │
                             │  read/write PDFs
                             ▼
                     ┌──────────────────────┐         ┌──────────────┐
                     │ RWX PVC via NFS-CSI  │         │ Postgres DB  │
-                    │ renfield-uploads     │         │ chunks +     │
-                    │ NFS: 192.0.2.9:    │         │ embeddings   │
-                    │ /mnt/data/k8s/       │         └──────────────┘
+                    │ renfield-uploads-    │         │ chunks +     │
+                    │ shared               │         │ embeddings   │
+                    │ NFS: 192.0.2.9:      │         └──────────────┘
+                    │ /mnt/data/k8s/       │
                     │ renfield/uploads     │
                     └──────────────────────┘
 ```

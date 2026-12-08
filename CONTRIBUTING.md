@@ -173,15 +173,21 @@ renfield/
 │   ├── backend/          # Python FastAPI backend
 │   │   ├── api/          # Routes and WebSocket handlers
 │   │   ├── services/     # Business logic
+│   │   ├── ha_glue/      # Smart-home, media, presence, satellite glue
 │   │   ├── models/       # SQLAlchemy models
+│   │   ├── workers/      # Document, PDF-split, meeting workers
+│   │   ├── alembic/      # Database migrations
 │   │   └── utils/        # Config, helpers, hooks
 │   ├── frontend/         # React 18 + TypeScript + Vite
 │   │   └── src/
 │   │       ├── components/
 │   │       ├── pages/
-│   │       └── i18n/     # Translations (de.json, en.json)
+│   │       └── i18n/     # Translations (de, en, it, fr)
 │   └── satellite/        # Raspberry Pi satellite code
-├── config/               # MCP server config (YAML)
+├── voice-server/         # Shared STT/TTS/speaker service
+├── config/               # MCP servers + agent roles (YAML), monitoring
+├── k8s/                  # Kubernetes manifests
+├── bin/                  # Dev, test, deploy scripts
 ├── tests/                # All tests
 ├── docs/                 # Documentation
 └── docker-compose*.yml   # Docker Compose variants

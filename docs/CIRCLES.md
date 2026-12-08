@@ -318,12 +318,12 @@ Jede „Informationseinheit" die einen Circle tragen soll, bekommt einen Eintrag
 
 ```
 atom_id           — UUID, primary key
-atom_type         — "document_chunk" | "kg_entity" | "kg_relation" | "conversation_memory"
-                    | "note" | "conversation" | "meeting" | ...
-source_table      — Name der Quell-Tabelle ("document_chunks", "kg_entities", ...)
+atom_type         — "kb_document" | "kg_node" | "kg_edge" | "conversation_memory"
+                    | "document_fact" | "procedural_skill" | "note" | "conversation" | "meeting"
+source_table      — Name der Quell-Tabelle ("documents", "kg_entities", ...)
 source_id         — ID in der Quell-Tabelle (Text, da heterogen)
 owner_user_id     — der Eigentümer
-policy            — JSON: {"circle_tier": 2, ...}
+policy            — JSON: {"tier": 2, ...}
 ```
 
 Die Quell-Tabellen tragen **denormalisiert** eine `circle_tier`- und `atom_id`-Spalte — nicht als Wahrheitsquelle, sondern als Performance-Abkürzung: das Retrieval kann in einem einzigen `JOIN` filtern, ohne jedes Mal über `atoms.policy` aufzulösen.
@@ -358,7 +358,7 @@ Die Review-Schlange wird **je Namens-Cluster** entschieden, nicht je Paar (`POST
 
 **Kontaktpunkte (#1240)** tragen ein eigenes `circle_tier = LEAST(Entität, source_tier)` ohne eigenes Atom; Grants wirken an der Entität (`contact_points_circles_filter` mit `source_id = cp.entity_id`), aber nur auf Werte mit `source_tier >= Entitäts-Tier` (`grant_guard_expr` in `circles_filter_clause`), gelesen wird immer zusätzlich durch den Entitätsfilter. `source_tier` sinkt mit einem privater gestellten Quelldokument, steigt bei automatischen Quellen nie. Regel: `services/contact_point_tier.py`.
 
-**Denormalisierte Spalten**: `document_chunks.circle_tier`, `document_chunks.atom_id`, dasselbe Paar auf `kg_entities`, `kg_relations`, `conversation_memories`.
+**Denormalisierte Spalten**: `documents.atom_id` + `documents.circle_tier` (Atom je Dokument; `document_chunks` tragen nur eine Kopie von `circle_tier`, kein `atom_id`), dasselbe Paar `atom_id` + `circle_tier` auf `kg_entities`, `kg_relations`, `conversation_memories`.
 
 ---
 

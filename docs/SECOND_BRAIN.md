@@ -37,12 +37,13 @@ Die vier Informationsarten leben in verschiedenen Tabellen mit verschiedenen Sch
                                  │  policy (JSON)       │
                                  └──────────────────────┘
                                             ▲
-             ┌──────────────────┬───────────┼───────────────┬───────────────────┐
-             │                  │           │               │                   │
- ┌───────────┴─────────┐ ┌──────┴──────┐ ┌──┴──────────┐ ┌──┴──────────────┐
- │   document_chunks   │ │ kg_entities │ │ kg_relations │ │ conversation_   │
+             ┌──────────────────┬───────────┼────────────────┐
+             │                  │           │                │
+ ┌───────────┴─────────┐ ┌──────┴──────┐ ┌──┴───────────┐ ┌──┴──────────────┐
+ │   documents         │ │ kg_entities │ │ kg_relations │ │ conversation_   │
  │   (atom_id FK,      │ │ (atom_id,   │ │ (atom_id,    │ │ memories        │
- │    circle_tier)     │ │  tier)      │ │  tier)       │ │ (atom_id, tier) │
+ │    circle_tier;     │ │ circle_tier)│ │ circle_tier) │ │ (atom_id,       │
+ │    chunks: Kopie)   │ │             │ │              │ │  circle_tier)   │
  └─────────────────────┘ └─────────────┘ └──────────────┘ └─────────────────┘
 ```
 
@@ -139,19 +140,21 @@ Alle drei nutzen dieselbe Klausel aus `circle_sql.circles_filter_clause` (über 
 ## Ingestion — wie Wissen entsteht
 
 ```
-┌─────────────┐    ┌────────────────┐    ┌──────────────────┐
-│  Datei      │───▶│ chat_upload    │───▶│ extraction       │
-│  (Paperclip)│    │ (+ ChatUpload) │    │ (Docling/PDF/    │
-└─────────────┘    └────────────────┘    │  OCR)            │
+┌─────────────┐    ┌────────────────┐     ┌──────────────────┐
+│  Datei      │───▶│ chat_upload    │────▶│ Redis-Stream →   │
+│  (Paperclip)│    │ (+ ChatUpload) │     │ document-worker  │
+└─────────────┘    └────────────────┘     │ (Docling/OCR)    │
                                           └────────┬─────────┘
                                                    ▼
-                                          ┌──────────────────┐
-                                          │ RAGService       │
-                                          │ .ingest_document │─┐
-                                          └──────────────────┘ │
-                                                               ▼
+                                          ┌───────────────────┐
+                                          │ RAGService        │
+                                          │ .process_existing_│─┐
+                                          │ document          │ │
+                                          └───────────────────┘ │
+                                                                ▼
                                           ┌──────────────────────────┐
-                                          │ atoms + document_chunks  │
+                                          │ atoms + documents +      │
+                                          │ document_chunks          │
                                           │ (mit circle_tier)        │
                                           └──────────────────────────┘
                                                    │
@@ -160,7 +163,8 @@ Alle drei nutzen dieselbe Klausel aus `circle_sql.circles_filter_clause` (über 
                                           │ Hook: post_document_     │
                                           │ ingest                   │
                                           │  └─▶ KG-Extraction       │
-                                          │  └─▶ Paperless-Audit     │
+                                          │  └─▶ Schicht-A-Fakten    │
+                                          │  └─▶ Paperless-Ablage    │
                                           │  └─▶ Custom Plugins      │
                                           └──────────────────────────┘
 ```

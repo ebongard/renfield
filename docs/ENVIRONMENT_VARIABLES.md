@@ -336,15 +336,15 @@ eigene Vorgaben.
 | `ANON_PORT` | `8081` | zweiter Listener, nur dort gelten `anonymous`-Zeilen; muss von `PORT` abweichen |
 | `ANON_DEFAULT_CLIENT` | leer | Client-ID für Anfragen ohne `X-Voice-Client` am Anon-Port; leer = aus |
 | `WHISPER_DEVICE` / `WHISPER_COMPUTE_TYPE` | `cuda` / `int8_float16` | STT-Gerät und Rechentyp |
-| `WHISPER_LANGUAGE_DEFAULT` | `de` | |
-| `WHISPER_VAD_MIN_SILENCE_MS` | `500` | |
+| `WHISPER_LANGUAGE_DEFAULT` | `de` | STT-Sprache, wenn die Anfrage keine nennt (auch Meetings) |
+| `WHISPER_VAD_MIN_SILENCE_MS` | `500` | Mindest-Stille, ab der der Whisper-VAD-Filter trennt |
 | `SPEAKER_MODEL_PATH` | `/mnt/llm/voice/ecapa_tdnn.onnx` | ECAPA-Modell |
 | `SPEAKER_PROVIDERS` | `["CUDAExecutionProvider", "CPUExecutionProvider"]` | onnxruntime-Provider |
 | `MEETING_DIARIZATION_MODEL` | `pyannote/speaker-diarization-3.1` | nur mit `MEETING_ENABLED=true` geladen |
 | `HF_TOKEN` | leer | für das pyannote-Modell bei kaltem Cache |
-| `PIPER_VOICES_DIR` | `/mnt/llm/voice/piper` | |
-| `PIPER_DEFAULT_VOICE_DE` / `PIPER_DEFAULT_VOICE_EN` | `de_DE-thorsten-medium` / `en_US-amy-medium` | |
-| `PIPER_USE_CUDA` | `true` | |
+| `PIPER_VOICES_DIR` | `/mnt/llm/voice/piper` | Verzeichnis der Piper-Stimmen (`<stimme>.onnx`) |
+| `PIPER_DEFAULT_VOICE_DE` / `PIPER_DEFAULT_VOICE_EN` | `de_DE-thorsten-medium` / `en_US-amy-medium` | Stimme für `de*`; jede andere Sprache bekommt die englische |
+| `PIPER_USE_CUDA` | `true` | Piper-Stimmen auf der GPU laden |
 | `MAX_CONCURRENT_SESSIONS` | `16` | gleichzeitige `/ws/voice`-Sitzungen |
 | `OPUS_MAX_DECODED_SECONDS` | `1800` | Schutz gegen Dekodier-Verstärkung auf `/stt-opus`; keine Aufnahmegrenze |
 
@@ -927,7 +927,7 @@ WISSEN_WORKSPACE_ENABLED=false
 ```bash
 CHAT_UPLOAD_MAX_CONTEXT_CHARS=50000      # Zeichen eines Anhangs im Chat-Kontext (1000–200000)
 CHAT_UPLOAD_AUTO_INDEX=true              # Anhänge in die Wissensbasis indexieren
-CHAT_UPLOAD_DEFAULT_KB_NAME="Chat Uploads"
+CHAT_UPLOAD_DEFAULT_KB_NAME="Chat Uploads"   # Name der Wissensbasis für Anhänge; je Hochladendem eine eigene
 CHAT_UPLOAD_RETENTION_DAYS=30            # Aufbewahrung, wirkt mit CHAT_UPLOAD_CLEANUP_ENABLED (1–365)
 CHAT_UPLOAD_EMAIL_ACCOUNT=primary        # Mail-Konto für den Versand eines Anhangs
 ```
@@ -2110,7 +2110,7 @@ RAG_PARENT_CHILD_ENABLED=true      # kleine Chunks zum Finden, große als Kontex
 RAG_CHILD_CHUNK_SIZE=256           # 64–2048
 RAG_PARENT_CHUNK_SIZE=1024         # 256–4096
 RAG_RERANK_ENABLED=true
-RAG_RERANK_MODEL=mxbai-rerank-base-v1
+RAG_RERANK_MODEL=mxbai-rerank-base-v1   # über den Embedding-Client angesprochen
 RAG_RERANK_TOP_K=5                 # Ergebnisse nach dem Rerank (1–50)
 RAG_EVAL_ANSWER_TIMEOUT=60.0       # RAG-Evaluation: Antwort-Aufruf (10–300 s)
 RAG_EVAL_SCORE_TIMEOUT=30.0        # RAG-Evaluation: Bewertungs-Aufruf (5–180 s)
@@ -2636,7 +2636,7 @@ Bei zukuenftigen Anfragen sucht der Agent vor dem LLM-Call mit dem User-Message-
 SKILL_SHADOW_LOG_ENABLED=true
 SKILL_SHADOW_LOG_TOP_K=10                 # Zeilen je Abfrage (1–50)
 SKILL_SHADOW_LOG_RETENTION_DAYS=30
-SKILL_SHADOW_LOG_CLEANUP_INTERVAL=86400   # Sekunden (300–604800)
+SKILL_SHADOW_LOG_CLEANUP_INTERVAL=86400   # Sekunden (300–604800); die Bereinigung läuft nur mit SKILLS_ENABLED=true
 ```
 
 Owner-Sichtbarkeit ueber `/api/skills` (CRUD + pin/unpin + Tier-Aenderung).
@@ -3271,7 +3271,7 @@ EMBEDDING_DIMENSION=768
 # Eigener OpenAI-kompatibler Embedding-Endpoint (llama-server mit --embedding).
 # Gesetzt => Embeddings gehen dorthin statt an Ollama.
 # LLM_OPENAI_EMBED_BASE_URL=http://<host>:<port>/v1
-LLM_OPENAI_EMBED_MODEL=qwen3-embedding
+LLM_OPENAI_EMBED_MODEL=qwen3-embedding   # Modellname am Embedding-Endpoint
 ```
 
 **Defaults:** `LLM_OPENAI_EMBED_BASE_URL`: leer (Ollama) · `LLM_OPENAI_EMBED_MODEL`: `qwen3-embedding`
@@ -4016,7 +4016,7 @@ N8N_MCP_ENABLED=true
 **Erforderlich:** Optional
 **Hinweis:** n8n wird über einen MCP stdio-Server angebunden (`npx -y n8n-mcp`). `N8N_API_URL` und `N8N_API_KEY` werden als Umgebungsvariablen an den Subprocess übergeben. `N8N_TIMEOUT` (Default `30.0`) existiert als Settings-Feld, wird aber derzeit von keinem Code gelesen.
 
-> ⚠️ **n8n läuft LAN-only — NIE ein öffentlicher Name.** Bis 2026-09-13 stand hier `n8n.home.example.dev`: ein Wildcard-A-Record-Rest beim Hoster, der auf eine Hostpoint-IP (`*.web.hostpoint.ch`) zeigte. Der TLS-Handschlag scheiterte, der API-Schlüssel wurde nie übertragen — und der MCP-Status meldete trotzdem grün (bis die A1-Funktionssonde es aufdeckte). Immer die LAN-IP verwenden: `http://192.0.2.78:5678`. Die n8n-Instanz ist **LXC-Container 102 auf Proxmox `192.0.2.7`**; Zugriff über `ssh root@192.0.2.7` → `pct exec 102 -- …`.
+> ⚠️ **n8n läuft LAN-only — NIE ein öffentlicher Name.** Bis 2026-09-13 stand hier `n8n.home.example.dev`: ein Wildcard-A-Record-Rest beim Hoster, der auf eine fremde IP zeigte. Der TLS-Handschlag scheiterte, der API-Schlüssel wurde nie übertragen — und der MCP-Status meldete trotzdem grün (bis die A1-Funktionssonde es aufdeckte). Immer die LAN-IP verwenden: `http://192.0.2.78:5678`. Die n8n-Instanz ist **LXC-Container 102 auf Proxmox `192.0.2.7`**; Zugriff über `ssh root@192.0.2.7` → `pct exec 102 -- …`.
 >
 > **Der Schlüssel im Haushalt liegt NICHT in `renfield-env`/`renfield-env-private`**, sondern im Secret `renfield-secrets` unter `n8n-api-key` (expliziter `secretKeyRef` am Backend-Deploy). Neuer Schlüssel: `kubectl -n renfield patch secret renfield-secrets` + `rollout restart deploy/backend`.
 

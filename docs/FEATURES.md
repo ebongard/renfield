@@ -100,7 +100,7 @@ Siehe [SATELLITE_CAMERA.md](SATELLITE_CAMERA.md) für Details.
 
 ## Second Brain — Persönliches Wissensnetz
 
-Renfield pflegt für jeden Nutzer ein persönliches Wissenssystem aus vier Informationsarten — Dokument-Chunks (RAG), Conversation Memories, Knowledge-Graph-Entities und -Relations — die über eine gemeinsame Atom-Registry ansprechbar sind. Cross-Source-Suche unter `/brain` fusioniert diese Quellen via Reciprocal Rank Fusion. Hinzu kommen aus Dokumenten extrahierte **Schicht-A-Fakten** (`document_fact`), die als eigene Quelle in dieselbe Fusion einfließen (grünes „Fakt"-Badge). Die Extraktion ist offen/generisch: deterministische Identifikatoren (Steuernummer, IBAN) plus ein LLM-Pass mit freier Faktenliste, sodass jeder Dokumenttyp seine eigenen Eckdaten trägt (Rechnungsdatum, Vertragskonto, Leistungszeitraum, Beträge, Aussteller, Zahlungsverpflichtung …). Jede Dokumentkarte unter `/knowledge` zeigt eine inline **Fakten**-Panel, und die **Verpflichtungs-Agenda** unter `/brain/fristen` (Rechnungen + Behörden-Fristen, nach Dringlichkeit gruppiert) macht anstehende Fristen sichtbar — beide Flächen mit Herkunfts-Markierung (✓ deterministisch / ~ Modell-Vorschlag) und `⚑ rechtlich` bei gesetzlichen Fristen. Aus denselben Fakten synthetisiert ein LLM-Pass beim Ingest einen **sprechenden Dokumenttitel** (Aussteller + Dokumentart + Datum, z. B. „Mahnung BFS health finance" statt `2026_05_23_10_55_18.pdf`), gespeichert in `documents.generated_title` und in der Dokumente-Liste als Anzeigename genutzt (Fallback: Metadaten-Titel → Dateiname). Bestehende Dokumente werden per `bin/backfill_document_titles.py` aus ihren bereits extrahierten Fakten nachträglich betitelt (kein Re-OCR).
+Renfield pflegt für jeden Nutzer ein persönliches Wissenssystem aus vier Informationsarten — Dokument-Chunks (RAG), Conversation Memories, Knowledge-Graph-Entities und -Relations — die über eine gemeinsame Atom-Registry ansprechbar sind. Cross-Source-Suche unter `/brain` fusioniert diese Quellen via Reciprocal Rank Fusion. Hinzu kommen aus Dokumenten extrahierte **Schicht-A-Fakten** (`document_fact`), die als eigene Quelle in dieselbe Fusion einfließen (grünes „Fakt"-Badge). Die Extraktion ist offen/generisch: deterministische Identifikatoren (Steuernummer, IBAN) plus ein LLM-Pass mit freier Faktenliste, sodass jeder Dokumenttyp seine eigenen Eckdaten trägt (Rechnungsdatum, Vertragskonto, Leistungszeitraum, Beträge, Aussteller, Zahlungsverpflichtung …). Jede Dokumentkarte unter `/knowledge` zeigt eine inline **Fakten**-Panel, und die **Verpflichtungs-Agenda** unter `/brain/fristen` (Rechnungen + Behörden-Fristen, nach Dringlichkeit gruppiert) macht anstehende Fristen sichtbar — beide Flächen mit Herkunfts-Markierung (✓ deterministisch / ~ Modell-Vorschlag) und `⚑ rechtlich` bei gesetzlichen Fristen. Aus denselben Fakten synthetisiert ein LLM-Pass beim Ingest einen **sprechenden Dokumenttitel** (Aussteller + Dokumentart + Datum, z. B. „Mahnung Beispiel Abrechnung GmbH" statt `2026_05_23_10_55_18.pdf`), gespeichert in `documents.generated_title` und in der Dokumente-Liste als Anzeigename genutzt (Fallback: Metadaten-Titel → Dateiname). Bestehende Dokumente werden per `bin/backfill_document_titles.py` aus ihren bereits extrahierten Fakten nachträglich betitelt (kein Re-OCR).
 
 **Dokumentsuche nach Name & Inhalt** (immer an): Das Suchfeld auf `/knowledge` (bzw. `/wissen/dokumente`) findet ein Dokument über seinen **Namen** (auch den synthetisierten sprechenden Titel), seine **Fakten** oder seinen **Inhalt** — unabhängig von den 100 zuletzt gezeigten Einträgen der einfachen Liste. Zuvor war ein älteres oder beim Ingest dedupliziertes Dokument in der UI faktisch unauffindbar, wenn es aus dem Recency-Fenster gerutscht war. Drei Signale schlagen Kandidaten vor (Name-Volltext + Teiltreffer, Schicht-A-Fakten, semantische Chunks), Reciprocal Rank Fusion sortiert sie, und **ein einziges Circle-Sichtbarkeits-Gate** stellt sicher, dass nur zugängliche Dokumente erscheinen (die Namenssuche allein ist nicht kreis-gefiltert — das gemeinsame Gate ist die alleinige Sicht-Grenze, sodass kein verstecktes Dokument durchsickert). Leere Eingabe → die gewohnte Liste nach Aktualität. Mehrsprachig (DE/EN/FR/IT/ES/NL). *Später (PR2):* föderierte Suche zusätzlich über Paperless.
 
@@ -276,7 +276,7 @@ Rollen werden in `config/agent_roles.yaml` definiert. Pro Rolle sind separate Mo
 
 ### Complexity Detection
 
-Der `ComplexityDetector` erkennt per Regex, ob eine Nachricht den Agent Loop benötigt (Zero-Cost, kein LLM-Call):
+Der `ComplexityDetector` erkennt per Regex, ob eine Nachricht den Agent Loop benötigt (Zero-Cost, kein LLM-Call). Er entscheidet nur noch im REST-Pfad `POST /api/chat/send`; der WebSocket-Chat schickt jede Nachricht über den Agent Router:
 
 | Muster | Erkennt | Beispiel |
 |--------|---------|---------|
@@ -291,9 +291,9 @@ Nachrichten unter 10 Zeichen werden immer als einfach eingestuft. Alle Muster un
 ### ReAct Loop
 
 ```
-User → ComplexityDetector → einfach? → Single-Intent (schneller Pfad)
-                          → komplex? → Agent Router → Rolle auswählen
-                                        → ReAct Loop:
+User (WS) → Agent Router → Rolle auswählen
+                          → knowledge / conversation → RAG bzw. direkte Antwort (kein Loop)
+                          → andere Rollen → ReAct Loop:
                                           ├─ LLM: Plan → Tool Call 1
                                           ├─ Tool Result → zurück zum LLM
                                           ├─ LLM: Reasoning → Tool Call 2
@@ -382,16 +382,16 @@ Alle externen Integrationen laufen als MCP-Server. Tools werden automatisch als 
 | **weather** | stdio (Python) | Open-Meteo | Vorhersage, Standort |
 | **search** | stdio (`mcp-server-searxng`) | SearXNG Metasearch | 1 |
 | **news** | stdio (npx) | NewsAPI | 2 (Suche, Top Headlines) |
-| **jellyfin** | stdio (Python) | Media Server | 13 (Musik, Filme, Serien) |
+| **jellyfin** | stdio (Python) | Media Server | 16, davon 9 agentsichtbar (Musik, Filme, Serien) |
 | **radio** | stdio (Python) | Internetradio | Sendersuche und Wiedergabe |
-| **dlna** | streamable_http | DLNA Renderer (Gapless Queue Playback) | 7 (Play, Stop, Queue, Transport) |
+| **dlna** | streamable_http | DLNA Renderer (Gapless Queue Playback) | 10 agentsichtbar (Play, Stop, Queue, Transport, Server durchsuchen) |
 | **samsung** | streamable_http (eigenes Deployment, Host-Netz) | Samsung-TV | Ein/Aus, Tasten, Apps, Lautstärke |
 | **n8n** | stdio (npx) | Workflow Automation | 12 (Workflow CRUD, Templates) |
 | **paperless** | stdio (Python) | Dokumenten-Management | 7 agentsichtbar (`search_documents`, `get_document`, `update_document`, `modify_document_tags`, `list_correspondents`, `list_document_types`, `list_tags`); `upload_document` ist bewusst nicht im Agent-Prompt — siehe `internal.forward_attachment_to_paperless` |
 | **files** | streamable_http (eigenes Deployment) | Überwachte Ordner für den Dokumenten-Ingest; hält die Dateisystem-Zugangsdaten, die das Backend nicht sehen soll | siehe [`FOLDER_INGEST.md`](FOLDER_INGEST.md) |
 | **scanner** | streamable_http (eigenes Deployment) | Scan-Aufträge an Netzwerk- oder USB-Scanner | siehe „Scanner“ unten |
-| **email** | stdio (Python) | Multi-Account IMAP/SMTP | 4 (List, Search, Read, Send) |
-| **calendar** | stdio (Python) | Exchange, Google, CalDAV (Multi-Account) | Termine lesen und anlegen |
+| **email** | stdio (Python) | Multi-Account IMAP/SMTP | 8, davon 4 agentsichtbar (List, Search, Read, Send) |
+| **calendar** | stdio (Python) | Exchange, Google, CalDAV (Multi-Account) | 7, davon 3 agentsichtbar (Termine lesen und anlegen) |
 | **tracking** | stdio (Python) | Multi-Carrier Paketverfolgung — Direkt-APIs (DHL/Deutsche Post, UPS, FedEx), kein Aggregator; DPD/Hermes/GLS als Web-Deep-Link | 2 agentsichtbar (`track_parcel`, `list_carriers`); `detect_carrier` als Helfer |
 | **homeassistant** | streamable_http | Smart Home | 5+ (Steuerung, Status) |
 
@@ -461,7 +461,7 @@ Externe Systeme (Home Assistant, n8n) senden Events per Webhook an Renfield. Nut
 ```
 Home Assistant Automation → POST /api/notifications/webhook
                             (Bearer Token Auth)
-                            → Renfield verarbeitet, dedupliziert, enriched
+                            → Renfield verarbeitet, dedupliziert (Text wörtlich)
                             → Frontend zeigt Benachrichtigung
 ```
 

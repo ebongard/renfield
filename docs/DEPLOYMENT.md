@@ -264,7 +264,7 @@ http {
     }
 
     upstream frontend {
-        server frontend:3000;
+        server frontend:80;
     }
 
     server {
@@ -516,14 +516,16 @@ docker run --rm --gpus all nvidia/cuda:12.9.0-runtime-ubuntu22.04 nvidia-smi
 
 ### Whisper/Piper laden langsam
 
-Beim ersten Start werden die Modelle heruntergeladen. Das kann einige Minuten dauern.
+Beim ersten Start lädt faster-whisper das Whisper-Modell herunter (Hugging-Face-Cache,
+Volume `huggingface_cache`). Das kann einige Minuten dauern. Die Piper-Stimmen sind ins
+Image gebacken.
 
 ```bash
 # Whisper-Modelle prüfen
-docker exec renfield-backend ls -la /root/.cache/whisper/
+docker exec renfield-backend ls -la /root/.cache/huggingface/hub/
 
 # Piper-Stimmen prüfen
-docker exec renfield-backend ls -la /root/.local/share/piper/
+docker exec renfield-backend ls -la /usr/share/piper/voices/
 ```
 
 ### WebSocket-Verbindungsfehler

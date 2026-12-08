@@ -17,11 +17,11 @@ Renfield unterstützt zwei Methoden zur Verwaltung von Secrets:
 | `secret_key` | JWT-Signierung und Security Key | `secrets/secret_key` | Backend (`Settings.secret_key` für `jwt.encode/decode`) |
 | `default_admin_password` | Initiales Admin-Passwort | `secrets/default_admin_password` | Backend (`Settings.default_admin_password`, nur beim ersten Startup) |
 | `home_assistant_token` | Home Assistant Long-Lived Access Token | `secrets/home_assistant_token` | HA-Glue (`HaGlueSettings.home_assistant_token`) + HA MCP-Server (`HOME_ASSISTANT_TOKEN` env) |
-| `openweather_api_key` | OpenWeatherMap API Key | `secrets/openweather_api_key` | Weather MCP-Server (`OPENWEATHER_API_KEY` env) |
+| `openweather_api_key` | OpenWeatherMap API Key | `secrets/openweather_api_key` | derzeit kein Verbraucher — der Weather-MCP nutzt Open-Meteo ohne API-Key |
 | `newsapi_key` | NewsAPI Key | `secrets/newsapi_key` | News MCP-Server (`NEWSAPI_KEY` env) |
-| `jellyfin_api_key` | Jellyfin API Key | `secrets/jellyfin_api_key` | HA-Glue (`HaGlueSettings.jellyfin_api_key`) |
-| `jellyfin_token` | Jellyfin MCP Token (= API Key für MCP-Server) | `secrets/jellyfin_token` | Jellyfin MCP-Server (`JELLYFIN_TOKEN` env) |
-| `jellyfin_base_url` | Jellyfin Base URL (für MCP-Server) | `secrets/jellyfin_base_url` | Jellyfin MCP-Server (`JELLYFIN_BASE_URL` env) |
+| `jellyfin_api_key` | Jellyfin API Key | `secrets/jellyfin_api_key` | Jellyfin MCP-Server (`JELLYFIN_API_KEY` env); Feld `HaGlueSettings.jellyfin_api_key` |
+| `jellyfin_token` | Jellyfin MCP Token (= API Key für MCP-Server) | `secrets/jellyfin_token` | derzeit kein Verbraucher (nur Feld `HaGlueSettings.jellyfin_token`; `mcp_servers.yaml` liest `JELLYFIN_API_KEY`) |
+| `jellyfin_base_url` | Jellyfin Base URL (für MCP-Server) | `secrets/jellyfin_base_url` | derzeit kein Verbraucher (nur Feld `HaGlueSettings.jellyfin_base_url`; `mcp_servers.yaml` liest `JELLYFIN_URL`) |
 | `jellyfin_user_id` | Jellyfin User-GUID (für MCP-Server) | `secrets/jellyfin_user_id` | Jellyfin MCP-Server (`JELLYFIN_USER_ID` env) |
 | `n8n_api_key` | n8n API Key (für MCP-Server) | `secrets/n8n_api_key` | Backend (`Settings.n8n_api_key`) + n8n MCP-Server (`N8N_API_KEY` env) |
 | `paperless_api_token` | Paperless-NGX API Token | `secrets/paperless_api_token` | HA-Glue (`HaGlueSettings.paperless_api_token`) + Paperless MCP-Server |
@@ -142,11 +142,11 @@ MCP-Server (stdio-Transport via `npx`) benötigen Secrets als Umgebungsvariablen
 ```
 
 **Betroffene Secrets für MCP-Server:**
-- `openweather_api_key` → Weather MCP (`--apikey ${OPENWEATHER_API_KEY}`)
 - `newsapi_key` → News MCP (via `NEWSAPI_KEY` env)
-- `jellyfin_token` → Jellyfin MCP (via `JELLYFIN_TOKEN` env)
-- `jellyfin_base_url` → Jellyfin MCP (via `JELLYFIN_BASE_URL` env)
+- `jellyfin_api_key` → Jellyfin MCP (via `JELLYFIN_API_KEY` env; die URL kommt aus `JELLYFIN_URL` in `.env`)
 - `jellyfin_user_id` → Jellyfin MCP (via `JELLYFIN_USER_ID` env)
+
+Die Injektion setzt jede Datei aus `/run/secrets/` als Variable mit großgeschriebenem Dateinamen. `openweather_api_key`, `jellyfin_token` und `jellyfin_base_url` werden zwar noch erzeugt und gemountet, aber von keinem MCP-Server in `config/mcp_servers.yaml` gelesen (der Weather-MCP nutzt Open-Meteo ohne Key).
 - `n8n_api_key` → n8n MCP (via `N8N_API_KEY` env)
 - `home_assistant_token` → HA MCP (via `HOME_ASSISTANT_TOKEN` auth header)
 - `paperless_api_token` → Paperless MCP (via `PAPERLESS_API_TOKEN` env)

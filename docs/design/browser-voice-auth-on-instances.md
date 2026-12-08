@@ -144,6 +144,8 @@ so the primary port cannot work); the household route is versioned as
 `private_k8s/voice-server/42-household-browser-ingressroute.yaml`, sibling of this
 runbook's `41-xidra-browser-ingressroute.yaml`.
 
+> **As of 2026-12-08:** the household instance runs with authentication on (cutover 2026-09-23, cookie session since 2026-11-27, `k8s/configmap.yaml`). The paragraph above describes the state when this document was written.
+
 ## Background moved from CLAUDE.md (2026-09-20)
 
 Details that lived in the `CLAUDE.md` cookie-session section and are not stated above. The
