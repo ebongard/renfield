@@ -323,8 +323,9 @@ Vor dem ersten Start (und vor jedem Backend-Neubau nach Änderungen an `src/sate
 ```bash
 docker compose -f docker-compose.prod.yml --profile ollama-gpu up -d
 
-# Whisper läuft dabei im Backend auf der CPU. backend-gpu (Profil gpu) trägt denselben
-# container_name wie backend und kollidiert mit ihm; nginx hängt an backend.
+# Whisper läuft dabei im Backend auf der CPU. Für Whisper auf der GPU die Override-Datei
+# dazunehmen (stellt den Dienst backend auf Dockerfile.gpu um, braucht das NVIDIA Container Toolkit):
+docker compose -f docker-compose.prod.yml -f docker-compose.gpu.yml --profile ollama-gpu up -d
 ```
 
 ### 7.2 Ohne GPU (CPU only)

@@ -445,7 +445,13 @@ docker system prune -a
 
 ### GPU-beschleunigtes Whisper
 
-Whisper läuft im Standard-Backend auf der CPU. (`backend-gpu`, Profil `gpu`, ist für Whisper auf der GPU gedacht, trägt aber denselben `container_name` wie `backend` und kollidiert mit ihm; nginx hängt an `backend`.)
+Whisper läuft im Standard-Backend auf der CPU. Für Whisper auf einer NVIDIA-GPU kommt die Override-Datei `docker-compose.gpu.yml` dazu; sie stellt den Dienst `backend` auf `Dockerfile.gpu` um und reserviert die GPU:
+
+```bash
+docker compose -f docker-compose.prod.yml -f docker-compose.gpu.yml up -d
+```
+
+Voraussetzung ist das NVIDIA Container Toolkit auf dem Host. (Bis #1732 gab es dafür einen zweiten Dienst `backend-gpu` mit dem Profil `gpu`; er trug denselben Containernamen wie `backend` und konnte nicht starten.)
 
 ## Updates
 

@@ -7,7 +7,7 @@
 # For local Ollama with GPU:
 #   docker compose -f docker-compose.prod.yml --profile ollama-gpu up -d
 #
-# GPU support: Use --profile gpu to start backend-gpu instead of backend
+# GPU support: add -f docker-compose.gpu.yml (switches the backend to Dockerfile.gpu)
 
 services:
   # PostgreSQL Datenbank mit pgvector für RAG
@@ -136,73 +136,8 @@ services:
       start_period: 60s
     # Backend exposed via nginx only
 
-  # Backend API with GPU Support (Whisper acceleration)
-  # Use with: docker compose -f docker-compose.prod.yml --profile gpu up -d
-  backend-gpu:
-    build:
-      context: ./src/backend
-      dockerfile: Dockerfile.gpu
-    container_name: renfield-backend
-    env_file:
-      - .env
-    environment:
-      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
-      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434}
-      NVIDIA_VISIBLE_DEVICES: all
-      DO_NOT_TRACK: "1"
-      N8N_MCP_TELEMETRY_DISABLED: "true"
-    secrets:
-      - postgres_password
-      - home_assistant_token
-      - secret_key
-      - default_admin_password
-      - openweather_api_key
-      - newsapi_key
-      - jellyfin_api_key
-      - jellyfin_token
-      - jellyfin_base_url
-      - jellyfin_user_id
-      - n8n_api_key
-      - paperless_api_token
-      - mail_primary_password
-      - presence_webhook_secret
-    volumes:
-      - ./src/backend:/app
-      - ./src/satellite:/app/satellite
-      - ./tests:/tests
-      - ./config/mcp_servers.yaml:/app/config/mcp_servers.yaml:ro
-      - ./config/agent_roles.yaml:/app/config/agent_roles.yaml:ro
-      - ./config/mail_accounts.yaml:/config/mail_accounts.yaml:ro
-      - ./data/wakeword-models:/app/wakeword-models:ro
-      - whisper_models:/root/.cache/whisper
-      - piper_models:/root/.local/share/piper
-      - huggingface_cache:/root/.cache/huggingface
-      - rag_uploads:/app/data/uploads
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    networks:
-      - renfield-network
-    restart: always
-    profiles:
-      - gpu
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 60s
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu]
+  # Whisper on the GPU: add the override file, which switches THIS service to
+  # Dockerfile.gpu and reserves the GPU — see docker-compose.gpu.yml.
 
   # Frontend Web-App (Production build with nginx)
   frontend:

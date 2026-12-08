@@ -1,0 +1,24 @@
+# GPU override for the backend: Whisper on an NVIDIA GPU.
+#
+# This file changes the existing `backend` service instead of adding a second
+# one. A second service cannot share the container name, the port and the
+# place in `depends_on` that frontend and nginx rely on (#1732).
+#
+#   docker compose -f docker-compose.yml      -f docker-compose.gpu.yml up -d
+#   docker compose -f docker-compose.prod.yml -f docker-compose.gpu.yml up -d
+#
+# Needs the NVIDIA Container Toolkit on the host.
+
+services:
+  backend:
+    build:
+      dockerfile: Dockerfile.gpu
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
