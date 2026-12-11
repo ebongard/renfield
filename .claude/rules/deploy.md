@@ -38,7 +38,8 @@ Loaded only when a manifest or the deploy script is read. The runbook is the `de
 Images are owned by `kubectl set image` (the deploy script); everything else in a workload is owned by the manifest.
 `frontend` and `voice-server` run pinned tags, so `rollout restart` is a no-op for them. Every backend rebuild must
 stage the private plugin packages named in `PLUGIN_MODULES` via `RENFIELD_BACKEND_EXTRA_PACKAGES`; the script refuses to
-push an image that cannot import them. Roll all four backend-image deployments together (backend, document-worker,
+push an image that cannot import them. A plugin that fails to load is skipped and the backend reports healthy without
+it; `PLUGIN_REQUIRED=true` turns that into an aborted startup (the new pod never gets ready). Roll all four backend-image deployments together (backend, document-worker,
 meeting-worker, pdf-split-worker).
 
 ## Frontend propagation

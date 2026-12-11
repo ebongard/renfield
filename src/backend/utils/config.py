@@ -1607,6 +1607,11 @@ class Settings(BaseSettings):
     # e.g. "renfield_twin.hooks:register,other_pkg.mod:init". Loaded in order
     # after plugin_module; duplicates across both are deduped.
     plugin_modules: str = ""
+    # Off (default): a startup plugin that fails to load is logged and skipped,
+    # and the backend runs without it. On: any configured plugin that fails to
+    # load aborts startup. For a deployment that is nothing without its plugin
+    # (the plugin carries its guards), running without it is the worse failure.
+    plugin_required: bool = False
 
     # Optional binding of a startup plugin to the MCP server it backs, so a
     # failed plugin load marks that server "degraded" on the kiosk (connected

@@ -594,13 +594,18 @@ def failed_plugins() -> list[str]:
     return [spec for spec, st in _plugin_status.items() if not st.get("ok")]
 
 
+class PluginLoadError(RuntimeError):
+    """A configured startup plugin failed to load while ``PLUGIN_REQUIRED`` is on."""
+
+
 async def _load_one_plugin(spec: str):
     """Load and invoke a single plugin spec.
 
     Format: "package.module:callable" — the callable receives no args
     and is expected to call register_hook() for the events it cares about.
-    A failing plugin is logged and swallowed so it cannot crash startup, but the
-    outcome is recorded in _plugin_status so health surfaces can flag it.
+    A failing plugin is logged and swallowed here, and the outcome is recorded
+    in _plugin_status so health surfaces can flag it. Whether a failure stops
+    startup is decided by the caller (_load_plugin_module, PLUGIN_REQUIRED).
     """
     try:
         import importlib
@@ -637,7 +642,12 @@ async def _load_plugin_module():
     settings.plugin_modules (a comma-separated list of "module:callable"
     entries). Entries are deduped so the same spec is invoked only once even if
     it appears in both. Each is loaded independently — one failing plugin is
-    logged and skipped, never crashing startup.
+    logged and skipped.
+
+    With ``settings.plugin_required`` on, every spec is still attempted (so the
+    log names all failures, not just the first), and then a PluginLoadError
+    naming the failed specs is raised: lifespan aborts and the process never
+    becomes ready. Off (default), a failure never crashes startup.
     """
     specs: list[str] = []
     seen: set[str] = set()
@@ -649,6 +659,19 @@ async def _load_plugin_module():
 
     for spec in specs:
         await _load_one_plugin(spec)
+
+    if not settings.plugin_required:
+        return
+    # Judged over the specs of THIS call, not the module-wide record.
+    failed = [
+        f"{spec} ({_plugin_status[spec].get('error')})"
+        for spec in specs
+        if not _plugin_status.get(spec, {}).get("ok")
+    ]
+    if failed:
+        raise PluginLoadError(
+            "PLUGIN_REQUIRED is set and a startup plugin failed to load: " + "; ".join(failed)
+        )
 
 
 async def _init_paperless_audit(app: "FastAPI") -> None:

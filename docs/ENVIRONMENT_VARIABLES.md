@@ -4363,6 +4363,15 @@ PLUGIN_MODULE=
 # Lade-Ausgang (ok/Fehler) wird pro Spec festgehalten (Kiosk-Health, s. u.).
 PLUGIN_MODULES=
 
+# Ein Plugin, das nicht lädt, bricht den Start ab (statt geloggt und
+# übersprungen zu werden). Für eine Installation, die ohne ihr Plugin nichts
+# ist: Das Backend liefe sonst ohne dessen Hooks, Werkzeuge und Riegel weiter
+# und meldete sich gesund. Alle konfigurierten Specs werden trotzdem versucht;
+# die Fehlermeldung nennt jeden fehlgeschlagenen Spec. In Kubernetes wird der
+# neue Pod nie bereit, der alte läuft weiter. Standard: false (Verhalten
+# unverändert).
+PLUGIN_REQUIRED=false
+
 # Optional: bindet ein Startup-Plugin an den MCP-Server, den es „backt", damit
 # ein fehlgeschlagener Plugin-Load diesen Knoten auf dem Kiosk als DEGRADED
 # markiert (erreichbar, aber nicht voll funktionsfähig — z. B. ein Adapter-
@@ -4385,6 +4394,7 @@ PLUGIN_MCP_BINDINGS=some_adapter=some_server
 **Defaults:**
 - `PLUGIN_MODULE`: `""` (deaktiviert)
 - `PLUGIN_MODULES`: `""` (deaktiviert)
+- `PLUGIN_REQUIRED`: `false` (ein fehlerhaftes Plugin wird übersprungen)
 - `PLUGIN_MCP_BINDINGS`: `""` (keine Plugin→MCP-Health-Bindung)
 
 **Hook Events:** `startup`, `shutdown`, `register_routes`, `register_tools`, `post_message`, `retrieve_context`
