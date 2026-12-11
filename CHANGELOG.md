@@ -8,6 +8,9 @@ Alle markanten Änderungen an Renfield, seit Release `v1.2.0`. Format lehnt sich
 
 ## [Unreleased]
 
+### Hinzugefügt
+- **`PLUGIN_REQUIRED` (#1740).** Mit `true` bricht ein Start-Plugin, das nicht lädt, den Start ab, statt geloggt und übersprungen zu werden; die Fehlermeldung nennt jeden fehlgeschlagenen Spec. Standard `false`, Verhalten unverändert.
+
 ## [v2.25.0] — 2026-12-07
 
 Sammelt die Arbeit seit `v2.24.0` (2026-08-31): 491 Commits, 39 neue Migrationen (Kopf `pc20261203_telephony_calls`; Migration vor dem Rollout). Die Abschnitte darunter stammen aus dem bisherigen „Unreleased" und reichen bis hinter `v2.16.0` zurück — die Releases `v2.17.0` bis `v2.24.0` wurden hier nie einzeln abgegrenzt; ihre Notizen stehen bei den GitHub-Releases.

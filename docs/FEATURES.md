@@ -1372,7 +1372,7 @@ Bei Einbruch der Nacht (Übergang zu "Nacht") dimmt das Backend automatisch die 
 
 ## Hook System (Extension API)
 
-Async Hook-System für die Open-Core-Architektur. Externe Pakete registrieren Callbacks an 52 Stellen (vollständige Liste: `HOOK_EVENTS` in `utils/hooks.py`) — renfield crasht nie wegen eines Plugin-Fehlers.
+Async Hook-System für die Open-Core-Architektur. Externe Pakete registrieren Callbacks an 52 Stellen (vollständige Liste: `HOOK_EVENTS` in `utils/hooks.py`) — renfield crasht nie wegen eines Plugin-Fehlers, außer die Installation verlangt es mit `PLUGIN_REQUIRED=true` für den Ladevorgang beim Start.
 
 **Aktivierung:**
 ```bash
@@ -1380,6 +1380,8 @@ Async Hook-System für die Open-Core-Architektur. Externe Pakete registrieren Ca
 PLUGIN_MODULE=example_pkg.plugin:register
 # Mehrere (komma-separiert, dedupliziert, fehlertolerant):
 PLUGIN_MODULES=pkg_a.plugin:register,pkg_b.plugin:register
+# Optional: ein Plugin, das nicht lädt, bricht den Start ab (Standard: false).
+PLUGIN_REQUIRED=true
 ```
 
 **Verfügbare Hook Events (Auswahl):**

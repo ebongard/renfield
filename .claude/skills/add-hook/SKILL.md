@@ -34,6 +34,10 @@ def register():
 PLUGIN_MODULE=my_plugin.hooks:register
 ```
 
+A plugin whose `register()` raises is logged and skipped; the backend then runs without it. A deployment that must
+not run without its plugin sets `PLUGIN_REQUIRED=true`, which turns a failed load into an aborted startup of the API
+process (scope and limits: `docs/ENVIRONMENT_VARIABLES.md`).
+
 ### 3. Done
 
 Hooks are called automatically at defined insertion points.

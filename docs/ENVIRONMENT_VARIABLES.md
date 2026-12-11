@@ -4363,6 +4363,33 @@ PLUGIN_MODULE=
 # Lade-Ausgang (ok/Fehler) wird pro Spec festgehalten (Kiosk-Health, s. u.).
 PLUGIN_MODULES=
 
+# Ein Plugin, das nicht lädt, bricht den Start ab (statt geloggt und
+# übersprungen zu werden). Für eine Installation, die ohne ihr Plugin nichts
+# ist: Das Backend liefe sonst ohne dessen Hooks, Werkzeuge und Riegel weiter
+# und meldete sich gesund. Alle konfigurierten Specs werden trotzdem versucht;
+# die Fehlermeldung nennt jeden fehlgeschlagenen Spec. Standard: false
+# (Verhalten unverändert).
+#
+# Was der Schalter abdeckt, und was nicht:
+# - Nur den Ladeschritt (Import und Aufruf des Callables) der konfigurierten
+#   Specs. Ist kein Plugin konfiguriert, schlägt nichts fehl. Ein Spec ohne
+#   Callable ("package.module") gilt als geladen, sobald der Import gelingt.
+# - Alle Specs oder keiner: ein einzelnes optionales Plugin lässt sich nicht
+#   ausnehmen.
+# - Nur den API-Prozess. Die Worker (document, meeting, pdf-split) laden keine
+#   Start-Plugins und beachten den Schalter nicht.
+# - Nicht spätere Fehler eines geladenen Plugins: ein Hook, der bei `startup`
+#   oder `register_routes` scheitert, wird weiterhin nur geloggt.
+#
+# Folge im Betrieb: Der Prozess wird nicht bereit. Mit der Strategie `Recreate`
+# (so in k8s/backend.yaml) ist der alte Pod dann schon beendet — das Backend
+# steht, bis das Plugin repariert oder das vorige Image zurückgerollt ist. Bei
+# einem Rolling Update läuft der alte Pod weiter. Unter `uvicorn --reload` (der
+# Standardbefehl des Images, also Compose ohne eigenes `command:`) endet nur der
+# Kindprozess: der Container bleibt „Up", bedient aber nichts und wird über den
+# Healthcheck als unhealthy gemeldet.
+PLUGIN_REQUIRED=false
+
 # Optional: bindet ein Startup-Plugin an den MCP-Server, den es „backt", damit
 # ein fehlgeschlagener Plugin-Load diesen Knoten auf dem Kiosk als DEGRADED
 # markiert (erreichbar, aber nicht voll funktionsfähig — z. B. ein Adapter-
@@ -4385,6 +4412,7 @@ PLUGIN_MCP_BINDINGS=some_adapter=some_server
 **Defaults:**
 - `PLUGIN_MODULE`: `""` (deaktiviert)
 - `PLUGIN_MODULES`: `""` (deaktiviert)
+- `PLUGIN_REQUIRED`: `false` (ein fehlerhaftes Plugin wird übersprungen)
 - `PLUGIN_MCP_BINDINGS`: `""` (keine Plugin→MCP-Health-Bindung)
 
 **Hook Events:** `startup`, `shutdown`, `register_routes`, `register_tools`, `post_message`, `retrieve_context`
