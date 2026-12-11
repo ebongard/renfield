@@ -210,3 +210,70 @@ async def test_failure_without_the_flag_is_recorded_not_raised(fake_modules, mon
     await lifecycle._load_plugin_module()
 
     assert lifecycle.failed_plugins() == ["missing.mod:reg"]
+
+
+async def test_required_failing_async_register_aborts_startup(fake_modules, monkeypatch):
+    async def boom():
+        raise RuntimeError("kaboom")
+
+    fake_modules["bad.mod"] = SimpleNamespace(reg=boom)
+    _set_settings(monkeypatch, plugin_modules="bad.mod:reg", plugin_required=True)
+
+    with pytest.raises(lifecycle.PluginLoadError, match=r"bad\.mod:reg"):
+        await lifecycle._load_plugin_module()
+
+
+def _load_is_awaited_outside_try(source: str) -> bool:
+    """True when ``lifespan`` awaits ``_load_plugin_module()`` and no ``try``
+    encloses that call. Judged on the AST, so prose naming it does not count —
+    and a ``try/except`` wrapped around the call, which would swallow the abort
+    with every loader test still green, fails here."""
+    import ast
+
+    tree = ast.parse(source)
+    fn = next(
+        n for n in ast.walk(tree)
+        if isinstance(n, ast.AsyncFunctionDef) and n.name == "lifespan"
+    )
+
+    def is_load_call(node) -> bool:
+        return (
+            isinstance(node, ast.Await)
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Name)
+            and node.value.func.id == "_load_plugin_module"
+        )
+
+    awaited = [n for n in ast.walk(fn) if is_load_call(n)]
+    guarded = [
+        n for t in ast.walk(fn) if isinstance(t, ast.Try)
+        for n in ast.walk(t) if is_load_call(n)
+    ]
+    return bool(awaited) and not guarded
+
+
+async def test_lifespan_lets_the_plugin_abort_through():
+    import inspect
+
+    assert _load_is_awaited_outside_try(inspect.getsource(lifecycle))
+
+
+async def test_negative_control_a_guarded_or_missing_call_is_detected():
+    guarded = (
+        "async def lifespan(app):\n"
+        "    try:\n"
+        "        await _load_plugin_module()\n"
+        "    except Exception:\n"
+        "        pass\n"
+    )
+    prose_only = (
+        "async def lifespan(app):\n"
+        '    """await _load_plugin_module() happens here."""\n'
+        "    # await _load_plugin_module()\n"
+    )
+    plain = "async def lifespan(app):\n    await _load_plugin_module()\n"
+
+    assert not _load_is_awaited_outside_try(guarded)
+    assert not _load_is_awaited_outside_try(prose_only)
+    assert _load_is_awaited_outside_try(plain)
+

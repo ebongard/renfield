@@ -648,6 +648,10 @@ async def _load_plugin_module():
     log names all failures, not just the first), and then a PluginLoadError
     naming the failed specs is raised: lifespan aborts and the process never
     becomes ready. Off (default), a failure never crashes startup.
+
+    The flag judges the load step of the specs that ARE configured. No spec
+    configured means nothing to require, so nothing fails. A spec without a
+    callable ("package.module") counts as loaded once the import succeeds.
     """
     specs: list[str] = []
     seen: set[str] = set()
@@ -669,9 +673,9 @@ async def _load_plugin_module():
         if not _plugin_status.get(spec, {}).get("ok")
     ]
     if failed:
-        raise PluginLoadError(
-            "PLUGIN_REQUIRED is set and a startup plugin failed to load: " + "; ".join(failed)
-        )
+        message = "PLUGIN_REQUIRED is set and a startup plugin failed to load: " + "; ".join(failed)
+        logger.critical(f"🛑 {message} — aborting startup")
+        raise PluginLoadError(message)
 
 
 async def _init_paperless_audit(app: "FastAPI") -> None:
