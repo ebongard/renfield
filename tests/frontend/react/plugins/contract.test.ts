@@ -11,7 +11,9 @@
  *     module, so renaming one without the other must fail here) and the
  *     wiring stays IN it: the precached main chunk names the wiring chunk, so
  *     the two must come from the same build.
- *  3. Nothing in the main bundle imports plugin code except the one hook.
+ *  3. Nothing in the main bundle imports plugin code except the hook and the
+ *     placeholder route for a manifest that is not there yet -- and neither
+ *     of them pulls in the loader, the wiring or the host API.
  */
 import { describe, it, expect, beforeAll } from 'vitest';
 import { createRequire } from 'node:module';
@@ -189,7 +191,10 @@ function staticImports(source: string): string[] {
 describe('plugin code in the main bundle', () => {
   const pluginsDir = path.join(SRC, 'plugins');
 
-  it('is reached from the rest of the shell only through usePluginUi', () => {
+  /** The plugin modules the rest of the shell may import statically. */
+  const MAIN_BUNDLE_MODULES = ['plugins/usePluginUi', 'plugins/PluginPending'];
+
+  it('is reached from the rest of the shell only through usePluginUi and PluginPending', () => {
     const offenders: string[] = [];
     let found = 0;
     for (const file of sourceFiles(SRC)) {
@@ -197,7 +202,9 @@ describe('plugin code in the main bundle', () => {
       for (const specifier of staticImports(readFileSync(file, 'utf8'))) {
         if (!/(^|\/)plugins\//.test(specifier)) continue;
         found += 1;
-        if (!specifier.endsWith('plugins/usePluginUi')) offenders.push(`${path.relative(SRC, file)} -> ${specifier}`);
+        if (!MAIN_BUNDLE_MODULES.some((module) => specifier.endsWith(module))) {
+          offenders.push(`${path.relative(SRC, file)} -> ${specifier}`);
+        }
       }
     }
     expect(offenders).toEqual([]);
@@ -210,5 +217,17 @@ describe('plugin code in the main bundle', () => {
     expect(staticImports(hook).filter((specifier) => specifier.startsWith('./'))).toEqual([]);
     // Negative control: it does have static imports, just not of plugin modules.
     expect(staticImports(hook)).toContain('@tanstack/react-query');
+  });
+
+  it('keeps the placeholder route down to the presentational notice', () => {
+    // A deep link on /plugins/<id> must show a spinner or a retry notice even
+    // when the wiring chunk did not load, so the placeholder is in the main
+    // bundle -- and with it only the notice, which itself imports no plugin code.
+    const pending = readFileSync(path.join(pluginsDir, 'PluginPending.tsx'), 'utf8');
+    expect(staticImports(pending).filter((specifier) => specifier.startsWith('./'))).toEqual(['./Notice']);
+    const notice = readFileSync(path.join(pluginsDir, 'Notice.tsx'), 'utf8');
+    expect(staticImports(notice).filter((specifier) => specifier.startsWith('.'))).toEqual([]);
+    // Negative control: the scan sees the placeholder's other imports.
+    expect(staticImports(pending)).toContain('../components/ProtectedRoute');
   });
 });

@@ -1,6 +1,6 @@
 /**
- * The shell's one entry point to plugin pages, and the only plugin code in the
- * main bundle.
+ * The shell's one entry point to plugin pages, and -- with the placeholder
+ * route `PluginPending` -- the only plugin code in the main bundle.
  *
  * The manifest is requested only when the backend announces the capability
  * through the `plugin_ui_enabled` feature flag. A backend without it sends no
@@ -13,6 +13,12 @@
  * navigation entry appears. The chunk is precached with the main chunk that
  * names it, so the two always come from the same build; a failed import is
  * therefore a network failure, and the next attempt asks again.
+ *
+ * Until the manifest is known, a path below `/plugins/` cannot be matched to a
+ * page. `pending` says why (still loading, or the request failed -- typically
+ * a restarting backend), so that a deep link or a reload on a plugin page
+ * shows a spinner or a retry notice instead of an empty main area. Without the
+ * flag nothing is pending: such an instance has no plugin pages.
  */
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -25,14 +31,23 @@ import type { PluginUiEntry } from './types';
 
 export type PluginWiring = typeof import('./PluginWiring');
 
+/** Why the plugin pages are not known yet; null once they are, or when there are none. */
+export type PluginUiPending = 'loading' | 'failed' | null;
+
 export interface PluginUi {
   /** The plugin pages available to the current user. */
   entries: PluginUiEntry[];
   /** Turns entries into routes and navigation items; null while there are none. */
   wiring: PluginWiring | null;
+  /** Set while the backend announces plugin pages but the manifest is not loaded. */
+  pending: PluginUiPending;
+  /** Asks for the manifest again (after `pending === 'failed'`). */
+  retry: () => void;
 }
 
-const NO_PLUGIN_UI: PluginUi = Object.freeze({ entries: [], wiring: null });
+const noop = () => {};
+
+const NO_PLUGIN_UI: PluginUi = Object.freeze({ entries: [], wiring: null, pending: null, retry: noop });
 
 let loadedWiring: PluginWiring | null = null;
 let wiringRequest: Promise<PluginWiring> | null = null;
@@ -59,14 +74,15 @@ async function fetchPluginManifest(): Promise<PluginUiEntry[]> {
 
 /**
  * Plugin pages for the current user; empty while unknown, when the backend
- * has no plugin UI support, and when the request fails.
+ * has no plugin UI support, and when the request fails -- the last two told
+ * apart by `pending`.
  */
 export function usePluginUi(): PluginUi {
   const { data: featureFlags } = useFeatureFlags();
   const { user, loading, authEnabled, isAuthenticated } = useAuth();
-  const enabled =
-    featureFlags?.plugin_ui_enabled === true && !loading && (!authEnabled || isAuthenticated);
-  const { data } = useQuery({
+  const announced = featureFlags?.plugin_ui_enabled === true;
+  const enabled = announced && !loading && (!authEnabled || isAuthenticated);
+  const { data, isError, isFetching, refetch } = useQuery({
     // The backend filters by the caller's permissions, so the cache is per user.
     queryKey: keys.plugins.ui(user?.id ?? null),
     queryFn: fetchPluginManifest,
@@ -75,8 +91,13 @@ export function usePluginUi(): PluginUi {
   });
   // Entries exist only after `fetchPluginManifest` resolved, which loaded the wiring.
   const entries = enabled && data && loadedWiring ? data : null;
-  return useMemo(
-    () => (entries && entries.length > 0 ? { entries, wiring: loadedWiring } : NO_PLUGIN_UI),
-    [entries],
-  );
+  // Not yet asked (auth still resolving, or signed out: the route's guard
+  // decides then), asking, or asking again after a failure: loading.
+  let pending: PluginUiPending = null;
+  if (announced && entries === null) pending = isError && !isFetching ? 'failed' : 'loading';
+  return useMemo(() => {
+    if (entries && entries.length > 0) return { entries, wiring: loadedWiring, pending: null, retry: noop };
+    if (pending === null) return NO_PLUGIN_UI;
+    return { entries: [], wiring: null, pending, retry: () => void refetch() };
+  }, [entries, pending, refetch]);
 }

@@ -9,6 +9,7 @@ import RedirectPreserving from './components/RedirectPreserving';
 import { useFeatureFlags } from './api/resources/brain';
 import { useUserEvents } from './hooks/useUserEvents';
 import { usePluginUi } from './plugins/usePluginUi';
+import { pluginPendingRoute } from './plugins/PluginPending';
 import ChatPage from './pages/ChatPage';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
@@ -95,7 +96,8 @@ function AppRoutes() {
   });
 
   // Pages contributed by backend plugins at runtime (#1742). Empty unless the
-  // backend announces plugin UI support; then one route per manifest entry.
+  // backend announces plugin UI support; then one route per manifest entry,
+  // and until the manifest is there a spinner or retry notice on /plugins/*.
   const pluginUi = usePluginUi();
 
   return (
@@ -419,6 +421,7 @@ function AppRoutes() {
               </AdminRoute>
             } />
             {pluginUi.wiring?.pluginRoutes(pluginUi.entries)}
+            {pluginPendingRoute(pluginUi.pending, pluginUi.retry)}
           </Routes>
         </Layout>
       } />

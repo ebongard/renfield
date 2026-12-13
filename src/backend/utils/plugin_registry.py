@@ -129,12 +129,21 @@ _loading_spec: str | None = None
 # Validation
 # ---------------------------------------------------------------------------
 
+#: First segments of core permissions that no longer exist in ``Permission``
+#: but may still sit in stored roles (``plugins.use`` / ``plugins.manage`` of
+#: the YAML plugin system removed in #133). A plugin taking such an id would
+#: hand its permission to every role that still carries the old string, and
+#: the role API would read the stale string as "permission of a plugin that is
+#: gone". Add a prefix here whenever a core permission family is retired.
+_RETIRED_CORE_PREFIXES = frozenset({"plugins"})
+
+
 def _reserved_ids() -> frozenset[str]:
     """Ids a plugin must not take: ``<id>.<name>`` would then read like a core
     or an MCP permission, and ``ui`` is the manifest endpoint's own segment."""
     from models.permissions import Permission
 
-    return frozenset({"ui", "mcp", *(p.value.split(".", 1)[0] for p in Permission)})
+    return frozenset({"ui", "mcp", *_RETIRED_CORE_PREFIXES, *(p.value.split(".", 1)[0] for p in Permission)})
 
 
 def _core_permission_values() -> frozenset[str]:

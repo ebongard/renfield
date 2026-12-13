@@ -263,6 +263,14 @@ else
     || restore_and_die "gate probe unreadable (image head '${img_head:-?}', database '${db_rev:-?}') — .env restored, nothing restarted"
   echo "  image head: $img_head"
   echo "  database:   $db_rev"
+  # --- 5b. what the IMAGE says about its plugins — before anything migrates ----
+  # Needs no database. A plugin that does not load, a broken page or an
+  # unreadable chain refuses the update HERE, while "nothing changed" is still
+  # true: after the core upgrade below it would not be (an upgraded schema
+  # under the old backend), and no downgrade is offered.
+  plugin_img_out=$(on_target plugin-describe 2>&1 || true)
+  plugin_gate_read_image "$plugin_img_out" \
+    || restore_and_die "$PLUGIN_GATE_REASON — .env restored, nothing migrated, nothing restarted"
   if [[ "$img_head" != "$db_rev" ]]; then
     [[ $DO_MIGRATE == 1 ]] \
       || restore_and_die "database is not at the image head and --migrate is not set — .env restored, nothing restarted"
@@ -274,10 +282,7 @@ else
     echo "  database now: $db_rev"
   fi
 
-  # --- 5b/6b. the plugin chains, after the core chain -------------------------
-  plugin_img_out=$(on_target plugin-describe 2>&1 || true)
-  plugin_gate_read_image "$plugin_img_out" \
-    || restore_and_die "$PLUGIN_GATE_REASON — .env restored, nothing restarted"
+  # --- 6b. the plugin chains, after the core chain ----------------------------
   if [[ -n "$PLUGIN_GATE_TABLES" ]]; then
     plugin_db_out=$(on_target plugin-current 2>&1 || true)
     plugin_gate_compare "$plugin_db_out" "$DO_MIGRATE" \

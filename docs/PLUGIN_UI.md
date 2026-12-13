@@ -72,7 +72,14 @@ state (see below).
 ## The built UI and its manifest
 
 `ui_dir` holds the output of the plugin's UI build: one ES module, optionally a
-stylesheet and further files, and `manifest.json`. **Entry file, stylesheet and
+stylesheet and further files, and `manifest.json`. The SDK build always writes
+exactly one module — code split with `import()` is inlined, and a build that
+emits a second script (a worker) fails — because only the manifest's entry is
+served as immutable and the shell's retry re-imports only the entry. Its
+stylesheet is scoped to the plugin's element, `:root`/`:host` rules included,
+and its `@keyframes` are renamed to `<id>-<name>`; `@font-face` and
+`@property` stay global (`packages/plugin-sdk/README.md`, "How the stylesheet
+is isolated"). **Entry file, stylesheet and
 host-API version are read from that file and cannot be passed in Python**, so
 the module and the bundle cannot disagree. The shell decides on the manifest's
 `api_version` whether it fetches the module at all; a version retyped by hand
@@ -259,6 +266,16 @@ The image-side question runs in a bare container (`docker run`, only
 `PLUGIN_MODULES` set). A plugin whose entry callable needs the instance's
 environment to *register* cannot answer there and stops the deploy; registering
 must not depend on configuration (reading it later, in a hook, is fine).
+
+The same holds for the silent variant: a plugin that registers its chain only
+when one of its own flags is on (`if not settings.x_enabled: return` before
+`register_plugin(...)`) registers nothing in the bare container, and the gate
+reports "no plugin with a migration chain" although the running instance will
+have one. The k8s gate cannot see that case; the compose updater, which asks
+with the instance's environment, can. So: **register unconditionally** — id,
+permissions, page and chain — and gate the plugin's *behaviour* on its flag
+(routes that answer 404, hooks that return early). Tables of a switched-off
+plugin are harmless; a chain the gate never saw is not.
 
 ## Security model
 

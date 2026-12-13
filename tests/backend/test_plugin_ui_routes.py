@@ -435,7 +435,7 @@ async def test_a_stale_string_that_is_no_plugin_permission_is_refused_as_before(
     and without one. Only a plugin-shaped string is kept."""
     from models.database import Role
 
-    stale = ["kb.retired", "adminn", "Sample.use", "ui.page", "rental.manage"]
+    stale = ["kb.retired", "adminn", "Sample.use", "ui.page", "plugins.use", "rental.manage"]
     async with session_factory() as session:
         role = Role(name="legacy", permissions=["chat.own", *stale], is_system=False)
         session.add(role)

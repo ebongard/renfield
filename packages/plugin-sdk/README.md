@@ -28,6 +28,14 @@ Background and the decision behind this design:
   plugin-<hash>.css        one stylesheet (absent if the page has none)
 ```
 
+**One module, always.** Code a plugin splits with `lazy(() => import('./X'))`
+is inlined into the entry; the build never writes a second chunk. A chunk would
+be a file the manifest does not name: the backend serves it without the
+entry's immutable caching, a later build would not remove it, and the shell's
+retry after a failed load re-imports the entry only. A build that emits a
+second script anyway — a worker (`new Worker(new URL('./w.ts', import.meta.url))`)
+is the known case — fails, and leaves none of its files behind.
+
 **The built output is committed** into the plugin's Python package under a
 `ui/` directory. The backend image is built from the Python package alone —
 there is no Node toolchain in that build — and the deploy gate refuses an image
@@ -257,10 +265,32 @@ same document as the shell's. Two things keep the two apart:
   page element (and portal target) and adds no specificity. Without it a
   plugin's `.bg-white` would land after the shell's `.dark:bg-gray-800` in the
   same cascade layer and turn the shell white in dark mode.
+  `:root` and `:host` are no exception: `:root .card` becomes
+  `:root :where([data-renfield-plugin="<id>"]) .card`, and a bare
+  `:root { … }` a rule on the plugin's own element. State on the document
+  element still works (`:root.dark .x`).
 - **Token fallbacks.** The values of the tokens the plugin uses are emitted
   into the cascade layer `renfield-plugin-tokens`, which the shell declares
   first — the lowest priority. They apply only to tokens the shell's own
-  stylesheet does not contain and can never override a shell token.
+  stylesheet does not contain and can never override a shell token. That
+  token block (`:root, :host { --… }` in that layer) is the only rule left
+  unscoped.
+- **Keyframe names.** `@keyframes` names are global, and the shell has its own
+  (`pulse-slow`, `fadeSlideIn`, `spin`, …). The build renames every keyframe
+  the stylesheet declares to `<id>-<name>` (`pulse-slow` → `rental-pulse-slow`;
+  a name that already starts with `<id>-` is kept) and rewrites the references
+  in the same stylesheet: `animation`, `animation-name` and Tailwind's
+  `--animate-*` tokens. Write the plain name in your CSS. A keyframe name
+  referenced from anywhere else — an inline `style`, a custom property other
+  than `--animate-*`, script — is not rewritten: write the prefixed name there.
+
+**Global at-rules.** `@font-face` and `@property` cannot be scoped and apply to
+the whole document. A `@font-face` with a family name the shell uses replaces
+the shell's font; give a plugin font a family name that starts with the plugin
+id, or better, use the shell's fonts. `@property` registrations are
+first-come: Tailwind's own (`--tw-*`) are identical to the shell's and
+harmless; register custom properties of your own only under a name that starts
+with `--<id>-`.
 
 The stylesheet contains no reset: the shell's is already in the document.
 
@@ -291,7 +321,8 @@ apart. Only shell and plugin can, and that is what the version guards.
 ## Limits to know
 
 - Plugin pages are **network-only**: not available offline or while the backend
-  restarts. The shell shows a retry state.
+  restarts. The shell shows a retry state — also on a deep link or a reload of
+  `/plugins/<id>` while the plugin list itself cannot be fetched.
 - The backend serves the files to the same callers that see the page (session
   cookie). A client that authenticates with a bearer header only cannot
   `import()` them.
@@ -307,7 +338,7 @@ apart. Only shell and plugin can, and that is what the version guards.
 | `cli.mjs` | builds a plugin project from its `plugin-ui.json` |
 | `index.mjs` / `index.d.mts` | `buildPluginUi`, `createManifest` and the parts of the preset |
 | `src/hostShims.mjs` | Vite plugin: redirects the lent libraries to the host API |
-| `src/scopeCss.mjs` | PostCSS plugin: scopes the stylesheet, moves token values into the fallback layer |
+| `src/scopeCss.mjs` | PostCSS plugin: scopes the stylesheet, moves token values into the fallback layer, renames keyframes |
 | `src/theme.mjs`, `theme.css` | the shared theme entry of a plugin stylesheet |
 | `src/manifest.mjs` | writes `manifest.json` in the shape the shell validates |
 | `src/contract.mjs` | host API version and the other constants of the contract |

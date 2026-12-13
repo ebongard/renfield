@@ -9,7 +9,7 @@
  * precached together with the main chunk that names it (contract.test.ts).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
@@ -50,7 +50,7 @@ describe('usePluginUi: the wiring chunk cannot be fetched', () => {
     vi.restoreAllMocks();
   });
 
-  it('reports no plugin pages, then recovers on the next attempt', async () => {
+  it('reports the failure, then recovers on retry', async () => {
     const queryClient = createTestQueryClient();
     const wrapper = ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
@@ -59,13 +59,16 @@ describe('usePluginUi: the wiring chunk cannot be fetched', () => {
 
     await waitFor(() => expect(queryClient.getQueryState(['plugins', 'ui', 7])?.status).toBe('error'));
     expect(wiringChunk.attempts).toBe(1);
-    expect(result.current).toEqual({ entries: [], wiring: null });
+    await waitFor(() => expect(result.current.pending).toBe('failed'));
+    expect(result.current).toMatchObject({ entries: [], wiring: null });
 
     // The chunk is reachable again (the user is back online).
     wiringChunk.failing = false;
-    await queryClient.refetchQueries({ queryKey: ['plugins', 'ui', 7] });
+    // The retry the placeholder notice offers asks for chunk and manifest again.
+    act(() => result.current.retry());
 
     await waitFor(() => expect(result.current.entries).toEqual([buildEntry()]));
+    expect(result.current.pending).toBeNull();
     expect(wiringChunk.attempts).toBe(2);
     expect(result.current.wiring).not.toBeNull();
   });

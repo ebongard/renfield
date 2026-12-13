@@ -43,7 +43,10 @@ const mockedPluginUi = vi.mocked(usePluginUi);
 
 /** What the hook reports for these manifest entries: with the wiring, or nothing at all. */
 function withEntries(entries: PluginUiEntry[]) {
-  mockedPluginUi.mockReturnValue(entries.length > 0 ? { entries, wiring } : { entries: [], wiring: null });
+  const retry = vi.fn();
+  mockedPluginUi.mockReturnValue(
+    entries.length > 0 ? { entries, wiring, pending: null, retry } : { entries: [], wiring: null, pending: null, retry },
+  );
 }
 
 function renderLayout(route = '/') {

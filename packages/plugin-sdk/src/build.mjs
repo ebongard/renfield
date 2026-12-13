@@ -2,6 +2,13 @@
  * Builds a plugin page the way the shell expects it: one ES module and at
  * most one stylesheet with content-hashed names, plus `manifest.json`.
  *
+ * ONE module, also for a plugin that splits its code (`lazy(() =>
+ * import('./X'))`): dynamic imports are inlined into the entry. A second chunk
+ * would be a file the manifest does not name -- the backend serves it without
+ * the entry's immutable caching, a later build would not clean it up, and the
+ * shell's retry after a failed load re-imports only the entry, never a chunk.
+ * A build that emits more than one script anyway fails.
+ *
  * The libraries the shell lends (React, router, query client, i18n) are not
  * bundled: their imports resolve to shims over the host API. The stylesheet is
  * compiled by Tailwind against the shell's design tokens and scoped to the
@@ -13,7 +20,7 @@
  */
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -44,6 +51,35 @@ async function hashedName(dir, file) {
   const name = `${path.basename(file, extension)}-${hash}${extension}`;
   await rename(path.join(dir, file), path.join(dir, name));
   return name;
+}
+
+/** What a Vite build emitted, from what `build()` resolved with. */
+function emittedFiles(result) {
+  return (Array.isArray(result) ? result : [result]).flatMap((entry) => entry.output);
+}
+
+/**
+ * Refuses a build that emitted more than one script, after removing every file
+ * that build wrote, so that no half of it is left to be committed.
+ */
+async function assertSingleScript(outputDir, result) {
+  const written = emittedFiles(result);
+  // Chunks and `.js`/`.mjs` assets (a worker, for example): the shell loads exactly one.
+  const scripts = written
+    .filter((file) => file.type === 'chunk' || /\.m?js$/.test(file.fileName))
+    .map((file) => file.fileName);
+  if (scripts.length === 1) return;
+  for (const file of written) {
+    await rm(path.join(outputDir, file.fileName), { force: true });
+    // A sub directory the build created for it goes too, if nothing else is in it.
+    for (let dir = path.dirname(file.fileName); dir !== '.'; dir = path.dirname(dir)) {
+      await rmdir(path.join(outputDir, dir)).catch(() => {});
+    }
+  }
+  throw new Error(
+    `The build emitted ${scripts.length} scripts (${scripts.join(', ')}); a plugin page must be ONE module. ` +
+      'Dynamic imports are inlined; a worker or another separately emitted script is not supported.',
+  );
 }
 
 /** Removes what an earlier build wrote -- and nothing else -- from the output directory. */
@@ -88,7 +124,7 @@ export async function buildPluginUi({
   const theme = pluginTheme({ resolvePackageFile: (specifier) => require.resolve(specifier) });
 
   await clearOutputs(outputDir);
-  await build({
+  const result = await build({
     configFile: false,
     root: rootDir,
     logLevel: 'warn',
@@ -110,7 +146,11 @@ export async function buildPluginUi({
       minify: true,
       // The shims re-export every member of a shared library; reading a member
       // has no side effect, so the ones this plugin does not use are dropped.
-      rollupOptions: { treeshake: { propertyReadSideEffects: false } },
+      rollupOptions: {
+        treeshake: { propertyReadSideEffects: false },
+        // One module: code split with `import()` stays inside the entry.
+        output: { inlineDynamicImports: true },
+      },
       lib: {
         entry: path.resolve(rootDir, entry),
         formats: ['es'],
@@ -120,6 +160,7 @@ export async function buildPluginUi({
     },
   });
 
+  await assertSingleScript(outputDir, result);
   const entryFile = await hashedName(outputDir, 'plugin.js');
   if (entryFile === null) throw new Error('The build produced no plugin.js');
   const cssFile = await hashedName(outputDir, 'plugin.css');

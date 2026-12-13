@@ -74,7 +74,7 @@ def test_an_id_outside_the_strict_pattern_is_refused(plugin_id):
     assert registry.registered_plugins() == []
 
 
-@pytest.mark.parametrize("plugin_id", ["ui", "mcp", "admin", "kb", "roles"])
+@pytest.mark.parametrize("plugin_id", ["ui", "mcp", "admin", "kb", "roles", "plugins"])
 def test_an_id_that_would_read_like_a_core_permission_is_reserved(plugin_id):
     """``<id>.<name>`` must never look like ``kb.all`` or ``mcp.weather``."""
     with pytest.raises(PluginRegistrationError, match="reserved"):

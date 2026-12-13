@@ -1,13 +1,15 @@
 /**
  * `usePluginUi` (issue #1742): the hook that decides whether the shell asks
- * for plugin pages at all, and the only plugin code in the main bundle.
+ * for plugin pages at all, and -- with the placeholder route -- the only
+ * plugin code in the main bundle.
  *
  * The load-bearing promise: without the backend's `plugin_ui_enabled` flag the
  * shell makes NO request and loads NO plugin code -- it behaves as before.
- * With the flag, the wiring chunk and the manifest arrive together.
+ * With the flag, the wiring chunk and the manifest arrive together, and until
+ * they did the hook says why (`pending`), so a plugin path is not left blank.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
@@ -39,6 +41,13 @@ vi.mock('../../../../src/frontend/src/plugins/PluginPage', () => {
 
 const mockedUseAuth = vi.mocked(useAuth);
 const BASE_URL = TEST_CONFIG.API_BASE_URL;
+
+/** No plugin pages and nothing pending: what an instance without plugin pages sees. */
+const NOTHING = { entries: [], wiring: null, pending: null, retry: expect.any(Function) };
+/** No plugin pages yet, because the manifest is still being asked for. */
+const LOADING = { ...NOTHING, pending: 'loading' };
+/** No plugin pages, because the manifest request failed. */
+const FAILED = { ...NOTHING, pending: 'failed' };
 
 describe('usePluginUi', () => {
   let manifestRequests: number;
@@ -91,7 +100,7 @@ describe('usePluginUi', () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(manifestRequests).toBe(0);
     expect(wiringChunk.evaluations).toBe(0);
-    expect(result.current).toEqual({ entries: [], wiring: null });
+    expect(result.current).toEqual(NOTHING);
   });
 
   it('makes no request and loads no plugin code when the flag is off', async () => {
@@ -102,7 +111,7 @@ describe('usePluginUi', () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(manifestRequests).toBe(0);
     expect(wiringChunk.evaluations).toBe(0);
-    expect(result.current).toEqual({ entries: [], wiring: null });
+    expect(result.current).toEqual(NOTHING);
   });
 
   it('makes no request and loads no plugin code for a signed-out visitor of an auth-on instance', async () => {
@@ -114,7 +123,9 @@ describe('usePluginUi', () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(manifestRequests).toBe(0);
     expect(wiringChunk.evaluations).toBe(0);
-    expect(result.current).toEqual({ entries: [], wiring: null });
+    // Still pending: the route's sign-in guard, not this hook, answers a
+    // signed-out visitor of a plugin path.
+    expect(result.current).toEqual(LOADING);
   });
 
   it('returns the validated entries and the wiring when the backend announces plugin UI support', async () => {
@@ -141,13 +152,13 @@ describe('usePluginUi', () => {
     expect(result.current).toBe(first);
   });
 
-  it('reports no plugin pages, and no wiring, for an empty manifest', async () => {
+  it('reports no plugin pages, no wiring and nothing pending for an empty manifest', async () => {
     serve({ flag: true, manifest: () => HttpResponse.json({ plugins: [] }) });
     const { result } = renderManifestHook();
 
     await waitFor(() => expect(manifestRequests).toBe(1));
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(result.current).toEqual({ entries: [], wiring: null });
+    expect(result.current).toEqual(NOTHING);
   });
 
   it('waits for the auth state before asking', async () => {
@@ -158,6 +169,7 @@ describe('usePluginUi', () => {
     await flagsLoaded(queryClient);
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(manifestRequests).toBe(0);
+    expect(result.current).toEqual(LOADING);
 
     mockedUseAuth.mockReturnValue(buildAuth());
     rerender();
@@ -172,13 +184,36 @@ describe('usePluginUi', () => {
     await waitFor(() => expect(result.current.entries).toEqual([buildEntry()]));
   });
 
-  it('reports no plugins when the manifest request fails', async () => {
-    serve({ flag: true, manifest: () => HttpResponse.json({ detail: 'boom' }, { status: 500 }) });
+  it('reports a failed manifest request as such, and asks again on retry', async () => {
+    const backend = { up: () => {} };
+    const backendBack = new Promise<void>((resolve) => {
+      backend.up = resolve;
+    });
+    let available = false;
+    server.use(
+      http.get(`${BASE_URL}/api/config/features`, () => HttpResponse.json({ chat_starters: [], plugin_ui_enabled: true })),
+      http.get(`${BASE_URL}/api/plugins/ui`, async () => {
+        manifestRequests += 1;
+        if (!available) return HttpResponse.json({ detail: 'boom' }, { status: 503 });
+        await backendBack;
+        return HttpResponse.json({ plugins: [buildRawEntry()] });
+      }),
+    );
     const { result } = renderManifestHook();
 
-    await waitFor(() => expect(manifestRequests).toBe(1));
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(result.current).toEqual({ entries: [], wiring: null });
+    await waitFor(() => expect(result.current).toEqual(FAILED));
+    expect(manifestRequests).toBe(1);
+
+    // Loading again while the retry asks ...
+    available = true;
+    act(() => result.current.retry());
+    await waitFor(() => expect(result.current).toEqual(LOADING));
+    expect(manifestRequests).toBe(2);
+
+    // ... and the pages once the backend answers.
+    backend.up();
+    await waitFor(() => expect(result.current.entries).toEqual([buildEntry()]));
+    expect(result.current.pending).toBeNull();
   });
 
   it('reports no plugins when the manifest is malformed', async () => {
@@ -187,7 +222,8 @@ describe('usePluginUi', () => {
 
     await waitFor(() => expect(manifestRequests).toBe(1));
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(result.current).toEqual({ entries: [], wiring: null });
+    // A manifest that arrived but holds nothing usable is an answer, not a failure.
+    expect(result.current).toEqual(NOTHING);
   });
 
   it('keeps one cache entry per user', async () => {

@@ -309,6 +309,23 @@ def test_an_unreadable_plugin_probe_never_passes(instance):
     assert f"RENFIELD_BACKEND_IMAGE={OLD_B}" in env
 
 
+def test_a_refusing_image_check_comes_before_the_core_migration(instance):
+    """The image-side plugin check needs no database, so it has to refuse
+    BEFORE `alembic upgrade head`: afterwards "nothing changed" would be false
+    (an upgraded core schema under the old backend)."""
+    proc, log, env, db = instance("--migrate", db_rev="pc_old", STUB_PLUGIN_DESCRIBE_FAIL="1")
+    assert proc.returncode != 0
+    assert "cannot be determined" in proc.stderr
+    assert "alembic upgrade head" not in log, "the core chain was migrated before the image check refused"
+    assert db == "pc_old"
+    assert _ups(log) == 0
+    assert f"RENFIELD_BACKEND_IMAGE={OLD_B}" in env
+    # Control: the same run with a readable image check does migrate the core.
+    proc, log, _, db = instance("--migrate", db_rev="pc_old")
+    assert proc.returncode == 0, proc.stderr
+    assert "alembic upgrade head" in log and db == HEAD
+
+
 def test_no_plugin_chain_asks_the_database_nothing(instance):
     """An instance without a plugin chain: one question to the image, none to
     the database, the update runs as before."""

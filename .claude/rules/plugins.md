@@ -42,4 +42,7 @@ Reference: `docs/PLUGIN_UI.md`. The shell half lives in `src/frontend/src/plugin
   assignable too. Do not hide them behind the flag on either side.
 - A bearer-only client (auth on, cookie session off; the mobile app) cannot `import()` a plugin file — 401.
 - `describe` runs in a bare container: an entry callable that needs instance configuration to register stops
-  the deploy.
+  the deploy. One that registers its chain only behind its own flag registers NOTHING there and passes the
+  k8s gate unseen — register unconditionally, gate behaviour (routes, hooks) on the flag.
+- A retired core permission family goes into `_RETIRED_CORE_PREFIXES` (`plugins` since #133): stored roles may
+  still carry the old strings, and a plugin with that id would inherit them.

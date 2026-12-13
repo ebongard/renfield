@@ -107,7 +107,7 @@ import { useAuth } from '../context/AuthContext';
 import { usePortalTarget } from './portal';
 import { HOST_API_GLOBAL, HOST_API_VERSION } from './types';
 
-export const hostApi = Object.freeze({
+const createdHostApi = Object.freeze({
   apiVersion: HOST_API_VERSION,
   React: Object.freeze({
     Activity,
@@ -199,7 +199,7 @@ export const hostApi = Object.freeze({
   usePortalTarget,
 });
 
-export type HostApi = typeof hostApi;
+export type HostApi = typeof createdHostApi;
 
 declare global {
   // eslint-disable-next-line no-var
@@ -207,9 +207,26 @@ declare global {
 }
 
 /**
+ * The host API object -- in production the one created above.
+ *
+ * In development a hot reload evaluates this module again and creates a new
+ * object, while the global still holds the first evaluation's and can be
+ * neither replaced nor removed: publishing the new one would throw "Cannot
+ * redefine property" and break every plugin load until a full page reload. So
+ * a development build adopts the object that is already published. (Edits to
+ * this module therefore take effect on the next full reload.)
+ *
+ * The adoption is compiled out of a production build (`import.meta.env.DEV`
+ * is a build-time constant there), which evaluates this module once: whatever
+ * occupies the global before the shell published it is never taken over.
+ */
+export const hostApi: HostApi = (import.meta.env.DEV && globalThis[HOST_API_GLOBAL]) || createdHostApi;
+
+/**
  * Publishes the host API under a read-only global. A plugin's shim modules
  * read it while the plugin module is evaluated, so this must run before the
- * import. Idempotent; the property can be neither replaced nor removed.
+ * import. Idempotent, also across a development hot reload; the property can
+ * be neither replaced nor removed.
  */
 export function installHostApi(): HostApi {
   if (globalThis[HOST_API_GLOBAL] !== hostApi) {

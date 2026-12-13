@@ -248,13 +248,66 @@ describe('scopeCss', () => {
     expect(css).toContain('@layer utilities{');
   });
 
-  it('keeps the layer order statement, keyframes and nested rules as they are', async () => {
+  it('keeps the layer order statement, keyframe bodies and nested rules as they are', async () => {
     const css = await scoped(
       '@layer theme, base, components, utilities;@keyframes spin{to{transform:rotate(360deg)}}.a{&:hover{color:red}}',
     );
     expect(css).toContain('@layer theme, base, components, utilities;');
-    expect(css).toContain('@keyframes spin{to{transform:rotate(360deg)}}');
+    expect(css).toContain('@keyframes sample-spin{to{transform:rotate(360deg)}}');
     expect(css).toContain(`${SCOPE} .a{&:hover{color:red}}`);
+  });
+
+  // `:root` and `:host` name the document: outside the token block they are scoped too.
+  it.each([
+    [':root .card{display:none}', `:root ${SCOPE} .card{display:none}`],
+    [':root{font-size:30px}', `:root ${SCOPE}{font-size:30px}`],
+    ['@layer base{:root{font-size:30px}}', `@layer base{:root ${SCOPE}{font-size:30px}}`],
+    [':host .card{display:none}', `:host ${SCOPE} .card{display:none}`],
+    [':root.dark .x{color:red}', `:root.dark ${SCOPE} .x{color:red}`],
+    [':root[data-theme="a b"] > .x{color:red}', `:root[data-theme="a b"] ${SCOPE} > .x{color:red}`],
+    [':host(.a)>.b{color:red}', `:host(.a) ${SCOPE} >.b{color:red}`],
+    ['@media (min-width:1px){:root .x{color:red}}', `@media (min-width:1px){:root ${SCOPE} .x{color:red}}`],
+    ['@layer theme{.x{color:red}}', `@layer ${TOKEN_LAYER}{${SCOPE} .x{color:red}}`],
+    ['@layer theme{:root .x{color:red}}', `@layer ${TOKEN_LAYER}{:root ${SCOPE} .x{color:red}}`],
+    [':rootish{color:red}', `${SCOPE} :rootish{color:red}`],
+  ])('scopes %s', async (input, expected) => {
+    expect(await scoped(input)).toBe(expected);
+  });
+
+  it('exempts only the token block in the token layer, unchanged', async () => {
+    const tokens = ':root,:host{--color-accent-600:#00ba98;--animate-spin:spin 1s linear infinite}';
+    const css = await scoped(`@layer theme{${tokens}}`);
+    expect(css).toBe(`@layer ${TOKEN_LAYER}{${tokens}}`);
+  });
+
+  it('renames the keyframes it declares into the plugin\'s namespace, references included', async () => {
+    const css = await scoped(
+      '@layer theme{:root,:host{--animate-pulse-slow:pulse-slow 3s infinite}}' +
+        '@keyframes pulse-slow{50%{opacity:.5}}' +
+        '@media (prefers-reduced-motion:no-preference){@-webkit-keyframes fadeSlideIn{to{opacity:1}}}' +
+        '.a{animation:pulse-slow 2s ease-in-out infinite,fadeSlideIn .2s}' +
+        '.b{animation-name:pulse-slow;-webkit-animation:fadeSlideIn 1s}',
+    );
+    expect(css).toContain('@keyframes sample-pulse-slow{');
+    expect(css).toContain('@-webkit-keyframes sample-fadeSlideIn{');
+    expect(css).not.toMatch(/keyframes (pulse-slow|fadeSlideIn)\b/);
+    expect(css).toContain('--animate-pulse-slow:sample-pulse-slow 3s infinite');
+    expect(css).toContain('animation:sample-pulse-slow 2s ease-in-out infinite,sample-fadeSlideIn .2s');
+    expect(css).toContain('animation-name:sample-pulse-slow;');
+    expect(css).toContain('-webkit-animation:sample-fadeSlideIn 1s');
+  });
+
+  it('leaves names alone that it does not declare, and names already in its namespace', async () => {
+    const css = await scoped(
+      '@keyframes sample-wiggle{to{rotate:3deg}}' +
+        '.a{animation:typingBounce 1s, sample-wiggle 2s}' +
+        // Not an animation reference, although the word matches a renamed keyframe.
+        '@keyframes ping{to{opacity:0}}.b{transition-property:ping;--other:ping}',
+    );
+    expect(css).toContain('@keyframes sample-wiggle{');
+    expect(css).toContain('animation:typingBounce 1s, sample-wiggle 2s');
+    expect(css).toContain('@keyframes sample-ping{');
+    expect(css).toContain('transition-property:ping;--other:ping');
   });
 });
 
@@ -444,6 +497,58 @@ describe('building with the SDK', () => {
     expect(after.filter((name) => name.endsWith('.js'))).toHaveLength(1);
     expect(after.filter((name) => name.endsWith('.js'))).not.toEqual(before.filter((name) => name.endsWith('.js')));
     expect(after).toHaveLength(4);
+  }, 120_000);
+
+  it('builds a plugin that splits its code with import() into ONE module', () => {
+    const { status, output, out } = buildProject('lazy', {
+      'src/index.tsx': `
+        import { Suspense, lazy } from 'react';
+        export { meta } from '@renfield/plugin-meta';
+        const Heavy = lazy(() => import('./Heavy'));
+        export default function Page() {
+          return <Suspense fallback={null}><Heavy /></Suspense>;
+        }
+      `,
+      'src/Heavy.tsx': "export default function Heavy() { return <p>LAZY_MARKER_7f3a</p>; }\n",
+    });
+    expect(output).toContain('Built plugin "lazy"');
+    expect(status).toBe(0);
+    const manifest = JSON.parse(readFileSync(path.join(out, 'manifest.json'), 'utf8'));
+    // One script, the entry, holding the lazily imported module too.
+    expect(readdirSync(out).filter((name) => /\.m?js$/.test(name))).toEqual([path.basename(manifest.entry)]);
+    expect(readdirSync(out).sort()).toEqual([path.basename(manifest.entry), 'manifest.json'].sort());
+    const js = readFileSync(path.join(out, path.basename(manifest.entry)), 'utf8');
+    expect(js).toContain('LAZY_MARKER_7f3a');
+    // Not a relative import of a chunk the manifest does not name.
+    expect(js).not.toMatch(/import\(\s*["']\.\//);
+  }, 120_000);
+
+  it('fails the build, and leaves none of it behind, when a second script is emitted anyway', () => {
+    const { status, output, out } = buildProject('worker', {
+      'src/index.tsx': `${ENTRY}\nexport const start = () => new Worker(new URL('./work.ts', import.meta.url), { type: 'module' });`,
+      'src/work.ts': "self.postMessage('ready');\n",
+      'src/style.css': STYLE,
+    });
+    expect(status).not.toBe(0);
+    expect(output).toMatch(/The build emitted 2 scripts \(plugin\.js, assets\/work-[\w-]+\.js\); a plugin page must be ONE module/);
+    // Nothing to commit by mistake: no manifest, no script, no stylesheet, no assets directory.
+    expect(readdirSync(out)).toEqual([]);
+  }, 120_000);
+
+  it('renames the plugin\'s keyframes so that the shell\'s animations of the same name survive', () => {
+    const { status, output, out } = buildProject('motion', {
+      'src/index.tsx': `${ENTRY}\nexport const spin = <span className="animate-spin" />;`,
+      'src/style.css': `${STYLE}@keyframes pulse-slow { 50% { opacity: .5; } }\n.pulse { animation: pulse-slow 3s infinite; }\n`,
+    });
+    expect(output).toContain('Built plugin "motion"');
+    expect(status).toBe(0);
+    const manifest = JSON.parse(readFileSync(path.join(out, 'manifest.json'), 'utf8'));
+    const css = readFileSync(path.join(out, path.basename(manifest.css)), 'utf8');
+    // pulse-slow is one of the shell's own animations (index.css).
+    const declared = [...css.matchAll(/@keyframes\s+([\w-]+)/g)].map((match) => match[1]).sort();
+    expect(declared).toEqual(['motion-pulse-slow', 'motion-spin']);
+    expect(css).toMatch(/animation:\s*motion-pulse-slow 3s infinite/);
+    expect(css).toMatch(/--animate-spin:\s*motion-spin 1s linear infinite/);
   }, 120_000);
 
   it('builds a plugin without a stylesheet and says so in the manifest', () => {
