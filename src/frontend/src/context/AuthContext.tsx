@@ -6,6 +6,7 @@
  */
 import { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
 import apiClient, { PASSWORD_CHANGE_REQUIRED_EVENT } from '../utils/axios';
+import { queryClient } from '../api/queryClient';
 import {
   notePushSessionUser,
   releasePushOnLogout,
@@ -76,6 +77,20 @@ export function AuthProvider({ children }: AuthProviderProps) {
   // on, "logged in?" is discovered via /me (the cookie isn't JS-readable) and
   // refresh relies on the HttpOnly refresh cookie; off → legacy localStorage gates.
   const cookieAuthRef = useRef(false);
+
+  // Cached query data belongs to the account it was loaded for (#1744). Every
+  // way a session ends or changes hands goes through `setUser`, so the cache is
+  // emptied here, once, whenever the identity moves AWAY from a signed-in user:
+  // sign-out, an expired session, another account on the same tab. The first
+  // sign-in and a refresh of the same user's data keep it.
+  const userId = user?.id ?? null;
+  const cachedForUserId = useRef<number | null>(null);
+  useEffect(() => {
+    if (cachedForUserId.current !== null && cachedForUserId.current !== userId) {
+      queryClient.clear();
+    }
+    cachedForUserId.current = userId;
+  }, [userId]);
 
   // Get stored tokens
   const getAccessToken = useCallback(() => localStorage.getItem(ACCESS_TOKEN_KEY), []);

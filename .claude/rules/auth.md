@@ -127,3 +127,6 @@ Bearer mode carries the (~90 s, ws-scoped) JWT as `/ws?token=`; uvicorn logs tha
 which `--no-access-log` leaves on). `utils/log_safety.install_uvicorn_url_redaction()` (in `main.py`) redacts credential
 params (add new ones to `SECRET_QUERY_PARAMS` AND the voice-server's pinned copy) on `uvicorn.access` + `uvicorn.error`, names percent-decoded first (`%74oken` authenticates too). Every nginx (frontend,
 `config/nginx*.conf`) logs the path cut off `$request_uri`, never `$request`/`$uri`. Gaps + detail: `docs/SECURITY.md`.
+
+## Query cache follows the identity (#1744)
+`AuthContext` calls `queryClient.clear()` when `user.id` moves away from a signed-in user; every session end goes through `setUser`. A new way to end or swap a session must go through `setUser` too, never around it.

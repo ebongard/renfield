@@ -10,6 +10,9 @@ For earlier history (v1.2.0 - v2.5.0), see [CHANGELOG.md](CHANGELOG.md) (German 
 
 ## [Unreleased]
 
+### Fixed
+- **The query cache no longer outlives a sign-out (#1744).** When a session ends or another account signs in on the same tab, the frontend empties its query cache; before, loaded data stayed in memory for up to five minutes.
+
 ## [v2.25.0] — 2026-12-07
 
 Collects the work since `v2.24.0` (2026-08-31): 491 commits, 39 new migrations (head `pc20261203_telephony_calls`; migrate before the rollout). The sections below come from the former "Unreleased" and reach back past `v2.16.0` — the releases `v2.17.0` to `v2.24.0` were never separated here; their notes are with the GitHub releases.
