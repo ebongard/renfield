@@ -1,0 +1,16 @@
+{
+  "extends": "../../../packages/plugin-sdk/tsconfig.plugin.json",
+  "compilerOptions": {
+    // A plugin repository has its own node_modules and needs none of this; the
+    // sample borrows the packages installed for the shell.
+    "baseUrl": ".",
+    "typeRoots": ["../../../src/frontend/node_modules/@types"],
+    "paths": {
+      "*": [
+        "../../../src/frontend/node_modules/@types/*",
+        "../../../src/frontend/node_modules/*"
+      ]
+    }
+  },
+  "include": ["src", "../../../packages/plugin-sdk/types"]
+}

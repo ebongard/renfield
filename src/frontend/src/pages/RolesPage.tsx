@@ -3,7 +3,7 @@
  *
  * Admin page for managing roles and permissions.
  */
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import type { FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../context/AuthContext';
@@ -22,6 +22,7 @@ import {
   useCreateRole,
   useUpdateRole,
   useDeleteRole,
+  usePluginPermissionsQuery,
   type Role,
 } from '../api/resources/roles';
 
@@ -32,6 +33,8 @@ interface PermissionCategoryDef {
   description: string;
   permissions: string[];
   feature?: string;
+  /** Set for a category built from a loaded plugin's permissions (#1742). */
+  plugin?: string;
 }
 
 interface RoleFormData {
@@ -90,12 +93,14 @@ const PERMISSION_CATEGORIES: Record<string, PermissionCategoryDef> = {
 
 // Map a permission code ('kb.none') to its i18n description key, with the
 // English PERMISSION_DESCRIPTIONS entry as the t() fallback.
+// A plugin permission is described by the API (`reported`), not by the shell.
 const permDescription = (
   t: (key: string, opts?: Record<string, unknown>) => string,
   perm: string,
+  reported: Record<string, string> = {},
 ): string =>
   t(`roles.permDesc.${perm.replace(/\./g, '_')}`, {
-    defaultValue: PERMISSION_DESCRIPTIONS[perm] ?? perm,
+    defaultValue: PERMISSION_DESCRIPTIONS[perm] ?? reported[perm] ?? perm,
   });
 
 // Permission descriptions
@@ -125,6 +130,24 @@ export default function RolesPage() {
   const { t } = useTranslation();
   const { isFeatureEnabled } = useAuth();
   const { confirm, ConfirmDialogComponent } = useConfirmDialog();
+
+  // Permissions of loaded plugins come from the API, one category per plugin
+  // (#1742) -- whether or not the instance serves plugin pages. Without
+  // plugins the API reports none and the list is the fixed one.
+  const { data: pluginPermissions } = usePluginPermissionsQuery();
+  const categories = useMemo(() => {
+    const all: Record<string, PermissionCategoryDef> = { ...PERMISSION_CATEGORIES };
+    for (const { plugin, value } of pluginPermissions ?? []) {
+      const key = `plugin:${plugin}`;
+      all[key] ??= { slug: key, description: '', permissions: [], plugin };
+      all[key].permissions.push(value);
+    }
+    return all;
+  }, [pluginPermissions]);
+  const reportedDescriptions = useMemo(
+    () => Object.fromEntries((pluginPermissions ?? []).map(({ value, description }) => [value, description])),
+    [pluginPermissions],
+  );
 
   const rolesQuery = useRolesQuery();
   const roles = rolesQuery.data ?? [];
@@ -181,7 +204,7 @@ export default function RolesPage() {
     });
     // Expand all categories for new role
     const expanded: Record<string, boolean> = {};
-    Object.keys(PERMISSION_CATEGORIES).forEach((cat) => {
+    Object.keys(categories).forEach((cat) => {
       expanded[cat] = true;
     });
     setExpandedCategories(expanded);
@@ -198,7 +221,7 @@ export default function RolesPage() {
     });
     // Expand categories that have selected permissions
     const expanded: Record<string, boolean> = {};
-    Object.entries(PERMISSION_CATEGORIES).forEach(([cat, { permissions }]) => {
+    Object.entries(categories).forEach(([cat, { permissions }]) => {
       expanded[cat] = permissions.some((p) => role.permissions.includes(p));
     });
     setExpandedCategories(expanded);
@@ -217,7 +240,7 @@ export default function RolesPage() {
 
   // Select all in category
   const selectAllInCategory = (category: string) => {
-    const categoryPermissions = PERMISSION_CATEGORIES[category].permissions;
+    const categoryPermissions = categories[category].permissions;
     setFormData((prev) => {
       const newPermissions = [...prev.permissions];
       categoryPermissions.forEach((p) => {
@@ -231,7 +254,7 @@ export default function RolesPage() {
 
   // Clear all in category
   const clearCategory = (category: string) => {
-    const categoryPermissions = PERMISSION_CATEGORIES[category].permissions;
+    const categoryPermissions = categories[category].permissions;
     setFormData((prev) => ({
       ...prev,
       permissions: prev.permissions.filter((p) => !categoryPermissions.includes(p)),
@@ -287,7 +310,7 @@ export default function RolesPage() {
 
   // Get count of permissions in category
   const getCategoryPermissionCount = (category: string, permissions: string[]): number => {
-    const categoryPerms = PERMISSION_CATEGORIES[category].permissions;
+    const categoryPerms = categories[category].permissions;
     return permissions.filter(p => categoryPerms.includes(p)).length;
   };
 
@@ -362,7 +385,7 @@ export default function RolesPage() {
                     )}
                     <div className="flex flex-wrap gap-1 mt-2">
                       {role.permissions.slice(0, 5).map((perm) => (
-                        <span key={perm} title={permDescription(t, perm)}>
+                        <span key={perm} title={permDescription(t, perm, reportedDescriptions)}>
                           <Badge color="gray">{perm}</Badge>
                         </span>
                       ))}
@@ -449,9 +472,9 @@ export default function RolesPage() {
             </div>
 
             <div className="space-y-2 max-h-96 overflow-y-auto pr-2">
-              {Object.entries(PERMISSION_CATEGORIES).filter(([, { feature }]) =>
+              {Object.entries(categories).filter(([, { feature }]) =>
                 !feature || isFeatureEnabled(feature)
-              ).map(([category, { slug, description, permissions }]) => {
+              ).map(([category, { slug, description, permissions, plugin }]) => {
                 const isExpanded = expandedCategories[category];
                 const selectedCount = getCategoryPermissionCount(category, formData.permissions);
 
@@ -470,8 +493,8 @@ export default function RolesPage() {
                           <ChevronRight className="w-4 h-4 text-gray-500 dark:text-gray-400" />
                         )}
                         <div className="text-left">
-                          <p className="text-gray-900 dark:text-white font-medium">{t(`roles.categories.${slug}.name`, { defaultValue: category })}</p>
-                          <p className="text-gray-400 dark:text-gray-500 text-xs">{t(`roles.categories.${slug}.description`, { defaultValue: description })}</p>
+                          <p className="text-gray-900 dark:text-white font-medium">{plugin ? t('roles.pluginCategory', { plugin }) : t(`roles.categories.${slug}.name`, { defaultValue: category })}</p>
+                          <p className="text-gray-400 dark:text-gray-500 text-xs">{plugin ? t('roles.pluginCategoryDescription') : t(`roles.categories.${slug}.description`, { defaultValue: description })}</p>
                         </div>
                       </div>
                       <span className={`text-sm px-2 py-0.5 rounded ${
@@ -520,7 +543,7 @@ export default function RolesPage() {
                               <div>
                                 <p className="text-gray-900 dark:text-white text-sm font-medium">{perm}</p>
                                 <p className="text-gray-400 dark:text-gray-500 text-xs">
-                                  {permDescription(t, perm)}
+                                  {permDescription(t, perm, reportedDescriptions)}
                                 </p>
                               </div>
                             </label>

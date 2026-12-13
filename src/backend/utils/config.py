@@ -1621,6 +1621,14 @@ class Settings(BaseSettings):
     # plugin sets the binding. Matched by spec.startswith(prefix).
     plugin_mcp_bindings: str = ""
 
+    # Plugin pages (#1742): a loaded plugin may ship a built web UI that the
+    # shell loads at runtime. Off (default): GET /api/plugins/ui and
+    # /api/plugins/<id>/ui/<file> answer 404 and /api/config/features reports
+    # plugin_ui_enabled=false, so the shell asks for nothing. Independent of
+    # this flag: plugin permissions and plugin migration chains, which a plugin
+    # without a page needs too. See docs/PLUGIN_UI.md.
+    plugin_ui_enabled: bool = False
+
     # === Deployment environment ===
     # Deployment posture marker: "development" (default) | "dev" | "test" |
     # "staging" | "production" | "prod". Read by the security validators below —

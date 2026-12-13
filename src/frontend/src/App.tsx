@@ -8,6 +8,7 @@ import ProtectedRoute, { AdminRoute } from './components/ProtectedRoute';
 import RedirectPreserving from './components/RedirectPreserving';
 import { useFeatureFlags } from './api/resources/brain';
 import { useUserEvents } from './hooks/useUserEvents';
+import { usePluginUi } from './plugins/usePluginUi';
 import ChatPage from './pages/ChatPage';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
@@ -92,6 +93,10 @@ function AppRoutes() {
   useUserEvents({
     enabled: (featureFlags?.user_events_enabled ?? false) && (!authEnabled || isAuthenticated),
   });
+
+  // Pages contributed by backend plugins at runtime (#1742). Empty unless the
+  // backend announces plugin UI support; then one route per manifest entry.
+  const pluginUi = usePluginUi();
 
   return (
     <Routes>
@@ -413,6 +418,7 @@ function AppRoutes() {
                 <AdminCuratorPage />
               </AdminRoute>
             } />
+            {pluginUi.wiring?.pluginRoutes(pluginUi.entries)}
           </Routes>
         </Layout>
       } />

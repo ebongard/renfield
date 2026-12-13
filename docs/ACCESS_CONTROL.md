@@ -847,6 +847,8 @@ curl -X POST http://localhost:8000/api/roles \
 
 Der Endpoint `GET /api/roles/permissions/all` liefert auch dynamische MCP-Permissions basierend auf den aktuell verbundenen MCP-Servern. Diese werden im Rollen-Editor im Frontend angezeigt.
 
+The same endpoint lists the permissions registered by loaded plugins (#1742), each with the declaring plugin's id in a `plugin` field. The role API accepts such a string only while its plugin is loaded; nothing implies it, `admin` included. On `PATCH /api/roles/{id}` a string the role already carries is kept if it has the form of a plugin permission (`<id>.<name>` with an id that is no core prefix), so a role outlives the removal of a plugin; any other unknown string is still `400 Invalid permission`. See [`PLUGIN_UI.md`](PLUGIN_UI.md#permissions).
+
 ### Satellite Voice Auth
 
 Bei Satellites wird die Permission des erkannten Sprechers verwendet:

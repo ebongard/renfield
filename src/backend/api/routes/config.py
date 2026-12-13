@@ -171,6 +171,9 @@ class FeatureFlags(BaseModel):
     # Calls Renfield answered itself (#1696): the /calls page. Only where the agent is on (an
     # instance with telephony but no agent has no calls to show) and with auth (403 without).
     telephony_calls_enabled: bool = False
+    # Plugin pages (#1742): on => the shell requests GET /api/plugins/ui and mounts
+    # the pages it lists. Off => no request, no route. See utils/config.py::plugin_ui_enabled.
+    plugin_ui_enabled: bool = False
 
 
 @router.get("/features", response_model=FeatureFlags)
@@ -210,4 +213,5 @@ async def get_features(
         telephony_outbound_enabled=telephony_outbound_active(),
         telephony_calls_enabled=bool(settings.telephony_enabled and settings.telephony_inbound_agent_enabled
                                      and settings.auth_enabled),
+        plugin_ui_enabled=settings.plugin_ui_enabled,
     )

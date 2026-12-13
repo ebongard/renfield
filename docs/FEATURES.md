@@ -1401,6 +1401,8 @@ PLUGIN_REQUIRED=true
 
 **Key files:** `utils/hooks.py`, `api/lifecycle.py` (Plugin-Loading)
 
+**Beyond hooks (#1742):** a plugin can also register permissions of its own, a migration chain of its own and a pre-built page that the shell loads at runtime (`PLUGIN_UI_ENABLED`, default off) — see [`PLUGIN_UI.md`](PLUGIN_UI.md).
+
 > **Hinweis:** Hooks sind für tiefe Integrationen gedacht (Kontext-Injektion, Post-Processing, Custom Routes). Für einfache Tool-Integrationen bleiben MCP-Server der bevorzugte Weg.
 
 ---

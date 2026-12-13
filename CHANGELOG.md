@@ -9,6 +9,7 @@ Alle markanten Änderungen an Renfield, seit Release `v1.2.0`. Format lehnt sich
 ## [Unreleased]
 
 ### Hinzugefügt
+- **Plugin-Seiten zur Laufzeit (#1742).** Ein Plugin-Paket kann eine vorgebaute Seite mitbringen, die die Oberfläche nachlädt (`PLUGIN_UI_ENABLED`, Standard `false`): Manifest `GET /api/plugins/ui`, Auslieferung unter `/api/plugins/<id>/ui/`, Host-Schnittstelle v1 und Bau-Vorgabe in `packages/plugin-sdk`. Plugins melden eigene Berechtigungen an, die die Rollenverwaltung annimmt und anzeigt, und eigene Migrationsketten, die der Migrationsjob nach der Kernkette fährt und das Deploy-Tor mitprüft. Geändert für Instanzen ohne Plugin: `PATCH /api/roles/{id}` behält eine bereits gehaltene, plugin-förmige Berechtigung eines nicht geladenen Plugins, statt mit 400 zu antworten. Beschreibung: `docs/PLUGIN_UI.md`.
 - **`PLUGIN_REQUIRED` (#1740).** Mit `true` bricht ein Start-Plugin, das nicht lädt, den Start ab, statt geloggt und übersprungen zu werden; die Fehlermeldung nennt jeden fehlgeschlagenen Spec. Standard `false`, Verhalten unverändert.
 
 ## [v2.25.0] — 2026-12-07

@@ -1,38 +1,27 @@
+/*
+  Cascade layer for the design-token fallbacks of plugin pages (#1742), declared
+  before every other layer so that it has the LOWEST priority. A plugin's
+  stylesheet carries the values of the tokens it uses in this layer: they apply
+  only where the shell's own stylesheet does not define the token (Tailwind
+  emits only the tokens the shell uses), and can never override a shell token.
+  Empty unless a plugin page was opened.
+*/
+@layer renfield-plugin-tokens;
+
 @import 'tailwindcss';
+/* Design tokens (@theme) and the dark variant; shared with plugin pages. */
+@import './theme/tokens.css';
 
-@custom-variant dark (&:where([class~="dark"], [class~="dark"] *));
-
-@theme {
-  --font-display: 'Cormorant Variable', Georgia, 'Times New Roman', serif;
-  --font-sans: 'DM Sans Variable', system-ui, -apple-system, sans-serif;
-
-  /* Primary: Crimson based on brand #C41E3A */
-  --color-primary-50: #fef2f3;
-  --color-primary-100: #fde6e8;
-  --color-primary-200: #fbd0d5;
-  --color-primary-300: #f7a4ae;
-  --color-primary-400: #f06e7e;
-  --color-primary-500: #e63e54;
-  --color-primary-600: #c41e3a;
-  --color-primary-700: #a5162f;
-  --color-primary-800: #8a162c;
-  --color-primary-900: #76162b;
-
-  /* Accent: Cyan based on brand #00FFD0 */
-  --color-accent-50: #edfff9;
-  --color-accent-100: #d5fff1;
-  --color-accent-200: #aefee4;
-  --color-accent-300: #71fbd0;
-  --color-accent-400: #00ffd0;
-  --color-accent-500: #00e4b8;
-  --color-accent-600: #00ba98;
-  --color-accent-700: #00937c;
-  --color-accent-800: #007464;
-  --color-accent-900: #005f53;
-
-  /* Cream (from logo text) */
-  --color-cream: #f0e6d3;
-}
+/*
+  Component classes the host contract promises to plugin pages (#1742). A
+  plugin's stylesheet does not define them; it relies on this stylesheet. A
+  class defined with @utility is only emitted while some shell source uses it,
+  so the promised ones are listed here and stay in the build even when the
+  shell itself stops using one. The list mirrors
+  plugins/sdk/contract-classes.json; a test holds the two together and checks
+  the compiled stylesheet.
+*/
+@source inline("card input input-error btn btn-primary btn-secondary btn-danger btn-success btn-ghost");
 
 /*
   Edition overlay: pro deploys (e.g. Reva white-label for X-IDRA) drift

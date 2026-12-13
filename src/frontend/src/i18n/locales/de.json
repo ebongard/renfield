@@ -1261,6 +1261,8 @@
     "permissions": "Berechtigungen",
     "selected": "{{count}} ausgewählt",
     "selectAll": "Alle auswählen",
+    "pluginCategory": "Erweiterung „{{plugin}}“",
+    "pluginCategoryDescription": "Berechtigungen dieser Erweiterung",
     "clear": "Leeren",
     "systemRole": "Systemrolle",
     "systemRoleInfo": "Dies ist eine Systemrolle. Du kannst Berechtigungen ändern, aber nicht umbenennen oder löschen.",
@@ -1891,6 +1893,17 @@
     "validationError": "Validierungsfehler",
     "couldNotProcess": "Entschuldigung, es gab einen Fehler bei der Verarbeitung deiner Anfrage.",
     "connectionInterrupted": "Die Verbindung wurde während der Antwort unterbrochen. Bitte versuche es erneut."
+  },
+  "plugins": {
+    "loading": "Seite wird geladen",
+    "loadFailedTitle": "Seite konnte nicht geladen werden",
+    "loadFailedBody": "Diese Seite stammt von einer Erweiterung und ist gerade nicht erreichbar. Bitte versuche es gleich noch einmal.",
+    "retry": "Erneut versuchen",
+    "incompatibleTitle": "Erweiterung nicht kompatibel",
+    "incompatibleBody": "Die Erweiterung „{{plugin}}“ wurde für die Schnittstellenversion {{pluginApiVersion}} gebaut, diese Oberfläche bietet Version {{hostApiVersion}}. Die Seite wird deshalb nicht geladen.",
+    "reloadTitle": "Neu laden erforderlich",
+    "reloadBody": "Ein Teil der Oberfläche konnte nicht geladen werden – meist, weil Renfield aktualisiert wurde, während dieser Tab geöffnet war. Lade die Oberfläche neu, um die Seite zu öffnen.",
+    "reload": "Oberfläche neu laden"
   },
   "errorBoundary": {
     "title": "Etwas ist schiefgelaufen",

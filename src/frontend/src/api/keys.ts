@@ -38,6 +38,8 @@ export const keys = {
     all: ['roles'] as const,
     list: () => ['roles', 'list'] as const,
     detail: (id: number) => ['roles', 'detail', id] as const,
+    /** Assignable permissions that loaded plugins contribute (#1742). */
+    pluginPermissions: () => ['roles', 'plugin-permissions'] as const,
   },
   rooms: {
     all: ['rooms'] as const,
@@ -189,6 +191,11 @@ export const keys = {
   config: {
     all: ['config'] as const,
     features: () => ['config', 'features'] as const,
+  },
+  plugins: {
+    all: ['plugins'] as const,
+    /** The plugin UI manifest; filtered per caller by the backend, so keyed by user. */
+    ui: (userId: number | null) => ['plugins', 'ui', userId] as const,
   },
   maintenance: {
     all: ['maintenance'] as const,

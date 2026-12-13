@@ -1261,6 +1261,8 @@
     "permissions": "Permissions",
     "selected": "{{count}} selected",
     "selectAll": "Select all",
+    "pluginCategory": "Extension \"{{plugin}}\"",
+    "pluginCategoryDescription": "Permissions of this extension",
     "clear": "Clear",
     "systemRole": "System Role",
     "systemRoleInfo": "This is a system role. You can modify its permissions but cannot rename or delete it.",
@@ -1891,6 +1893,17 @@
     "validationError": "Validation error",
     "couldNotProcess": "Sorry, there was an error processing your request.",
     "connectionInterrupted": "The connection was interrupted during the response. Please try again."
+  },
+  "plugins": {
+    "loading": "Loading page",
+    "loadFailedTitle": "The page could not be loaded",
+    "loadFailedBody": "This page comes from an extension and cannot be reached right now. Please try again in a moment.",
+    "retry": "Try again",
+    "incompatibleTitle": "Extension not compatible",
+    "incompatibleBody": "The extension \"{{plugin}}\" was built for interface version {{pluginApiVersion}}; this interface provides version {{hostApiVersion}}. The page is therefore not loaded.",
+    "reloadTitle": "Reload required",
+    "reloadBody": "A part of the interface could not be loaded – usually because Renfield was updated while this tab was open. Reload the interface to open the page.",
+    "reload": "Reload the interface"
   },
   "errorBoundary": {
     "title": "Something went wrong",

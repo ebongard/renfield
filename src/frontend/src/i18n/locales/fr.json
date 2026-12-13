@@ -1266,6 +1266,8 @@
     "permissions": "Autorisations",
     "selected": "Sélection\u00a0: {{count}}",
     "selectAll": "Tout sélectionner",
+    "pluginCategory": "Extension «\u00a0{{plugin}}\u00a0»",
+    "pluginCategoryDescription": "Autorisations de cette extension",
     "clear": "Effacer",
     "systemRole": "Rôle système",
     "systemRoleInfo": "Il s'agit d'un rôle système. Vous pouvez modifier ses autorisations, mais pas le renommer ni le supprimer.",
@@ -1898,6 +1900,17 @@
     "validationError": "Erreur de validation",
     "couldNotProcess": "Désolé, une erreur s'est produite lors du traitement de votre demande.",
     "connectionInterrupted": "La connexion a été interrompue pendant la réponse. Veuillez réessayer."
+  },
+  "plugins": {
+    "loading": "Chargement de la page",
+    "loadFailedTitle": "Impossible de charger la page",
+    "loadFailedBody": "Cette page provient d'une extension et n'est pas joignable pour le moment. Veuillez réessayer dans un instant.",
+    "retry": "Réessayer",
+    "incompatibleTitle": "Extension incompatible",
+    "incompatibleBody": "L'extension « {{plugin}} » a été conçue pour la version {{pluginApiVersion}} de l'interface ; cette interface fournit la version {{hostApiVersion}}. La page n'est donc pas chargée.",
+    "reloadTitle": "Rechargement nécessaire",
+    "reloadBody": "Une partie de l'interface n'a pas pu être chargée – le plus souvent parce que Renfield a été mis à jour pendant que cet onglet était ouvert. Rechargez l'interface pour ouvrir la page.",
+    "reload": "Recharger l'interface"
   },
   "errorBoundary": {
     "title": "Une erreur s'est produite",

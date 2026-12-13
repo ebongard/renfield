@@ -14,8 +14,12 @@
 #   4. write the tags into .env (RENFIELD_BACKEND_IMAGE / RENFIELD_FRONTEND_IMAGE)
 #   5. GATE: Alembic head IN THE NEW IMAGE against `alembic current` of the
 #      instance database. Differ without --migrate -> abort and put the old
-#      .env back. An unreadable probe never passes.
-#   6. (--migrate) `alembic upgrade head` with the new image, BEFORE the restart
+#      .env back. An unreadable probe never passes. Then the same per
+#      migration chain of every plugin the instance loads (#1742; the
+#      judgement is bin/lib/plugin-migration-gate.sh, shared with
+#      bin/deploy-production.sh).
+#   6. (--migrate) `alembic upgrade head` with the new image, BEFORE the
+#      restart; then `python -m utils.plugin_migrations upgrade`
 #   7. `up -d`, wait for the backend healthcheck, /health/ready from inside,
 #      error count in the logs of backend + workers
 #   8. (--prune-old) remove Renfield images on the target other than the new
@@ -42,6 +46,8 @@
 set -euo pipefail
 
 BUILD_HOST="${RENFIELD_BUILD_HOST:-evdb@192.168.1.159}"
+# shellcheck source=lib/plugin-migration-gate.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/plugin-migration-gate.sh"
 
 # --- args -------------------------------------------------------------------
 TARGET="" DIR="" COMPOSE_FILE="" ENV_SCRIPT="" BACKEND_TAG="" FRONTEND_TAG=""
@@ -61,7 +67,7 @@ while [[ $# -gt 0 ]]; do
     --migrate)       DO_MIGRATE=1; shift ;;
     --prune-old)     PRUNE_OLD=1; shift ;;
     --dry-run)       DRY_RUN=1; shift ;;
-    -h|--help)       sed -n '2,41p' "$0"; exit 0 ;;
+    -h|--help)       sed -n '2,45p' "$0"; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
 done
@@ -133,6 +139,14 @@ case "$STEP" in
     dc run --rm --no-deps -T backend alembic current ;;
   migrate)
     dc run --rm --no-deps -T backend alembic upgrade head ;;
+  # The plugin chains (#1742). All three run the NEW image with the instance's
+  # environment, so they see the plugins the instance names.
+  plugin-describe)
+    dc run --rm --no-deps -T backend python -m utils.plugin_migrations describe ;;
+  plugin-current)
+    dc run --rm --no-deps -T backend python -m utils.plugin_migrations current ;;
+  plugin-migrate)
+    dc run --rm --no-deps -T backend python -m utils.plugin_migrations upgrade ;;
   up)
     dc up -d
     cid=$(dc ps -q backend)
@@ -258,6 +272,24 @@ else
     db_rev=$(on_target current 2>/dev/null | first_rev || true)
     [[ "$db_rev" == "$img_head" ]] || restore_and_die "after the upgrade the database is at '${db_rev:-?}', not $img_head"
     echo "  database now: $db_rev"
+  fi
+
+  # --- 5b/6b. the plugin chains, after the core chain -------------------------
+  plugin_img_out=$(on_target plugin-describe 2>&1 || true)
+  plugin_gate_read_image "$plugin_img_out" \
+    || restore_and_die "$PLUGIN_GATE_REASON — .env restored, nothing restarted"
+  if [[ -n "$PLUGIN_GATE_TABLES" ]]; then
+    plugin_db_out=$(on_target plugin-current 2>&1 || true)
+    plugin_gate_compare "$plugin_db_out" "$DO_MIGRATE" \
+      || restore_and_die "$PLUGIN_GATE_REASON — .env restored, nothing restarted"
+    if [[ $PLUGIN_GATE_PENDING == 1 ]]; then
+      log "plugin chains: upgrade (new image, before the restart)"
+      on_target plugin-migrate || restore_and_die "plugin migration failed — .env restored, nothing restarted"
+      # Asked again WITHOUT --migrate: now every chain has to be at its head.
+      plugin_db_out=$(on_target plugin-current 2>&1 || true)
+      plugin_gate_compare "$plugin_db_out" 0 \
+        || restore_and_die "after the plugin upgrade: $PLUGIN_GATE_REASON"
+    fi
   fi
 fi
 
