@@ -20,6 +20,7 @@ from models.database import (
     ATOM_TYPE_KG_EDGE,
     ATOM_TYPE_KG_NODE,
     EMBEDDING_DIMENSION,
+    KG_DESCRIPTION_SOURCE_DOCUMENT,
     KG_ENTITY_TYPES,
     TIER_PUBLIC,
     TIER_SELF,
@@ -29,6 +30,7 @@ from models.database import (
 from services.atom_owner import AtomOwnerResolverMixin
 from services.contact_point_tier import recompute_entity_contact_point_tiers
 from services.contact_points import delete_entity_contact_points, reparent_contact_points
+from services.kg_description_proposals import KgDescriptionProposalService, ProposalSource
 from services.kg_edge_tier import (
     TURN_EDGE_CAP,
     cap_document_edges,
@@ -467,6 +469,7 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
         use_embedding: bool = True,
         source_tier: int | None = None,
         source_owner_id: int | None = None,
+        proposal_source: ProposalSource | None = None,
     ) -> KGEntity:
         """
         Resolve an entity by name, creating or merging as needed.
@@ -511,6 +514,13 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
         no extra types from the source, whatever the tiers say; a row this call
         creates under another account is created without them. ``None`` = not
         compared (single-user mode, callers that carry no content).
+
+        ``proposal_source`` (#1753): passed by the two extraction callers only
+        (turn, document). Where one of the two bars above refuses the content
+        for an EXISTING entity that is the source owner's own or ownerless, the
+        refused description / types are kept as a proposal only that owner
+        sees (``KG_DESCRIPTION_PROPOSALS_ENABLED``; off or omitted = nothing is
+        kept, exactly as before). An entity of another user never gets one.
         """
         resolved_type = entity_type if entity_type in KG_ENTITY_TYPES else "thing"
         now = datetime.now(UTC).replace(tzinfo=None)
@@ -521,16 +531,26 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
 
         source_cap = TIER_SELF if source_tier is None else int(source_tier)
 
-        def _bump(ent: KGEntity) -> KGEntity:
-            ent.mention_count = (ent.mention_count or 1) + 1
-            ent.last_seen_at = now
+        def _content_refused(ent: KGEntity) -> bool:
+            """The ONE predicate for "this entity takes no content from the source"."""
             # Content from the source never lands on an entity that is readable
-            # more widely than the source (higher tier = wider), #1747.
+            # more widely than the source (higher tier = wider), #1747 ...
             if (ent.circle_tier or 0) > source_cap:
-                return ent
+                return True
             # ... and never on an entity of another owner than the source's:
             # tier reach is per owner, the numbers do not compare (#1752).
-            if source_owner_id is not None and ent.user_id != source_owner_id:
+            return source_owner_id is not None and ent.user_id != source_owner_id
+
+        async def _bump(ent: KGEntity) -> KGEntity:
+            ent.mention_count = (ent.mention_count or 1) + 1
+            ent.last_seen_at = now
+            if _content_refused(ent):
+                # #1753: what was refused is offered to the source's owner
+                # instead of being dropped. Flag off / no source = no-op.
+                if proposal_source is not None and settings.kg_description_proposals_enabled:
+                    await self._capture_description_proposal(
+                        ent, proposal_source, description, extra, source_cap,
+                    )
                 return ent
             if description and not ent.description:
                 ent.description = description
@@ -559,7 +579,7 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
         )
         existing = (await self.db.execute(q)).scalars().first()
         if existing:
-            _bump(existing)
+            await _bump(existing)
             await self.db.flush()
             return existing
 
@@ -590,7 +610,7 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
                     select(KGEntity).where(KGEntity.id == sf_row.id)
                 )).scalar_one_or_none()
                 if ent:
-                    _bump(ent)
+                    await _bump(ent)
                     await self.db.flush()
                     return ent
 
@@ -660,7 +680,7 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
                 entity_type=resolved_type if match_entity_type else None,
             )
             if similar is not None:
-                _bump(similar)
+                await _bump(similar)
                 await self.db.flush()
                 return similar
 
@@ -747,6 +767,32 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
             await self.db.flush()
         logger.debug(f"KG: New entity '{logged_content(name)}' ({entity_type}) id={entity.id} atom_id={atom_id}")
         return entity
+
+    async def _capture_description_proposal(
+        self,
+        ent: KGEntity,
+        source: ProposalSource,
+        description: str | None,
+        types: list[str],
+        source_tier: int,
+    ) -> None:
+        """Keep refused content as an owner-only proposal (#1753); never fails the resolve."""
+        try:
+            owner_id = source.owner_id
+            if owner_id is None and not settings.auth_enabled:
+                # Single-user mode: the account new entities are filed under.
+                owner_id = await self._resolve_owner_user_id(None)
+            async with self.db.begin_nested():
+                await KgDescriptionProposalService(self.db).capture(
+                    entity=ent,
+                    source=ProposalSource(
+                        kind=source.kind, owner_id=owner_id,
+                        document_id=source.document_id, conversation_id=source.conversation_id,
+                    ),
+                    description=description, types=types, source_tier=source_tier,
+                )
+        except Exception as e:
+            logger.warning(f"KG: description proposal for entity {ent.id} not kept: {type(e).__name__}")
 
     async def _find_similar_entity(
         self,
@@ -1089,6 +1135,8 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
         # raises visibility. Then every survivor value recomputes LEAST(entity, source).
         await reparent_contact_points(self.db, loser_id=lid, winner_id=wid)
         await recompute_entity_contact_point_tiers(self.db, wid)
+        # #1753: open description proposals follow the survivor (kg_description_proposals).
+        await KgDescriptionProposalService(self.db).repoint_after_merge(lid, wid)
         # keep the survivor's own kg_node atom policy in lockstep with merged_tier.
         # CAST(:t AS INTEGER): json_build_object is VARIADIC "any", so asyncpg
         # can't infer a bare param's type -> IndeterminateDatatypeError ($1).
@@ -1114,6 +1162,29 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
     # =========================================================================
     # Extract from Conversation
     # =========================================================================
+
+    async def _turn_proposal_source(
+        self, user_id: int | None, session_id: str | None,
+    ) -> ProposalSource | None:
+        """The conversation a turn's refused descriptions are anchored to (#1753).
+
+        None = nothing may be proposed: flag off, a turn without a stored
+        conversation (no delete anchor), or -- with auth on -- without identity.
+        """
+        if not settings.kg_description_proposals_enabled or not session_id:
+            return None
+        if user_id is None and settings.auth_enabled:
+            return None
+        from models.database import KG_DESCRIPTION_SOURCE_TURN, Conversation
+
+        conversation_id = (await self.db.execute(
+            select(Conversation.id).where(Conversation.session_id == session_id)
+        )).scalar_one_or_none()
+        if conversation_id is None:
+            return None
+        return ProposalSource(
+            kind=KG_DESCRIPTION_SOURCE_TURN, owner_id=user_id, conversation_id=int(conversation_id),
+        )
 
     async def extract_and_save(
         self,
@@ -1184,6 +1255,8 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
         entities_data = extracted.get("entities", [])
         relations_data = extracted.get("relations", [])
 
+        proposal_source = await self._turn_proposal_source(user_id, session_id)
+
         # Resolve entities (with validation filter)
         entity_map: dict[str, KGEntity] = {}  # name -> entity
         saved_entities = []
@@ -1212,6 +1285,7 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
             entity = await self.resolve_entity(
                 name, etype, user_id, user_role, desc, extra_types=extra_types or None,
                 source_tier=TURN_EDGE_CAP, source_owner_id=user_id,
+                proposal_source=proposal_source,
             )
             entity_map[name.lower()] = entity
             saved_entities.append(entity)
@@ -1320,6 +1394,7 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
         source_ref: str | None = None,
         lang: str = "de",
         tier_cap: int | None = None,
+        proposal_source: ProposalSource | None = None,
     ) -> tuple[list[KGEntity], list[KGRelation]]:
         """Extract entities and relations from a free-text passage (e.g. document chunk).
 
@@ -1408,6 +1483,7 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
             entity = await self.resolve_entity(
                 name, etype, user_id, user_role, desc, extra_types=extra_types or None,
                 source_tier=tier_cap, source_owner_id=user_id,
+                proposal_source=proposal_source,
             )
             entity_map[name.lower()] = entity
             saved_entities.append(entity)
@@ -1486,6 +1562,7 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
         source_ref: str | None = None,
         lang: str = "de",
         tier_cap: int | None = None,
+        proposal_source: ProposalSource | None = None,
     ) -> tuple[list[KGEntity], list[KGRelation]]:
         """Extract entities and relations from multiple text chunks sequentially.
 
@@ -1499,7 +1576,7 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
             try:
                 entities, relations = await self.extract_from_text(
                     chunk_text, user_id=user_id, source_ref=source_ref, lang=lang,
-                    tier_cap=tier_cap,
+                    tier_cap=tier_cap, proposal_source=proposal_source,
                 )
                 all_entities.extend(entities)
                 all_relations.extend(relations)
@@ -2225,6 +2302,10 @@ async def kg_post_document_ingest_hook(
             await svc.extract_from_chunks(
                 chunks, user_id=user_id, source_ref=source_ref, lang=lang,
                 tier_cap=await _source_tier_cap(db, document_id),
+                # #1753: only a stored document anchors a proposal (a chat upload has none).
+                proposal_source=ProposalSource(
+                    kind=KG_DESCRIPTION_SOURCE_DOCUMENT, owner_id=user_id, document_id=int(document_id),
+                ) if document_id and settings.kg_description_proposals_enabled else None,
             )
             if document_id:
                 # Extraction takes minutes; the document may have been made more

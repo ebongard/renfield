@@ -2244,6 +2244,38 @@
         "undecidable_other": "This cluster holds {{count}} pairs that may be two different things. Decide them first: {{pairs}}"
       }
     },
+    "descriptionProposals": {
+      "sectionTitle": "Description proposals",
+      "intro": "From a private source: these details are not on the shared entity yet. Only you see them until you approve.",
+      "visibleTo": "Visible to: {{tier}}",
+      "proposedText": "Proposed description",
+      "edit": "Edit",
+      "editLabel": "Edit the description for {{name}}",
+      "resetEdit": "Reset",
+      "proposedTypes": "Proposed types",
+      "typeOn": "{{type}} – will be added",
+      "typeOff": "{{type}} – will not be added",
+      "source": {
+        "turn": "from a conversation",
+        "turnDated": "from a conversation on {{date}}",
+        "document": "from a document",
+        "documentTitled": "from the document “{{title}}”"
+      },
+      "afterApproval": "After approval, everyone who sees this entity sees the text.",
+      "afterApprovalTypes": "After approval, everyone who sees this entity sees the types.",
+      "reject": "Reject",
+      "approve": "Approve",
+      "errors": {
+        "not_found": "This proposal is no longer open.",
+        "description_present": "The entity has a description by now. The text was not applied.",
+        "entity_gone": "The entity no longer exists. The proposal is closed.",
+        "description_generic": "This description says nothing about the person. Please be more specific.",
+        "description_empty": "The description is empty.",
+        "description_too_long": "The description is too long (1000 characters at most).",
+        "nothing_to_apply": "Nothing is selected to apply.",
+        "generic": "The proposal could not be applied."
+      }
+    },
     "settingsTitle": "Circles & Members",
     "settingsSubtitle": "Manage your tiers and who is invited into each.",
     "defaultCaptureTier": "Default capture tier",

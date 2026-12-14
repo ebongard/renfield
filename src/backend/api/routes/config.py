@@ -166,6 +166,8 @@ class FeatureFlags(BaseModel):
     notification_bell_enabled: bool = False
     # Contact points on KG entities (#1240). Off => drawer section hidden, routes 404.
     contact_points_enabled: bool = False
+    # Description proposals for shared entities (#1753). Off => section absent, routes 404.
+    kg_description_proposals_enabled: bool = False
     # Outbound calls (#1683): the "own number for calls" card on the account page.
     telephony_outbound_enabled: bool = False
     # Calls Renfield answered itself (#1696): the /calls page. Only where the agent is on (an
@@ -210,6 +212,7 @@ async def get_features(
         push_notifications_enabled=push_active(),
         notification_bell_enabled=settings.notification_bell_enabled,
         contact_points_enabled=settings.contact_points_enabled,
+        kg_description_proposals_enabled=settings.kg_description_proposals_enabled,
         telephony_outbound_enabled=telephony_outbound_active(),
         telephony_calls_enabled=bool(settings.telephony_enabled and settings.telephony_inbound_agent_enabled
                                      and settings.auth_enabled),

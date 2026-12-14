@@ -170,3 +170,23 @@ async def test_features_reports_the_instance_half_of_the_voice_preconditions(
         app.dependency_overrides.clear()
     assert resp.status_code == 200
     assert resp.json()[flag] is enabled
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_features_reports_kg_description_proposals_flag(monkeypatch, enabled):
+    """#1753: the review section for description proposals is bound to this flag."""
+    monkeypatch.setattr(settings, "kg_description_proposals_enabled", enabled)
+    from main import app
+    _auth_default(app)
+    try:
+        async with await _client(app) as c:
+            resp = await c.get("/api/config/features")
+    finally:
+        app.dependency_overrides.clear()
+    assert resp.status_code == 200
+    assert resp.json()["kg_description_proposals_enabled"] is enabled
+
+
+def test_kg_description_proposals_are_dark_by_default():
+    from utils.config import Settings
+    assert Settings.model_fields["kg_description_proposals_enabled"].default is False

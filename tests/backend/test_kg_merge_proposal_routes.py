@@ -102,3 +102,29 @@ class TestRouteRegistration:
         # literal segment that a path parameter could swallow.
         assert "/merge-proposals/cluster" in paths
         assert "POST" in paths["/merge-proposals/cluster"]
+
+    def test_description_proposal_routes_registered_and_kg_view_gated(self):
+        """#1753: list / approve / reject, each behind KG_VIEW -- and nothing else
+        (no count, no "ignore", no admin listing)."""
+        from models.permissions import Permission
+
+        mine = {
+            r.path: r for r in router.routes
+            if getattr(r, "path", "").startswith("/description-proposals")
+        }
+        assert set(mine) == {
+            "/description-proposals",
+            "/description-proposals/{proposal_id}/approve",
+            "/description-proposals/{proposal_id}/reject",
+        }
+        assert mine["/description-proposals"].methods == {"GET"}
+        for path, route in mine.items():
+            if path != "/description-proposals":
+                assert route.methods == {"POST"}
+            gates = [
+                cell.cell_contents
+                for dep in route.dependant.dependencies
+                for cell in (getattr(dep.call, "__closure__", None) or ())
+                if isinstance(cell.cell_contents, Permission)
+            ]
+            assert gates == [Permission.KG_VIEW], (path, gates)

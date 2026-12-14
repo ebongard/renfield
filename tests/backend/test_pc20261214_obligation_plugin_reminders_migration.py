@@ -235,4 +235,7 @@ def test_revision_continues_the_single_head():
     assert len(mig.revision) <= 32, "alembic_version.version_num is VARCHAR(32)"
     script = ScriptDirectory(str(Path(_db.__file__).resolve().parents[1] / "alembic"))
     heads = script.get_heads()
-    assert heads == [mig.revision], heads
+    # One head, and this revision on the path to it (a later migration, #1753,
+    # chains after it -- being the head itself is not the invariant).
+    assert len(heads) == 1, heads
+    assert mig.revision in {r.revision for r in script.iterate_revisions(heads[0], "base")}

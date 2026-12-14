@@ -1157,6 +1157,8 @@ class TestDocumentIngestHook:
                 lang="de",
                 # #1625: no such document in the test DB -> fail-closed cap 0.
                 tier_cap=0,
+                # #1753: flag off -> nothing is offered as a proposal.
+                proposal_source=None,
             )
 
     @pytest.mark.unit
@@ -1187,6 +1189,8 @@ class TestDocumentIngestHook:
                 lang="de",
                 # #1625: a chat upload has no document -> owner only.
                 tier_cap=0,
+                # #1753: flag off -> nothing is offered as a proposal.
+                proposal_source=None,
             )
 
     @pytest.mark.unit

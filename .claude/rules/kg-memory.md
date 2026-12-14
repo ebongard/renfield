@@ -52,6 +52,26 @@ exact name → surface-form (jsonb `@>`) → embedding (**SAME-TIER only** + hig
   for document atoms). Whoever adds a grant writer for `kg_node` atoms adds `NOT EXISTS (grant on ent.atom_id)` to
   `_bump` in `resolve_entity` in the same change.
 
+## Description proposals (`kg_description_proposals`, #1753, `KG_DESCRIPTION_PROPOSALS_ENABLED` dark)
+Design: `docs/design/kg-description-proposals.md`. What `_bump` refuses (ONE predicate, `_content_refused`) is kept
+for the owner of the SOURCE to approve or reject on `/brain/review`.
+- 🛑 **Not an atom**: no tier, no embedding. `services/kg_description_proposals.py` is the ONLY reader/writer
+  (`test_kg_description_proposals_boundary.py` greps). No count, notification, user-event, kiosk tile, admin route.
+- Only the two extraction callers pass `proposal_source` (turn, document). The entity must be the source owner's or
+  ownerless; another user's entity never gets one. No resolvable source row (no `conversations` row, no document;
+  auth on: no identity) = no proposal — every source reference is an FK with ON DELETE CASCADE.
+- One pending row per (owner, entity) (partial UNIQUE, `ON CONFLICT`): a candidate WITH a description replaces it,
+  types alone join it. 🛑 Never auto-applied, whatever the tiers become.
+- Every closing transition sets text and types empty. A rejection keeps a keyed digest (HMAC, key derived from
+  `SECRET_KEY` with its own purpose label — a bare hash is a confirmation oracle); the digest is bound to the owner,
+  not the entity, because `merge_entities` re-points ALL rows of the loser (older of two pending = `superseded`).
+- Dead / tombstoned / foreign-owned entity, or a description that arrived elsewhere: lazily `superseded` on list,
+  approve and in the sweep — no hook in the delete paths.
+- Approve: embedding BEFORE the lock, entity FOR UPDATE, description still empty else 409 `description_present`,
+  generic person text refused, types a subset of the proposed ones. Refusals are CODES. Log lines carry ids only.
+- Retention is code constants (90 / 365 / 30 days), task `kg_description_proposal_retention`, NOT flag-gated; the
+  merge re-point is not flag-gated either. Routes `KG_VIEW`, flag off = 404, foreign id = the same 404.
+
 ## `merge_entities(loser, winner)`
 - **A merge never raises visibility: survivor tier = MIN.** Relations recompute `circle_tier=LEAST(subject,object,tier_cap)`;
   a collapsed duplicate hands its lowest `tier_cap` to the survivor.
