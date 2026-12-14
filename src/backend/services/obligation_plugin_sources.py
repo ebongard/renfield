@@ -50,10 +50,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from utils.hooks import (
     HookFn,
+    _register_dedicated_hook,
     get_hook_handlers,
     has_hook,
     is_hook_registered,
-    register_hook,
+    on_clear_hooks,
 )
 from utils.log_safety import error_text_without_content
 
@@ -77,8 +78,10 @@ _SOURCE_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 _KEY_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 _WHITESPACE_RE = re.compile(r"\s+")
 
-# id(handler) -> (handler, source). The handler is kept so its id stays its own.
-_declared: dict[int, tuple[Any, str]] = {}
+# source -> its handler. Handlers are compared with ``==``, never ``is`` or
+# ``id()``: a bound method is a new object on every attribute access.
+_declared: dict[str, Any] = {}
+on_clear_hooks(_declared.clear)
 
 
 def _is_async_handler(fn: Any) -> bool:
@@ -91,26 +94,35 @@ def _is_async_handler(fn: Any) -> bool:
 def register_obligation_source(source: str, handler: HookFn) -> None:
     """Register ``handler`` as THE contributor of obligations for ``source``.
 
-    Raises on a source outside its alphabet, a source that already has a
-    handler, or a handler that is not ``async def`` — a wrong declaration
-    fails the plugin's load instead of silently contributing nothing.
+    Raises on a source outside its alphabet, a source that already has
+    ANOTHER handler, a handler that already speaks for another source, or a
+    handler that is not ``async def`` — a wrong declaration fails the plugin's
+    load instead of silently contributing nothing. Registering the same
+    handler for the same source again changes nothing.
     """
     if not isinstance(source, str) or not _SOURCE_RE.match(source):
         raise ValueError("obligation source must match [a-z][a-z0-9_-]{0,31}")
     if not _is_async_handler(handler):
         raise TypeError("an obligation handler must be an async callable")
-    for other, taken in _declared.values():
-        if taken == source and other is not handler and is_hook_registered(HOOK_EVENT, other):
+    for taken, other in _declared.items():
+        if not is_hook_registered(HOOK_EVENT, other):
+            continue  # unloaded: its entry is stale, the source is free
+        if taken == source and other != handler:
             # One handler per source: otherwise one of two could answer
             # "complete" for a set the other half of which failed.
             raise ValueError(f"obligation source {source!r} already has a handler")
-    _declared[id(handler)] = (handler, source)
-    register_hook(HOOK_EVENT, handler)
+        if taken != source and other == handler:
+            raise ValueError(f"this handler already speaks for obligation source {taken!r}")
+    _declared[source] = handler
+    if not is_hook_registered(HOOK_EVENT, handler):
+        _register_dedicated_hook(HOOK_EVENT, handler)
 
 
 def _source_of(fn: Any) -> str | None:
-    entry = _declared.get(id(fn))
-    return entry[1] if entry is not None and entry[0] is fn else None
+    for source, handler in _declared.items():
+        if handler == fn:
+            return source
+    return None
 
 
 @dataclass(frozen=True)

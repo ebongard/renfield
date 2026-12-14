@@ -14,8 +14,10 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from models.database import Atom, Document, DocumentFact, Role, User
+from models.database import Atom, Document, DocumentFact, NotificationSuppression, Role, User
+from services.notification_service import NotificationService
 from services.obligation_deadline_notifier import (
+    EVENT_TYPE,
     ObligationDeadlineNotifier,
     current_milestone,
 )
@@ -228,6 +230,98 @@ class TestNotifierScan:
         await _mk_obligation(pg_db_session, b, ob_date=TODAY + dt.timedelta(days=99))  # out of window
         ids = await ObligationDeadlineNotifier(pg_db_session).list_owner_user_ids(today=TODAY)
         assert a.id in ids and b.id not in ids
+
+
+# ---------------------------------------------------------------------------
+# content dedup of the notification service (#1754)
+# ---------------------------------------------------------------------------
+async def _acked(db, user_id) -> set[tuple[int, str]]:
+    r = await db.execute(
+        text("SELECT document_fact_id, milestone FROM obligation_acknowledgements "
+             "WHERE user_id=:u"), {"u": user_id})
+    return {(int(f), m) for f, m in r.fetchall()}
+
+
+class TestNotifierContentDedup:
+    """The ledger row and the per-user lock make a reminder exactly-once. A
+    content dedup on top can only lose one — and the ledger row then keeps the
+    milestone from ever firing again."""
+
+    async def test_two_identical_obligations_of_one_user_both_fire(
+        self, pg_db_session, monkeypatch,
+    ):
+        # Same kind, date and amount → the same title and text, twice.
+        _commit_as_flush(pg_db_session, monkeypatch)
+        owner = await _make_user(pg_db_session, "ob_twin")
+        due = TODAY + dt.timedelta(days=5)
+        f1 = await _mk_obligation(pg_db_session, owner, ob_date=due, amount=120, currency="EUR")
+        f2 = await _mk_obligation(pg_db_session, owner, ob_date=due, amount=120, currency="EUR")
+        rep = await ObligationDeadlineNotifier(pg_db_session).run_for_user(owner.id, today=TODAY)
+        assert rep.notified == 2 and rep.notes == []
+        assert await _notif_count(pg_db_session, owner.id) == 2
+        assert await _acked(pg_db_session, owner.id) == {(f1, "7d"), (f2, "7d")}
+
+    async def test_two_look_alike_obligations_of_one_user_both_fire(
+        self, pg_db_session, monkeypatch, semantic_dedup_on,
+    ):
+        _commit_as_flush(pg_db_session, monkeypatch)
+        owner = await _make_user(pg_db_session, "ob_alike")
+        due = TODAY + dt.timedelta(days=5)
+        await _mk_obligation(pg_db_session, owner, ob_date=due, kind="miete")
+        await _mk_obligation(pg_db_session, owner, ob_date=due, kind="strom")
+        rep = await ObligationDeadlineNotifier(pg_db_session).run_for_user(owner.id, today=TODAY)
+        assert rep.notified == 2 and rep.notes == []
+        assert await _notif_count(pg_db_session, owner.id) == 2
+
+    async def test_look_alike_obligations_of_two_users_both_fire(
+        self, pg_db_session, monkeypatch, semantic_dedup_on,
+    ):
+        _commit_as_flush(pg_db_session, monkeypatch)
+        a = await _make_user(pg_db_session, "ob_sem_a")
+        b = await _make_user(pg_db_session, "ob_sem_b")
+        due = TODAY + dt.timedelta(days=5)
+        await _mk_obligation(pg_db_session, a, ob_date=due, kind="miete")
+        fb = await _mk_obligation(pg_db_session, b, ob_date=due, kind="strom")
+        svc = ObligationDeadlineNotifier(pg_db_session)
+        assert (await svc.run_for_user(a.id, today=TODAY)).notified == 1
+        rep_b = await svc.run_for_user(b.id, today=TODAY)
+        assert rep_b.notified == 1 and rep_b.notes == []
+        assert await _notif_count(pg_db_session, b.id) == 1
+        assert await _acked(pg_db_session, b.id) == {(fb, "7d")}
+
+    async def test_feedback_suppressed_reminder_is_recorded_and_not_retried(
+        self, pg_db_session, monkeypatch,
+    ):
+        """What is left of the ``ValueError`` path: the user's own "do not show
+        me this" rule. No notification, but the milestone counts as handled —
+        otherwise every daily scan would try it again. The peer without a rule
+        is the control."""
+        _commit_as_flush(pg_db_session, monkeypatch)
+        monkeypatch.setattr(settings, "proactive_feedback_learning_enabled", True)
+
+        async def _no_embedder(self, text_input):
+            raise RuntimeError("no embedder in this test")
+
+        monkeypatch.setattr(NotificationService, "_get_embedding", _no_embedder)
+        owner = await _make_user(pg_db_session, "ob_fb")
+        peer = await _make_user(pg_db_session, "ob_fb_peer")
+        due = TODAY + dt.timedelta(days=5)
+        fid = await _mk_obligation(pg_db_session, owner, ob_date=due)
+        await _mk_obligation(pg_db_session, peer, ob_date=due)
+        pg_db_session.add(NotificationSuppression(
+            event_pattern=EVENT_TYPE, user_id=owner.id, is_active=True))
+        await pg_db_session.flush()
+
+        svc = ObligationDeadlineNotifier(pg_db_session)
+        rep = await svc.run_for_user(owner.id, today=TODAY)
+        assert rep.notified == 0 and rep.errors == 0
+        assert any("feedback rule" in n for n in rep.notes)
+        assert await _notif_count(pg_db_session, owner.id) == 0
+        assert await _acked(pg_db_session, owner.id) == {(fid, "7d")}
+        again = await svc.run_for_user(owner.id, today=TODAY)
+        assert again.skipped_ledger == 1 and again.notes == []
+
+        assert (await svc.run_for_user(peer.id, today=TODAY)).notified == 1
 
 
 # ---------------------------------------------------------------------------

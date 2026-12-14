@@ -29,14 +29,24 @@ Loaded only when an `obligation_*` service is read. Long form: `docs/OBLIGATION_
 - Delivery: `NotificationService.process_webhook(target_user_id, privacy="personal")`. `ha_deliver_notification`
   presence-gates **BOTH the WS push and TTS** for non-public notifications, fail-closed — a personal reminder never
   fans out to all household devices.
-- `NotificationService._compute_dedup_key` includes `target_user_id`, so two members' identical per-user
-  notifications are not cross-deduped.
+- Notifier (both passes) AND digest send with **`dedup=False`** (#1754): ledger / week marker + lock are the dedup.
+  The `ValueError` left is the user's feedback suppression — recorded as handled, so it is not retried.
 
 ## Weekly digest — `services/obligation_digest.py` (the safety floor UNDER the notifier)
 - Once per ISO week ONE summary per owner of every OPEN obligation with **no lower date bound** — it catches a
   late-extracted / very-overdue deadline the notifier's grace window missed. It cannot catch *never-extracted*.
 - Deduped by a `(user, period_key)` row in its own table `obligation_digest_log` — NOT the TTL-reaped `notifications`
-  row. The ISO week is in the title so two weeks' digests stay content-distinct.
+  row. The ISO week is in the title so the reader can tell two weeks' digests apart.
+
+## Plugin obligations — `services/obligation_plugin_sources.py` (#1748; contract: `docs/PLUGIN_UI.md`)
+- Pull hook `collect_obligations(user_id, today)` → that user's complete open set. **Nothing is stored**, nothing goes
+  into `document_facts`; no handler = byte-identical (`plugin_obligations_registered()` gates everything new).
+- Registered ONLY via `register_obligation_source(source, handler)`: one async handler per source. **Ask only through
+  `PluginObligationCollector`**, never `run_hooks` (timeout, bench, malformed dropped). Owner-scoped: no circle filter.
+- Notifier: own pass AFTER all document passes, ledger `obligation_plugin_reminders`, `process_webhook(dedup=False)`
+  (the content dedup would eat a look-alike item for good). Rows of a vanished item are
+  deleted **only for a source in `Collected.answered_sources`** — failed or not loaded is not "gone".
+- Commit the session BEFORE asking a handler (digest, routes). Calendar auto-push does NOT take plugin items.
 
 ## Plugin obligations — `services/obligation_plugin_sources.py` (#1748; contract: `docs/PLUGIN_UI.md`)
 - Pull hook `collect_obligations(user_id, today)` → that user's complete open set. **Nothing is stored**, nothing goes

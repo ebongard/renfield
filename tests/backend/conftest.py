@@ -794,6 +794,38 @@ async def pg_db_session(db_session):
 
 
 @pytest.fixture
+def semantic_dedup_on(monkeypatch):
+    """The notification service's semantic duplicate check ON, with an embedder
+    that finds every text identical to every other — the strongest form of
+    "templated messages look alike". The embedding is stored in the test's own
+    session (production stores it from a background task in a session of its
+    own)."""
+    from models.database import EMBEDDING_DIMENSION
+    from services.notification_service import NotificationService
+    from utils.config import settings
+
+    monkeypatch.setattr(settings, "proactive_semantic_dedup_enabled", True)
+    vector = [1.0] + [0.0] * (EMBEDDING_DIMENSION - 1)
+
+    async def _same(self, text_input):
+        return vector
+
+    monkeypatch.setattr(NotificationService, "_get_embedding", _same)
+    monkeypatch.setattr(NotificationService, "_store_embedding_background", lambda *a, **k: None)
+    original = NotificationService.process_webhook
+
+    async def _store_inline(self, *args, **kwargs):
+        result = await original(self, *args, **kwargs)
+        await self.db.execute(
+            _sa_text("UPDATE notifications SET embedding = CAST(:e AS vector) WHERE id = :i"),
+            {"e": str(vector), "i": result["notification_id"]},
+        )
+        return result
+
+    monkeypatch.setattr(NotificationService, "process_webhook", _store_inline)
+
+
+@pytest.fixture
 def sample_room_data():
     """Sample room data for tests"""
     return {

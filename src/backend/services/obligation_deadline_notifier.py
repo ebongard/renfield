@@ -36,8 +36,9 @@ neither break nor delay a document reminder. Same milestones, same window,
 same delivery; the ledger is ``obligation_plugin_reminders`` —
 ``(user, source, item_key, milestone)``. No hook registered = no second pass.
 
-Delivery reuses :class:`NotificationService` (persist + dedup + hook delivery);
-it degrades gracefully when ``proactive_enabled`` is off or no ha_glue delivery
+Delivery reuses :class:`NotificationService` (persist + hook delivery) with its
+content dedup switched off (``dedup=False``): the ledger is the dedup. It
+degrades gracefully when ``proactive_enabled`` is off or no ha_glue delivery
 hook is registered (the notification is persisted, just not broadcast).
 """
 from __future__ import annotations
@@ -290,6 +291,12 @@ class ObligationDeadlineNotifier:
                         source=SOURCE,
                         privacy="personal",
                         target_user_id=user_id,
+                        # The ledger row and the per-user lock already make
+                        # this exactly-once. The content dedup would refuse
+                        # the second of two look-alike reminders and, with the
+                        # ledger row written, lose that milestone for good
+                        # (#1754).
+                        dedup=False,
                         data={
                             "document_fact_id": fact_id,
                             "document_id": int(r[6]),
@@ -300,8 +307,8 @@ class ObligationDeadlineNotifier:
                     )
                     report.notified += 1
                 except ValueError as e:
-                    # Content-hash dedup / feedback suppression — treat as handled
-                    # so we still record the ledger row and don't retry forever.
+                    # Only the user's own feedback suppression is left. It is
+                    # recorded like a sent reminder, or every scan would retry.
                     report.notes.append(f"fact {fact_id} {ms}: suppressed ({e})")
 
                 await self._record(user_id, fact_id, ms)
@@ -387,10 +394,7 @@ class ObligationDeadlineNotifier:
                         source=SOURCE,
                         privacy="personal",
                         target_user_id=user_id,
-                        # The ledger row and the per-user lock already make
-                        # this exactly-once. The content dedup would judge two
-                        # templated items (or one item of two owners) the same
-                        # and, with the ledger row written, lose one for good.
+                        # As in the document pass: the ledger is the dedup.
                         dedup=False,
                         data={
                             "plugin_source": ob.source,

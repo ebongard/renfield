@@ -14,8 +14,10 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from models.database import Atom, Document, DocumentFact, Role, User
-from services.obligation_digest import ObligationDigest, period_key
+from models.database import Atom, Document, DocumentFact, NotificationSuppression, Role, User
+from services.notification_service import NotificationService
+from services.obligation_digest import EVENT_TYPE, ObligationDigest, period_key
+from utils.config import settings
 
 pytestmark = [pytest.mark.postgres, pytest.mark.asyncio]
 
@@ -175,6 +177,69 @@ class TestDigest:
         assert ra.sent == 1 and rb.sent == 1
         assert len(await _digest_notifs(pg_db_session, a.id)) == 1
         assert len(await _digest_notifs(pg_db_session, b.id)) == 1
+
+    async def test_two_users_look_alike_digests_both_sent_under_semantic_dedup(
+        self, pg_db_session, monkeypatch, semantic_dedup_on,
+    ):
+        # #1754: the week marker is the dedup. A digest refused as "similar to"
+        # another member's digest was still marked as sent for the week.
+        _commit_as_flush(pg_db_session, monkeypatch)
+        a = await _make_user(pg_db_session, "dg_sem_a")
+        b = await _make_user(pg_db_session, "dg_sem_b")
+        await _mk_obligation(pg_db_session, a, ob_date=TODAY + dt.timedelta(days=4), kind="miete")
+        await _mk_obligation(pg_db_session, b, ob_date=TODAY + dt.timedelta(days=9), kind="strom")
+        svc = ObligationDigest(pg_db_session)
+        assert (await svc.run_for_user(a.id, today=TODAY)).sent == 1
+        rb = await svc.run_for_user(b.id, today=TODAY)
+        assert rb.sent == 1 and rb.notes == []
+        assert len(await _digest_notifs(pg_db_session, b.id)) == 1
+        assert await _log_count(pg_db_session, b.id) == 1
+
+    async def test_digest_is_not_swallowed_by_the_users_own_look_alike_reminder(
+        self, pg_db_session, monkeypatch, semantic_dedup_on,
+    ):
+        # Notifier and digest both run at boot, so one user gets a reminder
+        # and the digest inside the same dedup window. Same recipient: only
+        # dedup=False keeps the digest from counting as a duplicate of it.
+        from services.obligation_deadline_notifier import ObligationDeadlineNotifier
+
+        _commit_as_flush(pg_db_session, monkeypatch)
+        owner = await _make_user(pg_db_session, "dg_after_rem")
+        await _mk_obligation(pg_db_session, owner, ob_date=TODAY + dt.timedelta(days=4))
+        assert (await ObligationDeadlineNotifier(pg_db_session).run_for_user(
+            owner.id, today=TODAY)).notified == 1
+        rep = await ObligationDigest(pg_db_session).run_for_user(owner.id, today=TODAY)
+        assert rep.sent == 1 and rep.notes == []
+        assert len(await _digest_notifs(pg_db_session, owner.id)) == 1
+
+    async def test_feedback_suppressed_digest_is_marked_and_not_retried(
+        self, pg_db_session, monkeypatch,
+    ):
+        """The user's own rule against the digest: nothing is sent, the week is
+        marked so the next run does not try again. The peer is the control."""
+        _commit_as_flush(pg_db_session, monkeypatch)
+        monkeypatch.setattr(settings, "proactive_feedback_learning_enabled", True)
+
+        async def _no_embedder(self, text_input):
+            raise RuntimeError("no embedder in this test")
+
+        monkeypatch.setattr(NotificationService, "_get_embedding", _no_embedder)
+        owner = await _make_user(pg_db_session, "dg_fb")
+        peer = await _make_user(pg_db_session, "dg_fb_peer")
+        await _mk_obligation(pg_db_session, owner, ob_date=TODAY + dt.timedelta(days=4))
+        await _mk_obligation(pg_db_session, peer, ob_date=TODAY + dt.timedelta(days=4))
+        pg_db_session.add(NotificationSuppression(
+            event_pattern=EVENT_TYPE, user_id=owner.id, is_active=True))
+        await pg_db_session.flush()
+
+        svc = ObligationDigest(pg_db_session)
+        rep = await svc.run_for_user(owner.id, today=TODAY)
+        assert rep.sent == 0 and any("feedback rule" in n for n in rep.notes)
+        assert await _digest_notifs(pg_db_session, owner.id) == []
+        assert await _log_count(pg_db_session, owner.id) == 1
+        assert (await svc.run_for_user(owner.id, today=TODAY)).skipped_already_sent
+
+        assert (await svc.run_for_user(peer.id, today=TODAY)).sent == 1
 
     async def test_list_owner_user_ids(self, pg_db_session, monkeypatch):
         _commit_as_flush(pg_db_session, monkeypatch)

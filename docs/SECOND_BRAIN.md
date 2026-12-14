@@ -356,6 +356,12 @@ history, the tooling and the frontend wiring.
 - Digest (`OBLIGATION_DIGEST_ENABLED`, also needs `PROACTIVE_ENABLED`; `services/obligation_digest.py`, weekly,
   `run_at_boot`, per-user advisory lock ns `0x4F44`): deduped by a `(user, period_key)` row in
   `obligation_digest_log`.
+- Notifier and digest send with `process_webhook(dedup=False)` (#1754). Their own ledger (per fact and milestone, per
+  user and week) plus the per-user lock already give exactly-once; the notification service's content dedup on top
+  refused the second of two same-worded reminders, which was then recorded as sent and never came. A reminder the
+  user's own feedback rule suppresses is still recorded, so it is not retried on every scan.
+  Known: two fact rows of ONE obligation (the same letter ingested twice, duplicate not yet resolved) yield one
+  reminder each.
 - Calendar auto-push: see `docs/OBLIGATION_CALENDAR_SYNC.md`.
 - Plugin obligations (#1748): a plugin contributes deadlines that belong to no document through the pull hook
   `collect_obligations`; notifier, digest, agenda and `.ics` export show them to their owner, the calendar auto-push

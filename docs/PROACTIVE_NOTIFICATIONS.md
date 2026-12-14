@@ -306,9 +306,11 @@ Ein neuer Verweis auf `notifications.id` braucht dieselbe Regel.
 
 ## Deduplizierung
 
-Hash-basiert (SHA256 von `event_type + title + message + room + target_user_id`). Innerhalb des konfigurierbaren Suppressions-Fensters (default: 60s) werden identische Benachrichtigungen unterdrückt. HTTP 429 wird zurückgegeben. Mit `PROACTIVE_SEMANTIC_DEDUP_ENABLED` kommt eine Ähnlichkeitsprüfung über Embeddings hinzu. Sie ist **nicht** auf den Empfänger bezogen.
+Hash-basiert (SHA256 von `event_type + title + message + room + target_user_id`). Innerhalb des konfigurierbaren Suppressions-Fensters (default: 60s) werden identische Benachrichtigungen unterdrückt. HTTP 429 wird zurückgegeben. Mit `PROACTIVE_SEMANTIC_DEDUP_ENABLED` kommt eine Ähnlichkeitsprüfung über Embeddings hinzu. Beide Prüfungen vergleichen nur innerhalb eines Empfängers: eine persönliche Benachrichtigung mit den früheren desselben Nutzers, eine Rundmeldung (ohne `target_user_id`) mit Rundmeldungen (#1754; zuvor verglich die Ähnlichkeitsprüfung über alle Empfänger, und von mehreren Nutzern mit ähnlichem Text erreichte die Meldung nur den ersten).
 
-**`process_webhook(dedup=False)`** schaltet beide Prüfungen ab (die Feedback-Unterdrückung des Nutzers bleibt). Das ist nur für serverseitige Sender gedacht, die Wiederholungen je Ereignis selbst verhindern. Bisher ist das nur die Telefonie (#1650): Ein zweiter Anruf derselben Nummer ist ein neuer Anruf, und die Verteilung an jeden Nutzer würde sonst an der Ähnlichkeitsprüfung scheitern. Die Webhook-Route setzt den Parameter nie.
+**`process_webhook(dedup=False)`** schaltet beide Prüfungen ab (die Feedback-Unterdrückung des Nutzers bleibt). Das ist nur für serverseitige Sender gedacht, die Wiederholungen je Ereignis selbst verhindern: die Telefonie (#1650 — ein zweiter Anruf derselben Nummer ist ein neuer Anruf) sowie die Fristen-Benachrichtigung und die Wochenübersicht (#1754 — ihr eigenes Register je Frist bzw. je Woche ist die Duplikatprüfung; eine als Duplikat abgewiesene Erinnerung würde trotzdem als gesendet vermerkt und käme nie). Die Webhook-Route setzt den Parameter nie.
+
+Ein Sender, der eine abgewiesene Meldung (`ValueError`) als erledigt vermerkt, darf die Inhaltsprüfung nicht eingeschaltet lassen: Zwei gleich lautende Meldungen für einen Nutzer im selben Fenster sind sonst eine.
 
 ---
 
