@@ -22,6 +22,7 @@ from models.database import (
     EMBEDDING_DIMENSION,
     KG_ENTITY_TYPES,
     TIER_PUBLIC,
+    TIER_SELF,
     KGEntity,
     KGRelation,
 )
@@ -464,6 +465,7 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
         create_tier: int | None = None,
         match_entity_type: bool = False,
         use_embedding: bool = True,
+        source_tier: int | None = None,
     ) -> KGEntity:
         """
         Resolve an entity by name, creating or merging as needed.
@@ -492,6 +494,13 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
           ``entity_type``. Prevents linking e.g. a "Bella" person-fact to a
           place/thing named Bella. Default False keeps the live extraction path
           (which trusts the LLM's type) unchanged.
+
+        ``source_tier`` (#1747): the tier of the source the description and
+        extra types were drawn from (document tier, 0 for a conversation turn).
+        An EXISTING entity readable more widely than that source is not
+        enriched with them — only its mention count and last-seen move.
+        ``None`` = unknown source = tier 0 (fail closed: only a self-tier
+        entity is enriched).
         """
         resolved_type = entity_type if entity_type in KG_ENTITY_TYPES else "thing"
         now = datetime.now(UTC).replace(tzinfo=None)
@@ -500,9 +509,15 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
         extra = [t.strip() for t in (extra_types or []) if t and t.strip()]
         seed_types = list(dict.fromkeys([resolved_type, *extra]))
 
+        source_cap = TIER_SELF if source_tier is None else int(source_tier)
+
         def _bump(ent: KGEntity) -> KGEntity:
             ent.mention_count = (ent.mention_count or 1) + 1
             ent.last_seen_at = now
+            # Content from the source never lands on an entity that is readable
+            # more widely than the source (higher tier = wider), #1747.
+            if (ent.circle_tier or 0) > source_cap:
+                return ent
             if description and not ent.description:
                 ent.description = description
             if extra:  # fold any newly-observed types into the existing entity
@@ -1167,6 +1182,7 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
 
             entity = await self.resolve_entity(
                 name, etype, user_id, user_role, desc, extra_types=extra_types or None,
+                source_tier=TURN_EDGE_CAP,
             )
             entity_map[name.lower()] = entity
             saved_entities.append(entity)
@@ -1279,7 +1295,8 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
         """Extract entities and relations from a free-text passage (e.g. document chunk).
 
         ``tier_cap``: the source document's tier; no edge from this passage is
-        more open than it (#1625)."""
+        more open than it (#1625), and no existing entity more open than it is
+        enriched with a description or types from it (#1747; None = tier 0)."""
         from models.database import User
         from services.prompt_manager import prompt_manager
 
@@ -1357,6 +1374,7 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
 
             entity = await self.resolve_entity(
                 name, etype, user_id, user_role, desc, extra_types=extra_types or None,
+                source_tier=tier_cap,
             )
             entity_map[name.lower()] = entity
             saved_entities.append(entity)

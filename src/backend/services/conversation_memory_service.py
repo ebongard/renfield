@@ -695,6 +695,7 @@ class ConversationMemoryService(AtomOwnerResolverMixin):
             ent = await KnowledgeGraphService(self.db).resolve_entity(
                 subject, "person", memory.user_id,
                 create_tier=memory.circle_tier,
+                source_tier=memory.circle_tier,
                 match_entity_type=True,
                 use_embedding=False,  # bare names embed-conflate across people (Jutta→Anna); exact/surface/create only
             )

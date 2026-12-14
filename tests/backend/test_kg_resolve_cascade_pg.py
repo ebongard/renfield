@@ -315,3 +315,171 @@ class TestGenericDescriptionEnforcement:
         got = await svc.resolve_entity("Bonn", "place", owner.id,
                                        description="Eine Person")  # nonsensical but must be kept
         assert got.description == "Eine Person"
+
+
+class _Reply:
+    """Stands in for the extraction model's chat reply."""
+
+    def __init__(self, content: str):
+        self.message = type("M", (), {"content": content})()
+
+
+class _Client:
+    def __init__(self, content: str):
+        self._content = content
+
+    async def chat(self, **_kw):
+        return _Reply(self._content)
+
+
+_EXTRACTION_JSON = (
+    '{"entities": [{"name": "Bonn", "types": ["place", "treatment site"],'
+    ' "description": "Ort der Behandlung"}], "relations": []}'
+)
+
+
+class TestSourceTierGuard:
+    """Content from a source never lands on an entity readable more widely (#1747).
+
+    Tiers: 0 = self … 4 = public; a HIGHER tier is the wider one.
+    """
+
+    async def test_private_source_leaves_a_shared_entity_unenriched(self, pg_db_session, monkeypatch):
+        owner = await _make_user(pg_db_session, "st_private")
+        bonn = await _entity(pg_db_session, owner, "Bonn", tier=2, etype="place", mention_count=1)
+        svc = _svc(pg_db_session, monkeypatch)
+
+        got = await svc.resolve_entity(
+            "Bonn", "place", owner.id, description="Ort der Behandlung",
+            extra_types=["treatment site"], source_tier=0,
+        )
+
+        assert got.id == bonn.id
+        assert got.description is None
+        assert "treatment site" not in (got.entity_types or [])
+        # The mention itself still counts.
+        assert got.mention_count == 2 and got.last_seen_at is not None
+
+    async def test_same_tier_source_still_enriches(self, pg_db_session, monkeypatch):
+        owner = await _make_user(pg_db_session, "st_same")
+        bonn = await _entity(pg_db_session, owner, "Bonn", tier=2, etype="place")
+        svc = _svc(pg_db_session, monkeypatch)
+
+        got = await svc.resolve_entity(
+            "Bonn", "place", owner.id, description="Stadt am Rhein",
+            extra_types=["city"], source_tier=2,
+        )
+
+        assert got.id == bonn.id
+        assert got.description == "Stadt am Rhein"
+        assert "city" in got.entity_types
+
+    async def test_wider_source_enriches_a_more_private_entity(self, pg_db_session, monkeypatch):
+        owner = await _make_user(pg_db_session, "st_wider")
+        await _entity(pg_db_session, owner, "Bonn", tier=0, etype="place")
+        svc = _svc(pg_db_session, monkeypatch)
+
+        got = await svc.resolve_entity(
+            "Bonn", "place", owner.id, description="Stadt am Rhein", source_tier=2,
+        )
+        assert got.description == "Stadt am Rhein"
+
+    async def test_unknown_source_fails_closed(self, pg_db_session, monkeypatch):
+        owner = await _make_user(pg_db_session, "st_unknown")
+        shared = await _entity(pg_db_session, owner, "Bonn", tier=1, etype="place")
+        own = await _entity(pg_db_session, owner, "Köln", tier=0, etype="place")
+        svc = _svc(pg_db_session, monkeypatch)
+
+        # No source tier = tier 0: a shared entity is not enriched …
+        got = await svc.resolve_entity("Bonn", "place", owner.id, description="x", extra_types=["y"])
+        assert got.id == shared.id and got.description is None
+        assert "y" not in (got.entity_types or [])
+        # … a self-tier entity is (nothing is narrower than tier 0).
+        got = await svc.resolve_entity("Köln", "place", owner.id, description="Stadt am Rhein")
+        assert got.id == own.id and got.description == "Stadt am Rhein"
+
+    async def test_surface_form_path_is_guarded(self, pg_db_session, monkeypatch):
+        owner = await _make_user(pg_db_session, "st_sf")
+        canon = await _entity(pg_db_session, owner, "Bonn", tier=2, etype="place",
+                              surface_forms=["Bundesstadt Bonn"])
+        svc = _svc(pg_db_session, monkeypatch)
+
+        got = await svc.resolve_entity(
+            "Bundesstadt Bonn", "place", owner.id, description="Ort der Behandlung", source_tier=0,
+        )
+        assert got.id == canon.id and got.description is None
+
+    async def test_embedding_path_is_guarded(self, pg_db_session, monkeypatch):
+        # The embedding step searches at ``create_tier``; a caller creating at a
+        # wider tier than its source must not enrich the match either.
+        owner = await _make_user(pg_db_session, "st_emb")
+        bonn = await _entity(pg_db_session, owner, "Bonn", tier=2, etype="place",
+                             embedding=_vec(90))
+        svc = _svc(pg_db_session, monkeypatch, embed=_vec(90))
+
+        got = await svc.resolve_entity(
+            "Bnn", "place", owner.id, description="Ort der Behandlung",
+            create_tier=2, source_tier=0,
+        )
+        assert got.id == bonn.id and got.description is None
+
+    async def test_document_extraction_passes_the_document_tier(self, pg_db_session, monkeypatch):
+        monkeypatch.setattr(pg_db_session, "commit", pg_db_session.flush)
+        owner = await _make_user(pg_db_session, "st_doc")
+        bonn = await _entity(pg_db_session, owner, "Bonn", tier=2, etype="place")
+        svc = _svc(pg_db_session, monkeypatch)
+        svc._chat_client = _Client(_EXTRACTION_JSON)
+
+        # A private document (tier 0) names the household entity.
+        entities, _ = await svc.extract_from_text(
+            "Behandlung in Bonn.", user_id=owner.id, source_ref="doc:1", tier_cap=0,
+        )
+        assert [e.id for e in entities] == [bonn.id]
+        assert bonn.description is None
+        assert "treatment site" not in (bonn.entity_types or [])
+
+        # Negative control: a household document enriches it.
+        await svc.extract_from_text(
+            "Behandlung in Bonn.", user_id=owner.id, source_ref="doc:2", tier_cap=2,
+        )
+        assert bonn.description == "Ort der Behandlung"
+        assert "treatment site" in bonn.entity_types
+
+    async def test_document_extraction_without_a_cap_fails_closed(self, pg_db_session, monkeypatch):
+        monkeypatch.setattr(pg_db_session, "commit", pg_db_session.flush)
+        owner = await _make_user(pg_db_session, "st_doc_nocap")
+        bonn = await _entity(pg_db_session, owner, "Bonn", tier=2, etype="place")
+        svc = _svc(pg_db_session, monkeypatch)
+        svc._chat_client = _Client(_EXTRACTION_JSON)
+
+        await svc.extract_from_text("Behandlung in Bonn.", user_id=owner.id)
+        assert bonn.description is None
+
+    async def test_conversation_turn_is_a_self_tier_source(self, pg_db_session, monkeypatch):
+        monkeypatch.setattr(pg_db_session, "commit", pg_db_session.flush)
+        owner = await _make_user(pg_db_session, "st_turn")
+        shared = await _entity(pg_db_session, owner, "Bonn", tier=2, etype="place", mention_count=1)
+        svc = _svc(pg_db_session, monkeypatch)
+        svc._chat_client = _Client(_EXTRACTION_JSON)
+
+        await svc.extract_and_save("Ich bin in Bonn in Behandlung.", "Notiert.", user_id=owner.id)
+        assert shared.description is None
+        assert "treatment site" not in (shared.entity_types or [])
+        assert shared.mention_count == 2
+
+    async def test_conversation_turn_enriches_a_self_tier_entity(self, pg_db_session, monkeypatch):
+        monkeypatch.setattr(pg_db_session, "commit", pg_db_session.flush)
+        owner = await _make_user(pg_db_session, "st_turn_own")
+        own = await _entity(pg_db_session, owner, "Bonn", tier=0, etype="place")
+        svc = _svc(pg_db_session, monkeypatch)
+        svc._chat_client = _Client(_EXTRACTION_JSON)
+
+        await svc.extract_and_save("Ich bin in Bonn in Behandlung.", "Notiert.", user_id=owner.id)
+        assert own.description == "Ort der Behandlung"
+
+    async def test_note_links_pass_the_note_tier(self):
+        from services.note_links import _resolve_note_entity
+
+        kg = AsyncMock()
+        await _resolve_note_entity(kg, "Einkauf", 2, 7)
+        assert kg.resolve_entity.await_args.kwargs["source_tier"] == 2

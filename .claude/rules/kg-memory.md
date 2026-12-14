@@ -35,6 +35,10 @@ exact name → surface-form (jsonb `@>`) → embedding (**SAME-TIER only** + hig
   `prompts/knowledge_graph.yaml` must ask for an entity-specific description or empty. Repair: `services/kg_demagnetize.py`.
 - Bridge params `create_tier` (tier for create + same-tier search) and `match_entity_type` are additive; notes resolve
   with `match_entity_type=True`, `use_embedding=False`.
+- 🛑 **`source_tier` (#1747):** an EXISTING entity with `circle_tier > source_tier` gets no description and no extra
+  types from the mention (count + `last_seen_at` still move). Document = `tier_cap`, turn = `TURN_EDGE_CAP`, bridge =
+  memory tier, note = note tier; omitted = 0 (fail closed). A new caller or a new content write in `_bump` goes
+  through the same gate. Create is not affected: the row is minted at `create_tier` (default 0).
 
 ## `merge_entities(loser, winner)`
 - **A merge never raises visibility: survivor tier = MIN.** Relations recompute `circle_tier=LEAST(subject,object,tier_cap)`;
@@ -53,7 +57,7 @@ exact name → surface-form (jsonb `@>`) → embedding (**SAME-TIER only** + hig
   each repetition would empty the shared graph. Documents keep `tier_cap` (lowers). Never pass both. A turn edge is
   shared by an explicit grant on its atom (a tier lift is clamped); a merge onto an identical shared edge keeps the
   lowest cap (over-restricted on purpose). Pre-#1688 turn edges stay uncapped.
-- Entity tier is NOT capped by a document — the private part is the edge. Pre-cutover document edges stay uncapped (D-2a).
+- Entity tier is NOT capped by a document — the private part is the edge (and no content: `source_tier` above). Pre-cutover document edges stay uncapped (D-2a).
 - FOR UPDATE + `services/merge_guard.is_already_merged`; reparent `kg_relations`, re-dedup, follow
   `conversation_memories.subject_entity_id`, tombstone the loser. Cross-user pairs are refused.
 
