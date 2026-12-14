@@ -3416,6 +3416,39 @@ class ObligationAcknowledgement(Base):
     )
 
 
+class ObligationPluginReminder(Base):
+    """Notified-ledger for obligations a PLUGIN contributes (#1748).
+
+    A plugin obligation has no ``document_facts`` row, so it cannot use
+    ``obligation_acknowledgements`` (keyed on the fact id, NOT NULL, FK). Its
+    identity is ``(source, item_key)`` as the plugin states it; the deadline
+    notifier writes one row per ``(user, source, item_key, milestone)`` so a
+    lead-time bucket fires once, restart-safe.
+
+    There is no ``confirmed`` row shape here: a plugin obligation ends when
+    the plugin stops returning it, and the notifier then removes its rows
+    (only for a source whose handler answered completely) — the core keeps no
+    record of an obligation that no longer exists.
+    """
+    __tablename__ = "obligation_plugin_reminders"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    source = Column(String(32), nullable=False)
+    item_key = Column(String(128), nullable=False)
+    milestone = Column(String(16), nullable=False)  # 14d|7d|3d|1d|due|overdue
+    created_at = Column(DateTime, default=_utcnow)
+
+    __table_args__ = (
+        # Leads with user_id: the idempotency key AND the per-user read of the
+        # notifier AND the index the users-FK cascade needs.
+        UniqueConstraint(
+            "user_id", "source", "item_key", "milestone",
+            name="uq_obligation_plugin_reminder",
+        ),
+    )
+
+
 class ObligationDigestLog(Base):
     """Per-(user, ISO-week) sent-marker for the weekly obligation digest.
 

@@ -1712,6 +1712,7 @@
     "title": "Scadenze",
     "subtitle": "Prossimi obblighi dai tuoi documenti",
     "loadError": "Impossibile caricare le scadenze.",
+    "pluginLoadError": "Impossibile caricare le scadenze delle estensioni.",
     "confirmError": "Impossibile salvare la conferma.",
     "exportIcs": "Esporta (.ics)",
     "calendarSyncLabel": "Sincronizzazione calendario:",

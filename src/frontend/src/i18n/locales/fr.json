@@ -2135,6 +2135,7 @@
     "title": "Échéances",
     "subtitle": "Obligations à venir issues de vos documents",
     "loadError": "Impossible de charger les échéances.",
+    "pluginLoadError": "Impossible de charger les échéances des extensions.",
     "confirmError": "Impossible d'enregistrer la confirmation.",
     "exportIcs": "Exporter (.ics)",
     "calendarSyncLabel": "Synchronisation du calendrier\u00a0:",

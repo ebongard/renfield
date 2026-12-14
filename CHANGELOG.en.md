@@ -10,6 +10,9 @@ For earlier history (v1.2.0 - v2.5.0), see [CHANGELOG.md](CHANGELOG.md) (German 
 
 ## [Unreleased]
 
+### Added
+- **Deadlines from plugins (#1748).** A plugin can contribute deadlines that belong to no document through the hook `collect_obligations` (`register_obligation_source`). The deadline notifier, the weekly digest, the deadlines page and the `.ics` export show them to their owner next to the deadlines from documents; the calendar sync does not take them. Nothing changes without a contributing plugin. New table `obligation_plugin_reminders` (migration `pc20261214_obl_plugin_rem`, run with `--migrate` before the rollout). Description: `docs/PLUGIN_UI.md`.
+
 ### Fixed
 - **A private source no longer enriches a more widely shared entity (#1747).** A knowledge-graph entity shared more widely than a private conversation turn or a private document no longer receives a description or extra types from that source; `resolve_entity` did not compare the tiers before. On an instance whose graph was lifted to the household tier this is the common case: conversation turns add nothing to shared entities there any more. Mention count and timestamp still move, and nothing changes at equal tiers. Existing rows are not cleaned up.
 - **The knowledge graph of a document belongs to the document's owner (#1752).** The extraction at ingest ran under the account that triggered the ingest: when an admin reindexed another person's document, or someone uploaded into a shared knowledge base, entities and edges were created under the triggering account and that account's entities were enriched from the other person's document. With auth on, the hook now extracts under the account of the document's owner (the owner of the knowledge base, otherwise of the document atom); without a resolvable owner nothing is extracted. `resolve_entity` additionally enriches no entity of another owner. Unchanged with auth off. Existing rows are not moved.

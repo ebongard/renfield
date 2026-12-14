@@ -2128,6 +2128,7 @@
     "title": "Deadlines",
     "subtitle": "Upcoming obligations from your documents",
     "loadError": "Could not load deadlines.",
+    "pluginLoadError": "Could not load deadlines from extensions.",
     "confirmError": "Could not save confirmation.",
     "exportIcs": "Export (.ics)",
     "calendarSyncLabel": "Calendar sync:",

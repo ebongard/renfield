@@ -9,7 +9,7 @@ Loaded only when an `obligation_*` service is read. Long form: `docs/OBLIGATION_
 
 ## Invariants
 - **Obligations ARE the scheduling source of truth**: dated `document_facts` rows with `category='obligation'`. No
-  `Reminder` rows, no reuse of the chat-reminder loop.
+  `Reminder` rows, no reuse of the chat-reminder loop. The only other source is what plugins RETURN (below).
 - All three jobs are per-user, idempotent, restart-safe and hold a per-user advisory lock: notifier `0x4F42`, digest
   `0x4F44`, calendar `0x4F43`. They run as Scheduled-Task built-ins (`obligation_deadline_notifier`,
   `obligation_digest`, `obligation_calendar_sync`), `run_at_boot`, and **re-assert their gate in-handler**.
@@ -37,6 +37,16 @@ Loaded only when an `obligation_*` service is read. Long form: `docs/OBLIGATION_
   late-extracted / very-overdue deadline the notifier's grace window missed. It cannot catch *never-extracted*.
 - Deduped by a `(user, period_key)` row in its own table `obligation_digest_log` — NOT the TTL-reaped `notifications`
   row. The ISO week is in the title so two weeks' digests stay content-distinct.
+
+## Plugin obligations — `services/obligation_plugin_sources.py` (#1748; contract: `docs/PLUGIN_UI.md`)
+- Pull hook `collect_obligations(user_id, today)` → that user's complete open set. **Nothing is stored**, nothing goes
+  into `document_facts`; no handler = byte-identical (`plugin_obligations_registered()` gates everything new).
+- Registered ONLY via `register_obligation_source(source, handler)`: one async handler per source. **Ask only through
+  `PluginObligationCollector`**, never `run_hooks` (timeout, bench, malformed dropped). Owner-scoped: no circle filter.
+- Notifier: own pass AFTER all document passes, ledger `obligation_plugin_reminders`, `process_webhook(dedup=False)`
+  (the content dedup is not per recipient and would eat look-alike items for good). Rows of a vanished item are
+  deleted **only for a source in `Collected.answered_sources`** — failed or not loaded is not "gone".
+- Commit the session BEFORE asking a handler (digest, routes). Calendar auto-push does NOT take plugin items.
 
 ## Calendar auto-push — `services/obligation_calendar_sync.py`
 - Per-user opt-in via `obligation_calendar_pref` (no pref → no sync; `GET/PUT /api/atoms/obligations/calendar-pref`;
