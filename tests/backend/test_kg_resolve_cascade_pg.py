@@ -261,7 +261,7 @@ class TestUseEmbeddingGuard:
         # onto a generic-person centroid and folded different people into one magnet
         # hub (entity #11). Even with embedding enabled, Jutta must get her own row.
         owner = await _make_user(pg_db_session, "rc_ue_true")
-        anna = await _entity(pg_db_session, owner, "Anna Johanna von den Bongard",
+        anna = await _entity(pg_db_session, owner, "Anna Johanna von den Musterberg",
                              tier=0, etype="person", embedding=_vec(61))
         svc = _svc(pg_db_session, monkeypatch, embed=_vec(61))  # 'Jutta' embeds == Anna
 
@@ -302,7 +302,7 @@ class TestGenericDescriptionEnforcement:
         # Person as a SECONDARY type still triggers the strip + the no-embed gate.
         owner = await _make_user(pg_db_session, "ge_multi")
         svc = _svc(pg_db_session, monkeypatch, embed=_vec(72))
-        got = await svc.resolve_entity("Die Bongards", "organization", owner.id,
+        got = await svc.resolve_entity("Die Musterbergs", "organization", owner.id,
                                        extra_types=["person"],
                                        description="Vollständiger Name einer Person")
         assert got.description is None
@@ -612,7 +612,7 @@ class TestSourceOwnerGuard:
         svc = _svc(pg_db_session, monkeypatch)
 
         by_owner = await svc.resolve_entity(
-            "Die Bongards", "organization", account.id, description="Familie am Rhein",
+            "Die Musterbergs", "organization", account.id, description="Familie am Rhein",
             extra_types=["band", "person"], source_tier=0, source_owner_id=source_owner.id,
         )
         assert by_owner.entity_types == ["organization", "person"]

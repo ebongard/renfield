@@ -403,14 +403,14 @@ class TestPersonGuard:
         assert await _count_pending(pg_db_session, owner.id) == 0
 
     async def test_related_name_persons_still_reconcile(self, pg_db_session, monkeypatch):
-        # "Jutta" ⊆ "Jutta van den Bongard" (token subset) -> a legitimate dedup
+        # "Jutta" ⊆ "Jutta van den Musterberg" (token subset) -> a legitimate dedup
         # candidate; same-tier + cosine 1.0 + distinct descriptions on both sides
         # -> auto-merge (the reconciler's purpose). Without a description on one
         # side the pair is low-signal and goes to review (next test).
         owner = await _make_user(pg_db_session, "rec_pg_related")
         await _entity(pg_db_session, owner, "Jutta", tier=0, mention=2, emb=_unit(6),
                       desc="Ehefrau")
-        await _entity(pg_db_session, owner, "Jutta van den Bongard", tier=0, mention=9,
+        await _entity(pg_db_session, owner, "Jutta van den Musterberg", tier=0, mention=9,
                       emb=_unit(6), desc="verheiratet, wohnt in Bonn")
         rec = _recon(pg_db_session, monkeypatch)
 
@@ -424,7 +424,7 @@ class TestPersonGuard:
         # so the subset pair has nothing but the name to go on -> gray_zone review.
         owner = await _make_user(pg_db_session, "rec_pg_related_nodesc")
         a = await _entity(pg_db_session, owner, "Jutta", tier=0, mention=2, emb=_unit(6))
-        b = await _entity(pg_db_session, owner, "Jutta van den Bongard", tier=0, mention=9,
+        b = await _entity(pg_db_session, owner, "Jutta van den Musterberg", tier=0, mention=9,
                           emb=_unit(6), desc="verheiratet, wohnt in Bonn")
         rec = _recon(pg_db_session, monkeypatch)
 

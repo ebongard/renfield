@@ -638,7 +638,7 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
 
         # use_embedding=False (the memory→KG bridge): SKIP the embedding-similarity
         # match. A bare given name ("Jutta") embeds close to other same-tier person
-        # names ("Anna Johanna von den Bongard") and would be folded into the WRONG
+        # names ("Anna Johanna von den Musterberg") and would be folded into the WRONG
         # person — the exact conflation Phase 3 exists to prevent. The bridge resolves
         # by exact-name + surface-form only, else CREATES a fresh entity; a genuine
         # near-duplicate is left for the review-gated reconciler, never inline-merged.

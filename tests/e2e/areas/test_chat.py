@@ -78,7 +78,7 @@ def test_pdf_path(tmp_path):
     """A real invoice PDF from Downloads if present, else a minimal valid
     PDF written to tmp. Must be >100 bytes or the MCP rejects it."""
     candidates = [
-        "/Users/evdb/Downloads/2024-10-27 Herr Wilhelm Von den Bongard Rechnung NEW Niederrhein Energie und Wasser GmbH.pdf",
+        "/Users/evdb/Downloads/2024-10-27 Herr Wilhelm Von den Musterberg Rechnung NEW Niederrhein Energie und Wasser GmbH.pdf",
     ]
     for src in candidates:
         if os.path.isfile(src):
