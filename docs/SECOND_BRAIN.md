@@ -357,3 +357,6 @@ history, the tooling and the frontend wiring.
   `run_at_boot`, per-user advisory lock ns `0x4F44`): deduped by a `(user, period_key)` row in
   `obligation_digest_log`.
 - Calendar auto-push: see `docs/OBLIGATION_CALENDAR_SYNC.md`.
+- Plugin obligations (#1748): a plugin contributes deadlines that belong to no document through the pull hook
+  `collect_obligations`; notifier, digest, agenda and `.ics` export show them to their owner, the calendar auto-push
+  does not. Contract: `docs/PLUGIN_UI.md` → "Obligations of a plugin".

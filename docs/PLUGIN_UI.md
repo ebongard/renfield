@@ -19,6 +19,7 @@ no navigation entry, no permission, no table.
 | Migration command line | `src/backend/utils/plugin_migrations.py` |
 | Revision probe (also piped into the old pod by the deploy gate) | `src/backend/utils/plugin_db_revisions.py` |
 | The gate's judgement, shared by both deploy scripts | `bin/lib/plugin-migration-gate.sh` |
+| Obligations a plugin contributes (hook `collect_obligations`) | `src/backend/services/obligation_plugin_sources.py` |
 
 ## Registration
 
@@ -283,6 +284,60 @@ with the instance's environment, can. So: **register unconditionally** — id,
 permissions, page and chain — and gate the plugin's *behaviour* on its flag
 (routes that answer 404, hooks that return early). Tables of a switched-off
 plugin are harmless; a chain the gate never saw is not.
+
+## Obligations of a plugin
+
+A plugin may have deadlines that belong to no document — a billing deadline of
+a period, say. It must not write `document_facts`. Instead it registers a
+handler for the hook `collect_obligations` and is asked, per user, what is open
+right now (#1748). Independent of `PLUGIN_UI_ENABLED`.
+
+```python
+from datetime import date
+from utils.hooks import register_hook
+
+async def collect_obligations(*, user_id: int, today: date, **_) -> list[dict]:
+    return [{
+        "source": "billing",            # the plugin's id: [a-z][a-z0-9_-]{0,31}
+        "key": "period:2025",           # stable identity: [A-Za-z0-9._:-]{1,128}
+        "due": date(2026, 12, 31),      # a date, or "YYYY-MM-DD"
+        "title": "Billing deadline 2025",
+        "detail": "The statement must be sent by 31.12.2026.",   # optional
+    }]
+
+register_hook("collect_obligations", collect_obligations)
+```
+
+- **The answer is the user's complete open set from this plugin.** Nothing is
+  stored in the core: an obligation the handler no longer returns is gone from
+  every surface, and the reminders recorded for it are forgotten.
+- **Owner-scoped.** The handler is asked for one user and the result is shown
+  to that user only. Deciding whose obligation it is belongs to the plugin;
+  the core applies no circle filter to it. Asked are active accounts of
+  people (no device accounts).
+- **Plain text.** `title` and `detail` are reduced to one line (control
+  characters and line breaks become spaces), capped at 160 and 500 characters,
+  and rendered as text everywhere — never as HTML and never handed to a model.
+- **A handler cannot hurt the run.** One that raises is logged and skipped;
+  one that takes longer than 5 s is cut off and not asked again in that run. A
+  malformed item (not a dict, a bad `source`/`key`/`due`, an empty title) is
+  dropped and logged without its content; the items next to it are kept. At
+  most 200 items per handler and user.
+- **Register behind the plugin's own flag if it has one**, like routes and
+  other hooks; no handler registered means the core behaves exactly as without
+  the plugin.
+
+| Consumer | What it does with a plugin obligation |
+|---|---|
+| Deadline notifier | The same lead-time buckets (`14d`…`overdue`) and window as for a document obligation, once per `(source, key, user, bucket)` (table `obligation_plugin_reminders`), in a pass of its own after all document obligations. Message: `Frist: <title>`, the detail appended. |
+| Weekly digest | Listed by title in the user's one summary, counted in its totals. |
+| Agenda (`/brain/fristen`) | `GET /api/atoms/obligations/plugin` — shown in the urgency groups, without "Bestätigen" and without a source document. |
+| `.ics` export | One all-day event, `UID:obligation-<source>-<key>@renfield`. |
+| Calendar auto-push | **Not included.** Its ledger maps a document fact to a calendar event. |
+
+The notifier and the digest only run where their switches are on
+(`OBLIGATION_NOTIFIER_ENABLED`, `OBLIGATION_DIGEST_ENABLED`, each with
+`PROACTIVE_ENABLED`); the agenda and the export need none.
 
 ## Security model
 

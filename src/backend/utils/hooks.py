@@ -395,6 +395,24 @@ HOOK_EVENTS: frozenset[str] = frozenset({
     # Platform default (no handler) is a no-op — proceeds to
     # ``pre_mcp_call`` and the MCP call as before.
     "verify_tool_call",
+    # Obligations (deadlines) a plugin contributes that do not belong to a
+    # document (#1748). PULL hook, asked per user by
+    # services/obligation_plugin_sources.PluginObligationCollector — never via
+    # run_hooks (each handler gets its own timeout). Kwargs: `user_id: int`,
+    # `today: date`. A handler returns a list of dicts
+    # `{"source": str, "key": str, "due": date | "YYYY-MM-DD", "title": str,
+    # "detail": str}` (detail optional) — that user's COMPLETE open set from
+    # this plugin — or None/[] for nothing. Nothing is stored: an item no
+    # longer returned is gone. `source` is the plugin's id
+    # (`[a-z][a-z0-9_-]{0,31}`), `key` its stable identity of the obligation
+    # (`[A-Za-z0-9._:-]{1,128}`); reminders fire once per
+    # (source, key, user, milestone). Title/detail are plain text and are
+    # shown to `user_id` only. A handler that raises or takes longer than
+    # HOOK_TIMEOUT_SECONDS is skipped and logged; a malformed item is dropped.
+    # Consumers: deadline notifier, weekly digest, agenda route, .ics export.
+    # NOT the calendar auto-push (its ledger is keyed on fact ids). Platform
+    # default (no handler): nothing changes anywhere.
+    "collect_obligations",
 })
 
 HookFn = Callable[..., Coroutine[Any, Any, Any]]

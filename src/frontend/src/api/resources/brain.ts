@@ -81,6 +81,19 @@ export interface ObligationsFilter {
   offset?: number;
 }
 
+/**
+ * An obligation a plugin contributes (#1748) — not a document fact: no id, no
+ * tier, no confirmation. It ends when the plugin stops returning it. Always
+ * the caller's own. `title` and `detail` are plain text.
+ */
+export interface PluginObligation {
+  source: string;
+  key: string;
+  due: string;
+  title: string;
+  detail: string;
+}
+
 export interface CalendarOption {
   name: string;
   label: string;
@@ -220,6 +233,13 @@ async function fetchObligations(filter: ObligationsFilter): Promise<DocumentFact
   return response.data ?? [];
 }
 
+async function fetchPluginObligations(dueBefore: string | null): Promise<PluginObligation[]> {
+  const params: Record<string, unknown> = {};
+  if (dueBefore) params.due_before = dueBefore;
+  const response = await apiClient.get<PluginObligation[]>('/api/atoms/obligations/plugin', { params });
+  return response.data ?? [];
+}
+
 async function fetchFeatureFlags(): Promise<FeatureFlags> {
   const response = await apiClient.get<FeatureFlags>('/api/config/features');
   return response.data;
@@ -344,6 +364,22 @@ export function useObligationsQuery(filter: ObligationsFilter = {}) {
         offset: filter.offset ?? 0,
       }),
       queryFn: () => fetchObligations(filter),
+      staleTime: STALE.DEFAULT,
+    },
+    'obligations.loadError',
+  );
+}
+
+/**
+ * Obligations contributed by plugins, for the agenda. A separate request so a
+ * slow plugin never holds the document obligations back; `[]` on an instance
+ * without a contributing plugin.
+ */
+export function usePluginObligationsQuery(dueBefore: string | null) {
+  return useApiQuery(
+    {
+      queryKey: keys.brain.pluginObligations(dueBefore),
+      queryFn: () => fetchPluginObligations(dueBefore),
       staleTime: STALE.DEFAULT,
     },
     'obligations.loadError',

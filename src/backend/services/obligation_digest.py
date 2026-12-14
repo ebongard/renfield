@@ -13,6 +13,11 @@ owner-targeted (``privacy="personal"``), per-user advisory lock, and a restart-
 safe dedup — here a ``(user, ISO-week)`` row in ``obligation_digest_log`` so a
 mid-week pod restart never re-sends. Gated on ``obligation_digest_enabled`` AND
 ``proactive_enabled`` (delivery runs through the proactive subsystem).
+
+Obligations a plugin contributes (#1748, ``services/obligation_plugin_sources``)
+are listed in the same ONE summary, by title. The handler is asked after the
+document query and is bounded by the collector's timeout; if it fails the
+digest goes out with the document obligations alone.
 """
 from __future__ import annotations
 
@@ -31,6 +36,11 @@ from models.database import (
 )
 from services.kg_reconciler_service import _resolve_lock_engine
 from services.notification_service import NotificationService
+from services.obligation_plugin_sources import (
+    PluginObligationCollector,
+    askable_user_ids,
+    plugin_obligations_registered,
+)
 from utils.config import settings
 from utils.log_safety import error_text_without_content
 
@@ -60,6 +70,17 @@ class DigestReport:
     obligations: int = 0
     skipped_already_sent: bool = False
     notes: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class _PluginEntry:
+    """A plugin obligation (#1748) in the shape ``_build_digest`` reads from a
+    ``document_facts`` row. The title takes the place of ``kind``; a plugin
+    obligation carries no legal gate."""
+
+    kind: str
+    obligation_date: date
+    legal_gate: bool = False
 
 
 def _build_digest(obligations: list[Any], today: date) -> tuple[str, str]:
@@ -102,8 +123,23 @@ def _build_digest(obligations: list[Any], today: date) -> tuple[str, str]:
 class ObligationDigest:
     """Weekly owner-targeted open-obligation digest + per-week sent-marker."""
 
-    def __init__(self, db: AsyncSession):
+    def __init__(self, db: AsyncSession, *, collector: PluginObligationCollector | None = None):
         self.db = db
+        self._collector = collector
+
+    async def _plugin_entries(self, user_id: int, today: date) -> list[_PluginEntry]:
+        """The user's plugin obligations up to the horizon (#1748) — like the
+        document query without a lower date bound. Empty, without asking
+        anybody, when no plugin registered the hook."""
+        if not plugin_obligations_registered():
+            return []
+        collector = self._collector or PluginObligationCollector()
+        collected = await collector.collect(user_id, today)
+        max_date = self._max_date(today)
+        return [
+            _PluginEntry(kind=o.title, obligation_date=o.due)
+            for o in collected.items if o.due <= max_date
+        ]
 
     def _max_date(self, today: date) -> date:
         horizon = max(0, settings.obligation_digest_horizon_days)
@@ -186,6 +222,10 @@ class ObligationDigest:
             {"uid": user_id, "ob": DOC_FACT_CATEGORY_OBLIGATION,
              "max_date": self._max_date(today), "confirmed": OBLIGATION_MILESTONE_CONFIRMED},
         )).fetchall()
+        plugin_entries = await self._plugin_entries(user_id, today)
+        if plugin_entries:
+            # Stable: on the same day a document obligation stays in front.
+            rows = sorted([*rows, *plugin_entries], key=lambda r: r.obligation_date)
         report.obligations = len(rows)
         if not rows:
             return report  # nothing open → no digest, no log row (re-checks next week)
@@ -222,10 +262,15 @@ async def scan_all_users() -> None:
 
     async with AsyncSessionLocal() as enum_session:
         user_ids = await ObligationDigest(enum_session).list_owner_user_ids()
+        if plugin_obligations_registered():
+            # A plugin's obligations have no row to enumerate owners from.
+            known = set(user_ids)
+            user_ids += [u for u in await askable_user_ids(enum_session) if u not in known]
+    collector = PluginObligationCollector()
     for uid in user_ids:
         try:
             async with AsyncSessionLocal() as per_user_db:
-                report = await ObligationDigest(per_user_db).run_for_user(uid)
+                report = await ObligationDigest(per_user_db, collector=collector).run_for_user(uid)
                 if report.sent:
                     logger.info(
                         f"Obligation digest user {uid}: sent ({report.obligations} open)"

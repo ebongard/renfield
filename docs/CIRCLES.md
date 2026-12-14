@@ -406,6 +406,7 @@ Jedes Subsystem, das Inhalte dem LLM präsentiert, wendet den Circle-Filter an:
 | `GET /api/atoms` | Unified Cross-Source-Search (`/brain` Frontend); `document_fact` ist eine fusionierte RRF-Quelle (Schicht-A-Fakten erscheinen mit grünem „Fakt"-Badge) |
 | `GET /api/atoms/documents/{id}/facts` | Alle Schicht-A-Fakten eines Dokuments; 404/403 am Eltern-Dokument circle-gated |
 | `GET /api/atoms/obligations` | Verpflichtungen (Rechnungen + Behörden-Fristen), nächste Frist zuerst; `due_before` + `limit` + `offset` (Offset-Paging für „Mehr laden"); jede Zeile trägt den per-Nutzer `confirmed`-Status |
+| `GET /api/atoms/obligations/plugin` | Fristen, die ein Plugin beisteuert (#1748): nur die eigenen des Aufrufers, kein Circle-Filter, kein Bestätigen; `due_before`; `[]` ohne beisteuerndes Plugin |
 | `POST/DELETE /api/atoms/obligations/{id}/confirm` | Frist als erledigt markieren / wieder öffnen (pro Nutzer, circle-gated 404); serverseitige Quittungs-Ledger statt localStorage |
 | `GET /api/config/features` | Frontend-sichtbare Feature-Flags (Allowlist: `schicht_a_extraction_enabled`, `wissen_workspace_enabled`) — die eine bewusste Settings→Browser-Naht |
 | `PATCH /api/atoms/{id}` | Tier ändern; cascade auf incidente Relationen |
@@ -468,7 +469,8 @@ must not be broken when editing the code are in `.claude/rules/circles.md` (plus
 
 - `/api/circles/me/*` — the whole settings / members / review-queue family (the table lists the individual routes).
 - `/api/atoms/obligations/export.ics` — circle-filtered iCalendar of dated obligations: one all-day VEVENT each,
-  RFC-5545-escaped, browser-native download from the agenda.
+  RFC-5545-escaped, browser-native download from the agenda. It also carries the caller's own plugin obligations
+  (`UID:obligation-<source>-<key>@renfield`).
 - `/api/atoms/obligations/calendar-pref` (GET/PUT) — per-user opt-in calendar for the obligation→calendar auto-push;
   clearing it tears down the user's synced events. Runbook: `docs/OBLIGATION_CALENDAR_SYNC.md`.
 - `/api/atoms/obligations/{id}/confirm` is the server home for the former localStorage "Bestätigt" state.

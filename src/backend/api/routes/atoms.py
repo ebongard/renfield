@@ -321,6 +321,48 @@ async def get_obligations(
     return [DocumentFactResponse(**f) for f in facts]
 
 
+class PluginObligationResponse(BaseModel):
+    """An obligation a plugin contributes (#1748). Not a document fact: no id,
+    no tier, no Bestätigen — it ends when the plugin stops returning it."""
+    source: str
+    key: str
+    due: str
+    title: str
+    detail: str = ""
+
+
+async def _plugin_obligations(user_id: int, due_before: date | None) -> list[Any]:
+    """The caller's OWN plugin obligations, soonest first. Empty, without
+    asking anybody, when no plugin registered the hook."""
+    from services.obligation_plugin_sources import (
+        PluginObligationCollector,
+        plugin_obligations_registered,
+    )
+
+    if not plugin_obligations_registered():
+        return []
+    collected = await PluginObligationCollector().collect(user_id, date.today())
+    return [o for o in collected.items if due_before is None or o.due <= due_before]
+
+
+@router.get("/obligations/plugin", response_model=list[PluginObligationResponse])
+async def get_plugin_obligations(
+    due_before: date | None = None,
+    current_user: User = Depends(get_user_or_default),
+):
+    """Obligations contributed by plugins for the CALLER (#1748) — the agenda
+    shows them next to the document obligations. Owner-scoped by construction:
+    the plugin is asked for this one user. A separate route so a slow plugin
+    never delays ``GET /obligations``; ``[]`` when no plugin contributes."""
+    items = await _plugin_obligations(current_user.id, due_before)
+    return [
+        PluginObligationResponse(
+            source=o.source, key=o.key, due=o.due.isoformat(), title=o.title, detail=o.detail,
+        )
+        for o in items
+    ]
+
+
 def _ics_escape(s: str) -> str:
     """Escape a value for an iCalendar TEXT field (RFC 5545 §3.3.11).
 
@@ -378,6 +420,19 @@ async def export_obligations_ics(
         ]
         if desc:
             lines.append(f"DESCRIPTION:{_ics_escape(str(desc))}")
+        lines.append("END:VEVENT")
+    # Plugin obligations (#1748): the caller's own, same all-day shape. The
+    # key's alphabet is restricted at the seam, so it is safe inside a UID.
+    for o in await _plugin_obligations(current_user.id, due_before):
+        lines += [
+            "BEGIN:VEVENT",
+            f"UID:obligation-{o.source}-{o.key}@renfield",
+            f"DTSTAMP:{stamp}",
+            f"DTSTART;VALUE=DATE:{o.due.strftime('%Y%m%d')}",
+            f"SUMMARY:{_ics_escape('Frist: ' + o.title)}",
+        ]
+        if o.detail:
+            lines.append(f"DESCRIPTION:{_ics_escape(o.detail)}")
         lines.append("END:VEVENT")
     lines.append("END:VCALENDAR")
     body = "\r\n".join(lines) + "\r\n"
