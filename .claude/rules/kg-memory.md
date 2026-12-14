@@ -38,7 +38,11 @@ exact name → surface-form (jsonb `@>`) → embedding (**SAME-TIER only** + hig
 - 🛑 **`source_tier` (#1747):** an EXISTING entity with `circle_tier > source_tier` gets no description and no extra
   types from the mention (count + `last_seen_at` still move). Document = `tier_cap`, turn = `TURN_EDGE_CAP`, bridge =
   memory tier, note = note tier; omitted = 0 (fail closed). A new caller or a new content write in `_bump` goes
-  through the same gate. Create is not affected: the row is minted at `create_tier` (default 0).
+  through the same gate. Create follows the same rule: a row minted at a `create_tier` wider than the source gets no
+  description, no extra types, and an embedding from the name only. Bridge, backfill and notes pass neither description
+  nor types today — the gate is future-proofing there.
+  Open, NOT covered — #1752: the gate compares tier numbers only; it does not compare the owner of the source
+  with the owner of the entity, and it ignores explicit grants on the entity's atom.
 
 ## `merge_entities(loser, winner)`
 - **A merge never raises visibility: survivor tier = MIN.** Relations recompute `circle_tier=LEAST(subject,object,tier_cap)`;

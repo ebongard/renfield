@@ -498,7 +498,9 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
         ``source_tier`` (#1747): the tier of the source the description and
         extra types were drawn from (document tier, 0 for a conversation turn).
         An EXISTING entity readable more widely than that source is not
-        enriched with them — only its mention count and last-seen move.
+        enriched with them — only its mention count and last-seen move. A NEW
+        entity created at a ``create_tier`` wider than the source is created
+        without them, its embedding built from the name alone.
         ``None`` = unknown source = tier 0 (fail closed: only a self-tier
         entity is enriched).
         """
@@ -587,6 +589,15 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
         # create_tier (Phase 3) overrides the legacy self-tier default; clamp to
         # the valid 0..4 ladder so a bad caller can never mint an out-of-range row.
         default_tier = 0 if create_tier is None else max(0, min(4, int(create_tier)))
+
+        # Same rule as ``_bump`` for the row this call may CREATE (#1747): at a
+        # tier wider than the source it carries the name and primary type only —
+        # no description, no extra types, and an embedding built from the name.
+        # (An embedding match from here on sits at ``default_tier`` too.)
+        create_types = seed_types
+        if default_tier > source_cap:
+            description = None
+            create_types = [resolved_type]
 
         # Defense in depth (the extraction prompt discourages it; this ENFORCES
         # it server-side): never embed or store a generic type-meta-description on
@@ -694,7 +705,7 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
                     user_id=owner_id,
                     name=name,
                     entity_type=resolved_type,
-                    entity_types=list(seed_types),
+                    entity_types=list(create_types),
                     description=description,
                     embedding=embedding,
                     atom_id=atom_id,
@@ -708,7 +719,7 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
                 user_id=owner_id,
                 name=name,
                 entity_type=resolved_type,
-                entity_types=list(seed_types),
+                entity_types=list(create_types),
                 description=description,
                 embedding=embedding,
                 atom_id=None,

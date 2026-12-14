@@ -11,7 +11,7 @@ For earlier history (v1.2.0 - v2.5.0), see [CHANGELOG.md](CHANGELOG.md) (German 
 ## [Unreleased]
 
 ### Fixed
-- **A description from a private source stays private (#1747).** When a document or a conversation turn mentions an existing knowledge-graph entity that is shared more widely than the source, the description and extra types are no longer added to that entity; `resolve_entity` did not compare tiers there before. Mention count and timestamp still move, and nothing changes at equal tiers. Existing rows are not cleaned up.
+- **A private source no longer enriches a more widely shared entity (#1747).** A knowledge-graph entity shared more widely than a private conversation turn or a private document no longer receives a description or extra types from that source; `resolve_entity` did not compare the tiers before. On an instance whose graph was lifted to the household tier this is the common case: conversation turns add nothing to shared entities there any more. Mention count and timestamp still move, and nothing changes at equal tiers. Existing rows are not cleaned up.
 - **The query cache no longer outlives a sign-out (#1744).** When a session ends or another account signs in on the same tab, the frontend empties its query cache; before, loaded data stayed in memory for up to five minutes.
 
 ## [v2.25.0] — 2026-12-07

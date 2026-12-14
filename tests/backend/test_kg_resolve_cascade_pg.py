@@ -423,6 +423,36 @@ class TestSourceTierGuard:
         )
         assert got.id == bonn.id and got.description is None
 
+    async def test_create_wider_than_the_source_carries_no_content(self, pg_db_session, monkeypatch):
+        owner = await _make_user(pg_db_session, "st_create")
+        svc = _svc(pg_db_session, monkeypatch, embed=_vec(91))
+
+        got = await svc.resolve_entity(
+            "Bonn", "place", owner.id, description="Ort der Behandlung",
+            extra_types=["treatment site"], create_tier=2, source_tier=0,
+        )
+
+        assert got.circle_tier == 2
+        assert got.description is None
+        assert got.entity_types == ["place"]
+        # The embedding is built from the name alone.
+        assert [c.args[0] for c in svc._get_embedding.await_args_list] == [svc._embed_input("Bonn", None)]
+
+    async def test_create_at_the_source_tier_keeps_content(self, pg_db_session, monkeypatch):
+        owner = await _make_user(pg_db_session, "st_create_same")
+        svc = _svc(pg_db_session, monkeypatch, embed=_vec(92))
+
+        got = await svc.resolve_entity(
+            "Bonn", "place", owner.id, description="Stadt am Rhein",
+            extra_types=["city"], create_tier=2, source_tier=2,
+        )
+
+        assert got.circle_tier == 2
+        assert got.description == "Stadt am Rhein"
+        assert got.entity_types == ["place", "city"]
+        assert [c.args[0] for c in svc._get_embedding.await_args_list] == [
+            svc._embed_input("Bonn", "Stadt am Rhein")]
+
     async def test_document_extraction_passes_the_document_tier(self, pg_db_session, monkeypatch):
         monkeypatch.setattr(pg_db_session, "commit", pg_db_session.flush)
         owner = await _make_user(pg_db_session, "st_doc")
