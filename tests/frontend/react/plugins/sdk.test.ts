@@ -309,6 +309,37 @@ describe('scopeCss', () => {
     expect(css).toContain('@keyframes sample-ping{');
     expect(css).toContain('transition-property:ping;--other:ping');
   });
+
+  it('keeps a token block in the fallback layer, also inside a condition', async () => {
+    const css = await scoped(
+      '@layer theme{:root,:host{--color-x:white}' +
+        '@media (prefers-color-scheme:dark){:root,:host{--color-x:black}}}',
+    );
+    expect(css).toContain('@layer renfield-plugin-tokens{:root,:host{--color-x:white}');
+    expect(css).toContain('@media (prefers-color-scheme:dark){:root,:host{--color-x:black}}');
+    expect(css).not.toContain(SCOPE);
+  });
+
+  it('scopes a rule on the document that only poses as a token block', async () => {
+    const css = await scoped('@layer theme{:root{display:none}:root{--a:1;font-size:30px}}');
+    expect(css).toContain(`:root ${SCOPE}{display:none}`);
+    expect(css).toContain(`:root ${SCOPE}{--a:1;font-size:30px}`);
+  });
+
+  it('takes the quotes off a keyframe name written as a string', async () => {
+    const css = await scoped('@keyframes "glow"{to{opacity:0}}.a{animation:glow 1s}');
+    expect(css).toContain('@keyframes sample-glow{');
+    expect(css).toContain('animation:sample-glow 1s');
+  });
+
+  it.each([
+    ['an animation keyword', '@keyframes infinite{to{opacity:0}}.a{animation:infinite 1s infinite}'],
+    ['a timing keyword', '@keyframes ease{to{opacity:0}}.a{animation:ease 1s}'],
+    ['a name that is no plain identifier', '@keyframes "two words"{to{opacity:0}}'],
+    ['a name that collides once prefixed', '@keyframes x{to{opacity:0}}@keyframes sample-x{to{opacity:1}}'],
+  ])('refuses %s as a keyframe name instead of guessing', async (_what, source) => {
+    await expect(scoped(source)).rejects.toThrow(/@keyframes/);
+  });
 });
 
 describe('themeSource', () => {

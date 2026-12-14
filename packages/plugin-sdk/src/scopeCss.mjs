@@ -97,14 +97,20 @@ function scopeSelector(selector, scope) {
   return rest ? `${trimmed.slice(0, end)} ${scope} ${rest}` : `${trimmed.slice(0, end)} ${scope}`;
 }
 
-/** The token block Tailwind emits: `:root, :host` directly in the token layer. */
+/**
+ * A token block: `:root, :host` holding nothing but custom properties, in the
+ * token layer -- directly, as Tailwind emits it, or inside a condition
+ * (`@media`, `@supports`) there. Anything else on `:root` is a rule on the
+ * document and gets scoped.
+ */
 function isTokenBlock(rule) {
-  const parent = rule.parent;
-  return (
-    parent?.type === 'atrule' &&
-    parent.name === 'layer' &&
-    parent.params.trim() === TOKEN_LAYER &&
-    rule.selectors.every((selector) => TOKEN_SELECTOR.test(selector.trim()))
+  if (!rule.selectors.every((selector) => TOKEN_SELECTOR.test(selector.trim()))) return false;
+  if (!rule.nodes.every((node) => node.type === 'comment' || (node.type === 'decl' && node.prop.startsWith('--')))) {
+    return false;
+  }
+  return hasAncestor(
+    rule,
+    (node) => node.type === 'atrule' && node.name === 'layer' && node.params.trim() === TOKEN_LAYER,
   );
 }
 
@@ -112,15 +118,47 @@ function escapeRegExp(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** Renames the stylesheet's keyframes into the plugin's namespace, references included. */
+// Words that mean something else in an `animation` value. A keyframe of such a
+// name cannot be told from the keyword when the references are rewritten.
+const ANIMATION_KEYWORDS = new Set([
+  'none', 'infinite', 'normal', 'reverse', 'alternate', 'alternate-reverse', 'forwards', 'backwards',
+  'both', 'running', 'paused', 'linear', 'ease', 'ease-in', 'ease-out', 'ease-in-out', 'step-start',
+  'step-end', 'initial', 'inherit', 'unset', 'revert', 'revert-layer', 'auto',
+]);
+
+/** A keyframe name as written after `@keyframes`, without the quotes of the string form. */
+function keyframeName(params) {
+  const name = params.trim();
+  const quoted = /^(["'])(.*)\1$/.exec(name);
+  return quoted ? quoted[2] : name;
+}
+
+/**
+ * Renames the stylesheet's keyframes into the plugin's namespace, references
+ * included. A name the rewrite could not handle unambiguously fails the build.
+ */
 function prefixKeyframes(root, pluginId) {
+  const prefix = `${pluginId}-`;
+  const declared = new Set();
+  root.walkAtRules(KEYFRAMES, (atRule) => declared.add(keyframeName(atRule.params)));
   const renamed = new Map();
   root.walkAtRules(KEYFRAMES, (atRule) => {
-    const name = atRule.params.trim();
-    if (!name || name.startsWith(`${pluginId}-`)) return;
-    const prefixed = `${pluginId}-${name}`;
-    renamed.set(name, prefixed);
-    atRule.params = prefixed;
+    const name = keyframeName(atRule.params);
+    if (!name) return;
+    if (!/^-?[A-Za-z_][\w-]*$/.test(name) || ANIMATION_KEYWORDS.has(name.toLowerCase())) {
+      throw atRule.error(
+        `@keyframes "${name}": use a plain name that is no animation keyword (it is prefixed with "${prefix}")`,
+      );
+    }
+    if (name.startsWith(prefix)) {
+      atRule.params = name;
+      return;
+    }
+    if (declared.has(prefix + name)) {
+      throw atRule.error(`@keyframes "${name}" and "${prefix}${name}" would both be named "${prefix}${name}"`);
+    }
+    renamed.set(name, prefix + name);
+    atRule.params = prefix + name;
   });
   if (renamed.size === 0) return;
   const names = [...renamed.keys()].map(escapeRegExp).join('|');

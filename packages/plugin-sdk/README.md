@@ -273,8 +273,9 @@ same document as the shell's. Two things keep the two apart:
   into the cascade layer `renfield-plugin-tokens`, which the shell declares
   first — the lowest priority. They apply only to tokens the shell's own
   stylesheet does not contain and can never override a shell token. That
-  token block (`:root, :host { --… }` in that layer) is the only rule left
-  unscoped.
+  token block (`:root, :host` holding nothing but custom properties, in that
+  layer, also inside `@media`/`@supports` there) is the only rule left
+  unscoped; a `:root` rule with any other declaration is scoped like the rest.
 - **Keyframe names.** `@keyframes` names are global, and the shell has its own
   (`pulse-slow`, `fadeSlideIn`, `spin`, …). The build renames every keyframe
   the stylesheet declares to `<id>-<name>` (`pulse-slow` → `rental-pulse-slow`;
@@ -283,6 +284,11 @@ same document as the shell's. Two things keep the two apart:
   `--animate-*` tokens. Write the plain name in your CSS. A keyframe name
   referenced from anywhere else — an inline `style`, a custom property other
   than `--animate-*`, script — is not rewritten: write the prefixed name there.
+  The build fails on a keyframe name it could not rewrite unambiguously: an
+  animation keyword (`infinite`, `ease`, `both`, …), a name that is no plain
+  identifier, or `x` next to `<id>-x`. A `--animate-*` token the shell defines
+  too (`--animate-spin`, …) keeps the shell's value at runtime, so that
+  utility plays the shell's animation; name your own token differently.
 
 **Global at-rules.** `@font-face` and `@property` cannot be scoped and apply to
 the whole document. A `@font-face` with a family name the shell uses replaces
