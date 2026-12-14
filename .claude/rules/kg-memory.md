@@ -44,9 +44,13 @@ exact name → surface-form (jsonb `@>`) → embedding (**SAME-TIER only** + hig
 - 🛑 **The source OWNER owns the graph (#1752).** Tier numbers compare only within one owner's circles. The ingest
   hook's `user_id` is the ACTOR (uploader, an admin reindexing); with auth on it extracts as the document's owner,
   read by itself (`_source_owner`: KB owner, atom owner only where the KB names none — the `circle_sql` order). No
-  owner / document gone / upload without identity = SKIP, never the actor or the fallback account. Auth off = unchanged.
+  owner / document gone / upload without identity = SKIP (logged), never the actor. A document in an OWNERLESS KB
+  resolves through its atom, whose owner has been the fallback account (first user) since creation — that is its
+  owner, not a fallback of the hook. A legacy KB-less document without an atom is skipped. The owner is read ONCE at
+  the start: a move during extraction keeps the old owner for that run. Auth off = unchanged.
   `extract_from_*`'s `user_id` therefore means the source owner. Second bar in `resolve_entity` (`source_owner_id`):
   an entity of another owner, or of nobody, takes no content, and a row created under another account carries none.
+  A gated create (either bar) keeps a secondary `person` type: a safety marker for the person guard, not content.
 - NOT checked: an explicit grant on the entity's atom (a self-tier entity granted to one person still takes content
   from a self-tier source). Unreachable today — no code INSERTs `atom_explicit_grants` at all (only two migrations,
   for document atoms). Whoever adds a grant writer for `kg_node` atoms adds `NOT EXISTS (grant on ent.atom_id)` to

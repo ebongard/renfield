@@ -615,7 +615,9 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
         )
         if default_tier > source_cap or foreign_owner:
             description = None
-            create_types = [resolved_type]
+            # A secondary "person" stays: it is a safety marker, not content —
+            # the reconciler's person guard and later resolves key on it.
+            create_types = [t for t in seed_types if t in (resolved_type, "person")]
 
         # Defense in depth (the extraction prompt discourages it; this ENFORCES
         # it server-side): never embed or store a generic type-meta-description on
