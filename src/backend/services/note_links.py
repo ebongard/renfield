@@ -57,6 +57,7 @@ async def _resolve_note_entity(kg, name: str, tier: int, eff_owner: int | None) 
         entity_type=_NOTE_TYPE,
         user_id=eff_owner,
         create_tier=tier,
+        source_tier=tier,
         match_entity_type=True,
         use_embedding=False,
     )

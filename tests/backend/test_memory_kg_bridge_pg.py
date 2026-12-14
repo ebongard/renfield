@@ -73,7 +73,34 @@ def _patch(db, monkeypatch, *, enabled=True):
     monkeypatch.setattr(settings, "memory_kg_bridge_enabled", enabled)
 
 
+def _spy_resolve(monkeypatch) -> list[dict]:
+    """Record the keyword arguments of every ``resolve_entity`` call; the call still runs."""
+    seen: list[dict] = []
+    real = KnowledgeGraphService.resolve_entity
+
+    async def _resolve(self, *args, **kwargs):
+        seen.append(kwargs)
+        return await real(self, *args, **kwargs)
+
+    monkeypatch.setattr(KnowledgeGraphService, "resolve_entity", _resolve)
+    return seen
+
+
 class TestSaveTimeBridge:
+    async def test_bridge_passes_the_memory_tier_as_source(self, pg_db_session, monkeypatch):
+        # #1747: the bridge carries no description today; the source tier rides
+        # along so a later one cannot land on a wider entity.
+        _patch(pg_db_session, monkeypatch, enabled=True)
+        owner = await _make_user(pg_db_session, "br_source_tier")
+        m = await _memory(pg_db_session, owner, category=MEMORY_CATEGORY_FACT,
+                          subject_name="Jutta", tier=1)
+        seen = _spy_resolve(monkeypatch)
+
+        await ConversationMemoryService(pg_db_session)._bridge_subject_entity(
+            m, "Jutta", MEMORY_CATEGORY_FACT)
+        assert m.subject_entity_id is not None
+        assert [kw["source_tier"] for kw in seen] == [1]
+
     async def test_fact_creates_and_links_person(self, pg_db_session, monkeypatch):
         _patch(pg_db_session, monkeypatch, enabled=True)
         owner = await _make_user(pg_db_session, "br_fact")
@@ -130,6 +157,16 @@ class TestSaveTimeBridge:
 
 
 class TestBackfill:
+    async def test_backfill_passes_the_memory_tier_as_source(self, pg_db_session, monkeypatch):
+        _patch(pg_db_session, monkeypatch, enabled=True)
+        owner = await _make_user(pg_db_session, "bf_source_tier")
+        await _memory(pg_db_session, owner, category=MEMORY_CATEGORY_FACT, subject_name="Bert", tier=2)
+        seen = _spy_resolve(monkeypatch)
+
+        rep = await backfill.run_backfill(pg_db_session, owner.id, None)
+        assert rep.linked == 1
+        assert [kw["source_tier"] for kw in seen] == [2]
+
     async def test_commit_links_and_creates(self, pg_db_session, monkeypatch):
         _patch(pg_db_session, monkeypatch, enabled=True)
         owner = await _make_user(pg_db_session, "bf_run")
