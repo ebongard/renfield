@@ -144,6 +144,8 @@ runs synchronously), or leave the rows — they are inert while the sync is off.
 - **Timed, not all-day.** Events land at `OBLIGATION_CALENDAR_EVENT_HOUR`; the MCP
   has no all-day support. (The read-only `.ics` export at
   `/api/atoms/obligations/export.ics` IS all-day — different path.)
+- Obligations a plugin contributes (#1748, `docs/PLUGIN_UI.md`) are NOT pushed: the ledger maps a document fact to
+  its event. They are in the `.ics` export.
 - **A pref pointing at a now-unwritable calendar errors every pass** (logged); it
   never self-heals until the user changes the pref.
 

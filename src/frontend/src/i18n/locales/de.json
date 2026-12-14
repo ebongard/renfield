@@ -2128,6 +2128,7 @@
     "title": "Fristen",
     "subtitle": "Anstehende Pflichten aus deinen Dokumenten",
     "loadError": "Fristen konnten nicht geladen werden.",
+    "pluginLoadError": "Fristen aus Erweiterungen konnten nicht geladen werden.",
     "confirmError": "Bestätigung konnte nicht gespeichert werden.",
     "exportIcs": "Export (.ics)",
     "calendarSyncLabel": "Kalender-Sync:",

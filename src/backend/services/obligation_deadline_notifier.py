@@ -27,6 +27,15 @@ overrides the earlier ``schicht-a-reminder-durability``):
   * A user ``"confirmed"`` ack (the agenda's Bestätigen) suppresses all further
     milestones for that obligation.
 
+**Plugin obligations (#1748).** A plugin contributes deadlines that have no
+``document_facts`` row through the ``collect_obligations`` hook
+(``services/obligation_plugin_sources``). They get their OWN pass
+(:meth:`ObligationDeadlineNotifier.run_plugin_for_user`), run by
+``scan_all_users`` AFTER every document pass, so a slow or failing plugin can
+neither break nor delay a document reminder. Same milestones, same window,
+same delivery; the ledger is ``obligation_plugin_reminders`` —
+``(user, source, item_key, milestone)``. No hook registered = no second pass.
+
 Delivery reuses :class:`NotificationService` (persist + dedup + hook delivery);
 it degrades gracefully when ``proactive_enabled`` is off or no ha_glue delivery
 hook is registered (the notification is persisted, just not broadcast).
@@ -45,9 +54,15 @@ from models.database import (
     DOC_FACT_CATEGORY_OBLIGATION,
     OBLIGATION_MILESTONE_CONFIRMED,
     ObligationAcknowledgement,
+    ObligationPluginReminder,
 )
 from services.kg_reconciler_service import _resolve_lock_engine
 from services.notification_service import NotificationService
+from services.obligation_plugin_sources import (
+    PluginObligationCollector,
+    askable_user_ids,
+    plugin_obligations_registered,
+)
 from utils.config import settings
 from utils.log_safety import error_text_without_content
 
@@ -169,13 +184,34 @@ class ObligationDeadlineNotifier:
         """
         report = NotifyReport(user_id=user_id)
         today = today or date.today()
+        return await self._locked(user_id, report, lambda: self._scan_pass(user_id, today, report))
+
+    async def run_plugin_for_user(
+        self,
+        user_id: int,
+        *,
+        today: date | None = None,
+        collector: PluginObligationCollector | None = None,
+    ) -> NotifyReport:
+        """One pass over the obligations PLUGINS contribute for this user
+        (#1748), under the same per-user lock as the document pass. Pass the
+        run's shared ``collector`` so a handler that timed out for one user is
+        not asked again for the next."""
+        report = NotifyReport(user_id=user_id)
+        today = today or date.today()
+        collector = collector or PluginObligationCollector()
+        return await self._locked(
+            user_id, report, lambda: self._plugin_pass(user_id, today, report, collector)
+        )
+
+    async def _locked(self, user_id: int, report: NotifyReport, run_pass) -> NotifyReport:
         dialect = self.db.bind.dialect.name if self.db.bind is not None else ""
         if dialect != "postgresql":
-            return await self._scan_pass(user_id, today, report)
+            return await run_pass()
 
         lock_engine = _resolve_lock_engine(self.db.bind)
         if lock_engine is None:  # no async connectable → run unlocked (single daily scheduler)
-            return await self._scan_pass(user_id, today, report)
+            return await run_pass()
 
         async with lock_engine.connect() as lock_conn:
             got = (await lock_conn.execute(
@@ -186,7 +222,7 @@ class ObligationDeadlineNotifier:
                 report.notes.append("skipped: another notifier run holds this user's lock")
                 return report
             try:
-                return await self._scan_pass(user_id, today, report)
+                return await run_pass()
             finally:
                 await lock_conn.execute(
                     text("SELECT pg_advisory_unlock(:ns, :uid)"),
@@ -287,6 +323,113 @@ class ObligationDeadlineNotifier:
             await self.db.rollback()  # already recorded by a concurrent run
 
 
+    async def _plugin_pass(
+        self, user_id: int, today: date, report: NotifyReport,
+        collector: PluginObligationCollector,
+    ) -> NotifyReport:
+        collected = await collector.collect(user_id, today)
+        ledger_rows = (await self.db.execute(
+            text(
+                "SELECT source, item_key, milestone FROM obligation_plugin_reminders "
+                "WHERE user_id = :uid"
+            ),
+            {"uid": user_id},
+        )).fetchall()
+        fired: set[tuple[str, str, str]] = {(s, k, ms) for s, k, ms in ledger_rows}
+
+        # An obligation the plugin no longer returns is gone — and so is what
+        # the core remembers about it. Only for a source that ANSWERED, whole:
+        # a plugin that failed this time, or is not loaded, keeps its rows, or
+        # its reminders would fire again once it is back.
+        current = {(o.source, o.key) for o in collected.items}
+        gone = {
+            (s, k) for s, k, _ in fired
+            if s in collected.answered_sources and (s, k) not in current
+        }
+        for source, key in sorted(gone):
+            await self.db.execute(
+                text(
+                    "DELETE FROM obligation_plugin_reminders "
+                    "WHERE user_id = :uid AND source = :s AND item_key = :k"
+                ),
+                {"uid": user_id, "s": source, "k": key},
+            )
+        if gone:
+            await self.db.commit()
+
+        min_date, max_date = self._window(today)
+        notifier_svc = NotificationService(self.db)
+        for ob in collected.items:
+            if not (min_date <= ob.due <= max_date):
+                continue
+            report.scanned += 1
+            try:
+                days_until = (ob.due - today).days
+                ms = current_milestone(days_until)
+                if ms is None:
+                    continue
+                if (ob.source, ob.key, ms) in fired:
+                    report.skipped_ledger += 1
+                    continue
+
+                title, body, urgency = _build_message(
+                    kind=ob.title, days_until=days_until, ob_date=ob.due,
+                    amount_value=None, amount_currency=None, legal_gate=False,
+                )
+                if ob.detail:
+                    body += f" {ob.detail}"
+                try:
+                    await notifier_svc.process_webhook(
+                        event_type=EVENT_TYPE,
+                        title=title,
+                        message=body,
+                        urgency=urgency,
+                        source=SOURCE,
+                        privacy="personal",
+                        target_user_id=user_id,
+                        # The ledger row and the per-user lock already make
+                        # this exactly-once. The content dedup would judge two
+                        # templated items (or one item of two owners) the same
+                        # and, with the ledger row written, lose one for good.
+                        dedup=False,
+                        data={
+                            "plugin_source": ob.source,
+                            "plugin_key": ob.key,
+                            "milestone": ms,
+                            "obligation_date": ob.due.isoformat(),
+                        },
+                    )
+                    report.notified += 1
+                except ValueError as e:
+                    # Only the user's own feedback suppression is left.
+                    report.notes.append(f"{ob.source}/{ob.key} {ms}: suppressed ({e})")
+
+                self.db.add(ObligationPluginReminder(
+                    user_id=user_id, source=ob.source, item_key=ob.key, milestone=ms,
+                ))
+                try:
+                    await self.db.commit()
+                except Exception:
+                    await self.db.rollback()  # already recorded by a concurrent run
+                fired.add((ob.source, ob.key, ms))
+            except Exception as e:  # one bad item must not abort the user
+                report.errors += 1
+                logger.warning(
+                    f"Obligation notifier: plugin item {ob.source}/{ob.key} failed: "
+                    f"{error_text_without_content(e)}"
+                )
+        return report
+
+
+def _log_report(uid: int, report: NotifyReport, label: str = "") -> None:
+    if report.notified or report.errors:
+        logger.info(
+            f"Obligation notifier user {uid}{label}: "
+            f"notified={report.notified} skipped_confirmed={report.skipped_confirmed} "
+            f"skipped_ledger={report.skipped_ledger} errors={report.errors}"
+        )
+
+
 async def scan_all_users() -> NotifyReport | None:
     """Scheduler entry point: per-user session + scan, mirroring the KG
     reconciler tick. Returns None (the per-user reports are logged)."""
@@ -298,12 +441,32 @@ async def scan_all_users() -> NotifyReport | None:
         try:
             async with AsyncSessionLocal() as per_user_db:
                 report = await ObligationDeadlineNotifier(per_user_db).run_for_user(uid)
-                if report.notified or report.errors:
-                    logger.info(
-                        f"Obligation notifier user {uid}: "
-                        f"notified={report.notified} skipped_confirmed={report.skipped_confirmed} "
-                        f"skipped_ledger={report.skipped_ledger} errors={report.errors}"
-                    )
+                _log_report(uid, report)
         except Exception as e:
             logger.warning(f"Obligation notifier failed for user {uid}: {error_text_without_content(e)}")
+    await scan_plugin_obligations()
     return None
+
+
+async def scan_plugin_obligations() -> None:
+    """Second phase of the scheduler run (#1748): the obligations plugins
+    contribute, for every active user. Runs after ALL document passes and
+    returns at once when no plugin registered the hook."""
+    if not plugin_obligations_registered():
+        return
+    from services.database import AsyncSessionLocal
+
+    async with AsyncSessionLocal() as enum_session:
+        user_ids = await askable_user_ids(enum_session)
+    collector = PluginObligationCollector()
+    for uid in user_ids:
+        try:
+            async with AsyncSessionLocal() as per_user_db:
+                report = await ObligationDeadlineNotifier(per_user_db).run_plugin_for_user(
+                    uid, collector=collector,
+                )
+                _log_report(uid, report, " (plugin)")
+        except Exception as e:
+            logger.warning(
+                f"Obligation notifier (plugin) failed for user {uid}: {error_text_without_content(e)}"
+            )
