@@ -41,11 +41,12 @@ Loaded only when an `obligation_*` service is read. Long form: `docs/OBLIGATION_
 ## Plugin obligations — `services/obligation_plugin_sources.py` (#1748; contract: `docs/PLUGIN_UI.md`)
 - Pull hook `collect_obligations(user_id, today)` → that user's complete open set. **Nothing is stored**, nothing goes
   into `document_facts`; no handler = byte-identical (`plugin_obligations_registered()` gates everything new).
-- **Ask only through `PluginObligationCollector`**, never `run_hooks`: per-handler timeout, slow handler benched for
-  the run, malformed items dropped, text made one plain line. Owner-scoped: no circle filter, no Bestätigen.
-- Notifier: own pass AFTER all document passes, ledger `obligation_plugin_reminders` `(user_id, source, item_key,
-  milestone)`. Rows of a vanished item are deleted **only when `Collected.authoritative`** — a failed answer is not
-  "gone". Digest: same ONE summary. Agenda: `GET /api/atoms/obligations/plugin`. `.ics`: yes. Calendar auto-push: NO.
+- Registered ONLY via `register_obligation_source(source, handler)`: one async handler per source. **Ask only through
+  `PluginObligationCollector`**, never `run_hooks` (timeout, bench, malformed dropped). Owner-scoped: no circle filter.
+- Notifier: own pass AFTER all document passes, ledger `obligation_plugin_reminders`, `process_webhook(dedup=False)`
+  (the content dedup is not per recipient and would eat look-alike items for good). Rows of a vanished item are
+  deleted **only for a source in `Collected.answered_sources`** — failed or not loaded is not "gone".
+- Commit the session BEFORE asking a handler (digest, routes). Calendar auto-push does NOT take plugin items.
 
 ## Calendar auto-push — `services/obligation_calendar_sync.py`
 - Per-user opt-in via `obligation_calendar_pref` (no pref → no sync; `GET/PUT /api/atoms/obligations/calendar-pref`;

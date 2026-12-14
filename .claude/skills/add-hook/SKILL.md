@@ -68,7 +68,7 @@ Hooks are called automatically at defined insertion points.
 | `presence_first_arrived` | First user detected |
 | `presence_last_left` | Last occupant left |
 | `post_login_granted` | A login was granted (password, voice, SSO) — notification only |
-| `collect_obligations` | Contribute a user's open deadlines to notifier, digest, agenda (pull; `docs/PLUGIN_UI.md`) |
+| `collect_obligations` | Contribute a user's open deadlines to notifier, digest, agenda — pull, registered with `register_obligation_source`, not `register_hook` (`docs/PLUGIN_UI.md`) |
 
 ## See Also
 

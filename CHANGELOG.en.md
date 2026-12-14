@@ -11,7 +11,7 @@ For earlier history (v1.2.0 - v2.5.0), see [CHANGELOG.md](CHANGELOG.md) (German 
 ## [Unreleased]
 
 ### Added
-- **Deadlines from plugins (#1748).** A plugin can contribute deadlines that belong to no document through the hook `collect_obligations`. The deadline notifier, the weekly digest, the deadlines page and the `.ics` export show them to their owner next to the deadlines from documents; the calendar sync does not take them. Nothing changes without a contributing plugin. New table `obligation_plugin_reminders` (migration `pc20261214_obl_plugin_rem`, run with `--migrate` before the rollout). Description: `docs/PLUGIN_UI.md`.
+- **Deadlines from plugins (#1748).** A plugin can contribute deadlines that belong to no document through the hook `collect_obligations` (`register_obligation_source`). The deadline notifier, the weekly digest, the deadlines page and the `.ics` export show them to their owner next to the deadlines from documents; the calendar sync does not take them. Nothing changes without a contributing plugin. New table `obligation_plugin_reminders` (migration `pc20261214_obl_plugin_rem`, run with `--migrate` before the rollout). Description: `docs/PLUGIN_UI.md`.
 
 ### Fixed
 - **The query cache no longer outlives a sign-out (#1744).** When a session ends or another account signs in on the same tab, the frontend empties its query cache; before, loaded data stayed in memory for up to five minutes.

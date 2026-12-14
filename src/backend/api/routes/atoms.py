@@ -331,9 +331,15 @@ class PluginObligationResponse(BaseModel):
     detail: str = ""
 
 
-async def _plugin_obligations(user_id: int, due_before: date | None) -> list[Any]:
+async def _plugin_obligations(
+    db: AsyncSession, user_id: int, due_before: date | None,
+) -> list[Any]:
     """The caller's OWN plugin obligations, soonest first. Empty, without
-    asking anybody, when no plugin registered the hook."""
+    asking anybody, when no plugin registered the hook.
+
+    Call it AFTER the route's own reads: authentication (and the document
+    query of the export) left a transaction open on ``db``, and a handler may
+    take seconds — it is ended here before anybody is asked."""
     from services.obligation_plugin_sources import (
         PluginObligationCollector,
         plugin_obligations_registered,
@@ -341,6 +347,7 @@ async def _plugin_obligations(user_id: int, due_before: date | None) -> list[Any
 
     if not plugin_obligations_registered():
         return []
+    await db.commit()
     collected = await PluginObligationCollector().collect(user_id, date.today())
     return [o for o in collected.items if due_before is None or o.due <= due_before]
 
@@ -348,13 +355,14 @@ async def _plugin_obligations(user_id: int, due_before: date | None) -> list[Any
 @router.get("/obligations/plugin", response_model=list[PluginObligationResponse])
 async def get_plugin_obligations(
     due_before: date | None = None,
+    db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_user_or_default),
 ):
     """Obligations contributed by plugins for the CALLER (#1748) — the agenda
     shows them next to the document obligations. Owner-scoped by construction:
     the plugin is asked for this one user. A separate route so a slow plugin
     never delays ``GET /obligations``; ``[]`` when no plugin contributes."""
-    items = await _plugin_obligations(current_user.id, due_before)
+    items = await _plugin_obligations(db, current_user.id, due_before)
     return [
         PluginObligationResponse(
             source=o.source, key=o.key, due=o.due.isoformat(), title=o.title, detail=o.detail,
@@ -421,12 +429,13 @@ async def export_obligations_ics(
         if desc:
             lines.append(f"DESCRIPTION:{_ics_escape(str(desc))}")
         lines.append("END:VEVENT")
-    # Plugin obligations (#1748): the caller's own, same all-day shape. The
-    # key's alphabet is restricted at the seam, so it is safe inside a UID.
-    for o in await _plugin_obligations(current_user.id, due_before):
+    # Plugin obligations (#1748): the caller's own, same all-day shape. Both
+    # alphabets are restricted at the seam, so they are safe inside a UID, and
+    # `:` cannot occur in a source — `<source>:<key>` reads one way only.
+    for o in await _plugin_obligations(db, current_user.id, due_before):
         lines += [
             "BEGIN:VEVENT",
-            f"UID:obligation-{o.source}-{o.key}@renfield",
+            f"UID:obligation:{o.source}:{o.key}@renfield",
             f"DTSTAMP:{stamp}",
             f"DTSTART;VALUE=DATE:{o.due.strftime('%Y%m%d')}",
             f"SUMMARY:{_ics_escape('Frist: ' + o.title)}",

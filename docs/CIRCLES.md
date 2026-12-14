@@ -470,7 +470,7 @@ must not be broken when editing the code are in `.claude/rules/circles.md` (plus
 - `/api/circles/me/*` — the whole settings / members / review-queue family (the table lists the individual routes).
 - `/api/atoms/obligations/export.ics` — circle-filtered iCalendar of dated obligations: one all-day VEVENT each,
   RFC-5545-escaped, browser-native download from the agenda. It also carries the caller's own plugin obligations
-  (`UID:obligation-<source>-<key>@renfield`).
+  (`UID:obligation:<source>:<key>@renfield`).
 - `/api/atoms/obligations/calendar-pref` (GET/PUT) — per-user opt-in calendar for the obligation→calendar auto-push;
   clearing it tears down the user's synced events. Runbook: `docs/OBLIGATION_CALENDAR_SYNC.md`.
 - `/api/atoms/obligations/{id}/confirm` is the server home for the former localStorage "Bestätigt" state.

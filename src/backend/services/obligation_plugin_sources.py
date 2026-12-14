@@ -2,36 +2,43 @@
 
 A plugin has deadlines that do not belong to a document (e.g. a billing
 deadline of a period). It must not write ``document_facts``; instead it
-registers a handler for the ``collect_obligations`` hook and is ASKED, per
-user, what is open right now:
+registers a handler under its ``source`` and is ASKED, per user, what is open
+right now:
 
     async def collect_obligations(*, user_id: int, today: date, **_) -> list[dict]
 
-Each item is a dict with ``source``, ``key``, ``due``, ``title`` and an
-optional ``detail`` (see :func:`_parse_item`). Nothing is stored: an item a
-handler no longer returns is gone. The consumers (deadline notifier, weekly
-digest, agenda route, ``.ics`` export) all go through
-:class:`PluginObligationCollector`, which is where the guarantees live:
+    register_obligation_source("billing", collect_obligations)
+
+Each item is a dict with ``key``, ``due``, ``title`` and an optional
+``detail`` (see :func:`_parse_item`). Nothing is stored: an item a handler no
+longer returns is gone. The consumers (deadline notifier, weekly digest, agenda
+route, ``.ics`` export) all go through :class:`PluginObligationCollector`,
+which is where the guarantees live:
 
   * **No handler registered = nothing happens** — an empty result without a
     single await, so every consumer stays byte-identical.
+  * **One handler speaks for one source**, the one it was registered under.
+    It cannot contribute (or make the core forget) another plugin's items.
   * **A raising handler is logged and skipped**, a **slow one is cut off**
     after ``HOOK_TIMEOUT_SECONDS`` and benched for the rest of the collector's
     life (one scheduler run), so a hung plugin costs one timeout per run, not
-    one per user.
+    one per user. A handler that is not ``async def`` is never called.
   * **A malformed item is dropped and logged**, never rendered raw. Title and
     detail are plain text: control characters removed, whitespace collapsed,
     length capped. The log line never carries the text itself.
   * **Owner-scoped by construction**: the handler is asked for ONE user and
     the result is shown to that user only. There is no circle tier here.
 
-``Collected.authoritative`` says whether the answer is the COMPLETE current
-set (at least one handler, all answered, nothing dropped). Only then may the
-notifier forget ledger rows of items that are no longer in it.
+``Collected.answered_sources`` names the sources whose answer is their
+COMPLETE current set for that user (the handler answered, nothing dropped).
+Only for those may the notifier forget ledger rows of items that are no longer
+returned — a plugin that failed, or is not loaded at all, loses nothing because
+another plugin answered.
 """
 from __future__ import annotations
 
 import asyncio
+import inspect
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -41,7 +48,13 @@ from loguru import logger
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from utils.hooks import get_hook_handlers, has_hook
+from utils.hooks import (
+    HookFn,
+    get_hook_handlers,
+    has_hook,
+    is_hook_registered,
+    register_hook,
+)
 from utils.log_safety import error_text_without_content
 
 HOOK_EVENT = "collect_obligations"
@@ -58,10 +71,46 @@ MAX_DETAIL_CHARS = 500
 
 # `source` names the contributing plugin (its id); `key` is the plugin's stable
 # identity of the obligation. Both end up in the reminder ledger, in log lines
-# and in calendar UIDs, hence the narrow alphabets.
+# and in calendar UIDs, hence the narrow alphabets. `:` is NOT in the source
+# alphabet, so `<source>:<key>` splits in exactly one way.
 _SOURCE_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 _KEY_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 _WHITESPACE_RE = re.compile(r"\s+")
+
+# id(handler) -> (handler, source). The handler is kept so its id stays its own.
+_declared: dict[int, tuple[Any, str]] = {}
+
+
+def _is_async_handler(fn: Any) -> bool:
+    """``async def`` function, or an object whose ``__call__`` is one."""
+    if inspect.iscoroutinefunction(fn):
+        return True
+    return callable(fn) and inspect.iscoroutinefunction(type(fn).__call__)
+
+
+def register_obligation_source(source: str, handler: HookFn) -> None:
+    """Register ``handler`` as THE contributor of obligations for ``source``.
+
+    Raises on a source outside its alphabet, a source that already has a
+    handler, or a handler that is not ``async def`` — a wrong declaration
+    fails the plugin's load instead of silently contributing nothing.
+    """
+    if not isinstance(source, str) or not _SOURCE_RE.match(source):
+        raise ValueError("obligation source must match [a-z][a-z0-9_-]{0,31}")
+    if not _is_async_handler(handler):
+        raise TypeError("an obligation handler must be an async callable")
+    for other, taken in _declared.values():
+        if taken == source and other is not handler and is_hook_registered(HOOK_EVENT, other):
+            # One handler per source: otherwise one of two could answer
+            # "complete" for a set the other half of which failed.
+            raise ValueError(f"obligation source {source!r} already has a handler")
+    _declared[id(handler)] = (handler, source)
+    register_hook(HOOK_EVENT, handler)
+
+
+def _source_of(fn: Any) -> str | None:
+    entry = _declared.get(id(fn))
+    return entry[1] if entry is not None and entry[0] is fn else None
 
 
 @dataclass(frozen=True)
@@ -78,9 +127,9 @@ class PluginObligation:
 @dataclass
 class Collected:
     items: list[PluginObligation] = field(default_factory=list)
-    # True only when at least one handler was asked, every handler answered
-    # and no item was dropped: the list IS the user's complete current set.
-    authoritative: bool = False
+    # Sources whose handler answered and whose answer was taken whole: for
+    # these the items ARE the user's complete current set.
+    answered_sources: frozenset[str] = frozenset()
 
 
 def _plain(value: Any, limit: int) -> str | None:
@@ -113,22 +162,22 @@ def _parse_due(value: Any) -> date | None:
     return None
 
 
-def _parse_item(raw: Any) -> tuple[PluginObligation | None, str]:
+def _parse_item(raw: Any, source: str) -> tuple[PluginObligation | None, str]:
     """(item, "") for a well-formed item, (None, reason) otherwise.
 
     Schema — a dict with:
-      * ``source``: str, ``[a-z][a-z0-9_-]{0,31}`` (the plugin's id)
       * ``key``:    str, ``[A-Za-z0-9._:-]{1,128}``, stable for the obligation
       * ``due``:    ``datetime.date`` or ISO ``YYYY-MM-DD`` string
       * ``title``:  non-empty plain text
       * ``detail``: plain text, optional
+      * ``source``: optional; if given it must be the handler's own source
     Unknown keys are ignored. The reason never quotes a value.
     """
     if not isinstance(raw, dict):
         return None, "not a dict"
-    source, key = raw.get("source"), raw.get("key")
-    if not isinstance(source, str) or not _SOURCE_RE.match(source):
-        return None, "bad source"
+    if raw.get("source", source) != source:
+        return None, "foreign source"
+    key = raw.get("key")
     if not isinstance(key, str) or not _KEY_RE.match(key):
         return None, "bad key"
     due = _parse_due(raw.get("due"))
@@ -148,42 +197,58 @@ def _label(fn: Any) -> str:
 
 
 class PluginObligationCollector:
-    """Asks every ``collect_obligations`` handler for one user's open items.
+    """Asks every obligation handler for one user's open items.
 
     Create ONE per scheduler run (or per request): it remembers the handlers
-    that timed out and does not ask them again.
+    it will not ask (again) — timed out, not async, registered without a
+    source — and says so once.
     """
 
     def __init__(self, *, timeout: float = HOOK_TIMEOUT_SECONDS):
         self._timeout = timeout
         self._benched: set[int] = set()
 
+    def _bench(self, fn: Any, why: str) -> None:
+        self._benched.add(id(fn))
+        logger.warning(f"Plugin obligations: {_label(fn)} {why} — not asked in this run")
+
     async def collect(self, user_id: int, today: date) -> Collected:
         handlers = get_hook_handlers(HOOK_EVENT)
         if not handlers:
             return Collected()
 
-        complete = True
+        answered: set[str] = set()
         seen: set[tuple[str, str]] = set()
         items: list[PluginObligation] = []
         for fn in handlers:
             if id(fn) in self._benched:
-                complete = False
+                continue
+            source = _source_of(fn)
+            if source is None:
+                self._bench(fn, "was registered without register_obligation_source")
+                continue
+            if not _is_async_handler(fn):
+                # Calling it would run it to the end inside the event loop.
+                self._bench(fn, "is not an async callable")
                 continue
             try:
                 result = await asyncio.wait_for(
                     fn(user_id=user_id, today=today), timeout=self._timeout
                 )
             except TimeoutError:
-                self._benched.add(id(fn))
-                complete = False
+                self._bench(fn, f"exceeded {self._timeout:g}s for user {user_id}")
+                continue
+            except asyncio.CancelledError:
+                task = asyncio.current_task()
+                if task is not None and task.cancelling():
+                    raise  # the run itself is being cancelled
+                # The handler cancelled ITSELF (or let an inner cancellation
+                # escape). That is its failure, not the end of the run.
                 logger.warning(
-                    f"Plugin obligations: {_label(fn)} exceeded {self._timeout:g}s for user {user_id}"
-                    " — skipped for the rest of this run"
+                    f"Plugin obligations: {_label(fn)} raised CancelledError for user {user_id} — skipped"
                 )
                 continue
             except Exception as e:
-                complete = False
                 logger.warning(
                     f"Plugin obligations: {_label(fn)} failed for user {user_id}: "
                     f"{type(e).__name__}: {error_text_without_content(e)}"
@@ -191,13 +256,13 @@ class PluginObligationCollector:
                 continue
 
             if result is None:
-                continue
+                result = []
             if not isinstance(result, (list, tuple)):
-                complete = False
                 logger.warning(
                     f"Plugin obligations: {_label(fn)} returned {type(result).__name__}, not a list — ignored"
                 )
                 continue
+            complete = True
             if len(result) > MAX_ITEMS_PER_HANDLER:
                 complete = False
                 logger.warning(
@@ -205,7 +270,7 @@ class PluginObligationCollector:
                     f" — only the first {MAX_ITEMS_PER_HANDLER} are used"
                 )
             for raw in result[:MAX_ITEMS_PER_HANDLER]:
-                item, reason = _parse_item(raw)
+                item, reason = _parse_item(raw, source)
                 if item is None:
                     complete = False
                     logger.warning(
@@ -221,9 +286,11 @@ class PluginObligationCollector:
                     continue
                 seen.add(identity)
                 items.append(item)
+            if complete:
+                answered.add(source)
 
         items.sort(key=lambda o: (o.due, o.source, o.key))
-        return Collected(items=items, authoritative=complete)
+        return Collected(items=items, answered_sources=frozenset(answered))
 
 
 def plugin_obligations_registered() -> bool:

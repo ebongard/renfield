@@ -49,7 +49,8 @@ export default function ObligationsPage() {
   const dueBefore = useMemo(() => isoInDays(rangeDays), [rangeDays]);
   const query = useObligationsQuery({ dueBefore, limit: PAGE_SIZE, offset });
   // Obligations contributed by plugins (#1748): the caller's own, a short list
-  // of its own request. An error here leaves the document agenda standing.
+  // of its own request. An error here leaves the document agenda standing and
+  // says so in a line of its own — never the agenda's load-error banner.
   const pluginQuery = usePluginObligationsQuery(dueBefore);
   const pluginItems = pluginQuery.data ?? [];
 
@@ -122,14 +123,19 @@ export default function ObligationsPage() {
     return () => clearTimeout(timer);
   }, [location.hash, accumulated]);
 
-  const isEmpty = !query.isLoading && accumulated.length === 0 && pluginItems.length === 0;
+  // Nothing to show yet, or nothing at all? "Empty" is only true once BOTH
+  // requests have settled — a plugin list still on its way is not "no deadlines".
+  const nothingToShow = accumulated.length === 0 && pluginItems.length === 0;
+  const stillLoading = query.isLoading || pluginQuery.isLoading;
+  const isEmpty = !stillLoading && nothingToShow;
 
   return (
     <LensFrame standaloneClassName="max-w-5xl mx-auto p-6 space-y-6">
       <PageHeader icon={CalendarClock} title={t('obligations.title')} subtitle={t('obligations.subtitle')} />
 
-      {(query.errorMessage || pluginQuery.errorMessage) && (
-        <Alert variant="error">{query.errorMessage || pluginQuery.errorMessage}</Alert>
+      {query.errorMessage && <Alert variant="error">{query.errorMessage}</Alert>}
+      {pluginQuery.isError && (
+        <Alert variant="warning">{t('obligations.pluginLoadError')}</Alert>
       )}
       {confirmError && <Alert variant="error">{confirmError}</Alert>}
 
@@ -184,7 +190,7 @@ export default function ObligationsPage() {
       </div>
       {setCalPref.errorMessage && <Alert variant="error">{setCalPref.errorMessage}</Alert>}
 
-      {query.isLoading && accumulated.length === 0 && pluginItems.length === 0 ? (
+      {stillLoading && nothingToShow ? (
         <div className="text-center py-12 text-gray-500 dark:text-gray-400">{t('common.loading')}</div>
       ) : isEmpty ? (
         <div className="empty-state">

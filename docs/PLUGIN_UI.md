@@ -289,28 +289,35 @@ plugin are harmless; a chain the gate never saw is not.
 
 A plugin may have deadlines that belong to no document — a billing deadline of
 a period, say. It must not write `document_facts`. Instead it registers a
-handler for the hook `collect_obligations` and is asked, per user, what is open
-right now (#1748). Independent of `PLUGIN_UI_ENABLED`.
+handler under its source and is asked, per user, what is open right now
+(#1748, hook `collect_obligations`). Independent of `PLUGIN_UI_ENABLED`.
 
 ```python
 from datetime import date
-from utils.hooks import register_hook
+from services.obligation_plugin_sources import register_obligation_source
 
 async def collect_obligations(*, user_id: int, today: date, **_) -> list[dict]:
     return [{
-        "source": "billing",            # the plugin's id: [a-z][a-z0-9_-]{0,31}
         "key": "period:2025",           # stable identity: [A-Za-z0-9._:-]{1,128}
         "due": date(2026, 12, 31),      # a date, or "YYYY-MM-DD"
         "title": "Billing deadline 2025",
         "detail": "The statement must be sent by 31.12.2026.",   # optional
     }]
 
-register_hook("collect_obligations", collect_obligations)
+# source = the plugin's id: [a-z][a-z0-9_-]{0,31}
+register_obligation_source("billing", collect_obligations)
 ```
 
+- **One handler speaks for one source.** `register_obligation_source` raises
+  on a malformed source, on a source that already has a handler and on a
+  handler that is not `async def` — a wrong declaration fails the plugin's
+  load. A handler registered with plain `register_hook` is not asked. An item
+  may repeat its `source`; one that names another source is dropped.
 - **The answer is the user's complete open set from this plugin.** Nothing is
   stored in the core: an obligation the handler no longer returns is gone from
-  every surface, and the reminders recorded for it are forgotten.
+  every surface, and the reminders recorded for it are forgotten. Only a
+  source that answered, without a dropped item, is forgotten this way — a
+  plugin that failed or is not loaded keeps its record.
 - **Owner-scoped.** The handler is asked for one user and the result is shown
   to that user only. Deciding whose obligation it is belongs to the plugin;
   the core applies no circle filter to it. Asked are active accounts of
@@ -318,21 +325,22 @@ register_hook("collect_obligations", collect_obligations)
 - **Plain text.** `title` and `detail` are reduced to one line (control
   characters and line breaks become spaces), capped at 160 and 500 characters,
   and rendered as text everywhere — never as HTML and never handed to a model.
-- **A handler cannot hurt the run.** One that raises is logged and skipped;
-  one that takes longer than 5 s is cut off and not asked again in that run. A
-  malformed item (not a dict, a bad `source`/`key`/`due`, an empty title) is
-  dropped and logged without its content; the items next to it are kept. At
-  most 200 items per handler and user.
+- **A handler cannot hurt the run.** One that raises (a `CancelledError` of
+  its own included) is logged and skipped; one that takes longer than 5 s is
+  cut off and not asked again in that run. A malformed item (not a dict, a bad
+  `key`/`due`, an empty title) is dropped and logged without its content; the
+  items next to it are kept. At most 200 items per handler and user. The
+  core's database session holds no open transaction while a handler runs.
 - **Register behind the plugin's own flag if it has one**, like routes and
   other hooks; no handler registered means the core behaves exactly as without
   the plugin.
 
 | Consumer | What it does with a plugin obligation |
 |---|---|
-| Deadline notifier | The same lead-time buckets (`14d`…`overdue`) and window as for a document obligation, once per `(source, key, user, bucket)` (table `obligation_plugin_reminders`), in a pass of its own after all document obligations. Message: `Frist: <title>`, the detail appended. |
+| Deadline notifier | The same lead-time buckets (`14d`…`overdue`) and window as for a document obligation, once per `(source, key, user, bucket)` (table `obligation_plugin_reminders`), in a pass of its own after all document obligations. Message: `Frist: <title>`, the detail appended. Not subject to the notification content dedup: two look-alike obligations are two reminders. |
 | Weekly digest | Listed by title in the user's one summary, counted in its totals. |
-| Agenda (`/brain/fristen`) | `GET /api/atoms/obligations/plugin` — shown in the urgency groups, without "Bestätigen" and without a source document. |
-| `.ics` export | One all-day event, `UID:obligation-<source>-<key>@renfield`. |
+| Agenda (`/brain/fristen`) | `GET /api/atoms/obligations/plugin` — shown in the urgency groups, without "Bestätigen" and without a source document. If the request fails the page says so in a line of its own and keeps the document obligations. |
+| `.ics` export | One all-day event, `UID:obligation:<source>:<key>@renfield`. |
 | Calendar auto-push | **Not included.** Its ledger maps a document fact to a calendar event. |
 
 The notifier and the digest only run where their switches are on

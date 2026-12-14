@@ -133,6 +133,9 @@ class ObligationDigest:
         anybody, when no plugin registered the hook."""
         if not plugin_obligations_registered():
             return []
+        # The two reads before this opened a transaction; a handler may take
+        # seconds. End it first so the session does not sit idle in it.
+        await self.db.commit()
         collector = self._collector or PluginObligationCollector()
         collected = await collector.collect(user_id, today)
         max_date = self._max_date(today)

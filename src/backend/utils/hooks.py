@@ -398,13 +398,15 @@ HOOK_EVENTS: frozenset[str] = frozenset({
     # Obligations (deadlines) a plugin contributes that do not belong to a
     # document (#1748). PULL hook, asked per user by
     # services/obligation_plugin_sources.PluginObligationCollector — never via
-    # run_hooks (each handler gets its own timeout). Kwargs: `user_id: int`,
-    # `today: date`. A handler returns a list of dicts
-    # `{"source": str, "key": str, "due": date | "YYYY-MM-DD", "title": str,
-    # "detail": str}` (detail optional) — that user's COMPLETE open set from
-    # this plugin — or None/[] for nothing. Nothing is stored: an item no
-    # longer returned is gone. `source` is the plugin's id
-    # (`[a-z][a-z0-9_-]{0,31}`), `key` its stable identity of the obligation
+    # run_hooks (each handler gets its own timeout). Register with
+    # `register_obligation_source(source, handler)` from that module, NOT with
+    # register_hook: a handler speaks for exactly one source (the plugin's id,
+    # `[a-z][a-z0-9_-]{0,31}`), and one registered without it is not asked.
+    # Kwargs: `user_id: int`, `today: date`. A handler returns a list of dicts
+    # `{"key": str, "due": date | "YYYY-MM-DD", "title": str, "detail": str}`
+    # (detail optional) — that user's COMPLETE open set from this plugin — or
+    # None/[] for nothing. Nothing is stored: an item no longer returned is
+    # gone. `key` is the plugin's stable identity of the obligation
     # (`[A-Za-z0-9._:-]{1,128}`); reminders fire once per
     # (source, key, user, milestone). Title/detail are plain text and are
     # shown to `user_id` only. A handler that raises or takes longer than

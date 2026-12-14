@@ -197,6 +197,58 @@ describe('ObligationsPage', () => {
       expect(container.querySelector('img')).toBeNull();
     });
 
+    it('does not show the empty state while the plugin list is still loading', async () => {
+      let release: (items: PluginObligation[]) => void = () => {};
+      mockedGet.mockImplementation((url: string) => {
+        if (url === PLUGIN_URL) {
+          return new Promise((resolve) => {
+            release = (items) => resolve(createMockResponse(items));
+          });
+        }
+        return Promise.resolve(createMockResponse([]));
+      });
+      renderWithRouter(<ObligationsPage />, { route: '/brain/fristen' });
+      // The document list has answered (empty) — wait for a request that follows it.
+      await screen.findByTestId('export-ics-link');
+      await waitFor(() => expect(mockedGet).toHaveBeenCalledWith(PLUGIN_URL, expect.anything()));
+      expect(screen.queryByText('Keine offenen Pflichten.')).toBeNull();
+
+      release([pluginObligation('period:1', 3)]);
+      expect(await screen.findByTestId('plugin-obligation')).toBeInTheDocument();
+      expect(screen.queryByText('Keine offenen Pflichten.')).toBeNull();
+    });
+
+    it('control: the empty state does appear once both lists answered empty', async () => {
+      wire([], []);
+      renderWithRouter(<ObligationsPage />, { route: '/brain/fristen' });
+      expect(await screen.findByText('Keine offenen Pflichten.')).toBeInTheDocument();
+    });
+
+    it('a failing plugin request leaves the document agenda without the load-error banner', async () => {
+      mockedGet.mockImplementation((url: string) =>
+        url === PLUGIN_URL
+          ? Promise.reject(new Error('plugin list failed'))
+          : Promise.resolve(createMockResponse([obligation(1, 2)])),
+      );
+      renderWithRouter(<ObligationsPage />, { route: '/brain/fristen' });
+      expect(await screen.findByText('Zahlung')).toBeInTheDocument();
+      expect(
+        await screen.findByText('Fristen aus Erweiterungen konnten nicht geladen werden.'),
+      ).toBeInTheDocument();
+      expect(screen.queryByText('Fristen konnten nicht geladen werden.')).toBeNull();
+    });
+
+    it('control: a failing DOCUMENT request does show the load-error banner', async () => {
+      mockedGet.mockImplementation((url: string) =>
+        url === PLUGIN_URL
+          ? Promise.resolve(createMockResponse([]))
+          : Promise.reject(new Error('agenda failed')),
+      );
+      renderWithRouter(<ObligationsPage />, { route: '/brain/fristen' });
+      expect(await screen.findByText('Fristen konnten nicht geladen werden.')).toBeInTheDocument();
+      expect(screen.queryByText('Fristen aus Erweiterungen konnten nicht geladen werden.')).toBeNull();
+    });
+
     it('control: without plugin obligations the agenda has no plugin row', async () => {
       wire([obligation(1, 2)]);
       renderWithRouter(<ObligationsPage />, { route: '/brain/fristen' });

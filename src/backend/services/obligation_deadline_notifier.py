@@ -338,21 +338,24 @@ class ObligationDeadlineNotifier:
         fired: set[tuple[str, str, str]] = {(s, k, ms) for s, k, ms in ledger_rows}
 
         # An obligation the plugin no longer returns is gone — and so is what
-        # the core remembers about it. Only after a COMPLETE answer: a handler
-        # that failed this time must not make its reminders fire again.
-        if collected.authoritative:
-            current = {(o.source, o.key) for o in collected.items}
-            gone = {(s, k) for s, k, _ in fired} - current
-            for source, key in sorted(gone):
-                await self.db.execute(
-                    text(
-                        "DELETE FROM obligation_plugin_reminders "
-                        "WHERE user_id = :uid AND source = :s AND item_key = :k"
-                    ),
-                    {"uid": user_id, "s": source, "k": key},
-                )
-            if gone:
-                await self.db.commit()
+        # the core remembers about it. Only for a source that ANSWERED, whole:
+        # a plugin that failed this time, or is not loaded, keeps its rows, or
+        # its reminders would fire again once it is back.
+        current = {(o.source, o.key) for o in collected.items}
+        gone = {
+            (s, k) for s, k, _ in fired
+            if s in collected.answered_sources and (s, k) not in current
+        }
+        for source, key in sorted(gone):
+            await self.db.execute(
+                text(
+                    "DELETE FROM obligation_plugin_reminders "
+                    "WHERE user_id = :uid AND source = :s AND item_key = :k"
+                ),
+                {"uid": user_id, "s": source, "k": key},
+            )
+        if gone:
+            await self.db.commit()
 
         min_date, max_date = self._window(today)
         notifier_svc = NotificationService(self.db)
@@ -384,6 +387,11 @@ class ObligationDeadlineNotifier:
                         source=SOURCE,
                         privacy="personal",
                         target_user_id=user_id,
+                        # The ledger row and the per-user lock already make
+                        # this exactly-once. The content dedup would judge two
+                        # templated items (or one item of two owners) the same
+                        # and, with the ledger row written, lose one for good.
+                        dedup=False,
                         data={
                             "plugin_source": ob.source,
                             "plugin_key": ob.key,
@@ -393,6 +401,7 @@ class ObligationDeadlineNotifier:
                     )
                     report.notified += 1
                 except ValueError as e:
+                    # Only the user's own feedback suppression is left.
                     report.notes.append(f"{ob.source}/{ob.key} {ms}: suppressed ({e})")
 
                 self.db.add(ObligationPluginReminder(

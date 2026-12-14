@@ -3427,7 +3427,7 @@ class ObligationPluginReminder(Base):
 
     There is no ``confirmed`` row shape here: a plugin obligation ends when
     the plugin stops returning it, and the notifier then removes its rows
-    (only after a complete answer of every handler) — the core keeps no
+    (only for a source whose handler answered completely) — the core keeps no
     record of an obligation that no longer exists.
     """
     __tablename__ = "obligation_plugin_reminders"
