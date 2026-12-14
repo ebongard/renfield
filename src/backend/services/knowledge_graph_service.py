@@ -466,6 +466,7 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
         match_entity_type: bool = False,
         use_embedding: bool = True,
         source_tier: int | None = None,
+        source_owner_id: int | None = None,
     ) -> KGEntity:
         """
         Resolve an entity by name, creating or merging as needed.
@@ -503,6 +504,13 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
         without them, its embedding built from the name alone.
         ``None`` = unknown source = tier 0 (fail closed: only a self-tier
         entity is enriched).
+
+        ``source_owner_id`` (#1752): the user who owns that source. A tier
+        number only means something within one owner's circles, so when it is
+        given, an entity of anyone else (or of nobody) takes no description and
+        no extra types from the source, whatever the tiers say; a row this call
+        creates under another account is created without them. ``None`` = not
+        compared (single-user mode, callers that carry no content).
         """
         resolved_type = entity_type if entity_type in KG_ENTITY_TYPES else "thing"
         now = datetime.now(UTC).replace(tzinfo=None)
@@ -519,6 +527,10 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
             # Content from the source never lands on an entity that is readable
             # more widely than the source (higher tier = wider), #1747.
             if (ent.circle_tier or 0) > source_cap:
+                return ent
+            # ... and never on an entity of another owner than the source's:
+            # tier reach is per owner, the numbers do not compare (#1752).
+            if source_owner_id is not None and ent.user_id != source_owner_id:
                 return ent
             if description and not ent.description:
                 ent.description = description
@@ -594,10 +606,18 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
         # tier wider than the source it carries the name and primary type only —
         # no description, no extra types, and an embedding built from the name.
         # (An embedding match from here on sits at ``default_tier`` too.)
+        # The same holds for a row created under another account than the
+        # source owner's (#1752).
         create_types = seed_types
-        if default_tier > source_cap:
+        foreign_owner = (
+            source_owner_id is not None
+            and await self._resolve_owner_user_id(user_id) != source_owner_id
+        )
+        if default_tier > source_cap or foreign_owner:
             description = None
-            create_types = [resolved_type]
+            # A secondary "person" stays: it is a safety marker, not content —
+            # the reconciler's person guard and later resolves key on it.
+            create_types = [t for t in seed_types if t in (resolved_type, "person")]
 
         # Defense in depth (the extraction prompt discourages it; this ENFORCES
         # it server-side): never embed or store a generic type-meta-description on
@@ -1193,7 +1213,7 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
 
             entity = await self.resolve_entity(
                 name, etype, user_id, user_role, desc, extra_types=extra_types or None,
-                source_tier=TURN_EDGE_CAP,
+                source_tier=TURN_EDGE_CAP, source_owner_id=user_id,
             )
             entity_map[name.lower()] = entity
             saved_entities.append(entity)
@@ -1305,6 +1325,10 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
     ) -> tuple[list[KGEntity], list[KGRelation]]:
         """Extract entities and relations from a free-text passage (e.g. document chunk).
 
+        ``user_id`` is the OWNER of the passage's source, not whoever triggered
+        the ingest (#1752): entities and edges are created under it and only its
+        entities are enriched. The ingest hook resolves it from the document.
+
         ``tier_cap``: the source document's tier; no edge from this passage is
         more open than it (#1625), and no existing entity more open than it is
         enriched with a description or types from it (#1747; None = tier 0)."""
@@ -1385,7 +1409,7 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
 
             entity = await self.resolve_entity(
                 name, etype, user_id, user_role, desc, extra_types=extra_types or None,
-                source_tier=tier_cap,
+                source_tier=tier_cap, source_owner_id=user_id,
             )
             entity_map[name.lower()] = entity
             saved_entities.append(entity)
@@ -1465,7 +1489,9 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
         lang: str = "de",
         tier_cap: int | None = None,
     ) -> tuple[list[KGEntity], list[KGRelation]]:
-        """Extract entities and relations from multiple text chunks sequentially."""
+        """Extract entities and relations from multiple text chunks sequentially.
+
+        ``user_id`` is the owner of the source (see ``extract_from_text``)."""
         all_entities: list[KGEntity] = []
         all_relations: list[KGRelation] = []
 
@@ -2114,6 +2140,50 @@ async def _source_tier_cap(db: AsyncSession, document_id: int | None) -> int:
     return int(tier) if tier is not None else 0
 
 
+async def _source_owner(db: AsyncSession, document_id: int) -> int | None:
+    """The user who reads this document as OWNER (#1752), read from the database.
+
+    Same order as the owner branch of ``circle_sql``: the owner of the KB, and
+    the owner of the document's atom only where the KB names none (KB-less
+    document, ownerless KB). The document's tier reach is keyed on that user, so
+    its tier is comparable only with tiers of that user's entities. ``None`` =
+    no such document, or one nobody owns.
+    """
+    from models.database import Atom, Document, KnowledgeBase
+    row = (await db.execute(
+        select(KnowledgeBase.owner_id, Atom.owner_user_id)
+        .select_from(Document)
+        .outerjoin(KnowledgeBase, KnowledgeBase.id == Document.knowledge_base_id)
+        .outerjoin(Atom, Atom.atom_id == Document.atom_id)
+        .where(Document.id == int(document_id))
+    )).first()
+    if row is None:
+        return None
+    kb_owner, atom_owner = row
+    owner = kb_owner if kb_owner is not None else atom_owner
+    return int(owner) if owner is not None else None
+
+
+async def _extraction_owner(
+    db: AsyncSession, document_id: int | None, actor_id: int | None,
+) -> tuple[bool, int | None]:
+    """``(run, user_id)``: whether to extract, and the account to extract under (#1752).
+
+    The graph of a document belongs to the document's owner; ``actor_id`` (who
+    uploaded or reindexed it) only triggered the run. With auth on, a document
+    without a resolvable owner and an upload without an identity are skipped:
+    extracting would file the content under the triggering or the fallback
+    account. A chat upload (no document) belongs to the uploader. With auth off
+    there is one trust domain and the caller's ``user_id`` is used as before.
+    """
+    if not settings.auth_enabled:
+        return True, actor_id
+    if not document_id:
+        return actor_id is not None, actor_id
+    owner_id = await _source_owner(db, document_id)
+    return owner_id is not None, owner_id
+
+
 async def _reconcile_document_edges(db: AsyncSession, document_id: int) -> None:
     """Cap this document's edges at its tier as it stands NOW, and commit (#1625)."""
     from services.circle_resolver import CircleResolver
@@ -2142,6 +2212,15 @@ async def kg_post_document_ingest_hook(
             chunks = _strip_speaker_pseudonyms(chunks)
 
         async with AsyncSessionLocal() as db:
+            # ``user_id`` as passed is the ACTOR. From here on it is the owner
+            # of the source: an admin may reindex another user's document.
+            run, user_id = await _extraction_owner(db, document_id, user_id)
+            if not run:
+                logger.warning(
+                    f"KG: no owner for the ingest source (document_id={document_id}); "
+                    "extraction skipped"
+                )
+                return
             svc = KnowledgeGraphService(db)
             source_ref = document_source_ref(document_id) if document_id else None
             lang = kwargs.get("lang", settings.default_language)

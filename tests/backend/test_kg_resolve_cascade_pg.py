@@ -513,3 +513,123 @@ class TestSourceTierGuard:
         kg = AsyncMock()
         await _resolve_note_entity(kg, "Einkauf", 2, 7)
         assert kg.resolve_entity.await_args.kwargs["source_tier"] == 2
+
+
+class TestSourceOwnerGuard:
+    """Content from a source never lands on an entity of another owner (#1752).
+
+    Tier reach is per owner, so equal tier numbers of two owners say nothing.
+    """
+
+    async def test_entity_of_another_owner_is_not_enriched(self, pg_db_session, monkeypatch):
+        account = await _make_user(pg_db_session, "so_account")
+        source_owner = await _make_user(pg_db_session, "so_source")
+        bonn = await _entity(pg_db_session, account, "Bonn", tier=0, etype="place", mention_count=1)
+        svc = _svc(pg_db_session, monkeypatch)
+
+        # Same tier number (0 = 0), which passes the tier gate, but another owner.
+        got = await svc.resolve_entity(
+            "Bonn", "place", account.id, description="Ort der Behandlung",
+            extra_types=["treatment site"], source_tier=0, source_owner_id=source_owner.id,
+        )
+        assert got.id == bonn.id
+        assert bonn.description is None
+        assert "treatment site" not in (bonn.entity_types or [])
+        assert bonn.mention_count == 2
+
+        # Negative control: the entity's own owner is the source owner.
+        await svc.resolve_entity(
+            "Bonn", "place", account.id, description="Ort der Behandlung",
+            extra_types=["treatment site"], source_tier=0, source_owner_id=account.id,
+        )
+        assert bonn.description == "Ort der Behandlung"
+        assert "treatment site" in bonn.entity_types
+
+    async def test_unowned_entity_is_not_enriched_for_a_named_owner(self, pg_db_session, monkeypatch):
+        owner = await _make_user(pg_db_session, "so_unowned")
+        unowned = KGEntity(user_id=None, name="Bonn", entity_type="place", circle_tier=0)
+        pg_db_session.add(unowned)
+        await pg_db_session.flush()
+        svc = _svc(pg_db_session, monkeypatch)
+
+        got = await svc.resolve_entity(
+            "Bonn", "place", owner.id, description="Ort der Behandlung",
+            source_tier=0, source_owner_id=owner.id,
+        )
+        assert got.id == unowned.id
+        assert unowned.description is None
+
+        # Negative control: no source owner given = not compared (as before).
+        await svc.resolve_entity(
+            "Bonn", "place", owner.id, description="Ort der Behandlung", source_tier=0,
+        )
+        assert unowned.description == "Ort der Behandlung"
+
+    async def test_row_created_under_another_account_carries_no_content(self, pg_db_session, monkeypatch):
+        account = await _make_user(pg_db_session, "so_create_account")
+        source_owner = await _make_user(pg_db_session, "so_create_source")
+        svc = _svc(pg_db_session, monkeypatch)
+
+        foreign = await svc.resolve_entity(
+            "Bundesstadt Bonn", "place", account.id, description="Ort der Behandlung",
+            extra_types=["treatment site"], source_tier=0, source_owner_id=source_owner.id,
+        )
+        assert foreign.description is None
+        assert foreign.entity_types == ["place"]
+        assert svc._get_embedding.await_args.args[0] == svc._embed_input("Bundesstadt Bonn", None)
+
+        # Negative control: created under the source owner's own account.
+        svc = _svc(pg_db_session, monkeypatch, embed=_vec(9))  # no similarity fold
+        own = await svc.resolve_entity(
+            "Rheinaue", "place", account.id, description="Park am Rhein",
+            extra_types=["park"], source_tier=0, source_owner_id=account.id,
+        )
+        assert own.description == "Park am Rhein"
+        assert own.entity_types == ["place", "park"]
+
+    async def test_both_extraction_paths_name_the_source_owner(self, pg_db_session, monkeypatch):
+        monkeypatch.setattr(pg_db_session, "commit", pg_db_session.flush)
+        owner = await _make_user(pg_db_session, "so_paths")
+        svc = _svc(pg_db_session, monkeypatch)
+        svc._chat_client = _Client(_EXTRACTION_JSON)
+        seen: list[int | None] = []
+        real = svc.resolve_entity
+
+        async def _spy(*args, **kwargs):
+            seen.append(kwargs.get("source_owner_id"))
+            return await real(*args, **kwargs)
+        monkeypatch.setattr(svc, "resolve_entity", _spy)
+
+        await svc.extract_from_text("Behandlung in Bonn.", user_id=owner.id, tier_cap=0)
+        await svc.extract_and_save("Ich bin in Bonn in Behandlung.", "Notiert.", user_id=owner.id)
+        assert seen == [owner.id, owner.id]
+
+    async def test_gated_create_keeps_a_secondary_person_type(self, pg_db_session, monkeypatch):
+        """ "person" is a safety marker (person guard, no embedding fold), not
+        content: both create gates keep it and drop the other extras."""
+        account = await _make_user(pg_db_session, "so_person_account")
+        source_owner = await _make_user(pg_db_session, "so_person_source")
+        svc = _svc(pg_db_session, monkeypatch)
+
+        by_owner = await svc.resolve_entity(
+            "Die Bongards", "organization", account.id, description="Familie am Rhein",
+            extra_types=["band", "person"], source_tier=0, source_owner_id=source_owner.id,
+        )
+        assert by_owner.entity_types == ["organization", "person"]
+        assert by_owner.description is None
+
+        by_tier = await svc.resolve_entity(
+            "Die Nachbarn", "organization", account.id, description="Familie nebenan",
+            extra_types=["band", "person"], create_tier=2, source_tier=0,
+        )
+        assert by_tier.entity_types == ["organization", "person"]
+        assert by_tier.description is None
+
+        # Negative control: an ungated create keeps every type.
+        svc = _svc(pg_db_session, monkeypatch, embed=_vec(9))
+        free = await svc.resolve_entity(
+            "Die Freunde", "organization", account.id, description="Freundeskreis",
+            extra_types=["band", "person"], source_tier=0, source_owner_id=account.id,
+        )
+        assert free.entity_types == ["organization", "band", "person"]
+
