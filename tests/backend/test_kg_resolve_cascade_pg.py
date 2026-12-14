@@ -302,7 +302,7 @@ class TestGenericDescriptionEnforcement:
         # Person as a SECONDARY type still triggers the strip + the no-embed gate.
         owner = await _make_user(pg_db_session, "ge_multi")
         svc = _svc(pg_db_session, monkeypatch, embed=_vec(72))
-        got = await svc.resolve_entity("Die Musterleute", "organization", owner.id,
+        got = await svc.resolve_entity("Die Musterbergs", "organization", owner.id,
                                        extra_types=["person"],
                                        description="Vollständiger Name einer Person")
         assert got.description is None
@@ -612,7 +612,7 @@ class TestSourceOwnerGuard:
         svc = _svc(pg_db_session, monkeypatch)
 
         by_owner = await svc.resolve_entity(
-            "Die Musterleute", "organization", account.id, description="Familie am Rhein",
+            "Die Musterbergs", "organization", account.id, description="Familie am Rhein",
             extra_types=["band", "person"], source_tier=0, source_owner_id=source_owner.id,
         )
         assert by_owner.entity_types == ["organization", "person"]
