@@ -15,6 +15,7 @@ Alle markanten Änderungen an Renfield, seit Release `v1.2.0`. Format lehnt sich
 
 ### Behoben
 - **Zwischenspeicher bleibt nicht über eine Abmeldung hinaus (#1744).** Endet eine Sitzung oder meldet sich im selben Tab ein anderes Konto an, leert das Frontend den Abfrage-Zwischenspeicher; bisher blieben geladene Daten bis zu fünf Minuten im Speicher.
+- **Fristen-Erinnerung geht nicht mehr als „Duplikat" verloren (#1754).** Hatte ein Nutzer zwei Fristen mit gleicher Art, gleichem Datum und gleichem Betrag, wies die Duplikatprüfung der Benachrichtigungen die zweite Erinnerung ab; sie wurde trotzdem als gesendet vermerkt und kam für diese Stufe nie. Fristen-Benachrichtigung und Wochenübersicht senden jetzt ohne diese Inhaltsprüfung — ihr eigenes Register verhindert Wiederholungen bereits. Die Ähnlichkeitsprüfung (`PROACTIVE_SEMANTIC_DEDUP_ENABLED`, Standard `false`) vergleicht außerdem nur noch innerhalb eines Empfängers; zuvor konnte die Meldung eines Nutzers die ähnlich lautende eines anderen unterdrücken.
 
 ## [v2.25.0] — 2026-12-07
 

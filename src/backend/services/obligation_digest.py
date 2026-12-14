@@ -91,9 +91,7 @@ def _build_digest(obligations: list[Any], today: date) -> tuple[str, str]:
     legal = sum(1 for r in obligations if bool(r.legal_gate))
 
     noun = "offene Frist" if total == 1 else "offene Fristen"
-    # Calendar week in the title keeps each week's digest content-distinct, so
-    # the proactive content-hash dedup never collapses two legitimate weekly
-    # digests (the per-week obligation_digest_log is the real dedup).
+    # The calendar week tells the reader which week a digest in the list is for.
     title = f"Wochenübersicht (KW {today.isocalendar()[1]:02d}): {total} {noun}"
 
     parts: list[str] = []
@@ -243,14 +241,18 @@ class ObligationDigest:
                 source=SOURCE,
                 privacy="personal",
                 target_user_id=user_id,
+                # The week marker and the per-user lock already make this
+                # exactly-once. A digest refused by the content dedup would
+                # still be marked as sent for the week (#1754).
+                dedup=False,
                 data={"period_key": pk, "open_count": len(rows)},
             )
             report.sent = 1
         except ValueError as e:
             report.notes.append(f"digest suppressed ({e})")
 
-        # Record the per-week marker even on a dedup ValueError (it was handled),
-        # so we don't retry this week. Tolerant of a unique race.
+        # The ValueError left is the user's own feedback suppression: mark the
+        # week all the same, so it is not retried. Tolerant of a unique race.
         self.db.add(ObligationDigestLog(user_id=user_id, period_key=pk))
         try:
             await self.db.commit()

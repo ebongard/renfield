@@ -15,6 +15,7 @@ For earlier history (v1.2.0 - v2.5.0), see [CHANGELOG.md](CHANGELOG.md) (German 
 
 ### Fixed
 - **The query cache no longer outlives a sign-out (#1744).** When a session ends or another account signs in on the same tab, the frontend empties its query cache; before, loaded data stayed in memory for up to five minutes.
+- **A deadline reminder is no longer lost as a "duplicate" (#1754).** When a user had two deadlines of the same kind, date and amount, the notification duplicate check refused the second reminder; it was recorded as sent all the same and never came for that milestone. The deadline notifier and the weekly digest now send without that content check — their own ledger already prevents repeats. The similarity check (`PROACTIVE_SEMANTIC_DEDUP_ENABLED`, default `false`) also compares only within one recipient now; before, one user's notification could suppress another user's similar one.
 
 ## [v2.25.0] — 2026-12-07
 

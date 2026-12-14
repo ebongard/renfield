@@ -18,7 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import services.obligation_plugin_sources as sources_module
-from models.database import EMBEDDING_DIMENSION, Atom, Document, DocumentFact, Role, User
+from models.database import Atom, Document, DocumentFact, Role, User
 from services.notification_service import NotificationService
 from services.obligation_deadline_notifier import (
     ObligationDeadlineNotifier,
@@ -540,53 +540,27 @@ class TestNotifier:
 # ---------------------------------------------------------------------------
 # the content dedup of the notification service (review finding)
 # ---------------------------------------------------------------------------
-@pytest.fixture
-def semantic_dedup_on(monkeypatch):
-    """The semantic duplicate check ON, with an embedder that finds every text
-    identical to every other — the strongest form of "templated items look
-    alike". The embedding is stored in the test's own session (production
-    stores it from a background task in a session of its own)."""
-    monkeypatch.setattr(settings, "proactive_semantic_dedup_enabled", True)
-    vector = [1.0] + [0.0] * (EMBEDDING_DIMENSION - 1)
-
-    async def _same(self, text_input):
-        return vector
-
-    monkeypatch.setattr(NotificationService, "_get_embedding", _same)
-    monkeypatch.setattr(NotificationService, "_store_embedding_background", lambda *a, **k: None)
-    original = NotificationService.process_webhook
-
-    async def _store_inline(self, *args, **kwargs):
-        result = await original(self, *args, **kwargs)
-        await self.db.execute(
-            text("UPDATE notifications SET embedding = CAST(:e AS vector) WHERE id = :i"),
-            {"e": str(vector), "i": result["notification_id"]},
-        )
-        return result
-
-    monkeypatch.setattr(NotificationService, "process_webhook", _store_inline)
-
-
+# The ``semantic_dedup_on`` fixture (conftest) switches the real check on.
 @pytest.mark.postgres
 class TestNotifierUnderSemanticDedup:
-    async def test_control_the_dedup_does_swallow_a_second_recipient(
+    async def test_control_the_dedup_does_swallow_a_look_alike(
         self, pg_db_session, monkeypatch, semantic_dedup_on,
     ):
         """The harness is real: with the dedup left on, the second of two
-        look-alike notifications is refused — for ANOTHER user."""
+        look-alike notifications for one user is refused. (Across recipients
+        the check no longer compares at all, #1754 —
+        ``test_notification_semantic_dedup_pg.py``.)"""
         _commit_as_flush(pg_db_session, monkeypatch)
         a = await _make_user(pg_db_session, "sd_ctl_a")
-        b = await _make_user(pg_db_session, "sd_ctl_b")
         svc = NotificationService(pg_db_session)
         kwargs = dict(event_type="obligation.deadline", source="obligation_notifier",
-                      privacy="personal", urgency="info")
-        await svc.process_webhook(title="Frist: one", message="m1", target_user_id=a.id, **kwargs)
+                      privacy="personal", urgency="info", target_user_id=a.id)
+        await svc.process_webhook(title="Frist: one", message="m1", **kwargs)
         with pytest.raises(ValueError, match="Semantic duplicate"):
-            await svc.process_webhook(title="Frist: two", message="m2", target_user_id=b.id, **kwargs)
+            await svc.process_webhook(title="Frist: two", message="m2", **kwargs)
         # And dedup=False is what lets it through.
-        await svc.process_webhook(title="Frist: two", message="m2", target_user_id=b.id,
-                                  dedup=False, **kwargs)
-        assert len(await _notifs(pg_db_session, b.id)) == 1
+        await svc.process_webhook(title="Frist: two", message="m2", dedup=False, **kwargs)
+        assert len(await _notifs(pg_db_session, a.id)) == 2
 
     async def test_two_look_alike_items_of_one_user_both_arrive(
         self, pg_db_session, monkeypatch, semantic_dedup_on,
