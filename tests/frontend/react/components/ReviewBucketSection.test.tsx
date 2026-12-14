@@ -20,7 +20,7 @@ const CANDIDATES = [
   { id: 2, best_score: null, nearest_speaker: null, audio_duration_s: 2.0, created_at: null },
 ];
 
-const users = [{ id: 7, username: 'eduard' }];
+const users = [{ id: 7, username: 'konrad' }];
 
 beforeEach(() => {
   promoteAsync.mockReset();

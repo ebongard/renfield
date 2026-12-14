@@ -260,7 +260,7 @@ async def pairings(db_session, own_session_to_test_db):
 
     def _peer(key: str, **kw) -> PeerUser:
         return PeerUser(
-            circle_owner_id=owner.id, remote_pubkey=key * 32, remote_display_name="evdb",
+            circle_owner_id=owner.id, remote_pubkey=key * 32, remote_display_name="kvdm",
             granted_tier=2, paired_at=now - timedelta(days=3), **kw,
         )
 
@@ -290,7 +290,7 @@ class TestArcPayloadFeatureOff:
         plain = pairings["plain"]
         assert _entry(await compute_peer_status(), plain) == {
             "id": plain.id,
-            "name": "evdb",
+            "name": "kvdm",
             "last_seen_at": plain.last_seen_at.isoformat(),
             "reachable": True,           # today's rule: it queried us a minute ago
         }
@@ -310,7 +310,7 @@ class TestArcPayloadFeatureOff:
         named = _entry(peers, pairings["named"])
         assert set(named) == LEGACY_PEER_KEYS | {"instance_name"}
         assert named["instance_name"] == "Instance B"
-        assert named["name"] == "evdb", "the person stays in `name`"
+        assert named["name"] == "kvdm", "the person stays in `name`"
 
     async def test_an_endpoint_host_is_no_label_on_the_wall(self, pairings, feature_off):
         """🛑 The peers page falls back to the host of the stored endpoint
@@ -322,7 +322,7 @@ class TestArcPayloadFeatureOff:
         assert set(hosted) == LEGACY_PEER_KEYS
         assert hosted == {
             "id": pairings["hosted"].id,
-            "name": "evdb",
+            "name": "kvdm",
             "last_seen_at": pairings["hosted"].last_seen_at.isoformat(),
             "reachable": False,
         }
@@ -378,7 +378,7 @@ class TestArcPayloadFeatureOn:
         named = pairings["named"]
         db_session.add(FederationQueryLog(
             user_id=pairings["owner"].id, peer_user_id=named.id,
-            peer_pubkey_snapshot=named.remote_pubkey, peer_display_name_snapshot="evdb",
+            peer_pubkey_snapshot=named.remote_pubkey, peer_display_name_snapshot="kvdm",
             query_text="frage", final_status="success", verified_signature=True,
             initiated_at=datetime.now(UTC).replace(tzinfo=None) - timedelta(minutes=1),
         ))
@@ -444,7 +444,7 @@ async def twin(db_session, pairings):
     db_session.add(high)
     await db_session.commit()
     low = _row(
-        9001, pairings["owner"].id, remote_display_name="evdb",
+        9001, pairings["owner"].id, remote_display_name="kvdm",
         last_seen_at=now - timedelta(days=2),
     )
     db_session.add(low)
@@ -469,7 +469,7 @@ class TestOneNodePerRemoteIdentity:
         assert len(peers) == 4
         entry = _group_entry(peers, low, high)
         assert entry["id"] == low.id, "the lowest row id, whatever order the heap returns"
-        assert entry["name"] == "evdb", "the person of that same row"
+        assert entry["name"] == "kvdm", "the person of that same row"
         # A turn runs through the asking account's own row: both must light the node.
         assert entry["pulse_ids"] == [f"peer_{low.id}", f"peer_{high.id}"]
 

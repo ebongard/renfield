@@ -154,7 +154,7 @@ LAST_SEEN = datetime(2026, 11, 1, 12, 0, 0)
 def _paired_row(asker: FederationIdentity) -> PeerUser:
     return PeerUser(
         id=77, circle_owner_id=1, remote_pubkey=asker.public_key_hex(),
-        remote_display_name="evdb", granted_tier=2, transport_config={},
+        remote_display_name="kvdm", granted_tier=2, transport_config={},
         last_seen_at=LAST_SEEN, revoked_at=None,
     )
 
@@ -501,7 +501,7 @@ async def paired(db_session, far_identity):
     revoked_identity = _fresh_identity()
     active = PeerUser(
         circle_owner_id=owner.id, remote_pubkey=far_identity.public_key_hex(),
-        remote_display_name="evdb", granted_tier=2, transport_config={},
+        remote_display_name="kvdm", granted_tier=2, transport_config={},
         paired_at=LAST_SEEN - timedelta(days=3), last_seen_at=LAST_SEEN,
     )
     revoked = PeerUser(
@@ -768,7 +768,7 @@ class _Peer:
     def __init__(self, far: FederationIdentity, transport_config: dict | None = None):
         self.id = 3
         self.remote_pubkey = far.public_key_hex()
-        self.remote_display_name = "evdb"
+        self.remote_display_name = "kvdm"
         self.remote_instance_name = None
         self.transport_config = (
             transport_config if transport_config is not None

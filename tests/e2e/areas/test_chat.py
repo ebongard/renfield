@@ -75,11 +75,9 @@ def ws_connected_chat_page(chat_page):
 
 @pytest.fixture()
 def test_pdf_path(tmp_path):
-    """A real invoice PDF from Downloads if present, else a minimal valid
+    """The PDF named by ``E2E_TEST_PDF`` if it exists, else a minimal valid
     PDF written to tmp. Must be >100 bytes or the MCP rejects it."""
-    candidates = [
-        "/Users/evdb/Downloads/2024-10-27 Herr Wilhelm Von den Musterberg Rechnung NEW Niederrhein Energie und Wasser GmbH.pdf",
-    ]
+    candidates = [os.environ.get("E2E_TEST_PDF", "")]
     for src in candidates:
         if os.path.isfile(src):
             dst = tmp_path / "test-invoice.pdf"

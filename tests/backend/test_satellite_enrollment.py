@@ -216,7 +216,7 @@ class TestIrkPushEnrollmentGate:
     def _svc(self):
         from ha_glue.services.presence_service import PresenceService
         s = PresenceService.__new__(PresenceService)
-        s._irks_hex = {"evdb": "00112233445566778899aabbccddeeff"}
+        s._irks_hex = {"kvdm": "00112233445566778899aabbccddeeff"}
         return s
 
     def test_enrollment_on_pushes_only_to_authenticated(self, monkeypatch):

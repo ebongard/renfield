@@ -121,7 +121,7 @@ class TestRunForUser:
         # P3-T2: two same-tier entities sharing a name with empty descriptions are
         # high-similarity but indistinguishable (could be two different people).
         # They must NOT auto-merge — route to review — else the memory bridge's
-        # backfill would feed the Jutta/Anna conflation back through the reconciler.
+        # backfill would feed the Greta/Anna conflation back through the reconciler.
         owner = await _make_user(pg_db_session, "rec_namecol")
         await _entity(pg_db_session, owner, "Anna", tier=0, mention=2, emb=_unit(6))
         await _entity(pg_db_session, owner, "Anna", tier=0, mention=9, emb=_unit(6))
@@ -391,7 +391,7 @@ class TestPersonGuard:
         # space (here identical embeddings = cosine 1.0 >= auto threshold) must NOT
         # auto-merge and must NOT even be proposed — they're dropped as candidates.
         owner = await _make_user(pg_db_session, "rec_pg_distinct")
-        await _entity(pg_db_session, owner, "Jutta", tier=0, mention=4, emb=_unit(6))
+        await _entity(pg_db_session, owner, "Greta", tier=0, mention=4, emb=_unit(6))
         await _entity(pg_db_session, owner, "Anna", tier=0, mention=9, emb=_unit(6))
         rec = _recon(pg_db_session, monkeypatch)
 
@@ -403,14 +403,14 @@ class TestPersonGuard:
         assert await _count_pending(pg_db_session, owner.id) == 0
 
     async def test_related_name_persons_still_reconcile(self, pg_db_session, monkeypatch):
-        # "Jutta" ⊆ "Jutta van den Musterberg" (token subset) -> a legitimate dedup
+        # "Greta" ⊆ "Greta van den Musterberg" (token subset) -> a legitimate dedup
         # candidate; same-tier + cosine 1.0 + distinct descriptions on both sides
         # -> auto-merge (the reconciler's purpose). Without a description on one
         # side the pair is low-signal and goes to review (next test).
         owner = await _make_user(pg_db_session, "rec_pg_related")
-        await _entity(pg_db_session, owner, "Jutta", tier=0, mention=2, emb=_unit(6),
+        await _entity(pg_db_session, owner, "Greta", tier=0, mention=2, emb=_unit(6),
                       desc="Ehefrau")
-        await _entity(pg_db_session, owner, "Jutta van den Musterberg", tier=0, mention=9,
+        await _entity(pg_db_session, owner, "Greta van den Musterberg", tier=0, mention=9,
                       emb=_unit(6), desc="verheiratet, wohnt in Bonn")
         rec = _recon(pg_db_session, monkeypatch)
 
@@ -423,8 +423,8 @@ class TestPersonGuard:
         # #1329: persons usually carry NO description (generic ones are stripped),
         # so the subset pair has nothing but the name to go on -> gray_zone review.
         owner = await _make_user(pg_db_session, "rec_pg_related_nodesc")
-        a = await _entity(pg_db_session, owner, "Jutta", tier=0, mention=2, emb=_unit(6))
-        b = await _entity(pg_db_session, owner, "Jutta van den Musterberg", tier=0, mention=9,
+        a = await _entity(pg_db_session, owner, "Greta", tier=0, mention=2, emb=_unit(6))
+        b = await _entity(pg_db_session, owner, "Greta van den Musterberg", tier=0, mention=9,
                           emb=_unit(6), desc="verheiratet, wohnt in Bonn")
         rec = _recon(pg_db_session, monkeypatch)
 
@@ -597,7 +597,7 @@ class TestPersonGuard:
         # auto-merge gate must route it to a proposal, never a silent merge.
         from services.kg_reconciler_service import MergeCandidate
         owner = await _make_user(pg_db_session, "rec_pg_gate")
-        a = await _entity(pg_db_session, owner, "Jutta", tier=0, mention=2, emb=_unit(6))
+        a = await _entity(pg_db_session, owner, "Greta", tier=0, mention=2, emb=_unit(6))
         b = await _entity(pg_db_session, owner, "Anna", tier=0, mention=9, emb=_unit(6))
         rec = _recon(pg_db_session, monkeypatch)
         cand = MergeCandidate(loser_id=a.id, winner_id=b.id, similarity=1.0,
@@ -686,9 +686,9 @@ class TestResolveCluster:
     ):
         """A pair that would change an atom's reach never rides along."""
         owner = await _make_user(pg_db_session, "clu_xtier")
-        a = await _entity(pg_db_session, owner, "Jutta", tier=2, mention=1, emb=_unit(6))
-        b = await _entity(pg_db_session, owner, "Jutta", tier=2, mention=9, emb=_unit(6))
-        c = await _entity(pg_db_session, owner, "Jutta", tier=0, mention=4, emb=_unit(6))
+        a = await _entity(pg_db_session, owner, "Greta", tier=2, mention=1, emb=_unit(6))
+        b = await _entity(pg_db_session, owner, "Greta", tier=2, mention=9, emb=_unit(6))
+        c = await _entity(pg_db_session, owner, "Greta", tier=0, mention=4, emb=_unit(6))
         await self._proposal(pg_db_session, owner, a, b)
         px = await self._proposal(
             pg_db_session, owner, c, b, reason=KG_MERGE_REASON_CROSS_TIER
@@ -812,9 +812,9 @@ class TestResolveCluster:
         at a tombstoned entity could never be exercised again. It is re-pointed
         at the survivor, so the owner's tier decision stays askable."""
         owner = await _make_user(pg_db_session, "clu_repoint")
-        a = await _entity(pg_db_session, owner, "Jutta", tier=2, mention=1, emb=_unit(6))
-        b = await _entity(pg_db_session, owner, "Jutta", tier=2, mention=9, emb=_unit(6))
-        private_entity = await _entity(pg_db_session, owner, "Jutta", tier=0, mention=4, emb=_unit(6))
+        a = await _entity(pg_db_session, owner, "Greta", tier=2, mention=1, emb=_unit(6))
+        b = await _entity(pg_db_session, owner, "Greta", tier=2, mention=9, emb=_unit(6))
+        private_entity = await _entity(pg_db_session, owner, "Greta", tier=0, mention=4, emb=_unit(6))
         await self._proposal(pg_db_session, owner, a, b)
         # hangs off a, which is folded LATER, not off the survivor
         px = await self._proposal(
@@ -1173,9 +1173,9 @@ class TestTypeGuard:
         await _entity(pg_db_session, owner, "Beispiel GmbH", tier=2, mention=9,
                       emb=_unit(6), etype="organization", desc="Firma")
         # dropped by the person guard: two different people, same embedding
-        await _entity(pg_db_session, owner, "Jutta", tier=2, mention=3,
+        await _entity(pg_db_session, owner, "Greta", tier=2, mention=3,
                       emb=_unit(7), etype="person", desc="Nachbarin")
-        await _entity(pg_db_session, owner, "Gaby", tier=2, mention=5,
+        await _entity(pg_db_session, owner, "Hilde", tier=2, mention=5,
                       emb=_unit(7), etype="person", desc="Kollegin")
         rec = _recon(pg_db_session, monkeypatch)
 

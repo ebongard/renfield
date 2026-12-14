@@ -890,8 +890,8 @@ class Settings(BaseSettings):
     # Cosine threshold for the chat-injection path. Dropped from 0.7 to
     # 0.5 (2026-05-26) — the 0.7 gate was tuned for short paraphrase
     # matches but suppressed natural German question queries against
-    # third-person fact memories (e.g. "Was mag Jutta gerne essen?"
-    # against "Jutta mag Maracujas und Ananas" embeds at ~0.55). The
+    # third-person fact memories (e.g. "what does <name> like to eat?"
+    # against the matching "<name> likes ..." fact embeds at ~0.55). The
     # /brain page returned 0 hits even though the memory was a direct
     # answer. 0.5 is calibrated for qwen3-embedding:4b's distribution;
     # tune downward if cross-language false negatives still appear.

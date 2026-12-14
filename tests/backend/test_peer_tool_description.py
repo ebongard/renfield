@@ -48,9 +48,9 @@ from utils.config import settings
 
 pytestmark = pytest.mark.unit
 
-#: The version that measured 36/39 -- byte for byte, with `evdb` as the display name.
+#: The version that measured 36/39 -- byte for byte, with `kvdm` as the display name.
 MEASURED_DESCRIPTION = (
-    "Ask evdb's Renfield — another paired INSTANCE — for information its "
+    "Ask kvdm's Renfield — another paired INSTANCE — for information its "
     "people chose to share with you through circles. Use for „frag <jemand>s "
     "Renfield“, „was liegt in <Instanz>“, „die andere Instanz“ "
     "and „in allen Renfields suchen“. NOT for scanning paper: in "
@@ -61,7 +61,7 @@ MEASURED_DESCRIPTION = (
 #: The NAMED variant as it ships -- 🛑 pinned, NOT measured. Everything from
 #: the first dash on is the measured text.
 NAMED_DESCRIPTION = (
-    "Ask the Renfield instance „x-idra“ (paired by evdb) — another paired "
+    "Ask the Renfield instance „x-idra“ (paired by kvdm) — another paired "
     "INSTANCE — for information its people chose to share with you through "
     "circles. Use for „frag <jemand>s Renfield“, „was liegt in <Instanz>“, "
     "„die andere Instanz“ and „in allen Renfields suchen“. NOT for scanning "
@@ -69,7 +69,7 @@ NAMED_DESCRIPTION = (
 )
 
 
-def _peer(name: str = "evdb", instance: str | None = None) -> MagicMock:
+def _peer(name: str = "kvdm", instance: str | None = None) -> MagicMock:
     """A pairing row. `instance` = the VERIFIED instance name, if any -- a
     bare MagicMock attribute is not a name and yields the no-name variant."""
     p = MagicMock()
@@ -119,14 +119,14 @@ class TestTheCapCannotEatTheBoundary:
     it is not under our own control.
     """
 
-    @pytest.mark.parametrize("name", ["evdb", "x" * 200, "Ü" * 300, ""])
+    @pytest.mark.parametrize("name", ["kvdm", "x" * 200, "Ü" * 300, ""])
     def test_the_description_stays_under_the_cap(self, name):
         d = _build_query_brain_tool(_peer(name)).description
         assert len(d) <= _PRESELECT_DESC_CHARS, (
             f"{len(d)} characters for a {len(name)}-character name — the cap "
             "cuts off the scanner sentence")
 
-    @pytest.mark.parametrize("name", ["evdb", "x" * 200, "Ü" * 300])
+    @pytest.mark.parametrize("name", ["kvdm", "x" * 200, "Ü" * 300])
     def test_the_boundary_survives_the_line_build(self, name):
         """Do not check the description alone but the LINE the prompt really
         carries -- built with the production function, not reimplemented."""
@@ -204,10 +204,10 @@ class TestTheNamedVariant:
         opening, dash, rest = named.partition(" — ")
         _, _, measured_rest = MEASURED_DESCRIPTION.partition(" — ")
         assert dash and rest == measured_rest
-        assert opening == "Ask the Renfield instance „x-idra“ (paired by evdb)"
+        assert opening == "Ask the Renfield instance „x-idra“ (paired by kvdm)"
 
     @pytest.mark.parametrize(("person", "instance"), [
-        ("evdb", "x-idra"), ("alex", "Büro Süd"), ("evdb", "node_7"),
+        ("kvdm", "x-idra"), ("alex", "Büro Süd"), ("kvdm", "node_7"),
     ])
     def test_the_name_is_quoted_and_the_person_follows(self, name_in_description, person, instance):
         """The shape, for any name: ONE quoted token, then the person."""
@@ -237,7 +237,7 @@ class TestTheNamedVariant:
         assert "far.example.org" not in d
 
     @pytest.mark.parametrize(("person", "instance"), [
-        ("evdb", "x-idra"), ("y" * 200, "x" * 200), ("Ü" * 300, "Ö" * 300), ("", "x" * 64),
+        ("kvdm", "x-idra"), ("y" * 200, "x" * 200), ("Ü" * 300, "Ö" * 300), ("", "x" * 64),
     ])
     def test_the_cap_cannot_eat_the_boundary_here_either(
         self, name_in_description, person, instance,
@@ -252,7 +252,7 @@ class TestTheNamedVariant:
         d = _build_query_brain_tool(_peer(instance="x" * 200)).description
         assert "x" * (PROMPT_NAME_MAX_CHARS + 1) not in d
         assert d.startswith(
-            "Ask the Renfield instance „" + "x" * PROMPT_NAME_MAX_CHARS + "“ (paired by evdb)")
+            "Ask the Renfield instance „" + "x" * PROMPT_NAME_MAX_CHARS + "“ (paired by kvdm)")
 
     @pytest.mark.parametrize("hostile", HOSTILE_NAMES)
     def test_a_hostile_name_adds_no_structure_to_the_prompt(self, name_in_description, hostile):
@@ -263,8 +263,8 @@ class TestTheNamedVariant:
         opening, dash, rest = d.partition(" — ")
         assert dash and rest == MEASURED_DESCRIPTION.partition(" — ")[2]
         assert opening.startswith("Ask the Renfield instance „")
-        assert opening.endswith("“ (paired by evdb)")
-        token = opening[len("Ask the Renfield instance „"):-len("“ (paired by evdb)")]
+        assert opening.endswith("“ (paired by kvdm)")
+        token = opening[len("Ask the Renfield instance „"):-len("“ (paired by kvdm)")]
         assert 0 < len(token) <= PROMPT_NAME_MAX_CHARS
         assert all(
             ch in " -_" or unicodedata.category(ch) in {"Lu", "Ll", "Lt", "Lo", "Nd"}

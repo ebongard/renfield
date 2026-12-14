@@ -4,7 +4,7 @@ Regression tests for the KG extraction prompt hardening clauses.
 The 2026-05-26 incident in production produced 11 garbage relations from two
 adjacent chat sessions: self-loops (Anna ist_verheiratet_mit Anna),
 training-data hallucinations (Hans Filbinger), and predicate/object-type
-mismatches (Anna heißt_auch Kleinenbroich — Kleinenbroich is a place, not a
+mismatches (Anna heißt_auch Lindenfeld — Lindenfeld is a place, not a
 name). The prompt was tightened with four ground rules + a worked example.
 
 These tests lock the clauses in. They do not exercise the LLM — they assert
@@ -27,7 +27,7 @@ class TestKGExtractionPromptHardening:
 
         rendered = prompt_manager.get(
             "knowledge_graph", "extraction_prompt", lang="de",
-            user_message="Eduard ist verheiratet mit Jutta.",
+            user_message="Konrad ist verheiratet mit Greta.",
             assistant_response="Notiert.",
         )
 
@@ -45,7 +45,7 @@ class TestKGExtractionPromptHardening:
         # Worked rejection example mentions the specific failure shapes
         assert "Hans Filbinger" in rendered  # hallucination example
         # Original template hooks still present
-        assert "Eduard ist verheiratet mit Jutta." in rendered
+        assert "Konrad ist verheiratet mit Greta." in rendered
         assert "Notiert." in rendered
 
     @pytest.mark.unit
@@ -54,7 +54,7 @@ class TestKGExtractionPromptHardening:
 
         rendered = prompt_manager.get(
             "knowledge_graph", "extraction_prompt", lang="en",
-            user_message="Eduard is married to Jutta.",
+            user_message="Konrad is married to Greta.",
             assistant_response="Noted.",
         )
 
@@ -72,7 +72,7 @@ class TestKGExtractionPromptHardening:
         # Worked example
         assert "Hans Filbinger" in rendered
         # Template hooks
-        assert "Eduard is married to Jutta." in rendered
+        assert "Konrad is married to Greta." in rendered
         assert "Noted." in rendered
 
     @pytest.mark.unit

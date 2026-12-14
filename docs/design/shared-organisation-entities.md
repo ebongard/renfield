@@ -154,7 +154,7 @@ Peer LIEST unser Berlin, er verschmilzt es nicht. `federation-identity-mapping.m
 bildet **Identitäten** ab; ob es auch **Entitäten** abbildet, ist offen.
 
 **Eine Kante, die dabei herausfällt und die noch niemand durchdacht hat:** der
-Verein ist beides. „Schiess-Sport-Verein 1966 Kleinenbroich e.V." ist eine
+Verein ist beides. „Schiess-Sport-Verein 1966 Lindenfeld e.V." ist eine
 Organisation im Graphen des Haushalts **und** eine Peer-Instanz. Ein Knoten, der
 zugleich ein Gegenüber ist. Was heißt es, wenn der Haushalt eine Entität für
 einen Peer führt, der seinerseits eine Entität für den Haushalt führt? Ungelöst,

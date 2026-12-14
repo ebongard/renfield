@@ -102,7 +102,7 @@ describe('OverviewLens', () => {
       documents: [{ id: 11, filename: 'vertrag.pdf', title: 'Stromvertrag', status: 'completed', created_at: new Date().toISOString() }],
       entities: 9,
       relations: 3,
-      topEntities: [{ id: 21, name: 'Jutta', entity_type: 'person' }],
+      topEntities: [{ id: 21, name: 'Greta', entity_type: 'person' }],
       memories: 42,
       memoryList: [{ id: 31, content: 'mag Mango', category: 'preference', importance: 0.8, created_at: new Date().toISOString() }],
     });
@@ -125,7 +125,7 @@ describe('OverviewLens', () => {
     expect(container.querySelector('.tier-ring-2')).toBeTruthy(); // Fristen obligation row
     expect(screen.getByText('Lieblingsrestaurant')).toBeInTheDocument(); // review
     expect(screen.getByText('Stromvertrag')).toBeInTheDocument(); // document
-    expect(screen.getByText('Jutta')).toBeInTheDocument(); // graph entity
+    expect(screen.getByText('Greta')).toBeInTheDocument(); // graph entity
     expect(screen.getByText('mag Mango')).toBeInTheDocument(); // memory
   });
 

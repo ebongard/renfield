@@ -62,7 +62,7 @@ def processor():
 # Real garbage from the production document_chunks table (v2.10.3 sample).
 GARBAGE_CHUNK = "- r . : ■ { - n ; ; : t » - , : :' r ' ● r : ; '\nydl .'-Ti'"
 CLEAN_CHUNK = (
-    "Jutta mag Maracujas und Ananas. Sie isst diese Fruechte fast jeden "
+    "Greta mag Maracujas und Ananas. Sie isst diese Fruechte fast jeden "
     "Morgen zum Fruehstueck mit Joghurt."
 )
 

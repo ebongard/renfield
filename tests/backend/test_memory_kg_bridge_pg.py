@@ -93,54 +93,54 @@ class TestSaveTimeBridge:
         _patch(pg_db_session, monkeypatch, enabled=True)
         owner = await _make_user(pg_db_session, "br_source_tier")
         m = await _memory(pg_db_session, owner, category=MEMORY_CATEGORY_FACT,
-                          subject_name="Jutta", tier=1)
+                          subject_name="Greta", tier=1)
         seen = _spy_resolve(monkeypatch)
 
         await ConversationMemoryService(pg_db_session)._bridge_subject_entity(
-            m, "Jutta", MEMORY_CATEGORY_FACT)
+            m, "Greta", MEMORY_CATEGORY_FACT)
         assert m.subject_entity_id is not None
         assert [kw["source_tier"] for kw in seen] == [1]
 
     async def test_fact_creates_and_links_person(self, pg_db_session, monkeypatch):
         _patch(pg_db_session, monkeypatch, enabled=True)
         owner = await _make_user(pg_db_session, "br_fact")
-        m = await _memory(pg_db_session, owner, category=MEMORY_CATEGORY_FACT, subject_name="Jutta")
+        m = await _memory(pg_db_session, owner, category=MEMORY_CATEGORY_FACT, subject_name="Greta")
         svc = ConversationMemoryService(pg_db_session)
 
-        await svc._bridge_subject_entity(m, "Jutta", MEMORY_CATEGORY_FACT)
+        await svc._bridge_subject_entity(m, "Greta", MEMORY_CATEGORY_FACT)
 
         assert m.subject_entity_id is not None
         ent = (await pg_db_session.execute(
             select(KGEntity).where(KGEntity.id == m.subject_entity_id)
         )).scalar_one()
-        assert ent.name == "Jutta" and ent.entity_type == "person"
+        assert ent.name == "Greta" and ent.entity_type == "person"
 
     async def test_links_existing_person(self, pg_db_session, monkeypatch):
         _patch(pg_db_session, monkeypatch, enabled=True)
         owner = await _make_user(pg_db_session, "br_link")
-        existing = await _entity(pg_db_session, owner, "Jutta", etype="person")
-        m = await _memory(pg_db_session, owner, category=MEMORY_CATEGORY_PREFERENCE, subject_name="Jutta")
+        existing = await _entity(pg_db_session, owner, "Greta", etype="person")
+        m = await _memory(pg_db_session, owner, category=MEMORY_CATEGORY_PREFERENCE, subject_name="Greta")
         svc = ConversationMemoryService(pg_db_session)
 
-        await svc._bridge_subject_entity(m, "Jutta", MEMORY_CATEGORY_PREFERENCE)
+        await svc._bridge_subject_entity(m, "Greta", MEMORY_CATEGORY_PREFERENCE)
         assert m.subject_entity_id == existing.id  # linked, not duplicated
 
     async def test_disabled_flag_leaves_null(self, pg_db_session, monkeypatch):
         _patch(pg_db_session, monkeypatch, enabled=False)
         owner = await _make_user(pg_db_session, "br_off")
-        m = await _memory(pg_db_session, owner, category=MEMORY_CATEGORY_FACT, subject_name="Jutta")
+        m = await _memory(pg_db_session, owner, category=MEMORY_CATEGORY_FACT, subject_name="Greta")
         svc = ConversationMemoryService(pg_db_session)
 
-        await svc._bridge_subject_entity(m, "Jutta", MEMORY_CATEGORY_FACT)
+        await svc._bridge_subject_entity(m, "Greta", MEMORY_CATEGORY_FACT)
         assert m.subject_entity_id is None
 
     async def test_non_decomposable_skipped(self, pg_db_session, monkeypatch):
         _patch(pg_db_session, monkeypatch, enabled=True)
         owner = await _make_user(pg_db_session, "br_instr")
-        m = await _memory(pg_db_session, owner, category=MEMORY_CATEGORY_INSTRUCTION, subject_name="Jutta")
+        m = await _memory(pg_db_session, owner, category=MEMORY_CATEGORY_INSTRUCTION, subject_name="Greta")
         svc = ConversationMemoryService(pg_db_session)
 
-        await svc._bridge_subject_entity(m, "Jutta", MEMORY_CATEGORY_INSTRUCTION)
+        await svc._bridge_subject_entity(m, "Greta", MEMORY_CATEGORY_INSTRUCTION)
         assert m.subject_entity_id is None
 
     async def test_created_entity_inherits_memory_tier(self, pg_db_session, monkeypatch):

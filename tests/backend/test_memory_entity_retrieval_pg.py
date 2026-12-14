@@ -74,32 +74,32 @@ def _svc(db, monkeypatch, *, query_vec, bridge=True, auth=False) -> MemoryRetrie
 class TestEntityAugmentedRetrieval:
     async def test_gold_subject_fact_surfaced_despite_far_embedding(self, pg_db_session, monkeypatch):
         # The fact's embedding is orthogonal to the query, so embedding-only would
-        # drop it. Naming "Jutta" resolves the entity and unions the fact in.
+        # drop it. Naming "Greta" resolves the entity and unions the fact in.
         owner = await _make_user(pg_db_session, "er_gold")
-        jutta = await _entity(pg_db_session, owner, "Jutta")
-        m = await _memory(pg_db_session, owner, content="Jutta mag Tee",
-                          subject_entity_id=jutta.id, emb=_vec(50))
+        greta = await _entity(pg_db_session, owner, "Greta")
+        m = await _memory(pg_db_session, owner, content="Greta mag Tee",
+                          subject_entity_id=greta.id, emb=_vec(50))
         svc = _svc(pg_db_session, monkeypatch, query_vec=_vec(99), bridge=True)
 
-        res = await svc.retrieve("Was weiß ich über Jutta?", user_id=owner.id)
+        res = await svc.retrieve("Was weiß ich über Greta?", user_id=owner.id)
         hit = next((r for r in res if r["id"] == m.id), None)
         assert hit is not None and hit["similarity"] == 0.99  # surfaced via the union floor
 
     async def test_flag_off_is_embedding_only(self, pg_db_session, monkeypatch):
         owner = await _make_user(pg_db_session, "er_off")
-        jutta = await _entity(pg_db_session, owner, "Jutta")
-        m = await _memory(pg_db_session, owner, content="Jutta mag Tee",
-                          subject_entity_id=jutta.id, emb=_vec(50))
+        greta = await _entity(pg_db_session, owner, "Greta")
+        m = await _memory(pg_db_session, owner, content="Greta mag Tee",
+                          subject_entity_id=greta.id, emb=_vec(50))
         svc = _svc(pg_db_session, monkeypatch, query_vec=_vec(99), bridge=False)
 
-        res = await svc.retrieve("Was weiß ich über Jutta?", user_id=owner.id)
+        res = await svc.retrieve("Was weiß ich über Greta?", user_id=owner.id)
         assert all(r["id"] != m.id for r in res)  # far embedding, no union -> dropped
 
     async def test_no_entity_match_falls_back(self, pg_db_session, monkeypatch):
         owner = await _make_user(pg_db_session, "er_nomatch")
-        jutta = await _entity(pg_db_session, owner, "Jutta")
-        m = await _memory(pg_db_session, owner, content="Jutta mag Tee",
-                          subject_entity_id=jutta.id, emb=_vec(50))
+        greta = await _entity(pg_db_session, owner, "Greta")
+        m = await _memory(pg_db_session, owner, content="Greta mag Tee",
+                          subject_entity_id=greta.id, emb=_vec(50))
         svc = _svc(pg_db_session, monkeypatch, query_vec=_vec(99), bridge=True)
 
         # query names no known entity -> union empty -> embedding-only (far -> absent)
@@ -108,13 +108,13 @@ class TestEntityAugmentedRetrieval:
 
     async def test_dedupe_embedding_and_subject_hit(self, pg_db_session, monkeypatch):
         owner = await _make_user(pg_db_session, "er_dedupe")
-        jutta = await _entity(pg_db_session, owner, "Jutta")
+        greta = await _entity(pg_db_session, owner, "Greta")
         # embedding == query vector -> also an embedding hit AND a subject hit
-        m = await _memory(pg_db_session, owner, content="Jutta wohnt in Bonn",
-                          subject_entity_id=jutta.id, emb=_vec(99))
+        m = await _memory(pg_db_session, owner, content="Greta wohnt in Bonn",
+                          subject_entity_id=greta.id, emb=_vec(99))
         svc = _svc(pg_db_session, monkeypatch, query_vec=_vec(99), bridge=True)
 
-        res = await svc.retrieve("Was weiß ich über Jutta?", user_id=owner.id)
+        res = await svc.retrieve("Was weiß ich über Greta?", user_id=owner.id)
         ids = [r["id"] for r in res]
         assert ids.count(m.id) == 1  # appears once, not duplicated
 

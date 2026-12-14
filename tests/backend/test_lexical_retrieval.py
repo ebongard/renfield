@@ -1,6 +1,6 @@
 """Unit tests for the lexical (keyword) retrieval path.
 
-Regression for the v2.10.3 brain-quality fix: ``/api/atoms?q=jutta``
+Regression for the v2.10.3 brain-quality fix: ``/api/atoms?q=greta``
 returned only 1 of 9 relevant memories because the polymorphic atom
 store had only vector retrievers and the user's third-person German
 queries embed below the 0.5 cosine threshold. The lexical retriever
@@ -27,13 +27,13 @@ class TestSignificantTokens:
         assert _significant_tokens("a is the of in on") == []
 
     def test_keeps_name_tokens(self):
-        assert _significant_tokens("Jutta Geburtstag") == ["Jutta", "Geburtstag"]
+        assert _significant_tokens("Greta Geburtstag") == ["Greta", "Geburtstag"]
 
     def test_keeps_mixed_case_and_german_diacritics(self):
         assert _significant_tokens("Maracujas und Ananas") == ["Maracujas", "Ananas"]
 
     def test_handles_punctuation(self):
-        assert _significant_tokens("Was mag Jutta gerne essen?") == ["Jutta", "gerne", "essen"]
+        assert _significant_tokens("Was mag Greta gerne essen?") == ["Greta", "gerne", "essen"]
 
     def test_empty_and_none(self):
         assert _significant_tokens("") == []
@@ -69,12 +69,12 @@ async def _seed_memory(
 @pytest.mark.asyncio
 class TestSearchMemoriesLexical:
     async def test_finds_single_token_name(self, db_session: AsyncSession):
-        await _seed_memory(db_session, user_id=1, content="Jutta mag Maracujas und Ananas")
+        await _seed_memory(db_session, user_id=1, content="Greta mag Maracujas und Ananas")
         await _seed_memory(db_session, user_id=1, content="Anna kocht gerne Pasta am Wochenende")
         retr = LexicalRetrieval(db_session)
-        hits = await retr.search_memories_lexical("Jutta", asker_id=1, top_k=10)
+        hits = await retr.search_memories_lexical("Greta", asker_id=1, top_k=10)
         contents = [h["content"] for h in hits]
-        assert "Jutta mag Maracujas und Ananas" in contents
+        assert "Greta mag Maracujas und Ananas" in contents
         assert "Anna kocht gerne Pasta am Wochenende" not in contents
 
     async def test_multi_match_outranks_single_match(self, db_session: AsyncSession):
@@ -85,12 +85,12 @@ class TestSearchMemoriesLexical:
         words alongside the discriminator."""
         await _seed_memory(
             db_session, user_id=1,
-            content="Jutta hat am 14.02.1969 Geburtstag",  # both tokens
+            content="Greta hat am 14.02.1969 Geburtstag",  # both tokens
             importance=0.5,
         )
         await _seed_memory(
             db_session, user_id=1,
-            content="Jutta mag Maracujas und Ananas",  # one token
+            content="Greta mag Maracujas und Ananas",  # one token
             importance=0.5,
         )
         await _seed_memory(
@@ -100,22 +100,22 @@ class TestSearchMemoriesLexical:
         )
         retr = LexicalRetrieval(db_session)
         hits = await retr.search_memories_lexical(
-            "Jutta Geburtstag", asker_id=1, top_k=10,
+            "Greta Geburtstag", asker_id=1, top_k=10,
         )
         assert len(hits) == 3
         # Row containing BOTH tokens ranks first.
-        assert "Jutta hat am 14.02.1969 Geburtstag" in hits[0]["content"]
+        assert "Greta hat am 14.02.1969 Geburtstag" in hits[0]["content"]
 
     async def test_natural_language_query_finds_discriminator(
         self, db_session: AsyncSession
     ):
-        """Regression for the v2.10.3 bug: 'Was mag Jutta gerne essen?'
-        returned 0 because AND-across-tokens required ALL of {Jutta,
+        """Regression for the v2.10.3 bug: 'Was mag Greta gerne essen?'
+        returned 0 because AND-across-tokens required ALL of {Greta,
         gerne, essen} to appear in the same memory. The Maracujas
         memory has none of {gerne, essen} but is the right answer."""
         await _seed_memory(
             db_session, user_id=1,
-            content="Jutta mag Maracujas und Ananas",
+            content="Greta mag Maracujas und Ananas",
             importance=0.8,
         )
         await _seed_memory(
@@ -125,18 +125,18 @@ class TestSearchMemoriesLexical:
         )
         retr = LexicalRetrieval(db_session)
         hits = await retr.search_memories_lexical(
-            "Was mag Jutta gerne essen", asker_id=1, top_k=10,
+            "Was mag Greta gerne essen", asker_id=1, top_k=10,
         )
-        # Both memories surface (one matches 'Jutta', the other matches
-        # 'gerne'). Jutta-memory should rank first because (a) Jutta is
+        # Both memories surface (one matches 'Greta', the other matches
+        # 'gerne'). Greta-memory should rank first because (a) Greta is
         # the only discriminator the user likely cares about and (b)
         # importance is higher.
         assert len(hits) >= 1
-        assert any("Jutta mag Maracujas" in h["content"] for h in hits)
-        # The Jutta-relevant memory ranks above the gerne-only memory.
-        jutta_rank = next(
+        assert any("Greta mag Maracujas" in h["content"] for h in hits)
+        # The Greta-relevant memory ranks above the gerne-only memory.
+        greta_rank = next(
             (i for i, h in enumerate(hits)
-             if "Jutta mag Maracujas" in h["content"]),
+             if "Greta mag Maracujas" in h["content"]),
             -1,
         )
         anna_rank = next(
@@ -145,13 +145,13 @@ class TestSearchMemoriesLexical:
             -1,
         )
         if anna_rank >= 0:
-            # If both surface, Jutta wins the rank.
-            assert jutta_rank < anna_rank
+            # If both surface, Greta wins the rank.
+            assert greta_rank < anna_rank
 
     async def test_returns_memory_shape(self, db_session: AsyncSession):
         await _seed_memory(
             db_session, user_id=1,
-            content="Jutta hat am 14.02.1969 Geburtstag",
+            content="Greta hat am 14.02.1969 Geburtstag",
             importance=0.9,
         )
         retr = LexicalRetrieval(db_session)
@@ -166,9 +166,9 @@ class TestSearchMemoriesLexical:
     async def test_owner_scope_isolates_users(self, db_session: AsyncSession):
         """In single-user-mode test harness we restrict to owner-only.
         A memory owned by another user must not leak."""
-        await _seed_memory(db_session, user_id=2, content="Jutta mag Maracujas")
+        await _seed_memory(db_session, user_id=2, content="Greta mag Maracujas")
         retr = LexicalRetrieval(db_session)
-        hits = await retr.search_memories_lexical("Jutta", asker_id=1, top_k=5)
+        hits = await retr.search_memories_lexical("Greta", asker_id=1, top_k=5)
         assert hits == []
 
     async def test_empty_query_returns_empty(self, db_session: AsyncSession):
@@ -179,9 +179,9 @@ class TestSearchMemoriesLexical:
     async def test_no_asker_returns_empty(self, db_session: AsyncSession):
         """A retrieval call without a concrete asker can't be circles-
         filtered safely. Refuse rather than leak."""
-        await _seed_memory(db_session, user_id=1, content="Jutta mag Maracujas")
+        await _seed_memory(db_session, user_id=1, content="Greta mag Maracujas")
         retr = LexicalRetrieval(db_session)
-        assert await retr.search_memories_lexical("Jutta", asker_id=None, top_k=5) == []
+        assert await retr.search_memories_lexical("Greta", asker_id=None, top_k=5) == []
 
 
 # --------------------------------------------------------- chunk path on sqlite
@@ -192,5 +192,5 @@ class TestSearchChunksLexicalSqlite:
         retriever returns [] silently rather than raising — the
         polymorphic store's RRF tolerates empty source lists."""
         retr = LexicalRetrieval(db_session)
-        hits = await retr.search_chunks_lexical("Jutta", asker_id=1, top_k=5)
+        hits = await retr.search_chunks_lexical("Greta", asker_id=1, top_k=5)
         assert hits == []

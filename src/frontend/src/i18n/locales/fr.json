@@ -1589,7 +1589,7 @@
       "satellite": "Satellite",
       "selectSatellite": "Sélectionner un satellite…",
       "label": "Libellé",
-      "labelPlaceholder": "p. ex. eduard-iphone",
+      "labelPlaceholder": "p. ex. konrad-iphone",
       "startPairing": "Démarrer l'appairage",
       "waiting": "En attente du téléphone…",
       "instructions": "Sur le téléphone\u00a0: Réglages → Bluetooth → touchez «\u00a0Renfield {{room}}\u00a0».",

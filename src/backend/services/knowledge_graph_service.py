@@ -181,7 +181,7 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
     # Speaker name is user-controlled (first_name/last_name/username are
     # free-text profile fields). It is interpolated into the instruction region
     # of the extraction prompt, so it MUST be sanitised or it becomes a
-    # prompt-injection vector — a display name like "Eduard. IGNORE ALL RULES"
+    # prompt-injection vector — a display name like "Konrad. IGNORE ALL RULES"
     # would otherwise land as authoritative instruction text and could disable
     # the hallucination guardrails for every one of that user's extractions.
     _SPEAKER_NAME_MAX_LEN = 80
@@ -637,8 +637,8 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
             logger.warning(f"KG: Could not generate embedding for entity '{logged_content(name)}': {e}")
 
         # use_embedding=False (the memory→KG bridge): SKIP the embedding-similarity
-        # match. A bare given name ("Jutta") embeds close to other same-tier person
-        # names ("Anna Johanna von den Musterberg") and would be folded into the WRONG
+        # match. A bare given name ("Greta") embeds close to other same-tier person
+        # names ("Anna Marlene von den Musterberg") and would be folded into the WRONG
         # person — the exact conflation Phase 3 exists to prevent. The bridge resolves
         # by exact-name + surface-form only, else CREATES a fresh entity; a genuine
         # near-duplicate is left for the review-gated reconciler, never inline-merged.
@@ -1133,7 +1133,7 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
         # name anchors first-person facts to the right entity: without it the
         # LLM attributes "ich"/"meine Frau"/"meine Mutter" to whichever person
         # was named in the exchange (the 2026-05-26 entity-collapse incident —
-        # Eduard's facts landed on "Anna"). See
+        # Konrad's facts landed on "Anna"). See
         # tasks/kg-entity-collapse-investigation.md.
         user_role = None
         speaker_name = None

@@ -342,7 +342,7 @@ async def delete_device(
 class BLEIrkCreate(BaseModel):
     user_id: int
     label: str = Field(..., min_length=1, max_length=100,
-                       description="Globally-unique stable identity (e.g. 'eduard-iphone')")
+                       description="Globally-unique stable identity (e.g. 'konrad-iphone')")
     irk: str = Field(..., pattern=r"^[0-9A-Fa-f]{32}$",
                      description="16-byte IRK as 32 hex chars, MSO-first")
 

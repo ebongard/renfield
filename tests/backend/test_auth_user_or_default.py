@@ -58,7 +58,7 @@ class TestGetUserOrDefault:
     async def test_auth_disabled_falls_back_to_first_user_if_no_admin(self):
         """Admin was renamed/deleted — helper falls back to the first
         user by id so the single-user deploy still works."""
-        first = _make_user(id_=7, username="evdb")
+        first = _make_user(id_=7, username="kvdm")
         db = AsyncMock()
 
         call_count = {"n": 0}
