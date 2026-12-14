@@ -45,7 +45,6 @@
 #
 set -euo pipefail
 
-BUILD_HOST="${RENFIELD_BUILD_HOST:-evdb@192.168.1.159}"
 # shellcheck source=lib/plugin-migration-gate.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/plugin-migration-gate.sh"
 
@@ -73,6 +72,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 REGISTRY="${RENFIELD_REGISTRY:?set RENFIELD_REGISTRY, e.g. export RENFIELD_REGISTRY=your-registry.example/renfield}"
+# The build box (ssh target). Required like the registry: the real host stays out of the repo.
+BUILD_HOST="${RENFIELD_BUILD_HOST:?set RENFIELD_BUILD_HOST, e.g. export RENFIELD_BUILD_HOST=user@build-box.example}"
 [[ -n "$TARGET" && -n "$DIR" && -n "$COMPOSE_FILE" ]] \
   || { echo "ERROR: --target, --dir and --compose-file are required" >&2; exit 2; }
 if [[ -n "$ROLLBACK" ]]; then

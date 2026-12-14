@@ -70,6 +70,7 @@ make lint                       # Lint all (ruff + eslint) — einmalig: pipx in
                                 #   (ruff laeuft auf dem HOST, nicht im Bild; s. bin/lint-backend.sh)
 make format-backend             # Format + auto-fix with ruff
 bin/deploy-production.sh …      # Real deploy (see the deploy-production skill; user-invoked)
+                                #   braucht RENFIELD_REGISTRY und RENFIELD_BUILD_HOST (kein Default im Repo)
 ```
 
 **Configuration:** `pyproject.toml` (ruff, pytest, coverage). All settings via `.env` → `utils/config.py` (Pydantic Settings); full list `docs/ENVIRONMENT_VARIABLES.md`.

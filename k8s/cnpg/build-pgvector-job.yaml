@@ -21,7 +21,7 @@
 #   # Der Bauplan als ConfigMap (Quelle bleibt die Datei, nicht eine Kopie hier):
 #   kubectl -n $NS create configmap pgvector-dockerfile \
 #     --from-file=Dockerfile=k8s/cnpg/Dockerfile.pgvector
-#   kubectl apply -f k8s/cnpg/build-pgvector-job.yaml
+#   sed "s#your-registry.example/renfield#$RENFIELD_REGISTRY#" k8s/cnpg/build-pgvector-job.yaml | kubectl apply -f -
 #   kubectl -n $NS logs -f job/build-pgvector
 #
 # NACH dem Bau pruefen (der Grund, warum es dieses Image gibt) — im fertigen Cluster:
@@ -49,11 +49,11 @@ spec:
             # Die Marke bildet BEIDE Versionen ab, Postgres und pgvector. Der apt-Pin im
             # Dockerfile ist damit gekoppelt: zieht PGDG die pgvector-Version weiter, schlaegt
             # der Bau LAUT fehl, statt still etwas anderes zu liefern.
-            - --destination=registry.treehouse.x-idra.de/renfield/cnpg-pg16-pgvector:16.14-pgvector0.8.6
+            - --destination=your-registry.example/renfield/cnpg-pg16-pgvector:16.14-pgvector0.8.6
             # `latest` bewusst MIT gepflegt: vier Manifeste zeigen auf die feste Marke, aber eine
             # veraltete `latest` daneben ist eine Falle fuer den naechsten, der schnell etwas
             # ausprobiert.
-            - --destination=registry.treehouse.x-idra.de/renfield/cnpg-pg16-pgvector:latest
+            - --destination=your-registry.example/renfield/cnpg-pg16-pgvector:latest
             - --cache=false
           volumeMounts:
             - name: dockerfile

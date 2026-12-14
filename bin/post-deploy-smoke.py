@@ -26,11 +26,11 @@ cluster network directly, so prefer running from the build box.
     # override the target:
     RENFIELD_SMOKE_URL=https://staging.example python3 bin/post-deploy-smoke.py
 
-(b) From the .159 build box via the official Playwright image (no host
+(b) From the build box via the official Playwright image (no host
     Python deps; reaches the renfield-private cluster directly):
 
-    scp bin/post-deploy-smoke.py evdb@192.168.1.159:/tmp/
-    ssh evdb@192.168.1.159 'docker run --rm --network host \
+    scp bin/post-deploy-smoke.py "$RENFIELD_BUILD_HOST":/tmp/
+    ssh "$RENFIELD_BUILD_HOST" 'docker run --rm --network host \
         -v /tmp/post-deploy-smoke.py:/smoke.py -v /tmp:/tmp \
         mcr.microsoft.com/playwright/python:v1.45.0-jammy \
         sh -c "pip3 install -q playwright==1.45.0 && python3 /smoke.py"'

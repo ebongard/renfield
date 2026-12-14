@@ -121,3 +121,7 @@ betroffen: dort stehen überall konkrete Marken, und die werden nachgezogen wie 
 🛑 Ein fehlgeschlagener Schreibvorgang (schreibgeschützte Datei) wird **gemeldet und beendet mit 1** — er
 zählte vorher als Erfolg, und der Betreiber las „5 Manifeste geschrieben", während nichts geschrieben war.
 Bei Teilerfolg nennt die Ausgabe beide Hälften: was steht und was von Hand nachzuziehen ist.
+
+🛑 `RENFIELD_REGISTRY` und `RENFIELD_BUILD_HOST` sind in allen vier Skripten (`deploy-production`, `release-voice-server`,
+`update-compose-instance`, `pip-audit`) Pflicht, ohne Default: echte Hosts und Logins stehen nicht im Repo. Geprüft wird
+NACH der Argumentauswertung (`--help` geht ohne), vor dem ersten Schritt (`test_release_scripts_help.py`).

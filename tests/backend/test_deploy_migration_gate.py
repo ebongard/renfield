@@ -143,6 +143,7 @@ def deploy(tmp_path):
         env = dict(os.environ)
         env["PATH"] = f"{stub_dir}{os.pathsep}{env.get('PATH', '')}"
         env["RENFIELD_REGISTRY"] = "stub.example/renfield"
+        env["RENFIELD_BUILD_HOST"] = "stub@build"
         # Keeps the drift step from touching real manifests.
         env["RENFIELD_MANIFESTS_DIR"] = str(tmp_path / "no-manifests")
         env["STUB_LOG"] = str(log)

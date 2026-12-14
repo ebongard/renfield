@@ -32,6 +32,10 @@ placeholder `your-registry.example/renfield/...`; the real host is supplied priv
 
 - **Scripts** (`bin/deploy-production.sh`, `bin/release-voice-server.sh`) require
   `RENFIELD_REGISTRY` (e.g. `export RENFIELD_REGISTRY=your-registry.example/renfield`).
+  They also require `RENFIELD_BUILD_HOST` (the ssh target of the build box, e.g.
+  `export RENFIELD_BUILD_HOST=user@build-box.example`) — like the registry it has no
+  default in the repo; the same holds for `bin/pip-audit.sh` and
+  `bin/update-compose-instance.sh`. Set both in the shell profile.
   Rolling deploys `kubectl set image` from `$RENFIELD_REGISTRY`, so they never read the
   manifest registry.
 - **Fresh-cluster bootstrap** (standing deploys): `cp overlays/private/kustomization.yaml.example
