@@ -1582,7 +1582,7 @@
       "satellite": "Satellite",
       "selectSatellite": "Select satellite…",
       "label": "Label",
-      "labelPlaceholder": "e.g. eduard-iphone",
+      "labelPlaceholder": "e.g. konrad-iphone",
       "startPairing": "Start pairing",
       "waiting": "Waiting for phone…",
       "instructions": "On the phone: Settings → Bluetooth → tap “Renfield {{room}}”.",

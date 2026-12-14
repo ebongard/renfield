@@ -2,11 +2,11 @@
 
 Vector search is great for paraphrase queries ("what does the user
 prefer to drink?" → "user likes tea") but bad for name and short-token
-queries ("Jutta" → ...). Embedding similarity between a single token
+queries ("Greta" → ...). Embedding similarity between a single token
 and the corpus depends on the embedding model's behaviour at that
 extreme; for qwen3-embedding:4b on the production corpus we measured
-cosine ~0.0-0.5 between "jutta" and the literal sentence "Jutta mag
-Maracujas und Ananas". Below `memory_retrieval_threshold` either way —
+cosine ~0.0-0.5 between a bare given name and a literal sentence that
+contains it. Below `memory_retrieval_threshold` either way —
 the user sees nothing.
 
 This module adds a deterministic lexical retriever that complements
@@ -263,10 +263,10 @@ class LexicalRetrieval:
         both sides. The GENERATED ``search_vector`` is itself a union
         of ``to_tsvector`` across the same 6 configs, so any
         language-specific stemmer that matches a term contributes a
-        match. Rare proper nouns ("Jutta") rank higher than frequent
+        match. Rare proper nouns ("Greta") rank higher than frequent
         function-words ("gerne") automatically via IDF — exactly what
-        natural-language queries need. Result: "Was mag Jutta gerne
-        essen?" surfaces the Maracujas memory (Jutta-rank dominates).
+        natural-language queries need. Result: "Was mag Greta gerne
+        essen?" surfaces the Maracujas memory (Greta-rank dominates).
 
         Sqlite test path: no tsvector available. Falls back to
         token-OR LIKE with a per-row match-count ranking that

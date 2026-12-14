@@ -38,7 +38,7 @@ SCREENSHOTS_DIR = os.path.join(os.path.dirname(__file__), "screenshots")
 
 # Auth credentials come ONLY from the environment — NEVER hard-coded, committed,
 # echoed, or passed on a URL. Inject them at run time from the cluster secret, e.g.:
-#   E2E_USERNAME=evdb \
+#   E2E_USERNAME=kvdm \
 #   E2E_PASSWORD="$(kubectl -n renfield-xidra get secret renfield-secrets \
 #       -o jsonpath='{.data.default-admin-password}' | base64 -d)" \
 #   E2E_BASE_URL=https://your-instance.example \

@@ -259,15 +259,15 @@ class TestUseEmbeddingGuard:
         # The live extraction-path fix: PERSON entities skip the embedding match
         # UNCONDITIONALLY (use_embedding default True), because a bare name embeds
         # onto a generic-person centroid and folded different people into one magnet
-        # hub (entity #11). Even with embedding enabled, Jutta must get her own row.
+        # hub (entity #11). Even with embedding enabled, Greta must get her own row.
         owner = await _make_user(pg_db_session, "rc_ue_true")
-        anna = await _entity(pg_db_session, owner, "Anna Johanna von den Musterberg",
+        anna = await _entity(pg_db_session, owner, "Anna Marlene von den Musterberg",
                              tier=0, etype="person", embedding=_vec(61))
-        svc = _svc(pg_db_session, monkeypatch, embed=_vec(61))  # 'Jutta' embeds == Anna
+        svc = _svc(pg_db_session, monkeypatch, embed=_vec(61))  # 'Greta' embeds == Anna
 
-        got = await svc.resolve_entity("Jutta", "person", owner.id, create_tier=0,
+        got = await svc.resolve_entity("Greta", "person", owner.id, create_tier=0,
                                        match_entity_type=True)  # use_embedding default True
-        assert got.id != anna.id and got.name == "Jutta"  # own entity, NOT the Anna hub
+        assert got.id != anna.id and got.name == "Greta"  # own entity, NOT the Anna hub
 
     async def test_nonperson_still_embedding_folds_when_enabled(self, pg_db_session, monkeypatch):
         # Guard against over-disabling: NON-person types keep the embedding match on
@@ -287,14 +287,14 @@ class TestGenericDescriptionEnforcement:
         # (which would re-create the magnet centroid), even though the LLM emitted one.
         owner = await _make_user(pg_db_session, "ge_strip")
         svc = _svc(pg_db_session, monkeypatch, embed=_vec(70))
-        got = await svc.resolve_entity("Jutta", "person", owner.id,
+        got = await svc.resolve_entity("Greta", "person", owner.id,
                                        description="Vollständiger Name einer Person")
-        assert got.name == "Jutta" and got.description is None
+        assert got.name == "Greta" and got.description is None
 
     async def test_new_person_specific_desc_kept(self, pg_db_session, monkeypatch):
         owner = await _make_user(pg_db_session, "ge_keep")
         svc = _svc(pg_db_session, monkeypatch, embed=_vec(71))
-        got = await svc.resolve_entity("Jutta", "person", owner.id,
+        got = await svc.resolve_entity("Greta", "person", owner.id,
                                        description="Nachbarin aus Bonn")
         assert got.description == "Nachbarin aus Bonn"
 

@@ -16,8 +16,8 @@ different look the same", which expected-0 makes a clean regression signal.
 
 **Scope: NON-person entities only.** ``resolve_entity`` skips embedding-match for
 persons unconditionally (gate on the multi-type set), because distinct person
-names inherently embed >= the threshold name-only (measured: Jutta~Anna 0.894,
-Jutta~Gaby 0.863). So a close person pair can NEVER fold via resolve — flagging it
+names inherently embed >= the threshold name-only (measured on two pairs of
+real given names: 0.894 and 0.863). So a close person pair can NEVER fold via resolve — flagging it
 would be permanent noise that keeps the gauge off zero. The tripwire therefore
 excludes any entity that is person-typed (primary OR multi-type), matching the
 set resolve protects, so the gauge stays a clean 0/non-0 signal for the types

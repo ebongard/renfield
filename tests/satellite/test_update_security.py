@@ -520,7 +520,7 @@ class TestDefaultBackupPathWritable:
 
     The previous default — a sibling of install_path — failed with
     `[Errno 13] Permission denied` in prod: install_path is /opt/renfield-satellite
-    (evdb-owned) but /opt is root-owned, so the evdb service could not create the
+    (kvdm-owned) but /opt is root-owned, so the kvdm service could not create the
     sibling /opt/renfield-satellite.update-backup, and every OTA died at backup.
     """
 

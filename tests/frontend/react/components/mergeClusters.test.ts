@@ -66,10 +66,10 @@ describe('groupProposals', () => {
   });
 
   it('never lets a cross-tier pair into a cluster, but counts it', () => {
-    const a = ent(1, 'Jutta', 2, 1);
-    const b = ent(2, 'Jutta', 2, 9);
-    const c = ent(3, 'Jutta', 2, 3);
-    const privat = ent(4, 'Jutta', 0, 4);   // a different tier
+    const a = ent(1, 'Greta', 2, 1);
+    const b = ent(2, 'Greta', 2, 9);
+    const c = ent(3, 'Greta', 2, 3);
+    const privat = ent(4, 'Greta', 0, 4);   // a different tier
     const { clusters } = groupProposals([
       pair(a, b), pair(c, b), pair(privat, b, 'cross_tier'),
     ]);

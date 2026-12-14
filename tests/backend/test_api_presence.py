@@ -244,9 +244,9 @@ class TestDebugSightings:
     def test_redact_key_masks_irk_label(self):
         """An `irk:<label>` key keeps the irk prefix but hides the nickname."""
         from ha_glue.api.routes.presence import _redact_device_key
-        red = _redact_device_key("irk:evdb-iphone")
+        red = _redact_device_key("irk:kvdm-iphone")
         assert red.startswith("irk:")
-        assert "evdb-iphone" not in red
+        assert "kvdm-iphone" not in red
 
     @pytest.mark.asyncio
     async def test_disabled_returns_empty(self, service, monkeypatch):

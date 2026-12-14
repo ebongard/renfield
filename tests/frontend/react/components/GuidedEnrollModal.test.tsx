@@ -43,7 +43,7 @@ async function recordOnce() {
 }
 
 describe('GuidedEnrollModal', () => {
-  const props = { isOpen: true, onClose: vi.fn(), users: [{ id: 1, username: 'eduard' }] };
+  const props = { isOpen: true, onClose: vi.fn(), users: [{ id: 1, username: 'konrad' }] };
 
   it('gates submit on a name and >= 3 samples, then submits the collected blobs', async () => {
     mutateAsync.mockResolvedValue({ ok: true, speaker_id: 5, cohesion: 0.72, accepted: 3 });
@@ -53,7 +53,7 @@ describe('GuidedEnrollModal', () => {
     expect(submit).toBeDisabled();
 
     fireEvent.change(screen.getByPlaceholderText(/Max Mustermann/i), {
-      target: { value: 'Eduard' },
+      target: { value: 'Konrad' },
     });
     expect(submit).toBeDisabled(); // name but no samples
 
@@ -66,7 +66,7 @@ describe('GuidedEnrollModal', () => {
     fireEvent.click(submit);
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
     const arg = mutateAsync.mock.calls[0][0];
-    expect(arg.name).toBe('Eduard');
+    expect(arg.name).toBe('Konrad');
     expect(arg.samples).toHaveLength(3);
 
     // success shows a clear done-state with a Close button (unique to that state)
@@ -80,7 +80,7 @@ describe('GuidedEnrollModal', () => {
     });
     renderWithRouter(<GuidedEnrollModal {...props} />);
     fireEvent.change(screen.getByPlaceholderText(/Max Mustermann/i), {
-      target: { value: 'Eduard' },
+      target: { value: 'Konrad' },
     });
     await recordOnce();
     await recordOnce();

@@ -95,24 +95,24 @@ describe('WissenDetailDrawer', () => {
     const memWithSubject: AtomMatch = {
       atom: {
         atom_id: 'mem-uuid-2', atom_type: 'conversation_memory', tier: 0,
-        payload: { memory_id: 7, content: 'mag Tee', category: 'preference', subject_name: 'Jutta' },
+        payload: { memory_id: 7, content: 'mag Tee', category: 'preference', subject_name: 'Greta' },
       },
       score: 1, snippet: 'mag Tee', rank: 1,
     };
     renderWithRouter(<WissenDetailDrawer atom={memWithSubject} onClose={() => {}} />);
-    expect(screen.getByText(/Über: Jutta/)).toBeInTheDocument();
+    expect(screen.getByText(/Über: Greta/)).toBeInTheDocument();
   });
 
   it('Phase 3c: kg_node drawer lists memories about the entity', () => {
     vi.mocked(useMemoriesBySubjectQuery).mockReturnValue(
       {
-        data: { memories: [{ id: 1, content: 'Jutta mag Tee', category: 'preference', importance: 0.6, access_count: 0, created_at: '' }], total: 1 },
+        data: { memories: [{ id: 1, content: 'Greta mag Tee', category: 'preference', importance: 0.6, access_count: 0, created_at: '' }], total: 1 },
         isLoading: false,
       } as unknown as ReturnType<typeof useMemoriesBySubjectQuery>,
     );
     renderWithRouter(<WissenDetailDrawer atom={kgNode} onClose={() => {}} />);
     expect(screen.getByText('Erinnerungen über diesen Knoten')).toBeInTheDocument();
-    expect(screen.getByText('Jutta mag Tee')).toBeInTheDocument();
+    expect(screen.getByText('Greta mag Tee')).toBeInTheDocument();
   });
 
   it('per-fact tier override: shows reset and routes it to the fact id', async () => {
