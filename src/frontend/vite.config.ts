@@ -120,6 +120,20 @@ export default defineConfig(async () => {
         ],
         // Exclude large WASM files from precaching (ONNX Runtime)
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+        // The page loader for plugin pages (#1742; src/plugins/routes.tsx
+        // imports PluginPage when one is opened) is fetched on demand only: an
+        // instance without plugin pages must not download it, plugin pages are
+        // network-only anyway, and the route shows a reload notice when the
+        // chunk is gone after a rollout. The pattern follows the module name;
+        // a test fails when one is renamed without the other.
+        //
+        // The wiring chunk (PluginWiring, imported by src/plugins/usePluginUi.ts)
+        // must NOT be listed here. The precached main chunk names it by hash,
+        // and a returning visitor gets that old main chunk from the service
+        // worker after a rollout; only a wiring chunk from the same precache
+        // still exists then. It is a lazy chunk of a few KB: an instance
+        // without plugin pages precaches it in the background and never runs it.
+        globIgnores: ['**/assets/PluginPage-*.js'],
         // Skip large files silently instead of erroring
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024, // 5MB
         runtimeCaching: [

@@ -414,6 +414,8 @@ kubectl -n renfield logs -f job/alembic-upgrade
 kubectl -n renfield delete job alembic-upgrade
 ```
 
+The Job has two steps: `alembic upgrade head` for the core chain, then `python -m utils.plugin_migrations upgrade` for the chain of every plugin the instance loads (`PLUGIN_MODULES`; a plugin with tables has its own Alembic chain and version table). It fails when either step does. An instance without such a plugin gets `RENFIELD_PLUGIN_UPGRADE_OK chains=0` from the second step and nothing else happens. The Job mounts the optional Secret `renfield-env-private` as well, because that is where an instance may keep `PLUGIN_MODULES`. The deploy script's gate checks every plugin chain the same way it checks the core chain — head in the built image against the version table in the live database. Details: [`PLUGIN_UI.md`](PLUGIN_UI.md#migrations).
+
 When the new version changes the MCP config set (new file in
 `config/`, new ConfigMap key referenced by a manifest), the
 `renfield-mcp-config` ConfigMap has to be rewritten before the

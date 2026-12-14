@@ -608,21 +608,13 @@ async def _load_one_plugin(spec: str):
     startup is decided by the caller (_load_plugin_module, PLUGIN_REQUIRED).
     """
     try:
-        import importlib
+        # One implementation for the API startup and the migration CLI. It also
+        # rolls back what the plugin registered (permissions, page, migration
+        # chain) when its callable raises: a plugin that failed to load
+        # contributes nothing.
+        from utils.plugin_registry import load_plugin_spec
 
-        if ":" in spec:
-            module_path, attr_name = spec.rsplit(":", 1)
-        else:
-            module_path, attr_name = spec, None
-
-        mod = importlib.import_module(module_path)
-
-        if attr_name:
-            fn = getattr(mod, attr_name)
-            result = fn()
-            # Support async register functions
-            if asyncio.iscoroutine(result):
-                await result
+        await load_plugin_spec(spec)
 
         _plugin_status[spec] = {"ok": True, "error": None}
         logger.info(f"Plugin module loaded: {spec}")
@@ -653,13 +645,9 @@ async def _load_plugin_module():
     configured means nothing to require, so nothing fails. A spec without a
     callable ("package.module") counts as loaded once the import succeeds.
     """
-    specs: list[str] = []
-    seen: set[str] = set()
-    for raw in [settings.plugin_module, *settings.plugin_modules.split(",")]:
-        spec = raw.strip()
-        if spec and spec not in seen:
-            seen.add(spec)
-            specs.append(spec)
+    from utils.plugin_registry import configured_plugin_specs
+
+    specs = configured_plugin_specs(settings.plugin_module, settings.plugin_modules)
 
     for spec in specs:
         await _load_one_plugin(spec)
@@ -673,9 +661,12 @@ async def _load_plugin_module():
         if not _plugin_status.get(spec, {}).get("ok")
     ]
     if failed:
-        message = "PLUGIN_REQUIRED is set and a startup plugin failed to load: " + "; ".join(failed)
-        logger.critical(f"🛑 {message} — aborting startup")
-        raise PluginLoadError(message)
+        # Not called `message`: in this backend that name means the chat
+        # message, and the log-content check (test_log_content_structure)
+        # rightly treats it as user content. This is specs and error types.
+        failure = "PLUGIN_REQUIRED is set and a startup plugin failed to load: " + "; ".join(failed)
+        logger.critical(f"🛑 {failure} — aborting startup")
+        raise PluginLoadError(failure)
 
 
 async def _init_paperless_audit(app: "FastAPI") -> None:

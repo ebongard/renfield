@@ -48,6 +48,7 @@ from api.routes import (
     notes,
     notifications,
     pdf_split,
+    plugin_ui,
     preferences,
     projects,
     roles,
@@ -245,6 +246,8 @@ app.include_router(auth_oauth.router, prefix="/api/auth", tags=["Authentication"
 # callback/registry auth) — opaque 401s; constrain reach at the network layer.
 app.include_router(internal_auth.router, prefix="/api/internal", tags=["Internal"])
 app.include_router(roles.router, prefix="/api/roles", tags=["Roles"])
+# Plugin pages (#1742): manifest + built UI files. 404 unless PLUGIN_UI_ENABLED.
+app.include_router(plugin_ui.router, prefix="/api/plugins", tags=["Plugins"])
 app.include_router(scheduled_tasks.router, prefix="/api/scheduled-tasks", tags=["Scheduled Tasks"])
 app.include_router(users.router, prefix="/api/users", tags=["Users"])
 app.include_router(chat.router, prefix="/api/chat", tags=["Chat"])

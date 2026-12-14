@@ -143,3 +143,4 @@ Each rule loads by itself when you read a file of that subsystem. For a question
 | `memory-extraction.md` | memory→KG bridge, subsume, spoken turns, subject tagging |
 | `migrations.md` | Alembic: never edit a committed one, query the LIVE head, transaction model, real-Postgres proof |
 | `deploy.md` | manifests, ConfigMaps, image ownership, PWA propagation, probes — runbook = `deploy-production` skill |
+| `plugins.md` | plugin registry, runtime plugin pages (`PLUGIN_UI_ENABLED`), plugin permissions, per-plugin Alembic chains + deploy gate — `docs/PLUGIN_UI.md` |

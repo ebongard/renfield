@@ -1,0 +1,24 @@
+{
+  "react": [
+    "Activity", "Children", "Component", "Fragment", "Profiler", "PureComponent", "StrictMode", "Suspense",
+    "cloneElement", "createContext", "createElement", "createRef", "forwardRef", "isValidElement", "lazy", "memo",
+    "startTransition", "use", "useActionState", "useCallback", "useContext", "useDebugValue", "useDeferredValue",
+    "useEffect", "useEffectEvent", "useId", "useImperativeHandle", "useInsertionEffect", "useLayoutEffect",
+    "useMemo", "useOptimistic", "useReducer", "useRef", "useState", "useSyncExternalStore", "useTransition",
+    "version"
+  ],
+  "react-dom": ["createPortal", "flushSync", "useFormStatus", "version"],
+  "react/jsx-runtime": ["Fragment", "jsx", "jsxs"],
+  "react-router": [
+    "Link", "NavLink", "Navigate", "Outlet", "Route", "Routes",
+    "createSearchParams", "generatePath", "matchPath", "resolvePath",
+    "useHref", "useLocation", "useMatch", "useNavigate", "useOutletContext", "useParams", "useResolvedPath",
+    "useSearchParams"
+  ],
+  "@tanstack/react-query": [
+    "keepPreviousData", "skipToken",
+    "useInfiniteQuery", "useIsFetching", "useIsMutating", "useMutation", "useQueries", "useQuery",
+    "useQueryClient"
+  ],
+  "react-i18next": ["Trans", "useTranslation"]
+}

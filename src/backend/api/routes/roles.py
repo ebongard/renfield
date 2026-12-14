@@ -29,6 +29,11 @@ from services.auth_service import (
     require_permission,
 )
 from services.database import get_db
+from utils.plugin_registry import (
+    is_plugin_permission_shaped,
+    plugin_permission_entries,
+    plugin_permission_values,
+)
 
 router = APIRouter()
 
@@ -64,6 +69,37 @@ class UpdateRoleRequest(BaseModel):
     name: str | None = Field(None, min_length=2, max_length=50)
     description: str | None = Field(None, max_length=255)
     permissions: list[str] | None = None
+
+
+# =============================================================================
+# Permission validation
+# =============================================================================
+
+def _reject_unknown_permissions(requested: list[str], already_held: list[str] | tuple[str, ...] = ()) -> None:
+    """400 for a permission string nobody defines.
+
+    Known are: the core's ``Permission`` values, any ``mcp.*`` string (dynamic,
+    derived from the connected servers) and the strings a LOADED plugin
+    registered (``utils.plugin_registry``, #1742). A plugin string is not a
+    prefix rule like ``mcp.``: ``rental.manage`` is accepted only while the
+    plugin that declares it is loaded, and a made-up ``rental.other`` is not.
+
+    ``already_held`` (update only) is what the role carries now. Of those, a
+    string shaped like a plugin permission is kept although nobody defines it
+    at the moment: its plugin may be unloaded or removed. Every other unknown
+    string -- a stale core permission, a typo written straight to the database
+    -- is refused as before, held or not.
+    """
+    known = {p.value for p in Permission} | plugin_permission_values()
+    kept = {perm for perm in already_held if is_plugin_permission_shaped(perm)}
+    for perm in requested:
+        if perm.startswith("mcp."):
+            continue  # Dynamic MCP permissions are always valid
+        if perm not in known and perm not in kept:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid permission: {perm}"
+            )
 
 
 # =============================================================================
@@ -163,16 +199,7 @@ async def create_role(
             detail="Role name already exists"
         )
 
-    # Validate permissions (only check if they're valid permission strings)
-    valid_perms = {p.value for p in Permission}
-    for perm in request.permissions:
-        if perm.startswith("mcp."):
-            continue  # Dynamic MCP permissions are always valid
-        if perm not in valid_perms:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Invalid permission: {perm}"
-            )
+    _reject_unknown_permissions(request.permissions)
 
     # Grant-only-what-you-hold (security audit H1): a non-admin roles.manage
     # holder cannot mint a role carrying permissions above their own (e.g. admin).
@@ -259,16 +286,11 @@ async def update_role(
         role.description = request.description
 
     if request.permissions is not None:
-        # Validate permissions
-        valid_perms = {p.value for p in Permission}
-        for perm in request.permissions:
-            if perm.startswith("mcp."):
-                continue  # Dynamic MCP permissions are always valid
-            if perm not in valid_perms:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Invalid permission: {perm}"
-                )
+        # A plugin-shaped string the role ALREADY carries is kept: the role
+        # editor sends the whole list back, and a permission of a plugin that
+        # is not loaded right now (or no longer installed) must not make every
+        # later edit of that role fail. Anything else has to be known.
+        _reject_unknown_permissions(request.permissions, already_held=role.permissions or [])
 
         # Caller-authority checks apply only when auth is on (user is None in
         # auth-off / single-user mode → no caller to constrain, allow; mirrors
@@ -405,7 +427,8 @@ async def list_permissions(
     user: User = Depends(require_permission(Permission.ROLES_VIEW)),
 ):
     """
-    List all available permissions including dynamic MCP permissions.
+    List all available permissions including dynamic MCP permissions and the
+    permissions registered by loaded plugins.
 
     Gated on ROLES_VIEW (#1116): an unauthenticated caller could otherwise
     enumerate the full permission taxonomy AND the live MCP tool names. The
@@ -421,5 +444,8 @@ async def list_permissions(
             permissions.extend(get_mcp_permissions(mcp_manager))
     except Exception:
         pass  # MCP manager not available, skip dynamic permissions
+
+    # Permissions registered by loaded plugins (#1742); none without a plugin.
+    permissions.extend(plugin_permission_entries())
 
     return permissions

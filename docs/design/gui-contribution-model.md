@@ -1,6 +1,6 @@
 # GUI Contribution Model — how features (esp. MCP-backed ones) plug in UI
 
-**Status:** Design / proposal (not yet built). Motivated by the per-instance-optional capability analysis (#1178, 2026-08-31).
+**Status:** Design / proposal (not yet built). Motivated by the per-instance-optional capability analysis (#1178, 2026-08-31). **Amended 2026-12-13 (§15):** whole pages contributed by backend plugins are loaded at runtime as same-origin bundles (#1742) — the one part of Option A this document had ruled out on a premise that turned out to be wrong.
 **Author:** design pass, 2026-08-31 (rewritten after a three-lens eng/UI/design review the same day — see §11).
 **Scope:** how a new capability — usually an MCP server — contributes GUI (a menu action, a review queue, a status icon, a widget, a settings panel) **without** bloating the shared frontend or requiring an N-file edit of the shell, and such that an instance **without** that capability carries **zero** of its UI.
 **Design authority:** `DESIGN.md` at the repo root is the binding constraint on everything in this doc — tokens, spacing, motion, semantic colors, the tier visual language. Any renderer or component introduced under this model must pass `/plan-design-review` + `/review` against it (see §7).
@@ -36,11 +36,12 @@ Each capability ships its own frontend bundle, loaded at runtime by a shell.
 **Rejected for Renfield.** It fights everything the app is:
 
 - **Tight UI integration.** One design system (`DESIGN.md` tokens), one TanStack Query cache (`api/keys.ts`), one WebSocket, one auth + circle-tier context, dark mode, i18n. Remotes must share React as a singleton and reach that context, or duplicate it — the coupling where module-federation setups rot (shell↔remote version skew).
-- **Offline + strict CSP + self-hosted posture.** `src/frontend/nginx.conf` enforces a locked-down CSP (`default-src 'self'; … connect-src 'self'; object-src 'none'`, applied `always` on every location) — a **runtime** remote-bundle fetch/import is structurally blocked. This cuts against the whole offline-capable, self-contained model.
+- **Offline + strict CSP + self-hosted posture.** `src/frontend/nginx.conf` enforces a locked-down CSP (`default-src 'self'; … connect-src 'self'; object-src 'none'`, applied `always` on every location) — a **runtime** fetch/import of a bundle from **another origin** is structurally blocked. This cuts against the whole offline-capable, self-contained model.
+  *Correction, 2026-12-13:* this bullet originally read as if every runtime bundle were blocked. It holds only **cross-origin**. A bundle served by the instance's own backend below `/api` is `'self'` for `script-src`, `style-src` and `connect-src`, and loads under the unchanged policy — verified in a browser against the policy read from `nginx.conf`. See §15.
 - **Scale mismatch.** Module federation earns its complexity at many-team org scale. Renfield is one codebase with a handful of optional features; the operational + cognitive cost dwarfs the benefit.
 - Iframes: strong isolation, poor integration (styling/auth/messaging). Web components: lighter, but still can't share React context (auth/query/i18n) cleanly.
 
-**Honest caveat (not a reason to revisit):** the CSP objection is specifically about *runtime* remote bundles. *Build-time* per-feature code-splitting (bundles built together, tree-shaken, no runtime fetch) is the same family as Option D below — it's the legitimate slice of "federation," and we keep it as the last-resort escape hatch, not the default.
+**Honest caveat (not a reason to revisit):** the CSP objection is specifically about *runtime* remote (cross-origin) bundles. *Build-time* per-feature code-splitting (bundles built together, tree-shaken, no runtime fetch) is the same family as Option D below — it's the legitimate slice of "federation," and we keep it as the last-resort escape hatch, not the default.
 
 ### Option B — Contribution registry inside the existing app (declarative extension points)
 
@@ -183,7 +184,7 @@ Factual corrections also applied: the #1178 tool-registration gate is a local in
 ## 12. Non-goals / what stays bespoke
 
 - Rich stateful UIs: chat message branching (`‹ n/m ›` switcher), the 3D Wissensgraph (`GraphView.tsx`), the kiosk constellation, the dedupe/merge review cards, the pdf-split review flow. These stay bespoke React, registered via a slot (Option B).
-- Micro-frontends / runtime remote bundles (Option A) — explicitly out of scope.
+- Micro-frontends / runtime remote bundles (Option A) — explicitly out of scope. **Exception since 2026-12-13:** whole pages of backend plugins, loaded as same-origin runtime bundles (§15). Cross-origin bundles, iframes and a general micro-frontend architecture stay out.
 - Interactive artifact kinds beyond the existing `device_control` — out of scope for the vocabulary (§4/§6).
 - Cross-instance UI federation — out of scope.
 
@@ -195,10 +196,42 @@ Factual corrections also applied: the #1178 tool-registration gate is a local in
 
 ## 14. Open questions
 
-- **Contribution registration mechanism** — a static declared manifest (simplest, tree-shakeable via Option D, type-safe) vs a runtime plugin hook. Recommendation: static manifest; Renfield features live in-repo, so a runtime plugin loader adds risk (CSP, versioning) without a real multi-vendor need.
+- **Contribution registration mechanism** — a static declared manifest (simplest, tree-shakeable via Option D, type-safe) vs a runtime plugin hook. Recommendation: static manifest; Renfield features live in-repo, so a runtime plugin loader adds risk (CSP, versioning) without a real multi-vendor need. *(Still the recommendation for in-repo features. A feature that lives in a **private plugin repository** cannot be in a static manifest of the shell; for its pages §15 decides differently.)*
 - **Read-only vocabulary line** — which additional *read-only* kinds are worth adding vs left as a slot table. Heuristic: add a kind only when several features want the same read-only shape; otherwise a slot component is cheaper and more flexible.
 - **Contract-version policy** — exact envelope field + the degrade matrix across a frontend/backend version skew (§9).
 
 ---
 
-**Bottom line:** don't build micro-frontends. Make the **contribution registry the default for feature UI** (formalising the slots that already exist, at full design + interaction + i18n fidelity), and **server-driven typed artifacts the default only for agent-generated, read-only, data-shaped content** — governed by the §4 checklist, the §7 design-compliance invariants, the §8 i18n rule, and the §9 versioning policy. Gate every contribution on the same per-instance flag that gates the backend, and keep build-time tree-shaking as the last resort. This delivers pluggable, per-instance-clean GUI while preserving the integrated single-app UX, the offline/CSP posture, the design system, and the one-shared-image operational model — and it builds on what's already shipped (Lane A artifacts, `widget_tools`, the flag-gated sections) rather than a parallel frontend architecture.
+## 15. Decision 2026-12-13 — runtime pages for backend plugins (#1742)
+
+**Context.** A feature that lives in a private plugin repository (first case: utility cost statements, #1742) needs whole CRUD pages. Slots (Option B) register components that are compiled into the shell; server-driven UI (Option C) excludes stateful pages by this document's own §4. Build-time composition (Option D with a private source tree pulled into the shell's build) was **rejected by the owner**: the shell image must stay one image, built without any plugin's source.
+
+**Decision.** A plugin ships its **prebuilt** page inside its Python package; the backend serves it **same-origin** below `/api/plugins/<id>/ui/`; the shell loads it at runtime.
+
+- **CSP.** Same-origin, so the enforced policy is unchanged. The "structurally blocked" finding in §2 applies to cross-origin bundles only (corrected there).
+- **One React, one of everything.** The plugin bundle contains no React, router, query client or i18n. The shell hands its own instances to the plugin through a **versioned host API** (`src/frontend/src/plugins/hostApi.ts`, `HOST_API_VERSION`); the plugin's build redirects those imports to it (`packages/plugin-sdk`). This is the answer to the "remotes must share React as a singleton" objection in §2: there is no second copy to keep in sync, and the list of lent members is the contract.
+- **Version skew.** The manifest states the host-API version the page was built against; the shell refuses any other with a visible message, before fetching the code. Plugin UI and plugin API ship in the same backend image and cannot drift apart; only shell ↔ plugin can, and that is what the version guards.
+- **Design system.** The plugin's stylesheet is compiled against the shell's token file and scoped to the plugin's root element; component classes are lent by the shell (`DESIGN.md` §Plugin pages). A plugin page is reviewed against `DESIGN.md` like any other.
+- **Discovery.** `GET /api/plugins/ui` lists the pages of the plugins that actually loaded, filtered by the caller's permissions. The shell validates every entry (id, same-origin asset paths below the plugin's own root) before it becomes a route, a navigation entry or an import.
+- **Dark by default.** Without the backend's `plugin_ui_enabled` flag the shell requests neither the manifest nor any plugin code; the two chunks that implement plugin pages are loaded on demand. The page loader is not in the service worker's precache (its route shows a reload notice when the chunk is gone after a rollout); the small wiring chunk is, because the precached main chunk names it and both must come from the same build.
+- **Trust.** Plugin code runs with the full authority of the session — acceptable for first-party plugins only. There is no sandbox, and this decision does not open the door to third-party UI.
+
+**Options weighed for the runtime path**
+
+| Option | Verdict |
+|---|---|
+| Same-origin runtime bundle + host API (shims over the shell's instances) | **chosen** — one shell image, plugin deployable on its own, private source stays private, CSP unchanged |
+| **Iframe** (same-origin or sandboxed) | **excluded by the owner — not an option, also not as a fallback.** Poor integration (styling, auth, routing, dialogs) as §2 already says |
+| **Module Federation** | **unused backup.** It solves the same shared-singleton problem with more machinery (a federation runtime in the shell's build, negotiated share scopes) than one explicit contract needs, and its behaviour with the PWA build and the CSP is unverified. To be picked up only if the shim approach fails for a library that cannot be lent as a list of members |
+| Bundle copied into the frontend pod | per-instance frontend images again; UI and API of a plugin could drift |
+| Web component | its own React root; every context would have to be bridged |
+| Server-driven UI | excluded for stateful CRUD pages by §4 |
+| Build-time composition | rejected by the owner |
+
+**What does not change.** Everything else in this document. In-repo features use slots and typed artifacts; a runtime plugin page is for a feature whose code cannot live in this repository. Plugin pages are network-only (not available offline or while the backend restarts; the page offers a retry), which is the price of serving them from the backend.
+
+**Where it lives.** Shell: `src/frontend/src/plugins/`. SDK for plugin authors: `packages/plugin-sdk/` (README there). Sample and browser harness: `tests/frontend/plugin-sample/`.
+
+---
+
+**Bottom line:** don't build micro-frontends. Make the **contribution registry the default for feature UI** (formalising the slots that already exist, at full design + interaction + i18n fidelity), and **server-driven typed artifacts the default only for agent-generated, read-only, data-shaped content** — governed by the §4 checklist, the §7 design-compliance invariants, the §8 i18n rule, and the §9 versioning policy. Gate every contribution on the same per-instance flag that gates the backend, and keep build-time tree-shaking as the last resort. This delivers pluggable, per-instance-clean GUI while preserving the integrated single-app UX, the offline/CSP posture, the design system, and the one-shared-image operational model — and it builds on what's already shipped (Lane A artifacts, `widget_tools`, the flag-gated sections) rather than a parallel frontend architecture. The one sanctioned runtime path is §15: whole pages of first-party backend plugins, same-origin, behind a versioned host API.

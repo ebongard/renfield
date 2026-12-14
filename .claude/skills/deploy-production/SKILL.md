@@ -440,6 +440,12 @@ kubectl -n renfield logs job/alembic-upgrade
 kubectl -n renfield delete job alembic-upgrade
 ```
 
+> **Plugin chains (#1742).** The Job runs two steps: `alembic upgrade head` for the core, then
+> `python -m utils.plugin_migrations upgrade` for every plugin the instance loads that registered its own
+> Alembic chain. The migration gate in `bin/deploy-production.sh` and `bin/update-compose-instance.sh`
+> compares the plugin heads in the built image against the live database the same way it does for the core
+> (`bin/lib/plugin-migration-gate.sh`). No plugin installed → nothing is asked. Details: `docs/PLUGIN_UI.md`.
+
 The job uses the same backend image; if you just pushed a new image, run migrations **before** the deployment restart so the new code doesn't hit an old schema. The Job's `backoffLimit: 2` means 3 attempts max — failures are usually a chain conflict (see check above) or a missed env var, not a transient retry-able problem.
 
 ### Standing up a NEW instance (auth-on / separate namespace)

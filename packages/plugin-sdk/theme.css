@@ -1,0 +1,31 @@
+/*
+  Theme entry of a plugin stylesheet (#1742). A plugin's own stylesheet starts
+  with
+
+      @import '@renfield/plugin-sdk/theme.css';
+      @source './';
+
+  and is compiled by Tailwind separately from the shell. The SDK build inlines
+  this file in place of that import (src/theme.mjs), with the imports below
+  resolved to absolute paths.
+
+  What a plugin stylesheet contains: the utilities its own sources use,
+  resolved against the shell's design tokens. What it does NOT contain:
+
+   - no preflight / base reset -- the shell's is already in the document;
+   - no component classes (.card, .btn-primary, .input, ...) -- those are
+     provided by the shell's stylesheet at runtime and are part of the host
+     contract (src/frontend/src/plugins/sdk/contract-classes.json), so a
+     plugin page follows the shell's look without a rebuild.
+
+  The layer names are the shell's, so the plugin's rules join the same cascade
+  layers. Because a second Tailwind build appended to the same layer would
+  reorder the shell's utilities (a plugin's `.bg-white` after the shell's
+  `.dark:bg-gray-800`), the build additionally scopes every rule to the
+  plugin's root element -- see src/scopeCss.mjs.
+*/
+@layer theme, base, components, utilities;
+
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities) source(none);
+@import '../../src/frontend/src/theme/tokens.css';

@@ -903,6 +903,8 @@
     "permissions": "Autorizzazioni",
     "selected": "{{count}} selezionati",
     "selectAll": "Seleziona tutto",
+    "pluginCategory": "Estensione «{{plugin}}»",
+    "pluginCategoryDescription": "Autorizzazioni di questa estensione",
     "clear": "Pulisci",
     "systemRole": "Ruolo di sistema",
     "systemRoleInfo": "Questo è un ruolo di sistema. Puoi modificarne le autorizzazioni ma non rinominarlo o eliminarlo.",
@@ -1491,6 +1493,17 @@
     "validationError": "Errore di validazione",
     "couldNotProcess": "Spiacente, si è verificato un errore nell'elaborazione della tua richiesta.",
     "connectionInterrupted": "La connessione si è interrotta durante la risposta. Riprova."
+  },
+  "plugins": {
+    "loading": "Caricamento della pagina",
+    "loadFailedTitle": "Impossibile caricare la pagina",
+    "loadFailedBody": "Questa pagina proviene da un'estensione e al momento non è raggiungibile. Riprova tra poco.",
+    "retry": "Riprova",
+    "incompatibleTitle": "Estensione non compatibile",
+    "incompatibleBody": "L'estensione «{{plugin}}» è stata creata per la versione {{pluginApiVersion}} dell'interfaccia; questa interfaccia offre la versione {{hostApiVersion}}. La pagina quindi non viene caricata.",
+    "reloadTitle": "Ricaricamento necessario",
+    "reloadBody": "Una parte dell'interfaccia non è stata caricata – di solito perché Renfield è stato aggiornato mentre questa scheda era aperta. Ricarica l'interfaccia per aprire la pagina.",
+    "reload": "Ricarica l'interfaccia"
   },
   "errorBoundary": {
     "title": "Qualcosa è andato storto",

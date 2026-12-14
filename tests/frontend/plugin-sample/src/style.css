@@ -1,0 +1,7 @@
+/*
+  The sample plugin's stylesheet: the utilities its sources use, compiled
+  against the shell's design tokens. Component classes (.card, .btn-primary)
+  come from the shell at runtime and are deliberately not defined here.
+*/
+@import '@renfield/plugin-sdk/theme.css';
+@source './';

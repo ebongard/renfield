@@ -4403,6 +4403,22 @@ PLUGIN_REQUIRED=false
 # setzt die Bindung.
 PLUGIN_MCP_BINDINGS=
 
+# Plugin pages (#1742): a loaded plugin may ship a built web UI that the shell
+# loads at runtime. Off (default): GET /api/plugins/ui and
+# /api/plugins/<id>/ui/<file> answer 404 (the same 404 as an unknown route,
+# before any authentication), /api/config/features reports
+# plugin_ui_enabled=false, and the shell asks for nothing -- no route, no
+# navigation entry, no request. On: the manifest lists the pages of the plugins
+# that loaded, filtered by the caller's permissions, and the files are served
+# to the same callers (with auth on: a session is required).
+#
+# What the switch does NOT cover: the permissions a plugin registers (accepted
+# by the role API as soon as the plugin is loaded) and a plugin's migration
+# chain (upgraded by the migration job, checked by the deploy gate). A plugin
+# without a page needs both. Only the API process is concerned; workers load no
+# startup plugins. Details: docs/PLUGIN_UI.md.
+PLUGIN_UI_ENABLED=false
+
 # Beispiele
 PLUGIN_MODULE=example_pkg.plugin:register
 PLUGIN_MODULES=pkg_a.plugin:register,pkg_b.plugin:register
@@ -4414,6 +4430,7 @@ PLUGIN_MCP_BINDINGS=some_adapter=some_server
 - `PLUGIN_MODULES`: `""` (deaktiviert)
 - `PLUGIN_REQUIRED`: `false` (ein fehlerhaftes Plugin wird übersprungen)
 - `PLUGIN_MCP_BINDINGS`: `""` (keine Plugin→MCP-Health-Bindung)
+- `PLUGIN_UI_ENABLED`: `false` (no plugin pages; the routes answer 404)
 
 **Hook Events:** `startup`, `shutdown`, `register_routes`, `register_tools`, `post_message`, `retrieve_context`
 

@@ -86,6 +86,24 @@ Produktion lag: ob der *PR* Migrationen enthält (das Bild wird aus `main` gebau
 mit demselben Tor (`tests/backend/test_update_compose_instance.py`). `alembic current` druckt eine Datenbank HINTER
 dem Kopf ohne „(head)"; ein Parser, der das Suffix verlangt, verweigert genau den Fall, für den `--migrate` da ist.
 
+## The gate's plugin half: every plugin chain against the live database (#1742)
+A plugin with tables has its OWN Alembic chain and version table; the core head says nothing about it. After the
+core verdict the gate asks the NEW image which chains the instance's plugins bring (`docker run … python -m
+utils.plugin_migrations describe`, plugins from `PLUGIN_MODULES` in ConfigMap + private Secret) and the live
+database which revision each version table holds. The judgement is `bin/lib/plugin-migration-gate.sh`, sourced by
+BOTH `bin/deploy-production.sh` and `bin/update-compose-instance.sh` — change it there, never in one script.
+- 🛑 **The revision probe is piped INTO the old pod** (`kubectl exec -i … python - <tables> <
+  src/backend/utils/plugin_db_revisions.py`): that pod may predate plugin chains or not carry the plugin. The file
+  must stay self-contained (SQLAlchemy + `utils.config` only).
+- 🛑 **Unclear = no rollout, with `--migrate` too:** a named plugin that does not load in the bare image, an
+  unreadable chain, a probe without its closing line, a registered UI directory without a usable manifest.
+  Registering a plugin must therefore not depend on the instance's environment.
+- The Job (`k8s/alembic-upgrade-job.yaml`) runs `alembic upgrade head && python -m utils.plugin_migrations
+  upgrade` and mounts the optional Secret, where an instance may keep `PLUGIN_MODULES`.
+- No plugin, or none with a chain: nothing is asked of the database. Reference: `docs/PLUGIN_UI.md`.
+- 🛑 No `producer | grep -q` / `… | head -1` in the gate code: under `pipefail` an early reader turns a finding
+  into exit 141. Here-strings instead (`grep -q … <<< "$out"`).
+
 ## Bildmarken in den Manifesten
 🛑 `kubectl set image` ändert die LIVE-Objekte, NICHT die Dateien — ohne Nachziehen wirft ein späteres
 `kubectl apply -f` die Instanz auf das alte Bild zurück. `bin/deploy-production.sh` ruft dafür
