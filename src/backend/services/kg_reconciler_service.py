@@ -179,7 +179,7 @@ def _names_related(name_a: str | None, name_b: str | None) -> bool:
     a person on either side): distinct person names embed >= the candidate
     threshold by themselves (measured: Jutta~Anna 0.894, Jutta~Gaby 0.863), so
     embedding similarity alone cannot tell two different people apart.
-    "Alice" ⊆ "Alice B.", "Jutta" ⊆ "Jutta van den Bongard" -> related (likely the
+    "Alice" ⊆ "Alice B.", "Jutta" ⊆ "Jutta van den Musterberg" -> related (likely the
     same entity, a surface-form variant). "Jutta" vs "Anna", "Anna Schmidt" vs
     "Anna Müller" -> unrelated. Empty on either side -> not related (can't tell).
     """

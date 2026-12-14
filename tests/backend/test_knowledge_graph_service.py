@@ -538,8 +538,8 @@ class TestSpeakerNameResolution:
 
     @pytest.mark.unit
     def test_resolve_prefers_full_name(self):
-        user = MagicMock(first_name="Eduard", last_name="van den Bongard", username="evdb")
-        assert KnowledgeGraphService._resolve_speaker_name(user) == "Eduard van den Bongard"
+        user = MagicMock(first_name="Eduard", last_name="van den Musterberg", username="evdb")
+        assert KnowledgeGraphService._resolve_speaker_name(user) == "Eduard van den Musterberg"
 
     @pytest.mark.unit
     def test_resolve_first_name_only(self):

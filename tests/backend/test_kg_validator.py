@@ -106,7 +106,7 @@ class TestSourceGrounding:
         anna = FakeEntity(11, "Anna", "person")
         hans = FakeEntity(99, "Hans Filbinger", "person")
         r = _validate(anna, hans, "ist_verheiratet_mit", 1.0,
-                      "Anna Johanna von den Bongard ist meine Mutter.")
+                      "Anna Johanna von den Musterberg ist meine Mutter.")
         assert not r.ok
         assert r.reason == REASON_NOT_GROUNDED
 
@@ -121,19 +121,19 @@ class TestSourceGrounding:
 
     @pytest.mark.unit
     def test_multiword_name_all_words_present(self):
-        anna = FakeEntity(11, "Anna Johanna von den Bongard", "person")
+        anna = FakeEntity(11, "Anna Johanna von den Musterberg", "person")
         ben = FakeEntity(93, "Ben", "person")
         r = _validate(anna, ben, "ist_mutter_von", 0.9,
-                      "Anna Johanna von den Bongard ist Bens Mutter, und Ben ist hier.")
+                      "Anna Johanna von den Musterberg ist Bens Mutter, und Ben ist hier.")
         assert r.ok
 
     @pytest.mark.unit
     def test_canonical_name_grounds_on_partial_mention(self):
         # F1 fix: resolve_entity may canonicalize a spoken "Eduard" into the
-        # stored "Eduard van den Bongard". The dialog only contains "Eduard".
+        # stored "Eduard van den Musterberg". The dialog only contains "Eduard".
         # The relation must STILL ground — one significant word anchors it.
         # (Pre-fix this was dropped as not_grounded, silently losing the fact.)
-        eduard = FakeEntity(1, "Eduard van den Bongard", "person")
+        eduard = FakeEntity(1, "Eduard van den Musterberg", "person")
         mango = FakeEntity(50, "Mango", "thing")
         r = _validate(eduard, mango, "mag", 0.9, "Eduard mag Mango.")
         assert r.ok
@@ -283,33 +283,33 @@ class TestConfidenceFloor:
 class TestIncidentRegression:
     """The dialog these came from (paraphrased): Eduard says he likes Mango,
     his wife Jutta likes Maracuja, they have a son Ben, his mother is Anna
-    Johanna van den Bongard. Hans Filbinger and Kleinenbroich are NEVER
+    Johanna van den Musterberg. Hans Filbinger and Kleinenbroich are NEVER
     mentioned. All garbage relations had subject 'Anna'.
     """
 
     # The actual dialog text the validator would see.
     DIALOG = (
-        "Ich, Eduard van den Bongard, bin mit Jutta van den Bongard geborene "
+        "Ich, Eduard van den Musterberg, bin mit Jutta van den Musterberg geborene "
         "Deussen verheiratet. Jutta mag Maracujas und Ananas. Mango ist mein "
-        "Lieblingsobst. Anna Johanna van den Bongard ist meine Mutter. Wir "
+        "Lieblingsobst. Anna Johanna van den Musterberg ist meine Mutter. Wir "
         "haben zwei Kinder, Ben und Tom."
     )
 
     @pytest.mark.unit
     def test_self_loop_anna_married_anna(self):
-        anna = FakeEntity(11, "Anna Johanna van den Bongard", "person")
+        anna = FakeEntity(11, "Anna Johanna van den Musterberg", "person")
         r = _validate(anna, anna, "ist_verheiratet_mit", 1.0, self.DIALOG)
         assert not r.ok and r.reason == REASON_SELF_LOOP
 
     @pytest.mark.unit
     def test_self_loop_anna_mother_anna(self):
-        anna = FakeEntity(11, "Anna Johanna van den Bongard", "person")
+        anna = FakeEntity(11, "Anna Johanna van den Musterberg", "person")
         r = _validate(anna, anna, "ist_mutter_von", 1.0, self.DIALOG)
         assert not r.ok and r.reason == REASON_SELF_LOOP
 
     @pytest.mark.unit
     def test_hallucination_anna_married_filbinger(self):
-        anna = FakeEntity(11, "Anna Johanna van den Bongard", "person")
+        anna = FakeEntity(11, "Anna Johanna van den Musterberg", "person")
         hans = FakeEntity(99, "Hans Filbinger", "person")
         r = _validate(anna, hans, "ist_verheiratet_mit", 1.0, self.DIALOG)
         assert not r.ok and r.reason == REASON_NOT_GROUNDED
@@ -318,14 +318,14 @@ class TestIncidentRegression:
     def test_hallucination_anna_heisst_kleinenbroich(self):
         # heißt_auch is not in the type table, so this is caught by grounding:
         # Kleinenbroich is not in the dialog.
-        anna = FakeEntity(11, "Anna Johanna van den Bongard", "person")
+        anna = FakeEntity(11, "Anna Johanna van den Musterberg", "person")
         kb = FakeEntity(2, "Kleinenbroich", "place")
         r = _validate(anna, kb, "heißt_auch", 1.0, self.DIALOG)
         assert not r.ok and r.reason == REASON_NOT_GROUNDED
 
     @pytest.mark.unit
     def test_hallucination_anna_vorheriger_name_kleinenbroich(self):
-        anna = FakeEntity(11, "Anna Johanna van den Bongard", "person")
+        anna = FakeEntity(11, "Anna Johanna van den Musterberg", "person")
         kb = FakeEntity(2, "Kleinenbroich", "place")
         r = _validate(anna, kb, "heiratet_vorheriger_name", 1.0, self.DIALOG)
         # "heiratet" matches the kinship pattern → object must be person, but
@@ -341,7 +341,7 @@ class TestIncidentRegression:
         # is high. The misattribution (it's Eduard who likes Mango) is invisible
         # to a per-relation validator. Documented limitation — fixed at the
         # prompt layer (speaker-identity binding), not here.
-        anna = FakeEntity(11, "Anna Johanna van den Bongard", "person")
+        anna = FakeEntity(11, "Anna Johanna van den Musterberg", "person")
         mango = FakeEntity(50, "Mango", "thing")
         r = _validate(anna, mango, "mag", 1.0, self.DIALOG)
         assert r.ok, "validator cannot see attribution errors — this is expected"

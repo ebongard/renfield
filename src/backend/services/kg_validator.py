@@ -25,7 +25,7 @@ Rules (in order):
    either direction (so "Anna" ↔ "Annas" both hold — German inflection). Prefix
    not substring, so "Ada" does not match "Kanada". Grounds on the
    discriminating token rather than every word, because ``resolve_entity`` can
-   canonicalize a spoken "Eduard" into a stored "Eduard van den Bongard" — and
+   canonicalize a spoken "Eduard" into a stored "Eduard van den Musterberg" — and
    we must not drop that real chat-learned fact. Catches the hallucination class
    (``Hans Filbinger``, ``Kleinenbroich``) which shares no token with a dialog
    that never mentions them.
@@ -99,9 +99,9 @@ def _name_is_grounded(name: str, source_tokens: set[str]) -> bool:
     The name we receive is the *resolved* entity's canonical name, which can be
     longer than the surface form actually spoken — ``resolve_entity`` merges a
     dialog mention "Eduard" into an existing entity stored as "Eduard van den
-    Bongard" via embedding similarity. If we required EVERY word of the
+    Musterberg" via embedding similarity. If we required EVERY word of the
     canonical name to appear, that legitimate relation would be dropped because
-    "van"/"den"/"bongard" aren't in the current short exchange. KG-from-chat is
+    "van"/"den"/"musterberg" aren't in the current short exchange. KG-from-chat is
     a must-have, so we ground on the discriminating token instead:
 
       A name is grounded if AT LEAST ONE of its significant words (length >= 3)
