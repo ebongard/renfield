@@ -69,6 +69,13 @@ plugin's API stays up, the page is not served, the reason is logged
 (`Plugin <id>: UI not served -- …`) and the deploy gate refuses an image in that
 state (see below).
 
+A plugin package is staged into the image as a directory; nothing installs what
+its `pyproject.toml` declares. A Python dependency of a plugin must therefore be
+in `src/backend/requirements.txt` (as `fpdf2` is, for plugins that write PDF). A
+plugin should import such a dependency while it loads, so that an image without
+it fails the load — and with it the deploy gate — instead of one route at run
+time.
+
 ## The built UI and its manifest
 
 `ui_dir` holds the output of the plugin's UI build: one ES module, optionally a
@@ -300,7 +307,8 @@ plugin are harmless; a chain the gate never saw is not.
    and a `manifest.json`.
 2. Call `register_plugin` from the entry callable.
 3. Stage the package into the backend image (`RENFIELD_BACKEND_EXTRA_PACKAGES`)
-   and name it in `PLUGIN_MODULES`.
+   and name it in `PLUGIN_MODULES`; its Python dependencies go into
+   `src/backend/requirements.txt`.
 4. Deploy with `--migrate` when the plugin's chain has new revisions.
 5. Grant the plugin's permission to the roles that should use it — the Admin
    role included.

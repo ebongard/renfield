@@ -85,6 +85,11 @@ zeroconf>=0.131.0
 opencv-python-headless>=4.9.0.80
 pillow>=10.2.0
 
+# PDF output
+# No core module imports it: a staged plugin package brings only its own directory
+# into the image, never its dependencies, so a plugin that writes PDF needs it here.
+fpdf2>=2.9,<3
+
 # Rate Limiting
 slowapi>=0.1.9                # Rate limiting for FastAPI
 
