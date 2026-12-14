@@ -13,6 +13,7 @@ Alle markanten Änderungen an Renfield, seit Release `v1.2.0`. Format lehnt sich
 - **`PLUGIN_REQUIRED` (#1740).** Mit `true` bricht ein Start-Plugin, das nicht lädt, den Start ab, statt geloggt und übersprungen zu werden; die Fehlermeldung nennt jeden fehlgeschlagenen Spec. Standard `false`, Verhalten unverändert.
 
 ### Behoben
+- **Private Quelle reichert keine weiter geteilte Entität an (#1747).** Eine Entität des Wissensgraphen, die weiter geteilt ist als ein privater Chat-Zug oder ein privates Dokument, bekommt aus dieser Quelle keine Beschreibung und keine weiteren Typen mehr; bisher verglich `resolve_entity` die Stufen nicht. Auf einer Instanz, deren Graph auf die Haushaltsstufe gehoben wurde, ist das der Regelfall: Chat-Züge ergänzen dort an geteilten Entitäten nichts mehr. Erwähnungszähler und Zeitstempel laufen weiter, bei gleicher Stufe ändert sich nichts. Bestand wird nicht bereinigt.
 - **Zwischenspeicher bleibt nicht über eine Abmeldung hinaus (#1744).** Endet eine Sitzung oder meldet sich im selben Tab ein anderes Konto an, leert das Frontend den Abfrage-Zwischenspeicher; bisher blieben geladene Daten bis zu fünf Minuten im Speicher.
 
 ## [v2.25.0] — 2026-12-07
