@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import type { ReactNode } from 'react';
 import { waitFor, renderHook, act } from '@testing-library/react';
+import { QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
 import { BASE_URL } from '../mocks/handlers';
@@ -97,5 +99,38 @@ describe('AuthContext and the query cache', () => {
     });
     expect(result.current.user?.id).toBe(8);
     expect(queryClient.getQueryData(CACHED_KEY)).toBeUndefined();
+  });
+
+  // The cache is emptied without telling its observers, so WHEN it happens
+  // decides what a component that stays on screen shows: emptied after the
+  // render, it would keep the previous account's data and never ask again.
+  it('makes a mounted query ask again for the user who took over', async () => {
+    serveSession(meAs(7));
+    let owner = 7;
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <AuthProvider>
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      </AuthProvider>
+    );
+    const { result } = renderHook(
+      () => ({
+        auth: useAuth(),
+        tenants: useQuery({ queryKey: CACHED_KEY, queryFn: async () => `of user ${owner}` }),
+      }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.auth.loading).toBe(false));
+    await act(async () => {
+      await result.current.auth.login('user7', 'pw');
+    });
+    await waitFor(() => expect(result.current.tenants.data).toBe('of user 7'));
+
+    owner = 8;
+    server.use(http.get(`${BASE_URL}/api/auth/me`, meAs(8)));
+    await act(async () => {
+      await result.current.auth.fetchUser();
+    });
+    expect(result.current.auth.user?.id).toBe(8);
+    await waitFor(() => expect(result.current.tenants.data).toBe('of user 8'));
   });
 });

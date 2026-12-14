@@ -129,4 +129,4 @@ params (add new ones to `SECRET_QUERY_PARAMS` AND the voice-server's pinned copy
 `config/nginx*.conf`) logs the path cut off `$request_uri`, never `$request`/`$uri`. Gaps + detail: `docs/SECURITY.md`.
 
 ## Query cache follows the identity (#1744)
-`AuthContext` calls `queryClient.clear()` when `user.id` moves away from a signed-in user; every session end goes through `setUser`. A new way to end or swap a session must go through `setUser` too, never around it.
+`AuthContext.applyUser` calls `queryClient.clear()` BEFORE `setUser` when the id moves away from a signed-in user (`clear()` tells no observer; in an effect a mounted query kept the old account's data). Every session end or swap goes through `applyUser`, never `setUser` directly.
