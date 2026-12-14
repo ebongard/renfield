@@ -216,6 +216,39 @@ describe('usePluginUi', () => {
     expect(result.current.pending).toBeNull();
   });
 
+  // A reload on a plugin page while the backend restarts: the flags request
+  // fails before any manifest is asked for. That must not read as "no plugin
+  // pages here".
+  it('reports failed feature flags as a failure, and asks for them again on retry', async () => {
+    let available = false;
+    let flagRequests = 0;
+    server.use(
+      http.get(`${BASE_URL}/api/config/features`, () => {
+        flagRequests += 1;
+        if (!available) return HttpResponse.json({ detail: 'boom' }, { status: 503 });
+        return HttpResponse.json({ chat_starters: [], plugin_ui_enabled: true });
+      }),
+      http.get(`${BASE_URL}/api/plugins/ui`, () => {
+        manifestRequests += 1;
+        return HttpResponse.json({ plugins: [buildRawEntry()] });
+      }),
+    );
+    const { result } = renderManifestHook();
+
+    // Unknown at first, not "none" ...
+    expect(result.current).toEqual(LOADING);
+    await waitFor(() => expect(result.current).toEqual(FAILED));
+    expect(manifestRequests).toBe(0);
+
+    // ... and the retry asks for the flags, then for the manifest.
+    const asked = flagRequests;
+    available = true;
+    act(() => result.current.retry());
+    await waitFor(() => expect(result.current.entries).toEqual([buildEntry()]));
+    expect(flagRequests).toBe(asked + 1);
+    expect(result.current.pending).toBeNull();
+  });
+
   it('reports no plugins when the manifest is malformed', async () => {
     serve({ flag: true, manifest: () => HttpResponse.json(['not', 'a', 'manifest']) });
     const { result } = renderManifestHook();

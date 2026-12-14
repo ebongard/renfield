@@ -18,7 +18,9 @@
  * page. `pending` says why (still loading, or the request failed -- typically
  * a restarting backend), so that a deep link or a reload on a plugin page
  * shows a spinner or a retry notice instead of an empty main area. Without the
- * flag nothing is pending: such an instance has no plugin pages.
+ * flag nothing is pending: such an instance has no plugin pages. While the
+ * flags themselves are unknown (loading, or their request failed) the same
+ * placeholder applies, since nothing says yet that there are none.
  */
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -78,7 +80,8 @@ async function fetchPluginManifest(): Promise<PluginUiEntry[]> {
  * apart by `pending`.
  */
 export function usePluginUi(): PluginUi {
-  const { data: featureFlags } = useFeatureFlags();
+  const flags = useFeatureFlags();
+  const featureFlags = flags.data;
   const { user, loading, authEnabled, isAuthenticated } = useAuth();
   const announced = featureFlags?.plugin_ui_enabled === true;
   const enabled = announced && !loading && (!authEnabled || isAuthenticated);
@@ -91,13 +94,19 @@ export function usePluginUi(): PluginUi {
   });
   // Entries exist only after `fetchPluginManifest` resolved, which loaded the wiring.
   const entries = enabled && data && loadedWiring ? data : null;
+  // Whether this instance has plugin pages at all is not known before the
+  // feature flags are: a reload on a plugin page while the backend restarts
+  // fails that request first, and must not leave the page blank either.
+  const flagsKnown = featureFlags !== undefined;
   // Not yet asked (auth still resolving, or signed out: the route's guard
   // decides then), asking, or asking again after a failure: loading.
   let pending: PluginUiPending = null;
-  if (announced && entries === null) pending = isError && !isFetching ? 'failed' : 'loading';
+  if (!flagsKnown) pending = flags.isError && !flags.isFetching ? 'failed' : 'loading';
+  else if (announced && entries === null) pending = isError && !isFetching ? 'failed' : 'loading';
+  const refetchFlags = flags.refetch;
   return useMemo(() => {
     if (entries && entries.length > 0) return { entries, wiring: loadedWiring, pending: null, retry: noop };
     if (pending === null) return NO_PLUGIN_UI;
-    return { entries: [], wiring: null, pending, retry: () => void refetch() };
-  }, [entries, pending, refetch]);
+    return { entries: [], wiring: null, pending, retry: () => void (flagsKnown ? refetch() : refetchFlags()) };
+  }, [entries, pending, flagsKnown, refetch, refetchFlags]);
 }

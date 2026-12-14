@@ -276,6 +276,8 @@ same document as the shell's. Two things keep the two apart:
   token block (`:root, :host` holding nothing but custom properties, in that
   layer, also inside `@media`/`@supports` there) is the only rule left
   unscoped; a `:root` rule with any other declaration is scoped like the rest.
+  A pseudo-element of the document (`:root::selection`,
+  `:root::view-transition-old(…)`) cannot be scoped and fails the build.
 - **Keyframe names.** `@keyframes` names are global, and the shell has its own
   (`pulse-slow`, `fadeSlideIn`, `spin`, …). The build renames every keyframe
   the stylesheet declares to `<id>-<name>` (`pulse-slow` → `rental-pulse-slow`;
@@ -328,7 +330,8 @@ apart. Only shell and plugin can, and that is what the version guards.
 
 - Plugin pages are **network-only**: not available offline or while the backend
   restarts. The shell shows a retry state — also on a deep link or a reload of
-  `/plugins/<id>` while the plugin list itself cannot be fetched.
+  `/plugins/<id>` while the plugin list, or the feature flags that announce
+  it, cannot be fetched.
 - The backend serves the files to the same callers that see the page (session
   cookie). A client that authenticates with a bearer header only cannot
   `import()` them.

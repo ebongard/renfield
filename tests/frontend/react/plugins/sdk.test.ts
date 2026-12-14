@@ -326,6 +326,12 @@ describe('scopeCss', () => {
     expect(css).toContain(`:root ${SCOPE}{--a:1;font-size:30px}`);
   });
 
+  it('refuses a pseudo-element of the document, which nothing could limit to the page', async () => {
+    await expect(scoped(':root::view-transition-old(root),.x{opacity:0}')).rejects.toThrow(/pseudo-element/);
+    // A pseudo-element further down is the plugin's own business.
+    expect(await scoped(':root .x::before{content:""}')).toContain(`:root ${SCOPE} .x::before{`);
+  });
+
   it('takes the quotes off a keyframe name written as a string', async () => {
     const css = await scoped('@keyframes "glow"{to{opacity:0}}.a{animation:glow 1s}');
     expect(css).toContain('@keyframes sample-glow{');

@@ -92,6 +92,11 @@ function scopeSelector(selector, scope) {
   const trimmed = selector.trim();
   if (!DOCUMENT_SELECTOR.test(trimmed)) return `${scope} ${trimmed}`;
   const end = leadingCompoundLength(trimmed);
+  // `:root::selection`, `:root::view-transition-old(x)`: a pseudo-element of
+  // the document. Nothing can follow it, and left alone it styles the shell.
+  if (trimmed.slice(0, end).includes('::')) {
+    throw new Error(`"${trimmed}": a pseudo-element of the document cannot be limited to a plugin page`);
+  }
   const rest = trimmed.slice(end).trim();
   // `:root > .x` -> `:root :where(...) > .x`: still only inside the scope.
   return rest ? `${trimmed.slice(0, end)} ${scope} ${rest}` : `${trimmed.slice(0, end)} ${scope}`;
