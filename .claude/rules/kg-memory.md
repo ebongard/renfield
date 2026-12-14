@@ -41,8 +41,16 @@ exact name → surface-form (jsonb `@>`) → embedding (**SAME-TIER only** + hig
   through the same gate. Create follows the same rule: a row minted at a `create_tier` wider than the source gets no
   description, no extra types, and an embedding from the name only. Bridge, backfill and notes pass neither description
   nor types today — the gate is future-proofing there.
-  Open, NOT covered — #1752: the gate compares tier numbers only; it does not compare the owner of the source
-  with the owner of the entity, and it ignores explicit grants on the entity's atom.
+- 🛑 **The source OWNER owns the graph (#1752).** Tier numbers compare only within one owner's circles. The ingest
+  hook's `user_id` is the ACTOR (uploader, an admin reindexing); with auth on it extracts as the document's owner,
+  read by itself (`_source_owner`: KB owner, atom owner only where the KB names none — the `circle_sql` order). No
+  owner / document gone / upload without identity = SKIP, never the actor or the fallback account. Auth off = unchanged.
+  `extract_from_*`'s `user_id` therefore means the source owner. Second bar in `resolve_entity` (`source_owner_id`):
+  an entity of another owner, or of nobody, takes no content, and a row created under another account carries none.
+- NOT checked: an explicit grant on the entity's atom (a self-tier entity granted to one person still takes content
+  from a self-tier source). Unreachable today — no code INSERTs `atom_explicit_grants` at all (only two migrations,
+  for document atoms). Whoever adds a grant writer for `kg_node` atoms adds `NOT EXISTS (grant on ent.atom_id)` to
+  `_bump` in `resolve_entity` in the same change.
 
 ## `merge_entities(loser, winner)`
 - **A merge never raises visibility: survivor tier = MIN.** Relations recompute `circle_tier=LEAST(subject,object,tier_cap)`;

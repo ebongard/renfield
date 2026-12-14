@@ -614,6 +614,9 @@ class RAGService(AtomOwnerResolverMixin):
                                 "post_document_ingest",
                                 chunks=kg_chunks,
                                 document_id=doc.id,
+                                # The ACTOR (uploader / whoever reindexes), not
+                                # the owner: each hook resolves the document's
+                                # owner itself (KG: #1752).
                                 user_id=user_id,
                                 # field_text = Docling/OCR ∪ raw text-layer union, for
                                 # field extractors (Schicht A). KG hook ignores it via

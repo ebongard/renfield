@@ -1116,7 +1116,17 @@ class TestExtractFromChunks:
 # ==========================================================================
 
 class TestDocumentIngestHook:
-    """Tests for kg_post_document_ingest_hook()."""
+    """Tests for kg_post_document_ingest_hook().
+
+    Auth off (single-user mode): the caller's ``user_id`` is used as passed.
+    With auth on the hook resolves the document's owner — #1752,
+    ``test_kg_source_owner_pg.py``.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _auth_off(self, monkeypatch):
+        from utils.config import settings
+        monkeypatch.setattr(settings, "auth_enabled", False)
 
     @pytest.mark.unit
     async def test_hook_calls_extract_from_chunks(self, db_session):
