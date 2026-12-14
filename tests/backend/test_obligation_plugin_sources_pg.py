@@ -18,7 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import services.obligation_plugin_sources as sources_module
-from models.database import EMBEDDING_DIMENSION, Atom, Document, DocumentFact, Role, User
+from models.database import Atom, Document, DocumentFact, Role, User
 from services.notification_service import NotificationService
 from services.obligation_deadline_notifier import (
     ObligationDeadlineNotifier,
@@ -182,6 +182,74 @@ class TestRegistration:
         _unload(first)
         FakeSource()
 
+    async def test_plain_register_hook_is_refused_for_this_event(self):
+        """A handler registered without a source would never be asked, yet
+        make every consumer behave as if a plugin were there — and a plugin
+        whose only mistake is this one would pass ``PLUGIN_REQUIRED``."""
+        async def raw(*, user_id, today):
+            return []
+
+        with pytest.raises(ValueError, match="register_obligation_source"):
+            register_hook(HOOK_EVENT, raw)
+        assert plugin_obligations_registered() is False
+        assert hooks_module._hooks[HOOK_EVENT] == []
+        # Controls: the named function takes the same handler, and
+        # register_hook still takes every other event.
+        register_obligation_source("billing", raw)
+        assert plugin_obligations_registered() is True
+        register_hook("startup", raw)
+        hooks_module._hooks["startup"].remove(raw)
+        with pytest.raises(ValueError, match="no dedicated registration"):
+            hooks_module._register_dedicated_hook("startup", raw)
+
+    async def test_registering_the_same_handler_again_changes_nothing(self):
+        class Plugin:
+            def __init__(self):
+                self.asked = 0
+
+            async def collect(self, *, user_id, today):
+                self.asked += 1
+                return [_item("a", today)]
+
+            async def other(self, *, user_id, today):
+                return []
+
+        async def plain(*, user_id, today):
+            return [_item("p", today)]
+
+        plugin = Plugin()
+        # A bound method is a new object on each access — equal, not identical.
+        assert plugin.collect is not plugin.collect
+        for _ in range(2):
+            register_obligation_source("billing", plugin.collect)
+            register_obligation_source("plain", plain)
+        assert len(hooks_module._hooks[HOOK_EVENT]) == 2
+        got = await PluginObligationCollector().collect(1, TODAY)
+        assert plugin.asked == 1
+        assert sorted(o.key for o in got.items) == ["a", "p"]
+        assert got.answered_sources == {"billing", "plain"}
+        # Controls: another handler for the source, and the same handler for
+        # another source, are still refused.
+        with pytest.raises(ValueError, match="already has a handler"):
+            register_obligation_source("billing", plugin.other)
+        with pytest.raises(ValueError, match="already speaks for"):
+            register_obligation_source("second", plugin.collect)
+        assert len(hooks_module._hooks[HOOK_EVENT]) == 2
+
+    async def test_clear_hooks_forgets_the_declared_sources(self):
+        FakeSource()
+        assert sources_module._declared != {}
+        others = {e: list(fns) for e, fns in hooks_module._hooks.items() if e != HOOK_EVENT}
+        priorities = dict(hooks_module._hook_priorities)
+        try:
+            hooks_module.clear_hooks()
+            assert sources_module._declared == {}
+            assert plugin_obligations_registered() is False
+            FakeSource()  # the source is free again
+        finally:  # clear_hooks took every other event's handlers with it
+            hooks_module._hooks.update(others)
+            hooks_module._hook_priorities.update(priorities)
+
 
 @pytest.mark.unit
 class TestCollector:
@@ -243,8 +311,8 @@ class TestCollector:
             return [_item("sync", today)]
 
         # Past the registration check, as a plugin poking the registry would.
-        sources_module._declared[id(sync)] = (sync, "sync")
-        register_hook(HOOK_EVENT, sync)
+        sources_module._declared["sync"] = sync
+        hooks_module._hooks[HOOK_EVENT].append(sync)
         good = FakeSource({1: [_item("a", TODAY)]})
         got = await PluginObligationCollector().collect(1, TODAY)
         assert calls == []
@@ -259,7 +327,9 @@ class TestCollector:
             undeclared.append(user_id)
             return [{"source": "billing", **_item("stolen", today)}]
 
-        register_hook(HOOK_EVENT, raw)
+        # register_hook refuses the event; this is a plugin writing the
+        # registry itself. The collector still does not ask it.
+        hooks_module._hooks[HOOK_EVENT].append(raw)
         FakeSource({1: [_item("a", TODAY)]})
         got = await PluginObligationCollector().collect(1, TODAY)
         assert undeclared == [] and [o.key for o in got.items] == ["a"]
@@ -540,53 +610,27 @@ class TestNotifier:
 # ---------------------------------------------------------------------------
 # the content dedup of the notification service (review finding)
 # ---------------------------------------------------------------------------
-@pytest.fixture
-def semantic_dedup_on(monkeypatch):
-    """The semantic duplicate check ON, with an embedder that finds every text
-    identical to every other — the strongest form of "templated items look
-    alike". The embedding is stored in the test's own session (production
-    stores it from a background task in a session of its own)."""
-    monkeypatch.setattr(settings, "proactive_semantic_dedup_enabled", True)
-    vector = [1.0] + [0.0] * (EMBEDDING_DIMENSION - 1)
-
-    async def _same(self, text_input):
-        return vector
-
-    monkeypatch.setattr(NotificationService, "_get_embedding", _same)
-    monkeypatch.setattr(NotificationService, "_store_embedding_background", lambda *a, **k: None)
-    original = NotificationService.process_webhook
-
-    async def _store_inline(self, *args, **kwargs):
-        result = await original(self, *args, **kwargs)
-        await self.db.execute(
-            text("UPDATE notifications SET embedding = CAST(:e AS vector) WHERE id = :i"),
-            {"e": str(vector), "i": result["notification_id"]},
-        )
-        return result
-
-    monkeypatch.setattr(NotificationService, "process_webhook", _store_inline)
-
-
+# The ``semantic_dedup_on`` fixture (conftest) switches the real check on.
 @pytest.mark.postgres
 class TestNotifierUnderSemanticDedup:
-    async def test_control_the_dedup_does_swallow_a_second_recipient(
+    async def test_control_the_dedup_does_swallow_a_look_alike(
         self, pg_db_session, monkeypatch, semantic_dedup_on,
     ):
         """The harness is real: with the dedup left on, the second of two
-        look-alike notifications is refused — for ANOTHER user."""
+        look-alike notifications for one user is refused. (Across recipients
+        the check no longer compares at all, #1754 —
+        ``test_notification_semantic_dedup_pg.py``.)"""
         _commit_as_flush(pg_db_session, monkeypatch)
         a = await _make_user(pg_db_session, "sd_ctl_a")
-        b = await _make_user(pg_db_session, "sd_ctl_b")
         svc = NotificationService(pg_db_session)
         kwargs = dict(event_type="obligation.deadline", source="obligation_notifier",
-                      privacy="personal", urgency="info")
-        await svc.process_webhook(title="Frist: one", message="m1", target_user_id=a.id, **kwargs)
+                      privacy="personal", urgency="info", target_user_id=a.id)
+        await svc.process_webhook(title="Frist: one", message="m1", **kwargs)
         with pytest.raises(ValueError, match="Semantic duplicate"):
-            await svc.process_webhook(title="Frist: two", message="m2", target_user_id=b.id, **kwargs)
+            await svc.process_webhook(title="Frist: two", message="m2", **kwargs)
         # And dedup=False is what lets it through.
-        await svc.process_webhook(title="Frist: two", message="m2", target_user_id=b.id,
-                                  dedup=False, **kwargs)
-        assert len(await _notifs(pg_db_session, b.id)) == 1
+        await svc.process_webhook(title="Frist: two", message="m2", dedup=False, **kwargs)
+        assert len(await _notifs(pg_db_session, a.id)) == 2
 
     async def test_two_look_alike_items_of_one_user_both_arrive(
         self, pg_db_session, monkeypatch, semantic_dedup_on,

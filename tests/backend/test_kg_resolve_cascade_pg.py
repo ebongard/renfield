@@ -302,7 +302,7 @@ class TestGenericDescriptionEnforcement:
         # Person as a SECONDARY type still triggers the strip + the no-embed gate.
         owner = await _make_user(pg_db_session, "ge_multi")
         svc = _svc(pg_db_session, monkeypatch, embed=_vec(72))
-        got = await svc.resolve_entity("Die Bongards", "organization", owner.id,
+        got = await svc.resolve_entity("Die Musterleute", "organization", owner.id,
                                        extra_types=["person"],
                                        description="Vollständiger Name einer Person")
         assert got.description is None
@@ -603,4 +603,33 @@ class TestSourceOwnerGuard:
         await svc.extract_from_text("Behandlung in Bonn.", user_id=owner.id, tier_cap=0)
         await svc.extract_and_save("Ich bin in Bonn in Behandlung.", "Notiert.", user_id=owner.id)
         assert seen == [owner.id, owner.id]
+
+    async def test_gated_create_keeps_a_secondary_person_type(self, pg_db_session, monkeypatch):
+        """ "person" is a safety marker (person guard, no embedding fold), not
+        content: both create gates keep it and drop the other extras."""
+        account = await _make_user(pg_db_session, "so_person_account")
+        source_owner = await _make_user(pg_db_session, "so_person_source")
+        svc = _svc(pg_db_session, monkeypatch)
+
+        by_owner = await svc.resolve_entity(
+            "Die Musterleute", "organization", account.id, description="Familie am Rhein",
+            extra_types=["band", "person"], source_tier=0, source_owner_id=source_owner.id,
+        )
+        assert by_owner.entity_types == ["organization", "person"]
+        assert by_owner.description is None
+
+        by_tier = await svc.resolve_entity(
+            "Die Nachbarn", "organization", account.id, description="Familie nebenan",
+            extra_types=["band", "person"], create_tier=2, source_tier=0,
+        )
+        assert by_tier.entity_types == ["organization", "person"]
+        assert by_tier.description is None
+
+        # Negative control: an ungated create keeps every type.
+        svc = _svc(pg_db_session, monkeypatch, embed=_vec(9))
+        free = await svc.resolve_entity(
+            "Die Freunde", "organization", account.id, description="Freundeskreis",
+            extra_types=["band", "person"], source_tier=0, source_owner_id=account.id,
+        )
+        assert free.entity_types == ["organization", "band", "person"]
 

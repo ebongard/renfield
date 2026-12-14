@@ -309,10 +309,16 @@ register_obligation_source("billing", collect_obligations)
 ```
 
 - **One handler speaks for one source.** `register_obligation_source` raises
-  on a malformed source, on a source that already has a handler and on a
-  handler that is not `async def` — a wrong declaration fails the plugin's
-  load. A handler registered with plain `register_hook` is not asked. An item
-  may repeat its `source`; one that names another source is dropped.
+  on a malformed source, on a source that already has another handler, on a
+  handler that already speaks for another source and on a handler that is not
+  `async def` — a wrong declaration fails the plugin's load. Registering the
+  same handler for the same source again changes nothing. Plain
+  `register_hook("collect_obligations", …)` raises as well: this event is
+  registered through `register_obligation_source` only. An item may repeat
+  its `source`; one that names another source is dropped.
+- **A handler that fails must raise**, never return `[]` or `None`: an empty
+  answer means "nothing open", and the reminders recorded for that source are
+  forgotten.
 - **The answer is the user's complete open set from this plugin.** Nothing is
   stored in the core: an obligation the handler no longer returns is gone from
   every surface, and the reminders recorded for it are forgotten. Only a
