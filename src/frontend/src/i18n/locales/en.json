@@ -2268,6 +2268,7 @@
       "errors": {
         "not_found": "This proposal is no longer open.",
         "description_present": "The entity has a description by now. The text was not applied.",
+        "edit_not_allowed": "This entity is not yours alone. You can only approve the text unchanged, or reject it.",
         "entity_gone": "The entity no longer exists. The proposal is closed.",
         "description_generic": "This description says nothing about the person. Please be more specific.",
         "description_empty": "The description is empty.",

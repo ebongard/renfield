@@ -794,3 +794,152 @@ class TestIdentityAndRetention:
             assert set((await b.get(_BASE)).json()) == {"proposals"}
         async with sessions() as db:
             assert (await db.execute(select(func.count(KgDescriptionProposal.id)))).scalar_one() == 0
+
+
+# --------------------------------------------------------------------------- #
+# (9) Review findings on #1763
+# --------------------------------------------------------------------------- #
+
+class TestReviewFindings:
+    @pytest.mark.parametrize(("meanwhile", "code", "left"), [
+        ("UPDATE kg_entities SET description = 'Bundesstadt' WHERE id = :e", "description_present", "Bundesstadt"),
+        ("UPDATE kg_entities SET is_active = false WHERE id = :e", "entity_gone", None),
+    ])
+    async def test_a_write_during_the_embedding_call_is_seen_after_the_lock(
+        self, sessions, api, monkeypatch, meanwhile, code, left,
+    ):
+        """The embedding call takes seconds and holds no lock. What another
+        session writes meanwhile must be what the check after the lock sees --
+        not the row as it was read before."""
+        ids = await _seed(sessions)
+        await _turn(ids["a"])
+        async with sessions() as db:
+            (row,) = await _rows(db)
+        calls = []
+
+        async def _embedding_with_a_concurrent_write(_self, text_input: str) -> list[float]:
+            calls.append(text_input)
+            async with sessions() as other:
+                await other.execute(text(meanwhile), {"e": ids["entity"]})
+                await other.commit()
+            return _vector(text_input)
+
+        monkeypatch.setattr(KnowledgeGraphService, "_get_embedding", _embedding_with_a_concurrent_write)
+        async with await api.as_user(ids["a"]) as a:
+            refused = await a.post(f"{_BASE}/{row.id}/approve", json={})
+        assert calls, "the concurrent write never happened: the test would prove nothing"
+        assert (refused.status_code, refused.json()["detail"]) == (409, {"code": code})
+        async with sessions() as db:
+            assert (await db.get(KGEntity, ids["entity"])).description == left
+
+    async def test_free_text_onto_an_entity_that_is_not_the_callers_needs_kg_manage(self, sessions, api):
+        ids = await _seed(sessions)
+        async with sessions() as db:
+            await db.execute(text("UPDATE kg_entities SET user_id = NULL WHERE id = :e"), {"e": ids["entity"]})
+            await db.commit()
+        await _turn(ids["a"])
+        async with sessions() as db:
+            (row,) = await _rows(db)
+        async with await api.as_user(ids["a"]) as a:
+            edited = await a.post(f"{_BASE}/{row.id}/approve", json={"description": "Etwas ganz anderes"})
+            assert (edited.status_code, edited.json()["detail"]) == (403, {"code": "edit_not_allowed"})
+        async with sessions() as db:
+            assert (await db.get(KGEntity, ids["entity"])).description is None
+            assert [r.status for r in await _rows(db)] == ["pending"]
+        async with await api.as_user(ids["a"]) as a:
+            # The text as proposed (also with stray whitespace) is no edit.
+            same = await a.post(f"{_BASE}/{row.id}/approve", json={"description": f" {_TEXT} "})
+            assert same.status_code == 200
+        async with sessions() as db:
+            assert (await db.get(KGEntity, ids["entity"])).description == _TEXT
+
+    async def test_with_kg_manage_the_edit_onto_an_ownerless_entity_passes(self, sessions, api):
+        ids = await _seed(sessions)
+        async with sessions() as db:
+            await db.execute(text("UPDATE kg_entities SET user_id = NULL WHERE id = :e"), {"e": ids["entity"]})
+            user = (await db.execute(
+                select(User).options(selectinload(User.role)).where(User.id == ids["a"])
+            )).scalar_one()
+            user.role.permissions = ["kg.view", "kg.manage"]
+            await db.commit()
+        await _turn(ids["a"])
+        async with sessions() as db:
+            (row,) = await _rows(db)
+        async with await api.as_user(ids["a"]) as a:
+            done = await a.post(f"{_BASE}/{row.id}/approve", json={"description": "Etwas ganz anderes"})
+            assert done.status_code == 200
+        async with sessions() as db:
+            assert (await db.get(KGEntity, ids["entity"])).description == "Etwas ganz anderes"
+
+    async def test_types_alone_join_only_the_proposal_of_their_own_source(self, sessions):
+        ids = await _seed(sessions)
+        await _turn(ids["a"])                                             # text + _TYPE from "dp-session"
+        async with sessions() as db:
+            await _conversation(db, ids["a"], "dp-2")
+            await db.commit()
+        _extraction(description=None, types=("place", "patient"))
+        await _turn(ids["a"], "dp-2")                                     # another source: dropped
+        async with sessions() as db:
+            (row,) = await _rows(db)
+            assert (row.proposed_types, row.conversation_id) == ([_TYPE], ids["conversation"])
+        await _turn(ids["a"])                                             # control: the same source joins
+        async with sessions() as db:
+            (row,) = await _rows(db)
+            assert (row.proposed_description, row.proposed_types) == (_TEXT, [_TYPE, "patient"])
+
+    async def test_the_joined_type_list_is_capped_and_ignores_case(self, sessions):
+        ids = await _seed(sessions)
+        await _turn(ids["a"])
+        _extraction(description=None, types=("place", _TYPE.upper(), *[f"kind {i}" for i in range(20)]))
+        await _turn(ids["a"])
+        async with sessions() as db:
+            (row,) = await _rows(db)
+            assert len(row.proposed_types) == 12
+            assert [t.casefold() for t in row.proposed_types].count(_TYPE) == 1
+
+    async def test_a_conversation_of_somebody_else_anchors_nothing(self, sessions):
+        ids = await _seed(sessions)
+        async with sessions() as db:
+            await _conversation(db, ids["b"], "dp-of-b")
+            await _conversation(db, None, "dp-of-nobody")
+            await db.commit()
+        await _turn(ids["a"], "dp-of-b")
+        await _turn(ids["a"], "dp-of-nobody")
+        async with sessions() as db:
+            assert await _rows(db) == []
+        await _turn(ids["a"])                                             # control: the own one does
+        async with sessions() as db:
+            assert len(await _rows(db)) == 1
+
+    async def test_a_failing_capture_does_not_fail_the_extraction(self, sessions, monkeypatch):
+        ids = await _seed(sessions)
+
+        async def _broken(_self, **_kw):
+            raise RuntimeError("capture is down")
+
+        monkeypatch.setattr(KgDescriptionProposalService, "capture", _broken)
+        async with sessions() as db:
+            before = (await db.get(KGEntity, ids["entity"])).mention_count
+        await _turn(ids["a"])
+        async with sessions() as db:
+            assert await _rows(db) == []
+            entity = await db.get(KGEntity, ids["entity"])
+            assert entity.mention_count == before + 1                     # the turn itself was saved
+            assert entity.description is None
+
+    async def test_a_types_only_proposal_takes_no_text_and_needs_a_chosen_type(self, sessions, api):
+        ids = await _seed(sessions)
+        _extraction(description=None, types=("place", _TYPE))
+        await _turn(ids["a"])
+        async with sessions() as db:
+            (row,) = await _rows(db)
+            assert (row.proposed_description, row.proposed_types) == (None, [_TYPE])
+        async with await api.as_user(ids["a"]) as a:
+            text_in = await a.post(f"{_BASE}/{row.id}/approve", json={"description": "Ein Text"})
+            assert (text_in.status_code, text_in.json()["detail"]) == (422, {"code": "description_not_proposed"})
+            nothing = await a.post(f"{_BASE}/{row.id}/approve", json={"types": []})
+            assert (nothing.status_code, nothing.json()["detail"]) == (422, {"code": "nothing_to_apply"})
+            assert (await a.post(f"{_BASE}/{row.id}/approve", json={})).status_code == 200   # control
+        async with sessions() as db:
+            entity = await db.get(KGEntity, ids["entity"])
+            assert entity.description is None and _TYPE in entity.entity_types

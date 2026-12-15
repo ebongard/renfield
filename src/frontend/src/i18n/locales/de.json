@@ -2268,6 +2268,7 @@
       "errors": {
         "not_found": "Dieser Vorschlag ist nicht mehr offen.",
         "description_present": "Die Entität hat inzwischen eine Beschreibung. Der Text wurde nicht übernommen.",
+        "edit_not_allowed": "Dieser Eintrag gehört nicht dir allein. Du kannst den Text nur unverändert freigeben oder ablehnen.",
         "entity_gone": "Die Entität gibt es nicht mehr. Der Vorschlag ist erledigt.",
         "description_generic": "Diese Beschreibung sagt nichts über die Person aus. Bitte genauer fassen.",
         "description_empty": "Die Beschreibung ist leer.",

@@ -779,6 +779,11 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
         source_tier: int,
     ) -> None:
         """Keep refused content as an owner-only proposal (#1753); never fails the resolve."""
+        # The savepoint below flushes the session first. Flush HERE, outside the
+        # try: a failure of the extraction's own pending rows must surface as
+        # such, not be swallowed as "proposal not kept" and resurface later as
+        # a PendingRollbackError without its cause.
+        await self.db.flush()
         try:
             owner_id = source.owner_id
             if owner_id is None and not settings.auth_enabled:
@@ -1180,7 +1185,14 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
         from models.database import KG_DESCRIPTION_SOURCE_TURN, Conversation
 
         conversation_id = (await self.db.execute(
-            select(Conversation.id).where(Conversation.session_id == session_id)
+            # The anchor must be a conversation its owner can delete: one that
+            # belongs to somebody else or to nobody (shared room) anchors nothing.
+            # Without identity (single-user mode, checked above) there is one
+            # person and every conversation is theirs.
+            select(Conversation.id).where(
+                Conversation.session_id == session_id,
+                *([Conversation.user_id == user_id] if user_id is not None else []),
+            )
         )).scalar_one_or_none()
         if conversation_id is None:
             return None

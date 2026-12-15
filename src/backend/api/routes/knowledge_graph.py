@@ -763,7 +763,9 @@ async def list_description_proposals(
 
 
 @router.post("/description-proposals/{proposal_id}/approve", response_model=EntityResponse)
+@limiter.limit(settings.api_rate_limit_admin)
 async def approve_description_proposal(
+    request: Request,
     proposal_id: int,
     body: ApproveDescriptionProposalRequest | None = None,
     db: AsyncSession = Depends(get_db),
@@ -776,6 +778,9 @@ async def approve_description_proposal(
             proposal_id, user.id if user else None,
             description=body.description if body else None,
             types=body.types if body else None,
+            # Free text onto an entity that is not the caller's own is what
+            # PUT /entities requires KG_MANAGE for; the same holds here.
+            may_edit_shared=user is None or user.has_permission(Permission.KG_MANAGE.value),
         )
     except ProposalError as e:
         raise HTTPException(status_code=e.status, detail={"code": e.code}) from None
@@ -785,7 +790,9 @@ async def approve_description_proposal(
 
 
 @router.post("/description-proposals/{proposal_id}/reject")
+@limiter.limit(settings.api_rate_limit_admin)
 async def reject_description_proposal(
+    request: Request,
     proposal_id: int,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_permission(Permission.KG_VIEW)),

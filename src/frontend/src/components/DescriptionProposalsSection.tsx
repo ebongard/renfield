@@ -16,7 +16,7 @@ interface Props {
 /** Codes the backend refuses an approval with, each with its own sentence. */
 const KNOWN_CODES: ReadonlySet<string> = new Set([
   'description_present', 'entity_gone', 'description_generic', 'description_empty',
-  'description_too_long', 'nothing_to_apply',
+  'description_too_long', 'nothing_to_apply', 'edit_not_allowed',
 ]);
 
 /** The proposal is closed for good after these: the card must not come back. */

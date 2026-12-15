@@ -199,6 +199,7 @@ describe('DescriptionProposalsSection', () => {
     ['description_generic', 422, /sagt nichts über die Person aus/],
     ['description_too_long', 422, /zu lang/],
     ['entity_gone', 409, /gibt es nicht mehr/],
+    ['edit_not_allowed', 403, /nur unverändert freigeben oder ablehnen/],
     ['a_code_from_a_newer_backend', 422, /konnte nicht übernommen werden/],
   ])('translates the refusal %s', async (code, status, expected) => {
     mockQueue([proposal()], () => HttpResponse.json({ detail: { code } }, { status }));

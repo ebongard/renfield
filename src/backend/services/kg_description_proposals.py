@@ -242,6 +242,33 @@ class KgDescriptionProposalService:
         if anchor is None:
             return None
 
+        if not candidate:
+            # Types alone may only join an open proposal of the SAME source: the
+            # row has one delete anchor, and a type drawn from another source
+            # would outlive that source and be shown under the wrong one.
+            open_row = (await self.db.execute(
+                select(KgDescriptionProposal).where(
+                    KgDescriptionProposal.user_id == owner_id,
+                    KgDescriptionProposal.entity_id == entity.id,
+                    KgDescriptionProposal.status == KG_DESCRIPTION_PROPOSAL_PENDING,
+                ).with_for_update().execution_options(populate_existing=True)
+            )).scalar_one_or_none()
+            if open_row is not None:
+                if (open_row.document_id, open_row.conversation_id) != (
+                    anchor["document_id"], anchor["conversation_id"],
+                ):
+                    return None
+                held = list(open_row.proposed_types or [])
+                seen = {t.casefold() for t in held}
+                room = MAX_PROPOSED_TYPES - len(held)
+                added = [t for t in new_types if t.casefold() not in seen][:max(room, 0)]
+                if not added:
+                    return None
+                open_row.proposed_types = held + added
+                open_row.updated_at = _now()
+                await self.db.flush()
+                return int(open_row.id)
+
         now = _now()
         table = KgDescriptionProposal.__table__
         stmt = pg_insert(table).values(
@@ -268,18 +295,12 @@ class KgDescriptionProposalService:
                 },
             )
         else:
-            # Types alone join the open proposal; its text and source stay.
-            stmt = stmt.on_conflict_do_update(
-                index_elements=["user_id", "entity_id"], index_where=pending,
-                set_={
-                    "proposed_types": text(
-                        "(SELECT COALESCE(jsonb_agg(DISTINCT t), '[]'::jsonb) FROM jsonb_array_elements("
-                        "kg_description_proposals.proposed_types || excluded.proposed_types) AS t)"
-                    ),
-                    "updated_at": stmt.excluded.updated_at,
-                },
-            )
-        proposal_id = (await self.db.execute(stmt.returning(table.c.id))).scalar_one()
+            # No open row was found above. If one appears concurrently, leave it
+            # alone (its source is unknown here); the candidate is dropped.
+            stmt = stmt.on_conflict_do_nothing(index_elements=["user_id", "entity_id"], index_where=pending)
+        proposal_id = (await self.db.execute(stmt.returning(table.c.id))).scalar_one_or_none()
+        if proposal_id is None:
+            return None
         logger.info(
             "KG description proposal kept: id={} entity={} owner={} kind={}",
             proposal_id, entity.id, owner_id, source.kind,
@@ -359,7 +380,10 @@ class KgDescriptionProposalService:
         if user_id is not None:
             q = q.where(KgDescriptionProposal.user_id == user_id)
         if lock:
-            q = q.with_for_update()
+            # populate_existing: the session may already hold this row from an
+            # unlocked read; without it the locked SELECT hands back that
+            # snapshot and every check after the lock tests stale data.
+            q = q.with_for_update().execution_options(populate_existing=True)
         return (await self.db.execute(q)).scalar_one_or_none()
 
     async def reject(self, proposal_id: int, user_id: int | None) -> bool:
@@ -386,8 +410,15 @@ class KgDescriptionProposalService:
         *,
         description: str | None = None,
         types: list[str] | None = None,
+        may_edit_shared: bool = False,
     ) -> KGEntity | None:
         """Apply an open proposal of the caller. None = not the caller's / not open.
+
+        ``may_edit_shared``: the caller may write free text onto an entity that
+        is not their own (the route passes KG_MANAGE). Without it an approval
+        onto such an entity takes the text AS PROPOSED or not at all --
+        otherwise the edit field would be a write path onto shared entities for
+        everybody who can get a proposal for one.
 
         Raises :class:`ProposalError` for a refused approval. No chat-model
         call; only the entity embedding is recomputed (name + text), before any
@@ -418,6 +449,9 @@ class KgDescriptionProposalService:
             raise ProposalError("description_not_proposed")
         body = (preview.proposed_description if description is None else description) or ""
         body = body.strip()
+        edited = description is not None and body != (preview.proposed_description or "").strip()
+        if edited and ent_preview.user_id != preview.user_id and not may_edit_shared:
+            raise ProposalError("edit_not_allowed", 403)
         if preview.proposed_description and not body:
             raise ProposalError("description_empty")
         if len(body) > MAX_DESCRIPTION_CHARS:
@@ -437,8 +471,14 @@ class KgDescriptionProposalService:
             except Exception as e:  # best effort, like merge_entities
                 logger.warning("KG description proposal {}: embedding failed ({})", proposal_id, type(e).__name__)
 
+        # populate_existing is what makes the re-check below real: the embedding
+        # call above can take seconds, and a plain locked SELECT would return
+        # the identity-mapped ``ent_preview`` unrefreshed (same trap as in
+        # kg_reconciler_service). Without it a description written meanwhile is
+        # overwritten and a deleted entity is written onto.
         entity = (await self.db.execute(
-            select(KGEntity).where(KGEntity.id == preview.entity_id).with_for_update()
+            select(KGEntity).where(KGEntity.id == preview.entity_id)
+            .with_for_update().execution_options(populate_existing=True)
         )).scalar_one_or_none()
         p = await self._owned_pending(proposal_id, user_id, lock=True)
         if p is None:  # a concurrent decision won

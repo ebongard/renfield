@@ -2282,6 +2282,7 @@
       "errors": {
         "not_found": "Cette proposition n'est plus ouverte.",
         "description_present": "L'entité a désormais une description. Le texte n'a pas été appliqué.",
+        "edit_not_allowed": "Cette entité n'est pas seulement la vôtre. Vous pouvez seulement approuver le texte tel quel ou le refuser.",
         "entity_gone": "L'entité n'existe plus. La proposition est close.",
         "description_generic": "Cette description ne dit rien de la personne. Merci de préciser.",
         "description_empty": "La description est vide.",

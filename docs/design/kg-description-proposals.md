@@ -77,9 +77,13 @@ verwaist: das Umhängen bei `merge_entities` und die Aufbewahrungs-Aufgabe.
 
 - **Ein Vorschlag je (Eigentümer, Entität).** Ein neuer Kandidat **mit** Beschreibung ersetzt den offenen ganz
   (Text, Typen, Quelle). Ein Kandidat ohne Beschreibung und ohne neue Typen ändert nichts. Typen allein legen
-  einen Vorschlag an oder ergänzen den offenen; dessen Text und Quelle bleiben. Umgesetzt als ein
-  `INSERT … ON CONFLICT … DO UPDATE` auf dem Teil-UNIQUE, damit gleichzeitige Extraktionen nicht zwei Zeilen
-  erzeugen.
+  einen Vorschlag an oder ergänzen den offenen — aber nur, wenn sie aus **derselben Quelle** stammen wie dieser.
+  Die Zeile hat einen Löschanker; ein Typ aus einer anderen Quelle würde deren Löschung überleben und unter der
+  falschen Quelle angezeigt, deshalb wird er verworfen. Die ergänzte Liste ist auf 12 Typen begrenzt und
+  unterscheidet keine Groß-/Kleinschreibung. Das Anlegen ist ein `INSERT … ON CONFLICT` auf dem Teil-UNIQUE,
+  damit gleichzeitige Extraktionen nicht zwei Zeilen erzeugen.
+- **Anker eines Chat-Zugs** ist nur eine Unterhaltung, die dem Sprecher gehört. Eine fremde oder eigentümerlose
+  Unterhaltung (geteilter Raum) verankert nichts: Ihr Eigentümer könnte sie nicht löschen.
 - **Abgelehntes kommt nicht wieder.** Ein Kandidat, dessen Hash in `rejected_digests` einer Zeile desselben
   Eigentümers zu dieser Entität steht, wird nicht angelegt; Typen werden einzeln geprüft.
 - **Die Entität bekommt anderweitig eine Beschreibung:** Der Textteil entfällt. Beim Auflisten und in der
@@ -121,13 +125,19 @@ Nur `proposal.user_id`. Die Identität kommt aus der Berechtigungs-Abhängigkeit
 
 1. Embedding für Name + Text berechnen — **vor** jeder Sperre, wie beim Merge.
 2. Entität `FOR UPDATE` sperren, Lebendigkeit erneut prüfen; den Vorschlag ebenfalls sperren (eine gleichzeitige
-   Entscheidung gewinnt, die zweite bekommt 404).
+   Entscheidung gewinnt, die zweite bekommt 404). Beide gesperrten Abfragen laufen mit `populate_existing`: Die
+   Sitzung hält die Zeilen schon aus dem ungesperrten Lesen vor dem Embedding-Aufruf, und ohne die Option prüfte
+   alles nach der Sperre diesen alten Stand (dieselbe Falle wie im Abgleicher).
 3. Die Beschreibung muss noch leer sein, sonst 409 `description_present`.
 4. Text prüfen: beschnitten, höchstens 1000 Zeichen, bei Personen nicht generisch.
 5. Gewählte Typen übernehmen; sie müssen eine Teilmenge von `proposed_types` sein.
 6. Embedding setzen, Status `approved`, Text `NULL`.
 
-Die Freigabe auf eine **eigentümerlose** geteilte Entität ist erlaubt (nur bei leerer Beschreibung). Stufen und
+Die Freigabe auf eine **eigentümerlose** geteilte Entität ist erlaubt (nur bei leerer Beschreibung) — mit dem
+Text **wie vorgeschlagen**. Einen bearbeiteten Text auf eine Entität, die nicht die eigene ist, darf nur
+freigeben, wer `KG_MANAGE` hat (403 `edit_not_allowed`): Dieselbe Berechtigung verlangt `PUT /entities/{id}`,
+und ohne sie wäre das Bearbeiten-Feld ein Schreibweg auf geteilte Entitäten für jeden, der einen Vorschlag dazu
+bekommen kann. Freigeben und Ablehnen sind wie die übrigen Schreibrouten des Graphen ratenbegrenzt. Stufen und
 Kanten werden nicht neu berechnet. Protokoll ist die Zeile selbst plus eine Logzeile, die nur Kennungen trägt.
 
 Ein bearbeiteter Text für einen Vorschlag, der nur Typen enthält, wird abgelehnt (`description_not_proposed`): Die
