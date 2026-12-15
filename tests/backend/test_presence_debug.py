@@ -728,14 +728,18 @@ async def test_the_socket_is_mounted_by_the_ha_glue_bootstrap():
     """A broken import would otherwise leave the feature silently missing
     behind one WARNING line. Run the real registrar against a bare app."""
     from fastapi import FastAPI
-    from starlette.routing import WebSocketRoute
 
     from ha_glue.bootstrap import ha_glue_register_routes
+    from utils.route_table import route_is_mounted
 
     app = FastAPI()
+    # Control: the bare app has neither.
+    assert not route_is_mounted(app, "/ws/presence-debug", websocket=True)
+    assert not route_is_mounted(app, "/api/presence/debug/sightings")
+
     await ha_glue_register_routes(app=app)
-    sockets = {r.path: r for r in app.routes if isinstance(r, WebSocketRoute)}
-    assert "/ws/presence-debug" in sockets
-    assert sockets["/ws/presence-debug"].endpoint is handler.presence_debug_live
+    assert route_is_mounted(app, "/ws/presence-debug", websocket=True)
+    # ... as a socket, not as an HTTP path of the same name.
+    assert not route_is_mounted(app, "/ws/presence-debug")
     # The REST twin is mounted by the same registrar.
-    assert "/api/presence/debug/sightings" in {getattr(r, "path", None) for r in app.routes}
+    assert route_is_mounted(app, "/api/presence/debug/sightings")

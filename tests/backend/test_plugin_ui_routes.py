@@ -222,8 +222,12 @@ def test_the_flag_is_off_by_default_and_the_routes_are_mounted():
     from utils.config import Settings
 
     assert Settings.model_fields["plugin_ui_enabled"].default is False
-    paths = {getattr(route, "path", "") for route in app.routes}
-    assert {"/api/plugins/ui", "/api/plugins/{plugin_id}/ui/{asset_path:path}"} <= paths
+    from utils.route_table import route_is_mounted
+
+    assert route_is_mounted(app, "/api/plugins/ui")
+    assert route_is_mounted(app, "/api/plugins/sample/ui/assets/entry.js")
+    # Control: the real app has no catch-all that would answer for anything.
+    assert not route_is_mounted(app, "/api/plugins-absent/ui")
 
 
 # ---- the files -------------------------------------------------------------
