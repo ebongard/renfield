@@ -6,6 +6,10 @@ model needs to see (fixed labels, the condition, the extra fields) and that the
 meter block is additive: the pre-existing instructions are untouched and the
 JSON schema example gained no meter entry (an example there is what a small
 model copies into documents that state no meter).
+
+The block is deliberately short (one shape line per meter kind): a measured
+noise run on short documents lost amounts and identifiers against the prompt
+without it, and every line of it is paid by every document, metered or not.
 """
 import pytest
 
@@ -54,7 +58,7 @@ class TestMeterBlock:
         block = _meter_block(_system(lang), heading, schema_heading)
         for key in _READING_FIELDS:
             assert key in block, key
-        assert "start (" in block and "| end (" in block
+        assert '"role": "start|end"' in block
         for medium in MEDIA:
             assert medium in block, medium
         assert "yyyy-mm-dd" in block
@@ -67,35 +71,40 @@ class TestMeterBlock:
 
 def test_german_block_is_conditional_and_forbids_invention():
     block = _squash(_meter_block(_system("de"), "Zaehler (Strom", "JSON-Schema:"))
-    assert ("Zaehlernummer und Zaehlerstand NUR, wenn das Dokument einen Zaehler "
-            "ausdruecklich nennt") in block
-    assert "Keinen Stand ableiten, schaetzen oder berechnen" in block
-    assert "KEINE Varianten" in block
-    assert "Ein Fakt je Zaehler" in block and "Ein Fakt je Stand" in block
-    assert "WOERTLICH wie gedruckt" in block
-    assert 'Ein Verbrauch ist nur kein "zaehlerstand"' in block
+    assert "NUR wenn das Dokument einen Zaehler ausdruecklich nennt" in block
+    assert "Keinen Stand berechnen" in block
+    assert "} je Zaehler" in block and "} je Stand" in block
+    assert '"<Nummer woertlich>"' in block and '"<nur der Stand, woertlich>"' in block
+    assert "Zusatzfelder nur, wenn gedruckt" in block
 
 
 def test_english_block_is_conditional_and_forbids_invention():
     block = _squash(_meter_block(_system("en"), "Meters (electricity", "JSON schema:"))
-    assert ("Meter number and meter reading ONLY if the document explicitly states a "
-            "meter") in block
-    assert "Do not infer, estimate or compute a reading" in block
-    assert "NO variants" in block
-    assert "One fact per meter" in block and "One fact per reading" in block
-    assert "VERBATIM as printed" in block
-    assert 'A consumption just is not a "zaehlerstand"' in block
+    assert "ONLY if the document explicitly states a meter" in block
+    assert "Compute no reading" in block
+    assert "} per meter" in block and "} per reading" in block
+    assert '"<number verbatim>"' in block and '"<only the reading, verbatim>"' in block
+    assert "extra fields only if printed" in block
+
+
+@pytest.mark.parametrize("lang,heading,schema_heading", [
+    ("de", "Zaehler (Strom", "JSON-Schema:"),
+    ("en", "Meters (electricity", "JSON schema:"),
+])
+def test_meter_block_stays_short(lang, heading, schema_heading):
+    """Every line of the block is paid by every document. Heading plus one
+    shape per kind; growing it back needs a measured reason."""
+    block = _meter_block(_system(lang), heading, schema_heading)
+    assert len([line for line in block.splitlines() if line.strip()]) <= 7
 
 
 @pytest.mark.parametrize("lang,heading,schema_heading,must,additive", [
     ("de", "Zaehler (Strom", "JSON-Schema:",
-     "Verbrauch, Arbeitspreis, Grundpreis, Kosten und Betraege extrahierst du WEITERHIN "
-     "als gewoehnliche Fakten mit eigenem Label und Einheit",
-     "ZUSAETZLICH zu allen anderen Fakten"),
+     "Verbrauch, Preise und Betraege bleiben gewoehnliche Fakten mit eigenem Label",
+     "ZUSAETZLICH"),
     ("en", "Meters (electricity", "JSON schema:",
-     "Consumption, unit price, base price, costs and amounts you STILL extract as "
-     "ordinary facts with their own label and unit",
-     "IN ADDITION to all other facts"),
+     "consumption, prices and amounts stay ordinary facts with their own label",
+     "IN ADDITION"),
 ])
 def test_consumption_and_prices_stay_facts(lang, heading, schema_heading, must, additive):
     """The first wording ("a consumption is NOT a meter reading", "create NONE
@@ -107,8 +116,9 @@ def test_consumption_and_prices_stay_facts(lang, heading, schema_heading, must, 
     assert must in block and additive in block
     assert '"kind": "verbrauch_strom"' in block
     # no unscoped prohibition left in the block
-    for unscoped in ("KEINEN dieser Fakten", "Nichts ableiten", "ist KEIN Zaehlerstand",
-                     "NONE of these facts", "compute anything", "is NOT a meter reading"):
+    for unscoped in ("KEINEN dieser Fakten", "Nichts ableiten", "Nichts berechnen",
+                     "ist KEIN Zaehlerstand", "NONE of these facts", "compute anything",
+                     "Compute nothing", "is NOT a meter reading"):
         assert unscoped not in block, unscoped
 
 
@@ -120,7 +130,8 @@ def test_german_prompt_asks_for_the_language_of_the_document():
     assert ("Lies jede Zahl, jedes Datum und jedes Dezimalzeichen nach den "
             "Gepflogenheiten DIESER Sprache") in system
     schema = system[system.index("JSON-Schema:"):]
-    assert schema.startswith('JSON-Schema: { "document_language": "..",')
+    assert schema.startswith('JSON-Schema: { "obligations": [')
+    assert schema.endswith('], "document_language": ".." }')
 
 
 def test_english_prompt_asks_for_the_language_of_the_document():
@@ -132,7 +143,8 @@ def test_english_prompt_asks_for_the_language_of_the_document():
     assert ("Read every number, date and decimal sign by the conventions of THAT "
             "language") in system
     schema = system[system.index("JSON schema:"):]
-    assert schema.startswith('JSON schema: { "document_language": "..",')
+    assert schema.startswith('JSON schema: { "obligations": [')
+    assert schema.endswith('], "document_language": ".." }')
 
 
 # Instructions the prompt carried before the meter block, squashed to one line

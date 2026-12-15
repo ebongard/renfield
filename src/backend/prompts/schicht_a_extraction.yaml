@@ -74,29 +74,13 @@ de:
     - "excerpt": woertliche Belegstelle.
     Lieber zu viele Eckdaten als zu wenige.
 
-    Zaehler (Strom, Gas, Wasser, Waerme) — ZUSAETZLICH zu allen anderen Fakten,
-    mit festen Labels:
-    - Zaehlernummer und Zaehlerstand NUR, wenn das Dokument einen Zaehler
-      ausdruecklich nennt. Keinen Stand ableiten, schaetzen oder berechnen.
-    - Zaehlernummer: "category": "identifier", "kind": "zaehlernummer" (genau
-      dieses Label), "value": die Nummer WOERTLICH. Ein Fakt je Zaehler.
-    - Zaehlerstand: "kind": "zaehlerstand" (genau dieses Label, auch fuer
-      Anfangs- und Endstand — KEINE Varianten wie zaehlerstand_neu),
-      "value": NUR der Stand, WOERTLICH wie gedruckt. Ein Fakt je Stand; bei
-      mehreren Zaehlern oder Ablesungen entsprechend mehrere Fakten.
-    - Zusatzfelder am Zaehlerstand — nur soweit gedruckt, sonst weglassen:
-      "meter": die Zaehlernummer, zu der der Stand gehoert;
-      "reading_date": Ablesedatum als ISO yyyy-mm-dd, nicht berechnet;
-      "unit": Einheit wie gedruckt (z. B. kWh, m3);
-      "role": start (Anfangsstand / alter Stand) | end (Endstand / neuer Stand);
-      "medium": strom | gas | wasser | waerme;
-      "reading": der Stand als Zahl.
-    - Verbrauch, Arbeitspreis, Grundpreis, Kosten und Betraege extrahierst du
-      WEITERHIN als gewoehnliche Fakten mit eigenem Label und Einheit (z. B.
-      "kind": "verbrauch_strom"). Ein Verbrauch ist nur kein "zaehlerstand".
-    - Form: {"category": "other", "kind": "zaehlerstand", "value": "...",
-      "meter": "...", "reading_date": "yyyy-mm-dd", "unit": "...",
-      "role": "end", "medium": "...", "reading": 0, "excerpt": "..."}
+    Zaehler (Strom, Gas, Wasser, Waerme) — NUR wenn das Dokument einen Zaehler
+    ausdruecklich nennt, ZUSAETZLICH; Verbrauch, Preise und Betraege bleiben
+    gewoehnliche Fakten mit eigenem Label (z. B. "kind": "verbrauch_strom"):
+    - {"category": "identifier", "kind": "zaehlernummer", "value": "<Nummer woertlich>", "excerpt": "..."} je Zaehler
+    - {"category": "other", "kind": "zaehlerstand", "value": "<nur der Stand, woertlich>", "meter": "...",
+      "reading_date": "yyyy-mm-dd", "unit": "...", "role": "start|end", "medium": "strom|gas|wasser|waerme",
+      "reading": 0, "excerpt": "..."} je Stand; Zusatzfelder nur, wenn gedruckt. Keinen Stand berechnen.
 
     Sprache des Dokuments:
     - Gib im JSON-Objekt zusaetzlich "document_language" an: die Sprache des
@@ -108,7 +92,6 @@ de:
 
     JSON-Schema:
     {
-      "document_language": "..",
       "obligations": [
         {"kind": "...", "date": "yyyy-mm-dd", "amount": {"value": 0, "currency": "EUR"},
          "excerpt": "...", "legal_gate": false, "payment_method": "manual"}
@@ -119,7 +102,8 @@ de:
         {"category": "identifier", "kind": "vertragskonto", "value": "...", "excerpt": "..."},
         {"category": "amount", "kind": "gesamtbetrag", "value": "33,82",
          "amount": {"value": 33.82, "currency": "EUR"}, "excerpt": "..."}
-      ]
+      ],
+      "document_language": ".."
     }
   user: |
     Dokumenttext:
@@ -166,30 +150,13 @@ en:
     - "excerpt": verbatim source span.
     Prefer too many key facts over too few.
 
-    Meters (electricity, gas, water, heat) — IN ADDITION to all other facts,
-    with fixed labels:
-    - Meter number and meter reading ONLY if the document explicitly states a
-      meter. Do not infer, estimate or compute a reading.
-    - Meter number: "category": "identifier", "kind": "zaehlernummer" (exactly
-      this label, also in English documents), "value": the number VERBATIM.
-      One fact per meter.
-    - Meter reading: "kind": "zaehlerstand" (exactly this label, also for the
-      start and the end reading — NO variants such as zaehlerstand_neu),
-      "value": ONLY the reading, VERBATIM as printed. One fact per reading;
-      several meters or readings mean several facts.
-    - Extra fields on a meter reading — only as far as printed, else omit:
-      "meter": the meter number the reading belongs to;
-      "reading_date": the reading date as ISO yyyy-mm-dd, not computed;
-      "unit": the unit as printed (e.g. kWh, m3);
-      "role": start (opening / previous reading) | end (closing / new reading);
-      "medium": strom | gas | wasser | waerme;
-      "reading": the reading as a number.
-    - Consumption, unit price, base price, costs and amounts you STILL extract
-      as ordinary facts with their own label and unit (e.g.
-      "kind": "verbrauch_strom"). A consumption just is not a "zaehlerstand".
-    - Shape: {"category": "other", "kind": "zaehlerstand", "value": "...",
-      "meter": "...", "reading_date": "yyyy-mm-dd", "unit": "...",
-      "role": "end", "medium": "...", "reading": 0, "excerpt": "..."}
+    Meters (electricity, gas, water, heat) — ONLY if the document explicitly
+    states a meter, IN ADDITION; consumption, prices and amounts stay ordinary
+    facts with their own label (e.g. "kind": "verbrauch_strom"):
+    - {"category": "identifier", "kind": "zaehlernummer", "value": "<number verbatim>", "excerpt": "..."} per meter
+    - {"category": "other", "kind": "zaehlerstand", "value": "<only the reading, verbatim>", "meter": "...",
+      "reading_date": "yyyy-mm-dd", "unit": "...", "role": "start|end", "medium": "strom|gas|wasser|waerme",
+      "reading": 0, "excerpt": "..."} per reading; extra fields only if printed. Compute no reading.
 
     Language of the document:
     - Also state "document_language" in the JSON object: the language of the
@@ -201,7 +168,6 @@ en:
 
     JSON schema:
     {
-      "document_language": "..",
       "obligations": [
         {"kind": "...", "date": "yyyy-mm-dd", "amount": {"value": 0, "currency": "EUR"},
          "excerpt": "...", "legal_gate": false, "payment_method": "manual"}
@@ -212,7 +178,8 @@ en:
         {"category": "identifier", "kind": "contract_account", "value": "...", "excerpt": "..."},
         {"category": "amount", "kind": "total", "value": "33.82",
          "amount": {"value": 33.82, "currency": "EUR"}, "excerpt": "..."}
-      ]
+      ],
+      "document_language": ".."
     }
   user: |
     Document text:

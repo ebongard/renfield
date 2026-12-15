@@ -363,6 +363,10 @@ history, the tooling and the frontend wiring.
   so (measured, see below). The model never writes the normalized string: `_facts_from_payload` builds it with
   `compose_reading` and fixes the bucket of both kinds. Every other kind is mapped as before. The JSON schema example
   carries no meter entry on purpose (an example there is what a small model copies into documents without a meter).
+  The block is short on purpose — the condition, the "stay ordinary facts" sentence and one shape line per kind —
+  and `document_language` is the LAST key of the schema, so the answer starts with obligations and facts as before:
+  every document pays for the block, and a noise run on short documents (3 reps) had the 23-line block below the
+  old prompt on amounts and identifiers in 2 of 3 reps. A test caps the block at 7 lines.
   No feature flag (owner decision 2026-12-15): this is how the extractor works.
 - **Who reads it:** `parse_meter_facts(facts)` returns `Meter` / `MeterReading` records plus a `skipped` count. It
   takes the facts the caller fetched with `DocumentFactRetrieval.facts_for_document(document_id, asker_id=…)` and
