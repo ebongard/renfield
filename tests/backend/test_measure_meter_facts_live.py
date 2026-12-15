@@ -58,7 +58,8 @@ def _run(docs, extract, baseline=None, **kwargs):
     lines: list[str] = []
     asyncio.run(live.run(docs, extract, baseline or _old, live.Out(lines.append),
                          max_windows_total=kwargs.get("budget", 120),
-                         count_windows=kwargs.get("count_windows", lambda _text: 1)))
+                         count_windows=kwargs.get("count_windows", lambda _text: 1),
+                         reps=kwargs.get("reps", 1)))
     return "".join(lines)
 
 
@@ -109,11 +110,11 @@ class TestOutputRule:
                        "2024", "2025", "31.12", "77123"):
             assert digits not in report, digits
         # ... and it is not empty-handed: the counts are there
-        assert "doc=1 group=A len=0-12k prompt_lang=other lang=other windows=2 failed=0 sec=2" in report
+        assert "doc=1 rep=1 group=A len=0-12k prompt_lang=other lang=other windows=2 failed=0 sec=2" in report
         assert "| new error=KeyError new_facts=6 new_obligations=1" in report
         assert "| meters meters=1 readings=1 norm=1 no_norm=0 reading_ambiguous=1" in report
         assert "reading_other=2" in report
-        assert "doc=2 group=B len=24-60k run-failed error=ValueError" in report
+        assert "doc=2 rep=1 group=B len=24-60k run-failed error=ValueError" in report
         assert "doc=3 group=C len=0-12k empty-text" in report
         assert report.rstrip().endswith("done")
 
@@ -510,3 +511,53 @@ class TestBudget:
         assert ("DECIDES ungrounded_meters=2 ungrounded_readings=2 new_below_old=2 new_empty_old_not=0 "
                 "old_like_meters_grounded=2 new_like_meters_grounded=0") in report
         assert "new_below_stored=2" in report
+
+
+class TestReps:
+    def test_every_rep_runs_both_arms_again_and_totals_sum_over_reps(self):
+        calls: list[str] = []
+
+        async def extract(_body, _lang):
+            calls.append("new")
+            return _arm([_fact("gesamtbetrag", "1"), _fact("aussteller", "x")])
+
+        async def baseline(_body, _lang):
+            calls.append("old")
+            return _arm([_fact("gesamtbetrag", "1")])
+
+        docs = [live.Doc(group="A", chars=8, text="Text eins"), live.Doc(group="C", chars=8, text="Text zwei")]
+        report = _run(docs, extract, baseline, reps=3)
+        assert calls == ["new", "old"] * 6
+        assert "doc=2 rep=3 group=C" in report
+        assert "total overall documents=6" in report
+        assert "per-rep rep=2 documents=2 new_facts=4 old_facts=2 new_below_old=0" in report
+        assert "model-calls windows_used=12 budget=120" in report
+
+    def test_reps_with_a_loss_are_counted_per_family(self):
+        """A loss in every rep is a number apart from a loss in one: rep 2 loses
+        `betrag`, reps 1 and 3 do not."""
+        state = {"n": 0}
+
+        async def extract(_body, _lang):
+            state["n"] += 1
+            facts = [_fact("aussteller", "x")]
+            if state["n"] != 2:
+                facts.append(_fact("gesamtbetrag", "1"))
+            return _arm(facts)
+
+        async def baseline(_body, _lang):
+            return _arm([_fact("gesamtbetrag", "1"), _fact("rechnungsdatum", "d")])
+
+        report = _run([live.Doc(group="A", chars=8, text="Text")], extract, baseline, reps=3)
+        assert ("reps-new-below-old runs=3 zaehlernummer=0 zaehlerstand=0 verbrauch=0 preis=0 betrag=1 "
+                "datum=3 aussteller=0") in report
+        assert "reps-new-above-old runs=3 zaehlernummer=0 zaehlerstand=0 verbrauch=0 preis=0 betrag=0 datum=0 aussteller=3" in report
+
+    def test_budget_cuts_the_last_reps(self):
+        async def extract(_body, _lang):
+            return _arm([])
+
+        report = _run([live.Doc(group="B", chars=8, text="Text")], extract, reps=4, budget=5,
+                      count_windows=lambda _text: 1)
+        assert "window-budget-reached windows_used=4 budget=5 not_run=2" in report
+        assert "reps-new-below-old runs=2" in report

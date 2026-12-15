@@ -504,7 +504,9 @@ database and model settings), runs `SchichtAExtractor._extract_llm` per document
   sees the processor's `field_text`, which is not stored — the chunks are the closest stored form.
 - **Selection** (`--limit`, default 24; `--seed`): A = documents with a stored meter-like fact (at most 12), B = the
   longest texts over 12,000 characters (at most 6), C = random others. `--max-windows-total` (default 120) bounds the
-  model calls of BOTH arms; `--dry-run` prints group sizes and length buckets only.
+  model calls of BOTH arms; `--dry-run` prints group sizes and length buckets only. `--reps N` runs the selection N
+  times (both arms each time) and prints per family in how many reps new < old — a loss in every rep is real, one in
+  some is the noise of the model; `--group A|B|C` runs one group of the same selection.
 - **Two arms on the same text.** `stored` alone cannot say what a prompt change cost: it mixes the old prompt, the
   processor's text and the model of the ingest day. So each document runs twice, same client and options: `new` =
   the extractor as it is, `old` = the system prompt of `origin/main` (`bin/extraction-cases/meter-baseline-prompt.json`),

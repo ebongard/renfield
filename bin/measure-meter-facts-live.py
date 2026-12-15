@@ -12,6 +12,9 @@ backend or worker pod, from a scratch copy of this branch's `src/backend` and
          python /tmp/<copy>/bin/measure-meter-facts-live.py --limit 24 --seed 1'
 
 `--dry-run` prints only the group sizes and length buckets and calls no model.
+`--reps N` runs every selected document N times (both arms each time), to tell a
+real loss from the noise of a non-deterministic model; `--group A|B|C` runs only
+that group of the same selection (same `--seed`, same documents).
 
 🛑 The output rule -- enforced by code, not by care
 --------------------------------------------------
@@ -156,13 +159,13 @@ DECIDES = ("ungrounded_meters", "ungrounded_readings", "new_below_old", "new_emp
 
 KEYS = (
     "doc", "group", "len", "lang", "prompt_lang", "error", "documents", "selected", "candidates", "not_run",
-    "windows_used", "budget", "limit", "seed", *SUMMED,
+    "windows_used", "budget", "limit", "seed", "rep", "reps", "runs", *SUMMED,
 )
 WORDS = (
     "none", "other", "total", "overall", "dry-run", "families", "stored-old-new", "DECIDES", "empty-text",
     "window-budget-reached", "model-calls", "selection", "buckets", "run-failed", "|", "per-group",
     "nothing-was-called", "done", "at-load", "at-selection", "at-run", "new", "old", "like-for-like",
-    "stored-meters", "verdict",
+    "stored-meters", "verdict", "per-rep", "reps-new-below-old", "reps-new-above-old",
 )
 FIXED = frozenset(HEADER + KEYS + WORDS + FAMILIES + BUCKETS + GROUPS) | LANGUAGES
 
@@ -542,20 +545,51 @@ def _print_sections(out: Out, lead: tuple, rows: list[dict], *, errors: dict | N
                 sum(row["fam_new"][name] for row in rows)) for name in FAMILIES])
 
 
-async def run(docs: list[Doc], extract, baseline, out: Out, *, max_windows_total: int, count_windows) -> None:
+def _jobs(docs: list[Doc], reps: int) -> list[tuple[int, int, Doc]]:
+    """(rep, running number, document): every document once per repetition,
+    repetition after repetition -- a stop on the budget cuts whole reps last."""
+    return [(rep, number, doc) for rep in range(1, reps + 1) for number, doc in enumerate(docs, start=1)]
+
+
+def print_reps(out: Out, rows: list[tuple[str, int, dict]], reps: int) -> None:
+    """Per repetition the facts of both arms; per family in how many reps the
+    new arm had fewer (and more) facts than the old one, summed over the
+    documents of that rep. A loss in every rep is real, one in some is noise."""
+    by_rep = {rep: [row for _g, r, row in rows if r == rep] for rep in range(1, reps + 1)}
+    for rep, chosen in by_rep.items():
+        out.line("per-rep", ("rep", rep), ("documents", len(chosen)),
+                 *[(key, sum(row[key] for row in chosen)) for key in ("new_facts", "old_facts", "new_below_old")])
+    ran = [chosen for chosen in by_rep.values() if chosen]
+    for label, below in (("reps-new-below-old", True), ("reps-new-above-old", False)):
+        cells = []
+        for name in FAMILIES:
+            hits = 0
+            for chosen in ran:
+                new = sum(row["fam_new"][name] for row in chosen)
+                old = sum(row["fam_old"][name] for row in chosen)
+                hits += (new < old) if below else (new > old)
+            cells.append((name, hits))
+        out.line(label, ("runs", len(ran)), *cells)
+
+
+async def run(docs: list[Doc], extract, baseline, out: Out, *, max_windows_total: int, count_windows,
+              reps: int = 1) -> None:
     """One document after the other, one model call after the other: first the
     new arm, then the old one on the same text. `extract(text, lang)` and
-    `baseline(text, lang)` return an `Arm`."""
-    rows: list[tuple[str, dict]] = []
+    `baseline(text, lang)` return an `Arm`. With `reps` > 1 the whole selection
+    runs again, both arms each time."""
+    rows: list[tuple[str, int, dict]] = []
     used = 0
-    for number, doc in enumerate(docs, start=1):
+    jobs = _jobs(docs, reps)
+    for index, (rep, number, doc) in enumerate(jobs):
         if not doc.text.strip():
-            out.line(("doc", number), ("group", doc.group), ("len", bucket(doc.chars)), "empty-text")
+            if rep == 1:
+                out.line(("doc", number), ("group", doc.group), ("len", bucket(doc.chars)), "empty-text")
             continue
         needed = count_windows(doc.text) + 1           # + the one call of the old arm
         if used + needed > max_windows_total:
             out.line("window-budget-reached", ("windows_used", used), ("budget", max_windows_total),
-                     ("not_run", len(docs) - number + 1))
+                     ("not_run", len(jobs) - index))
             break
         used += needed
         try:
@@ -563,22 +597,23 @@ async def run(docs: list[Doc], extract, baseline, out: Out, *, max_windows_total
             old = await baseline(doc.text, doc.lang)
             row = measure(doc.text, new, old, doc.stored)
         except Exception as exc:
-            out.line(("doc", number), ("group", doc.group), ("len", bucket(doc.chars)),
+            out.line(("doc", number), ("rep", rep), ("group", doc.group), ("len", bucket(doc.chars)),
                      "run-failed", ("error", error_class(exc)))
             continue
         sent, stated = language(doc.lang), language(new.language)
         row["lang_mismatch"] = int(stated != "none" and stated != sent)
-        rows.append((doc.group, row))
-        out.line(("doc", number), ("group", doc.group), ("len", bucket(len(doc.text))),
+        rows.append((doc.group, rep, row))
+        out.line(("doc", number), ("rep", rep), ("group", doc.group), ("len", bucket(len(doc.text))),
                  ("prompt_lang", sent), ("lang", stated), *[(key, row[key]) for key in RUN_LINE])
         _print_sections(out, ("|",), [row], errors={"new": new.error, "old": old.error})
-    out.line("per-group")
+    out.line("per-group", ("reps", reps))
     for group in GROUPS:
-        chosen = [row for g, row in rows if g == group]
+        chosen = [row for g, _r, row in rows if g == group]
         out.line("total", ("group", group), ("documents", len(chosen)),
                  *[(key, sum(row[key] for row in chosen)) for key in RUN_LINE])
         _print_sections(out, ("total", ("group", group)), chosen)
-    everything = [row for _g, row in rows]
+    everything = [row for _g, _r, row in rows]
+    print_reps(out, rows, reps)
     out.line("total", "overall", ("documents", len(everything)),
              *[(key, sum(row[key] for row in everything)) for key in RUN_LINE])
     _print_sections(out, ("total", "overall"), everything)
@@ -710,8 +745,13 @@ async def main() -> int:
     ap.add_argument("--max-windows-total", type=int, default=120,
                     help="stop before the document that would exceed this many model calls, "
                          "both arms counted (default 120)")
+    ap.add_argument("--reps", type=int, default=1,
+                    help="run every selected document this many times, both arms each time (default 1)")
+    ap.add_argument("--group", choices=GROUPS, help="run only this group of the selection")
     ap.add_argument("--dry-run", action="store_true", help="group sizes and length buckets only; no model call")
     args = ap.parse_args()
+    if args.reps < 1:
+        ap.error("--reps must be at least 1")
 
     out = silence_everything()
     stage = "at-load"           # where a failure happened: a fixed word, since its message is never printed
@@ -726,12 +766,15 @@ async def main() -> int:
         drop_log_sinks()
         stage = "at-selection"
         print_selection(out, chosen, candidates=total, limit=args.limit, seed=args.seed)
+        if args.group:
+            docs = [doc for doc in docs if doc.group == args.group]
+            out.line("group", args.group, ("documents", len(docs)), ("reps", args.reps))
         if args.dry_run:
             out.line("dry-run", "nothing-was-called")
             return 0
         stage = "at-run"
         await run(docs, _extract, make_baseline(prompts), out,
-                  max_windows_total=args.max_windows_total, count_windows=_count_windows)
+                  max_windows_total=args.max_windows_total, count_windows=_count_windows, reps=args.reps)
         return 0
     except BaseException as exc:
         out.line("run-failed", stage, ("error", error_class(exc)))
