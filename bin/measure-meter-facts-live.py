@@ -45,28 +45,54 @@ processor's `field_text` (OCR united with the text layer), which is not stored;
 the chunks are the closest stored form and what the contact-point backfill
 re-reads as well.
 
+Three columns, and why
+----------------------
+`stored` (facts with `source = 'llm'`) mixes three things: the old prompt, the
+processor's text instead of the chunk text, and whatever model and settings ran
+at ingest. It cannot say what a prompt change cost. So every document is run
+TWICE on the SAME text, same client, same options:
+
+    new   the extractor as it is (windows, meter block, document language)
+    old   the system prompt of origin/main (`extraction-cases/meter-baseline-
+          prompt.json`), ONE call over the first 12,000 characters
+
+and the verdict (`DECIDES`) compares new against old, not against stored. A
+long document legitimately gains facts in `new` (its end is read).
+
 What the numbers mean
 ---------------------
 Per document: group (A = has a stored meter-like fact, B = longest texts over
 12,000 characters, C = random others), length bucket, windows, failed windows,
-stated language, seconds; meters, readings, readings with / without normalized
-form, readings whose meter is one of the document's meter-number facts.
+the language the PROMPT was sent in (`detect_document_language`, as at ingest)
+and the one the model stated, seconds in total and of the slowest call.
 
-GROUNDING is the correctness proxy: meter ids and printed reading values that
-occur verbatim in the document text (whitespace and case ignored), and reading
-dates that occur as ISO or dd.mm.yyyy. A date printed any other way ("1 March
-2024") counts as not found -- read `dates` as a lower bound.
+`new` / `old`: facts and obligations after the mapping; per model answer
+whether it was JSON as sent, had to be salvaged by the parser, was empty or
+unusable; and how many entries the raw answer held (before any cap or mapping).
 
-AGREEMENT: stored meter-number facts, how many the new run found again, how
-many new meter ids are not stored; and per family the number of stored facts
-against new ones. Stored facts are those with `source = 'llm'`: produced by the
-OLD prompt at ingest over the first 12,000 characters, so a long document
-legitimately gains facts now.
+`meters` (the new arm, by the convention): meters, readings, with / without
+normalized form and WHY without (`reading_ambiguous`, `reading_contradiction`,
+`reading_malformed` from the extractor's own counters; `raw_no_meter` /
+`raw_no_number`: readings the model sent without `meter` / without `reading`).
+GROUNDING: meter ids and printed reading values that occur verbatim in the text
+(whitespace and case ignored); reading dates as ISO or dd.mm.yyyy only -- a
+date printed in words counts as not found, read `dates` as a lower bound.
+
+`like-for-like`: meter numbers and reading-like facts of BOTH arms counted the
+same way -- by family, whatever the label -- and how many are grounded. The old
+prompt's reading family also holds its `..._datum` facts; compare the meter
+numbers first.
+
+`stored-meters`: a stored meter number the new run did not find again -- is the
+stored value in today's text at all? If not, the text differs from ingest and
+the miss is not the prompt's. A new id that is not stored -- is it grounded, and
+does it equal a stored one once everything but letters and digits is dropped?
 """
 from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import os
 import random
 import re
@@ -94,23 +120,49 @@ HEADER = (
     "measure-meter-facts-live: the extractor of this checkout over real documents; nothing is stored",
     "output rule: integers, booleans, fixed strings, language codes, fact families, exception class names",
     "groups: A = has a stored meter-like fact, B = longest texts over 12,000 chars, C = random others",
-    "stored = facts with source llm: the OLD prompt at ingest over the first 12,000 chars; "
-    "a long document gains facts now",
+    "new = this checkout (windows, meter block); old = the origin/main prompt, ONE call over the first "
+    "12,000 chars; both on the same text, same client, same options",
+    "stored = facts with source llm: old prompt AND the processor's text AND the model of the ingest day; "
+    "DECIDES compares new against old, not against stored",
     "grounded = occurs verbatim in the document text (whitespace and case ignored); "
     "dates as ISO or dd.mm.yyyy only, a lower bound",
     "text = the stored top-level chunks joined (document_text); the ingest hook saw the processor's field_text",
 )
+
+ANSWER_KEYS = ("calls", "call_failed", "answer_json", "answer_salvaged", "answer_empty", "answer_unparsed",
+               "raw_facts", "raw_obligations")
+ARM_KEYS = ("facts", "obligations", *ANSWER_KEYS)
+NEW_LINE = tuple(f"new_{key}" for key in ("error", *ARM_KEYS))
+OLD_LINE = tuple(f"old_{key}" for key in ("error", *ARM_KEYS))
+METER_LINE = (
+    "meters", "readings", "norm", "no_norm", "reading_ambiguous", "reading_contradiction",
+    "reading_malformed", "reading_other", "raw_readings", "raw_no_meter", "raw_no_number", "own_meter",
+    "grounded_meters", "ungrounded_meters", "grounded_values", "ungrounded_readings",
+    "dates_found", "dates_stated",
+)
+LIKE_LINE = (
+    "old_like_meters", "old_like_meters_grounded", "new_like_meters", "new_like_meters_grounded",
+    "old_like_readings", "old_like_readings_grounded", "new_like_readings", "new_like_readings_grounded",
+)
+STORED_LINE = (
+    "stored_meters", "refound", "old_refound", "stored_missed_in_text", "stored_missed_not_in_text",
+    "new_ids", "new_ids_grounded", "new_ids_alnum_stored",
+)
+VERDICT_LINE = ("new_below_old", "new_below_stored", "new_empty_old_not", "new_under_half_old", "lang_mismatch")
+RUN_LINE = ("windows", "failed", "sec", "sec_max")
+SUMMED = RUN_LINE + NEW_LINE + OLD_LINE + METER_LINE + LIKE_LINE + STORED_LINE + VERDICT_LINE
+DECIDES = ("ungrounded_meters", "ungrounded_readings", "new_below_old", "new_empty_old_not",
+           "old_like_meters_grounded", "new_like_meters_grounded")
+
 KEYS = (
-    "doc", "group", "len", "windows", "failed", "lang", "sec", "error", "meters", "readings", "norm",
-    "no_norm", "own_meter", "grounded_meters", "grounded_values", "dates_found", "dates_stated",
-    "stored_meters", "refound", "new_ids", "families_new_below_stored", "documents", "selected",
-    "candidates", "not_run", "windows_used", "budget", "limit", "seed",
-    "ungrounded_meters", "ungrounded_readings",
+    "doc", "group", "len", "lang", "prompt_lang", "error", "documents", "selected", "candidates", "not_run",
+    "windows_used", "budget", "limit", "seed", *SUMMED,
 )
 WORDS = (
-    "none", "other", "total", "overall", "dry-run", "families", "stored-new", "DECIDES", "empty-text",
+    "none", "other", "total", "overall", "dry-run", "families", "stored-old-new", "DECIDES", "empty-text",
     "window-budget-reached", "model-calls", "selection", "buckets", "run-failed", "|", "per-group",
-    "nothing-was-called", "done", "at-load", "at-selection", "at-run",
+    "nothing-was-called", "done", "at-load", "at-selection", "at-run", "new", "old", "like-for-like",
+    "stored-meters", "verdict",
 )
 FIXED = frozenset(HEADER + KEYS + WORDS + FAMILIES + BUCKETS + GROUPS) | LANGUAGES
 
@@ -251,56 +303,169 @@ def _ws(text: Any) -> str:
     return re.sub(r"\s+", "", str(text or "")).casefold()
 
 
+def _alnum(text: Any) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(text or "").casefold())
+
+
 def _meter_key(fact: Any) -> str:
     return _ws(getattr(fact, "normalized_value", None) or getattr(fact, "value", None))
 
 
-def measure(text: str, facts: list, stored: list) -> dict[str, Any]:
-    """Counts only. `facts` = what the run yielded, `stored` = the LLM facts the
-    document holds today; both duck-typed on category / kind / value /
-    normalized_value."""
+def classify_answer(raw: str, parse) -> dict[str, int]:
+    """One raw model answer -> counts only. `parse` is the extractor's own
+    parser (it strips fences and prose and repairs a truncated object)."""
+    counts = dict.fromkeys(ANSWER_KEYS, 0) | {"raw_readings": 0, "raw_no_meter": 0, "raw_no_number": 0}
+    counts["calls"] = 1
+    text = (raw or "").strip()
+    if not text:
+        counts["answer_empty"] = 1
+        return counts
+    try:
+        strict = json.loads(text)
+    except (ValueError, TypeError):
+        strict = None
+    try:
+        payload = strict if isinstance(strict, dict) else parse(raw)
+    except Exception:
+        payload = None
+    if not isinstance(payload, dict):
+        counts["answer_unparsed"] = 1
+        return counts
+    counts["answer_json" if isinstance(strict, dict) else "answer_salvaged"] = 1
+    facts = payload.get("facts") if isinstance(payload.get("facts"), list) else []
+    obligations = payload.get("obligations") if isinstance(payload.get("obligations"), list) else []
+    counts["raw_facts"], counts["raw_obligations"] = len(facts), len(obligations)
+    for entry in facts:
+        if isinstance(entry, dict) and entry.get("kind") == "zaehlerstand":
+            counts["raw_readings"] += 1
+            counts["raw_no_meter"] += not entry.get("meter")
+            counts["raw_no_number"] += entry.get("reading") in (None, "")
+    return counts
+
+
+class CountingClient:
+    """Stands in front of the model client of BOTH arms: per call the seconds
+    and `classify_answer` -- numbers only, the answer itself is not kept."""
+
+    def __init__(self, client: Any, *, parse, content) -> None:
+        self._client, self._parse, self._content = client, parse, content
+        self.calls: list[dict] = []
+
+    async def chat(self, *args: Any, **kwargs: Any) -> Any:
+        started = time.perf_counter()
+        try:
+            response = await self._client.chat(*args, **kwargs)
+        except BaseException:
+            failed = dict.fromkeys(ANSWER_KEYS, 0) | {"calls": 1, "call_failed": 1}
+            self.calls.append(failed | {"sec": time.perf_counter() - started})
+            raise
+        counts = classify_answer(self._content(response) or "", self._parse)
+        self.calls.append(counts | {"sec": time.perf_counter() - started})
+        return response
+
+
+@dataclass
+class Arm:
+    """What one arm yielded for one document."""
+    facts: list = field(default_factory=list)
+    calls: list = field(default_factory=list)       # CountingClient.calls
+    error: Any = None                               # an `error_class` or None
+    windows: int = 0
+    failed_windows: int = 0
+    language: Any = None
+    reasons: dict = field(default_factory=dict)     # the extractor's `reading_<status>` counters
+
+
+def _arm_counts(prefix: str, arm: Arm) -> dict[str, int]:
+    out = {f"{prefix}_error": int(arm.error is not None),
+           f"{prefix}_facts": len(arm.facts),
+           f"{prefix}_obligations": sum(1 for f in arm.facts if str(f.category).lower() == "obligation")}
+    for key in ANSWER_KEYS:
+        out[f"{prefix}_{key}"] = sum(int(call.get(key, 0)) for call in arm.calls)
+    return out
+
+
+def _like(prefix: str, facts: list, haystack: str) -> tuple[dict[str, int], set[str]]:
+    """Meter numbers and reading-like facts by FAMILY, whatever the label --
+    the same count for the old prompt's drifting labels and the new fixed ones."""
+    ids = {_meter_key(f) for f in facts if family(f.category, f.kind) == "zaehlernummer"} - {""}
+    readings = [f for f in facts if family(f.category, f.kind) == "zaehlerstand"]
+    return {
+        f"{prefix}_like_meters": len(ids),
+        f"{prefix}_like_meters_grounded": sum(1 for key in ids if key in haystack),
+        f"{prefix}_like_readings": len(readings),
+        f"{prefix}_like_readings_grounded": sum(1 for f in readings if _ws(f.value) and _ws(f.value) in haystack),
+    }, ids
+
+
+def _families(facts: list) -> dict[str, int]:
+    counts = dict.fromkeys(FAMILIES, 0)
+    for f in facts:
+        counts[family(f.category, f.kind)] += 1
+    return counts
+
+
+def measure(text: str, new: Arm, old: Arm, stored: list) -> dict[str, Any]:
+    """Counts only. Facts are duck-typed on category / kind / value /
+    normalized_value; `stored` = the LLM facts the document holds today."""
     from services.meter_facts import METER_NUMBER_KIND, METER_READING_KIND, parse_meter_facts
 
     haystack = _ws(text)
+    facts = list(new.facts)
     rows = [{"id": i, "document_id": 0, "category": f.category, "kind": f.kind, "value": f.value,
              "normalized_value": f.normalized_value} for i, f in enumerate(facts)]
     parsed = parse_meter_facts(rows)
-    number_facts = [f for f in facts if f.kind == METER_NUMBER_KIND]
     reading_facts = [f for f in facts if f.kind == METER_READING_KIND]
-    meter_ids = {_meter_key(f) for f in number_facts} - {""}
+    meter_ids = {_meter_key(f) for f in facts if f.kind == METER_NUMBER_KIND} - {""}
     dated = [r for r in parsed.readings if r.reading_date is not None]
     stored_ids = {_meter_key(f) for f in stored if family(f.category, f.kind) == "zaehlernummer"} - {""}
+    stored_alnum = {_alnum(key) for key in stored_ids}
+    missed = stored_ids - meter_ids
+    fresh = meter_ids - stored_ids
 
-    new_families = dict.fromkeys(FAMILIES, 0)
-    old_families = dict.fromkeys(FAMILIES, 0)
-    for f in facts:
-        new_families[family(f.category, f.kind)] += 1
-    for f in stored:
-        old_families[family(f.category, f.kind)] += 1
-
+    new_like, _new_ids = _like("new", facts, haystack)
+    old_like, old_ids = _like("old", list(old.facts), haystack)
+    fam_new, fam_old, fam_stored = _families(facts), _families(list(old.facts)), _families(stored)
     grounded_meters = sum(1 for key in meter_ids if key in haystack)
     grounded_values = sum(1 for f in reading_facts if _ws(f.value) and _ws(f.value) in haystack)
-    return {
+    known = ("reading_ambiguous", "reading_contradiction", "reading_malformed")
+    seconds = [float(call.get("sec", 0.0)) for call in [*new.calls, *old.calls]]
+
+    row: dict[str, Any] = {
+        "windows": int(new.windows), "failed": int(new.failed_windows),
+        "sec": round(sum(seconds)), "sec_max": round(max(seconds, default=0.0)),
         "meters": len(meter_ids),
         "readings": len(reading_facts),
         "norm": len(parsed.readings),
         "no_norm": len(reading_facts) - len(parsed.readings),
+        **{key: int(new.reasons.get(key, 0)) for key in known},
+        "reading_other": sum(int(n) for key, n in new.reasons.items() if key not in known),
+        **{key: sum(int(call.get(key, 0)) for call in new.calls)
+           for key in ("raw_readings", "raw_no_meter", "raw_no_number")},
         "own_meter": sum(1 for r in parsed.readings if r.meter_id and _ws(r.meter_id) in meter_ids),
         "grounded_meters": grounded_meters,
+        "ungrounded_meters": len(meter_ids) - grounded_meters,
         "grounded_values": grounded_values,
+        "ungrounded_readings": len(reading_facts) - grounded_values,
         "dates_found": sum(1 for r in dated if r.reading_date.isoformat() in haystack
                            or r.reading_date.strftime("%d.%m.%Y") in haystack),
         "dates_stated": len(dated),
         "stored_meters": len(stored_ids),
         "refound": len(stored_ids & meter_ids),
-        "new_ids": len(meter_ids - stored_ids),
-        "ungrounded_meters": len(meter_ids) - grounded_meters,
-        "ungrounded_readings": len(reading_facts) - grounded_values,
-        "families_new_below_stored": sum(1 for name in NON_METER_FAMILIES
-                                         if new_families[name] < old_families[name]),
-        "new_families": new_families,
-        "old_families": old_families,
+        "old_refound": len(stored_ids & old_ids),
+        "stored_missed_in_text": sum(1 for key in missed if key in haystack),
+        "stored_missed_not_in_text": sum(1 for key in missed if key not in haystack),
+        "new_ids": len(fresh),
+        "new_ids_grounded": sum(1 for key in fresh if key in haystack),
+        "new_ids_alnum_stored": sum(1 for key in fresh if _alnum(key) in stored_alnum),
+        "new_below_old": sum(1 for name in NON_METER_FAMILIES if fam_new[name] < fam_old[name]),
+        "new_below_stored": sum(1 for name in NON_METER_FAMILIES if fam_new[name] < fam_stored[name]),
+        "new_empty_old_not": int(not facts and bool(old.facts)),
+        "new_under_half_old": int(len(facts) * 2 < len(old.facts)),
+        **new_like, **old_like, **_arm_counts("new", new), **_arm_counts("old", old),
+        "fam_new": fam_new, "fam_old": fam_old, "fam_stored": fam_stored,
     }
+    return row
 
 
 # ---------------------------------------------------------------------------
@@ -321,7 +486,7 @@ class Doc:
     chars: int
     text: str = ""
     stored: list = field(default_factory=list)
-    lang: str = "de"
+    lang: str = "de"          # the language the PROMPT is sent in, as at ingest
 
 
 def select(candidates: list[Candidate], *, limit: int, seed: int,
@@ -352,10 +517,6 @@ def select(candidates: list[Candidate], *, limit: int, seed: int,
 # The run
 # ---------------------------------------------------------------------------
 
-SUMMED = ("windows", "failed", "sec", "meters", "readings", "norm", "no_norm", "own_meter",
-          "grounded_meters", "grounded_values", "dates_found", "dates_stated", "stored_meters",
-          "refound", "new_ids", "ungrounded_meters", "ungrounded_readings", "families_new_below_stored")
-
 
 def print_selection(out: Out, chosen: list[tuple[Any, str]], *, candidates: int, limit: int, seed: int) -> None:
     out.line("selection", ("candidates", candidates), ("selected", len(chosen)), ("limit", limit), ("seed", seed))
@@ -365,55 +526,63 @@ def print_selection(out: Out, chosen: list[tuple[Any, str]], *, candidates: int,
                  *[(name, sum(1 for chars in sizes if bucket(chars) == name)) for name in BUCKETS])
 
 
-def _print_totals(out: Out, label: tuple, rows: list[dict]) -> None:
-    out.line("total", *label, ("documents", len(rows)),
-             *[(key, sum(row[key] for row in rows)) for key in SUMMED])
-    out.line("total", *label, "families", "stored-new",
-             *[(name, sum(row["old_families"][name] for row in rows),
-                sum(row["new_families"][name] for row in rows)) for name in FAMILIES])
+_SECTIONS = (("new", NEW_LINE), ("old", OLD_LINE), ("meters", METER_LINE), ("like-for-like", LIKE_LINE),
+             ("stored-meters", STORED_LINE), ("verdict", VERDICT_LINE))
 
 
-async def run(docs: list[Doc], extract, out: Out, *, max_windows_total: int, count_windows) -> None:
-    """One document after the other, one model call after the other.
-    `extract(text, lang)` -> object with facts, windows, failed_windows,
-    language, seconds, error (an `error_class` or None)."""
+def _print_sections(out: Out, lead: tuple, rows: list[dict], *, errors: dict | None = None) -> None:
+    for title, keys in _SECTIONS:
+        cells = [(key, sum(row[key] for row in rows)) for key in keys]
+        if errors and title in errors:        # one document: the class name instead of the 0/1
+            cells[0] = ("error", errors[title] if errors[title] is not None else "none")
+        out.line(*lead, title, *cells)
+    out.line(*lead, "families", "stored-old-new",
+             *[(name, sum(row["fam_stored"][name] for row in rows), sum(row["fam_old"][name] for row in rows),
+                sum(row["fam_new"][name] for row in rows)) for name in FAMILIES])
+
+
+async def run(docs: list[Doc], extract, baseline, out: Out, *, max_windows_total: int, count_windows) -> None:
+    """One document after the other, one model call after the other: first the
+    new arm, then the old one on the same text. `extract(text, lang)` and
+    `baseline(text, lang)` return an `Arm`."""
     rows: list[tuple[str, dict]] = []
     used = 0
     for number, doc in enumerate(docs, start=1):
         if not doc.text.strip():
             out.line(("doc", number), ("group", doc.group), ("len", bucket(doc.chars)), "empty-text")
             continue
-        needed = count_windows(doc.text)
+        needed = count_windows(doc.text) + 1           # + the one call of the old arm
         if used + needed > max_windows_total:
             out.line("window-budget-reached", ("windows_used", used), ("budget", max_windows_total),
                      ("not_run", len(docs) - number + 1))
             break
         used += needed
         try:
-            result = await extract(doc.text, doc.lang)
-            row = measure(doc.text, list(result.facts), doc.stored)
+            new = await extract(doc.text, doc.lang)
+            old = await baseline(doc.text, doc.lang)
+            row = measure(doc.text, new, old, doc.stored)
         except Exception as exc:
             out.line(("doc", number), ("group", doc.group), ("len", bucket(doc.chars)),
                      "run-failed", ("error", error_class(exc)))
             continue
-        row.update(windows=int(result.windows), failed=int(result.failed_windows),
-                   sec=round(result.seconds))
+        sent, stated = language(doc.lang), language(new.language)
+        row["lang_mismatch"] = int(stated != "none" and stated != sent)
         rows.append((doc.group, row))
         out.line(("doc", number), ("group", doc.group), ("len", bucket(len(doc.text))),
-                 ("windows", row["windows"]), ("failed", row["failed"]),
-                 ("lang", language(result.language)), ("sec", row["sec"]),
-                 ("error", result.error if result.error is not None else "none"))
-        out.line("|", *[(key, row[key]) for key in SUMMED[3:]])
-        out.line("|", "families", "stored-new",
-                 *[(name, row["old_families"][name], row["new_families"][name]) for name in FAMILIES])
+                 ("prompt_lang", sent), ("lang", stated), *[(key, row[key]) for key in RUN_LINE])
+        _print_sections(out, ("|",), [row], errors={"new": new.error, "old": old.error})
     out.line("per-group")
     for group in GROUPS:
-        _print_totals(out, (("group", group),), [row for g, row in rows if g == group])
+        chosen = [row for g, row in rows if g == group]
+        out.line("total", ("group", group), ("documents", len(chosen)),
+                 *[(key, sum(row[key] for row in chosen)) for key in RUN_LINE])
+        _print_sections(out, ("total", ("group", group)), chosen)
     everything = [row for _g, row in rows]
-    _print_totals(out, ("overall",), everything)
+    out.line("total", "overall", ("documents", len(everything)),
+             *[(key, sum(row[key] for row in everything)) for key in RUN_LINE])
+    _print_sections(out, ("total", "overall"), everything)
     out.line("model-calls", ("windows_used", used), ("budget", max_windows_total))
-    out.line("DECIDES", *[(key, sum(row[key] for row in everything))
-                          for key in ("ungrounded_meters", "ungrounded_readings", "families_new_below_stored")])
+    out.line("DECIDES", *[(key, sum(row[key] for row in everything)) for key in DECIDES])
     out.line("done")
 
 
@@ -472,19 +641,57 @@ async def load(*, limit: int, seed: int, with_text: bool) -> tuple[int, list[tup
     return len(candidates), chosen, docs
 
 
-async def _extract(text_: str, lang: str):
-    from services.schicht_a_extractor import SchichtAExtractor
+def _counting_extractor():
+    from services import schicht_a_extractor as S
+    from utils.llm_client import get_default_client
 
-    extractor = SchichtAExtractor()
-    started = time.perf_counter()
-    error = None
+    client = CountingClient(get_default_client(), parse=S._parse_llm_json, content=S.extract_response_content)
+    return S, client, S.SchichtAExtractor(llm_client=client)
+
+
+async def _extract(text_: str, lang: str) -> Arm:
+    """The new arm: the extractor as it is."""
+    _S, client, extractor = _counting_extractor()
+    facts, error = [], None
     try:
         facts = await extractor._extract_llm(text_, lang=lang)
     except Exception as exc:
-        facts, error = [], error_class(exc)
+        error = error_class(exc)
     last = extractor.last_run
-    return SimpleNamespace(facts=facts, windows=last.windows, failed_windows=last.failed_windows,
-                           language=last.document_language, seconds=time.perf_counter() - started, error=error)
+    return Arm(facts=facts, calls=client.calls, error=error, windows=last.windows,
+               failed_windows=last.failed_windows, language=last.document_language,
+               reasons=dict(getattr(last, "unreadable_readings", {}) or {}))
+
+
+def make_baseline(prompts: dict):
+    """The old arm: the system prompt of origin/main, swapped in for ONE call
+    over the first 12,000 characters; same client, same options, same parser."""
+
+    async def baseline(text_: str, lang: str) -> Arm:
+        from services.prompt_manager import prompt_manager
+        from utils.config import settings
+
+        S, client, extractor = _counting_extractor()
+        original = prompt_manager.get
+
+        def old_prompt(file, key, default="", lang=None, **kwargs):
+            if file == "schicht_a_extraction" and key == "system":
+                return (prompts.get(lang or "de") or prompts["de"])["system"]
+            return original(file, key, default=default, lang=lang, **kwargs)
+
+        model = settings.schicht_a_extraction_model or settings.ollama_chat_model or settings.ollama_model
+        facts, error = [], None
+        prompt_manager.get = old_prompt
+        try:
+            payload = await extractor._call_llm(text_[:S._MAX_DOC_CHARS], lang=lang, model=model)
+            facts = S._facts_from_payload(payload)
+        except Exception as exc:
+            error = error_class(exc)
+        finally:
+            prompt_manager.get = original
+        return Arm(facts=facts, calls=client.calls, error=error, windows=1)
+
+    return baseline
 
 
 def _count_windows(text_: str) -> int:
@@ -499,18 +706,21 @@ async def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--limit", type=int, default=24, help="documents to run (default 24)")
     ap.add_argument("--seed", type=int, default=20261215)
-    ap.add_argument("--max-windows-total", type=int, default=60,
-                    help="stop before the document that would exceed this many model calls (default 60)")
+    ap.add_argument("--max-windows-total", type=int, default=120,
+                    help="stop before the document that would exceed this many model calls, "
+                         "both arms counted (default 120)")
     ap.add_argument("--dry-run", action="store_true", help="group sizes and length buckets only; no model call")
     args = ap.parse_args()
 
     out = silence_everything()
     stage = "at-load"           # where a failure happened: a fixed word, since its message is never printed
     try:
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src" / "backend"))
+        here = Path(__file__).resolve().parent
+        sys.path.insert(0, str(here.parent / "src" / "backend"))
         drop_log_sinks()
         for header_line in HEADER:
             out.line(header_line)
+        prompts = json.loads((here / "extraction-cases" / "meter-baseline-prompt.json").read_text(encoding="utf-8"))
         total, chosen, docs = await load(limit=args.limit, seed=args.seed, with_text=not args.dry_run)
         drop_log_sinks()
         stage = "at-selection"
@@ -519,7 +729,8 @@ async def main() -> int:
             out.line("dry-run", "nothing-was-called")
             return 0
         stage = "at-run"
-        await run(docs, _extract, out, max_windows_total=args.max_windows_total, count_windows=_count_windows)
+        await run(docs, _extract, make_baseline(prompts), out,
+                  max_windows_total=args.max_windows_total, count_windows=_count_windows)
         return 0
     except BaseException as exc:
         out.line("run-failed", stage, ("error", error_class(exc)))

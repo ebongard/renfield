@@ -496,15 +496,26 @@ database and model settings), runs `SchichtAExtractor._extract_llm` per document
 - **Text:** the stored top-level chunks joined (`document_contact_points.document_text`). The ingest hook itself
   sees the processor's `field_text`, which is not stored — the chunks are the closest stored form.
 - **Selection** (`--limit`, default 24; `--seed`): A = documents with a stored meter-like fact (at most 12), B = the
-  longest texts over 12,000 characters (at most 6), C = random others. `--max-windows-total` (default 60) bounds the
-  model calls; `--dry-run` prints group sizes and length buckets only.
-- **What it counts:** per document windows, failed windows, stated language, seconds, meters and readings; the
-  GROUNDING of the result — meter ids and printed reading values that occur verbatim in the text (whitespace and case
-  ignored), reading dates found as ISO or dd.mm.yyyy (a lower bound: a date printed in words is not found); the
-  AGREEMENT with the stored meter numbers; and per family the stored against the new number of facts. Stored facts
-  are those of the old prompt at ingest over the first 12,000 characters, so a long document gains facts. The
-  closing line carries the three numbers that decide: ungrounded meters, ungrounded readings, and families where the
-  new run yields fewer facts than are stored.
+  longest texts over 12,000 characters (at most 6), C = random others. `--max-windows-total` (default 120) bounds the
+  model calls of BOTH arms; `--dry-run` prints group sizes and length buckets only.
+- **Two arms on the same text.** `stored` alone cannot say what a prompt change cost: it mixes the old prompt, the
+  processor's text and the model of the ingest day. So each document runs twice, same client and options: `new` =
+  the extractor as it is, `old` = the system prompt of `origin/main` (`bin/extraction-cases/meter-baseline-prompt.json`),
+  one call over the first 12,000 characters. Families print as `stored/old/new`; the verdict compares new against old.
+- **What it counts:** per document windows, failed windows, the language the PROMPT was sent in
+  (`detect_document_language`, as at ingest) next to the one the model stated (mismatches counted), seconds in total
+  and of the slowest call. Per arm: facts, obligations, and per model answer whether it was JSON as sent, salvaged
+  by the parser, empty or unusable, and how many entries it held. For the new arm: meters and readings, readings
+  without normalized form BY REASON (the extractor's own `reading_ambiguous` / `reading_contradiction` /
+  `reading_malformed`, kept on `ExtractionRun.unreadable_readings`; readings the model sent without `meter` or
+  without `reading`); the GROUNDING — meter ids and printed reading values that occur verbatim in the text
+  (whitespace and case ignored), reading dates found as ISO or dd.mm.yyyy (a lower bound). LIKE-FOR-LIKE: meter
+  numbers and reading-like facts of BOTH arms counted by family whatever the label, and how many are grounded.
+  STORED METERS: found again by either arm; a missed one split by whether its value is still in today's text (if
+  not, the text differs from ingest and the miss is not the prompt's); a new id split by grounded and by equal to a
+  stored one once only letters and digits remain.
+- **The closing line** (`DECIDES`): ungrounded meters and readings of the new arm, families where new < old, documents
+  where new is empty and old is not, and the grounded meter numbers of old and new side by side.
 
 ```bash
 kubectl exec -n <namespace> <backend-pod> -- sh -c \

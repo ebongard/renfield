@@ -1,12 +1,14 @@
 """`bin/measure-meter-facts-live.py` runs over REAL documents — so its report
 must not be able to carry content. These tests prove the output rule with
 marker strings in every field a model, a document or a database row could
-fill, plus the family mapping, the grounding counts and the selection.
+fill, plus the family mapping, the grounding and reason counts, the two arms,
+the answer classification and the selection.
 
-Pure: fakes for the extractor and the documents, no database, no model.
+Pure: fakes for both arms and the documents, no database, no model.
 """
 import asyncio
 import importlib.util
+import json
 import re
 import subprocess
 import sys
@@ -38,15 +40,24 @@ def _reading(value, **fields):
     return _fact("zaehlerstand", value, normalized=compose_reading(value, language="de", **fields))
 
 
-def _result(facts, **extra):
-    base = dict(facts=facts, windows=1, failed_windows=0, language="de", seconds=1.4, error=None)
-    return SimpleNamespace(**{**base, **extra})
+def _call(**counts):
+    base = dict.fromkeys(live.ANSWER_KEYS, 0) | {"calls": 1, "answer_json": 1, "sec": 1.0,
+                                                 "raw_readings": 0, "raw_no_meter": 0, "raw_no_number": 0}
+    return base | counts
 
 
-def _run(docs, extract, **kwargs):
+def _arm(facts, **extra):
+    base = dict(facts=facts, calls=[_call()], windows=1, failed_windows=0, language="de")
+    return live.Arm(**{**base, **extra})
+
+
+def _run(docs, extract, baseline=None, **kwargs):
+    async def _old(_body, _lang):
+        return _arm([])
+
     lines: list[str] = []
-    asyncio.run(live.run(docs, extract, live.Out(lines.append),
-                         max_windows_total=kwargs.get("budget", 60),
+    asyncio.run(live.run(docs, extract, baseline or _old, live.Out(lines.append),
+                         max_windows_total=kwargs.get("budget", 120),
                          count_windows=kwargs.get("count_windows", lambda _text: 1)))
     return "".join(lines)
 
@@ -58,10 +69,10 @@ def _run(docs, extract, **kwargs):
 
 class TestOutputRule:
     def test_no_marker_from_any_field_reaches_the_report(self):
-        """Markers in the document text, in every field of the new and of the
-        stored facts, in the stated language and in an exception's message and
-        arguments. None of them may appear; neither may any digit run of the
-        meter id, the reading, the date or the amount."""
+        """Markers in the document text, in every field of the new, the old and
+        the stored facts, in the stated language, in the reason counters and in
+        an exception's message. None may appear; neither may any digit run of
+        the meter id, the reading, the date or the amount."""
         text = (f"{MARK}-Firma {MARK}straße 77123\nZähler {MARK}-9988776655\n"
                 f"Stand am 31.12.2024: 54.321,5 kWh\nBetrag 4.711,99 EUR\n")
         new = [
@@ -73,26 +84,35 @@ class TestOutputRule:
             _fact("gesamtbetrag", "4.711,99 EUR"),
             _fact("zahlung", f"{MARK} bis 15.01.2025", "obligation"),
         ]
+        old = [_fact(f"zaehlernummer_{MARK}", f"{MARK}-9988776655", "identifier"),
+               _fact(f"zaehlerstand_neu_{MARK}", "54.321,5 kWh")]
         stored = [_fact(f"zaehlernummer_{MARK}", f"{MARK}-1122334455", "identifier"),
                   _fact(f"aussteller_{MARK}", f"{MARK} GmbH")]
 
         async def extract(body, lang):
             if MARK + "-boom" in body:
                 raise ValueError(f"{MARK} could not parse 9988776655 in {body!r}")
-            return _result(new, language=f"{MARK}-lang", windows=2)
+            return _arm(new, language=f"{MARK}-lang", windows=2,
+                        reasons={"reading_ambiguous": 1, f"reading_{MARK}": 2},
+                        error=live.error_class(KeyError(MARK)))
 
-        docs = [live.Doc(group="A", chars=len(text), text=text, stored=stored),
+        async def baseline(_body, _lang):
+            return _arm(old)
+
+        docs = [live.Doc(group="A", chars=len(text), text=text, stored=stored, lang=f"{MARK}"),
                 live.Doc(group="B", chars=30_000, text=f"{MARK}-boom {text}", stored=stored),
                 live.Doc(group="C", chars=0, text="  ", stored=stored)]
-        report = _run(docs, extract)
+        report = _run(docs, extract, baseline)
 
         assert MARK not in report and MARK.lower() not in report.lower()
         for digits in ("9988776655", "1122334455", "54321", "54.321", "4711", "4.711", "3141",
                        "2024", "2025", "31.12", "77123"):
             assert digits not in report, digits
         # ... and it is not empty-handed: the counts are there
-        assert "doc=1 group=A len=0-12k windows=2 failed=0 lang=other sec=1 error=none" in report
-        assert "meters=1 readings=1 norm=1 no_norm=0 own_meter=1" in report
+        assert "doc=1 group=A len=0-12k prompt_lang=other lang=other windows=2 failed=0 sec=2" in report
+        assert "| new error=KeyError new_facts=6 new_obligations=1" in report
+        assert "| meters meters=1 readings=1 norm=1 no_norm=0 reading_ambiguous=1" in report
+        assert "reading_other=2" in report
         assert "doc=2 group=B len=24-60k run-failed error=ValueError" in report
         assert "doc=3 group=C len=0-12k empty-text" in report
         assert report.rstrip().endswith("done")
@@ -101,7 +121,7 @@ class TestOutputRule:
         """The rule read the other way round: every token of a full report is
         an integer or built from the fixed vocabulary of the script."""
         async def extract(_body, _lang):
-            return _result([_fact("zaehlernummer", "X-1", "identifier", "X-1"), _fact(f"{MARK}", "v")])
+            return _arm([_fact("zaehlernummer", "X-1", "identifier", "X-1"), _fact(f"{MARK}", "v")])
 
         report = _run([live.Doc(group="A", chars=10, text="Zähler X-1", stored=[])], extract)
         allowed = set(live.FIXED) | {"yes", "no", "group"}
@@ -121,9 +141,9 @@ class TestOutputRule:
 
     def test_out_accepts_what_the_rule_names(self):
         lines: list[str] = []
-        live.Out(lines.append).line(("doc", 3), ("lang", "de"), ("verbrauch", 2, 5), True,
+        live.Out(lines.append).line(("doc", 3), ("lang", "de"), ("verbrauch", 2, 3, 5), True,
                                     ("error", live.error_class(KeyError(MARK))))
-        assert lines == ["doc=3 lang=de verbrauch=2/5 yes error=KeyError\n"]
+        assert lines == ["doc=3 lang=de verbrauch=2/3/5 yes error=KeyError\n"]
 
     def test_error_class_is_the_class_name_only(self):
         assert live.error_class(RuntimeError(f"{MARK} 4711")) == "RuntimeError"
@@ -153,6 +173,58 @@ raise RuntimeError("{MARK}-uncaught")
         assert done.stdout == "doc=1 done\n"
         assert done.stderr == ""
         assert done.returncode == 1
+
+
+# ---------------------------------------------------------------------------
+# Answers: JSON / salvaged / empty / unusable, counted by a client in front
+# ---------------------------------------------------------------------------
+
+
+def _parse(raw):
+    """Stands in for the extractor's parser: strips a fence, else gives up."""
+    text = raw.strip()
+    if text.startswith("```"):
+        text = text.strip("`").removeprefix("json")
+    return json.loads(text)
+
+
+class TestAnswers:
+    def test_json_as_sent(self):
+        raw = json.dumps({"facts": [{"kind": "zaehlerstand", "value": "1"},
+                                    {"kind": "zaehlerstand", "value": "2", "meter": "M", "reading": 2},
+                                    {"kind": "aussteller"}],
+                          "obligations": [{}]})
+        counts = live.classify_answer(raw, _parse)
+        assert (counts["answer_json"], counts["answer_salvaged"], counts["raw_facts"],
+                counts["raw_obligations"]) == (1, 0, 3, 1)
+        assert (counts["raw_readings"], counts["raw_no_meter"], counts["raw_no_number"]) == (2, 1, 1)
+
+    def test_salvaged_empty_and_unusable(self):
+        assert live.classify_answer('```json\n{"facts": []}\n```', _parse)["answer_salvaged"] == 1
+        assert live.classify_answer("   ", _parse)["answer_empty"] == 1
+        unusable = live.classify_answer(f"{MARK} kein JSON", _parse)
+        assert unusable["answer_unparsed"] == 1 and unusable["answer_json"] == 0
+        assert live.classify_answer("[1, 2]", _parse)["answer_unparsed"] == 1   # JSON, but not an object
+
+    def test_counting_client_keeps_numbers_only(self):
+        class _Client:
+            def __init__(self, answers):
+                self.answers = list(answers)
+
+            async def chat(self, **_kwargs):
+                answer = self.answers.pop(0)
+                if isinstance(answer, Exception):
+                    raise answer
+                return SimpleNamespace(content=answer)
+
+        client = live.CountingClient(_Client([f'{{"facts": [{{"kind": "{MARK}"}}]}}', TimeoutError(MARK)]),
+                                     parse=_parse, content=lambda r: r.content)
+        asyncio.run(client.chat(model="m"))
+        with pytest.raises(TimeoutError):
+            asyncio.run(client.chat(model="m"))
+        assert [c["raw_facts"] for c in client.calls] == [1, 0]
+        assert [c["call_failed"] for c in client.calls] == [0, 1]
+        assert MARK not in repr(client.calls)               # the answer itself is not kept
 
 
 # ---------------------------------------------------------------------------
@@ -200,27 +272,31 @@ class TestFamily:
 
 
 # ---------------------------------------------------------------------------
-# Grounding and agreement
+# Grounding, reasons, agreement, the two arms
 # ---------------------------------------------------------------------------
 
 _TEXT = ("Stadtwerke Beispielstadt GmbH\nZählernummer: 1ESY 1100 456789\n"
          "Zählerstand am 01.01.2024: 12.480,0 kWh\nZählerstand am 2024-12-31: 15.912,0 kWh\n"
          "Verbrauch: 3.432,0 kWh\n")
+_METER = "1ESY1100456789"
 
 
 def _grounded_facts():
-    meter = "1ESY1100456789"
     return [
-        _fact("zaehlernummer", "1ESY 1100 456789", "identifier", meter),
-        _reading("12.480,0", meter=meter, unit="kWh", reading_date=date(2024, 1, 1), role="start"),
-        _reading("15.912,0", meter=meter, unit="kWh", reading_date=date(2024, 12, 31), role="end"),
+        _fact("zaehlernummer", "1ESY 1100 456789", "identifier", _METER),
+        _reading("12.480,0", meter=_METER, unit="kWh", reading_date=date(2024, 1, 1), role="start"),
+        _reading("15.912,0", meter=_METER, unit="kWh", reading_date=date(2024, 12, 31), role="end"),
         _fact("verbrauch_strom", "3.432,0 kWh"),
     ]
 
 
-class TestMeasure:
+def _measure(new_facts, old_facts=(), stored=(), text=_TEXT, **new_extra):
+    return live.measure(text, _arm(list(new_facts), **new_extra), _arm(list(old_facts)), list(stored))
+
+
+class TestGrounding:
     def test_everything_printed_in_the_text_is_grounded(self):
-        row = live.measure(_TEXT, _grounded_facts(), [])
+        row = _measure(_grounded_facts())
         assert (row["meters"], row["readings"], row["norm"], row["no_norm"], row["own_meter"]) == (1, 2, 2, 0, 2)
         assert (row["grounded_meters"], row["grounded_values"]) == (1, 2)
         assert (row["dates_found"], row["dates_stated"]) == (2, 2)     # dd.mm.yyyy and ISO
@@ -228,54 +304,121 @@ class TestMeasure:
 
     def test_whitespace_and_case_do_not_matter(self):
         text = _TEXT.replace("1ESY 1100 456789", "1esy1100 4567 89").replace("12.480,0", "12.480, 0")
-        row = live.measure(text, _grounded_facts(), [])
+        row = _measure(_grounded_facts(), text=text)
         assert (row["grounded_meters"], row["grounded_values"]) == (1, 2)
 
     def test_what_is_not_in_the_text_is_ungrounded(self):
-        """Negative control: an invented meter, an invented reading, an invented
-        date — each counted, none grounded."""
+        """Negative control: an invented meter, reading and date."""
         facts = [
             _fact("zaehlernummer", "9ZZZ0000000001", "identifier", "9ZZZ0000000001"),
             _reading("77.777,7", meter="9ZZZ0000000001", unit="kWh",
                      reading_date=date(2023, 6, 30), role="end"),
-            _reading("12.480,0", meter="1ESY1100456789", unit="kWh",
-                     reading_date=date(2024, 1, 1), role="start"),
+            _reading("12.480,0", meter=_METER, unit="kWh", reading_date=date(2024, 1, 1), role="start"),
         ]
-        row = live.measure(_TEXT, facts, [])
+        row = _measure(facts)
         assert (row["meters"], row["grounded_meters"], row["ungrounded_meters"]) == (1, 0, 1)
         assert (row["readings"], row["grounded_values"], row["ungrounded_readings"]) == (2, 1, 1)
         assert (row["dates_found"], row["dates_stated"]) == (1, 2)
-        assert row["own_meter"] == 1               # the second reading names a meter without a number fact
+        assert row["own_meter"] == 1
 
     def test_a_date_printed_in_words_is_not_found(self):
-        """The stated limit: only ISO and dd.mm.yyyy are looked for."""
         facts = [_reading("2,345", meter="G4", reading_date=date(2024, 5, 31), role="end")]
-        row = live.measure("Latest reading on 31 May 2024: 2,345 m3 - meter G4", facts, [])
+        row = _measure(facts, text="Latest reading on 31 May 2024: 2,345 m3 - meter G4")
         assert (row["grounded_values"], row["dates_found"], row["dates_stated"]) == (1, 0, 1)
 
-    def test_reading_without_normalized_form_is_counted_apart(self):
-        facts = [_fact("zaehlerstand", "12.480,0", normalized=None)]
-        row = live.measure(_TEXT, facts, [])
-        assert (row["readings"], row["norm"], row["no_norm"], row["grounded_values"]) == (1, 0, 1, 1)
 
-    def test_agreement_with_the_stored_meter_numbers(self):
+class TestReasons:
+    def test_reasons_come_from_the_extractor_and_the_raw_answer(self):
+        facts = [_fact("zaehlerstand", "12.480,0", normalized=None),
+                 _fact("zaehlerstand", "15.912,0", normalized=None)]
+        row = _measure(facts, reasons={"reading_ambiguous": 1, "reading_contradiction": 1},
+                       calls=[_call(raw_readings=2, raw_no_meter=2, raw_no_number=1)])
+        assert (row["readings"], row["norm"], row["no_norm"], row["grounded_values"]) == (2, 0, 2, 2)
+        assert (row["reading_ambiguous"], row["reading_contradiction"], row["reading_malformed"],
+                row["reading_other"]) == (1, 1, 0, 0)
+        assert (row["raw_readings"], row["raw_no_meter"], row["raw_no_number"]) == (2, 2, 1)
+
+    def test_stored_meter_missed_is_split_by_whether_the_text_still_has_it(self):
         stored = [_fact("zaehlernummer_strom", "1ESY 1100 456789", "identifier"),
-                  _fact("zaehlernummer_gas", "7GMT0098765", "identifier"),
+                  _fact("zaehlernummer_gas", "7GMT0098765", "identifier"),     # not in today's text
+                  _fact("zaehlernummer", "1ESY1100456789X", "identifier"),     # not in the text either
                   _fact("kundennummer", "60031942", "identifier")]
-        facts = [*_grounded_facts(), _fact("zaehlernummer", "8NEW111", "identifier", "8NEW111")]
-        row = live.measure(_TEXT, facts, stored)
-        assert (row["stored_meters"], row["refound"], row["new_ids"]) == (2, 1, 1)
+        facts = [_fact("zaehlernummer", "Stadtwerke", "identifier", "Stadtwerke")]   # grounded, new
+        row = _measure(facts, stored=stored)
+        assert (row["stored_meters"], row["refound"]) == (3, 0)
+        assert (row["stored_missed_in_text"], row["stored_missed_not_in_text"]) == (1, 2)
+        assert (row["new_ids"], row["new_ids_grounded"], row["new_ids_alnum_stored"]) == (1, 1, 0)
 
-    def test_families_stored_against_new(self):
-        stored = [_fact("verbrauch_strom", "3.432,0 kWh"), _fact("arbeitspreis", "34,10 ct"),
-                  _fact("grundpreis", "142,80 EUR"), _fact("aussteller", "Stadtwerke Beispielstadt GmbH"),
-                  _fact("zaehlerstand_alt", "12.480,0 kWh")]
-        row = live.measure(_TEXT, _grounded_facts(), stored)
-        assert row["old_families"]["preis"] == 2 and row["new_families"]["preis"] == 0
-        assert row["old_families"]["verbrauch"] == row["new_families"]["verbrauch"] == 1
-        # preis and aussteller are below; the meter families never count here
-        assert row["families_new_below_stored"] == 2
-        assert live.measure(_TEXT, _grounded_facts(), [])["families_new_below_stored"] == 0
+    def test_new_id_equal_to_a_stored_one_apart_from_punctuation(self):
+        stored = [_fact("zaehlernummer", "1ESY-1100-456789", "identifier")]
+        row = _measure(_grounded_facts(), stored=stored)
+        assert (row["refound"], row["new_ids"], row["new_ids_alnum_stored"]) == (0, 1, 1)
+
+
+class TestArms:
+    def test_like_for_like_counts_drifting_old_labels_as_meters(self):
+        old = [_fact("zaehlernummer_strom", "1ESY 1100 456789", "identifier"),
+               _fact("zaehler_nr_gas", "9ZZZ1"),                                # not in the text
+               _fact("zaehlerstand_neu", "15.912,0 kWh"),                       # value carries the unit
+               _fact("zaehlerstand_alt", "12.480,0")]
+        row = _measure(_grounded_facts(), old)
+        assert (row["old_like_meters"], row["old_like_meters_grounded"]) == (2, 1)
+        assert (row["new_like_meters"], row["new_like_meters_grounded"]) == (1, 1)
+        assert (row["old_like_readings"], row["old_like_readings_grounded"]) == (2, 2)
+        assert (row["new_like_readings"], row["new_like_readings_grounded"]) == (2, 2)
+
+    def test_families_three_columns_and_new_below_old(self):
+        stored = [_fact("arbeitspreis", "34,10 ct"), _fact("aussteller", "x"), _fact("aussteller", "y")]
+        old = [_fact("verbrauch_strom", "3.432,0 kWh"), _fact("arbeitspreis", "34,10 ct"),
+               _fact("grundpreis", "142,80 EUR"), _fact("aussteller", "Stadtwerke Beispielstadt GmbH")]
+        row = _measure(_grounded_facts(), old, stored)
+        assert (row["fam_stored"]["preis"], row["fam_old"]["preis"], row["fam_new"]["preis"]) == (1, 2, 0)
+        assert row["new_below_old"] == 2            # preis, aussteller; verbrauch is equal
+        assert row["new_below_stored"] == 2         # preis, aussteller
+        assert _measure(_grounded_facts(), _grounded_facts())["new_below_old"] == 0   # control
+
+    def test_near_empty_new_against_a_full_old_is_a_number(self):
+        full = [_fact(f"k{i}", "v") for i in range(10)]
+        assert (_measure([], full)["new_empty_old_not"], _measure([], full)["new_under_half_old"]) == (1, 1)
+        few = _measure(full[:4], full)
+        assert (few["new_empty_old_not"], few["new_under_half_old"]) == (0, 1)
+        same = _measure(full, full)
+        assert (same["new_empty_old_not"], same["new_under_half_old"]) == (0, 0)
+        assert _measure([], [])["new_empty_old_not"] == 0          # nothing in both: not this defect
+
+    def test_arm_counts_and_slowest_call(self):
+        row = live.measure(_TEXT,
+                           _arm([_fact("zahlung", "x", "obligation")],
+                                calls=[_call(sec=3.4, raw_facts=1), _call(sec=40.6, answer_json=0, answer_empty=1)]),
+                           _arm([], calls=[_call(sec=2.0, answer_json=0, answer_salvaged=1)],
+                                error=live.error_class(ValueError())), [])
+        assert (row["new_facts"], row["new_obligations"], row["new_calls"], row["new_answer_empty"]) == (1, 1, 2, 1)
+        assert (row["old_error"], row["old_answer_salvaged"], row["old_facts"]) == (1, 1, 0)
+        assert (row["sec"], row["sec_max"]) == (46, 41)
+
+    def test_prompt_language_and_mismatch(self):
+        async def extract(_body, _lang):
+            return _arm([], language="pt")
+
+        docs = [live.Doc(group="C", chars=10, text="Rechnung", lang="de"),
+                live.Doc(group="C", chars=10, text="Rechnung", lang="de")]
+        report = _run(docs, extract)
+        assert "prompt_lang=de lang=pt" in report
+        assert "lang_mismatch=2" in report
+
+    def test_both_arms_see_the_same_text_old_after_new(self):
+        seen: list[tuple[str, str]] = []
+
+        async def extract(body, lang):
+            seen.append(("new", body))
+            return _arm([])
+
+        async def baseline(body, lang):
+            seen.append(("old", body))
+            return _arm([])
+
+        _run([live.Doc(group="A", chars=8, text="Text 1 x")], extract, baseline)
+        assert seen == [("new", "Text 1 x"), ("old", "Text 1 x")]
 
 
 # ---------------------------------------------------------------------------
@@ -334,26 +477,36 @@ class TestSelect:
 
 
 class TestBudget:
-    def test_run_stops_before_the_document_that_exceeds_the_budget(self):
-        calls: list[int] = []
+    def test_budget_counts_both_arms(self):
+        calls: list[str] = []
 
-        async def extract(body, _lang):
-            calls.append(len(body))
-            return _result([], windows=3)
+        async def extract(_body, _lang):
+            calls.append("new")
+            return _arm([], windows=3)
+
+        async def baseline(_body, _lang):
+            calls.append("old")
+            return _arm([])
 
         docs = [live.Doc(group="B", chars=30_000, text="x" * 10) for _ in range(4)]
-        report = _run(docs, extract, budget=7, count_windows=lambda _text: 3)
-        assert len(calls) == 2
-        assert "window-budget-reached windows_used=6 budget=7 not_run=2" in report
-        assert "model-calls windows_used=6 budget=7" in report
+        report = _run(docs, extract, baseline, budget=9, count_windows=lambda _text: 3)
+        assert calls == ["new", "old", "new", "old"]          # 3 + 1 per document
+        assert "window-budget-reached windows_used=8 budget=9 not_run=2" in report
+        assert "model-calls windows_used=8 budget=9" in report
         assert "total overall documents=2 windows=6" in report
 
-    def test_closing_line_carries_the_three_numbers(self):
+    def test_closing_line_compares_new_against_old(self):
         async def extract(_body, _lang):
-            return _result([_fact("zaehlernummer", "9ZZZ1", "identifier", "9ZZZ1"),
-                            _reading("77.777,7", meter="9ZZZ1", role="end")])
+            return _arm([_fact("zaehlernummer", "9ZZZ1", "identifier", "9ZZZ1"),
+                         _reading("77.777,7", meter="9ZZZ1", role="end")])
 
-        stored = [_fact("verbrauch_strom", "3.432,0 kWh")]
+        async def baseline(_body, _lang):
+            return _arm([_fact("zaehlernummer_strom", "1ESY 1100 456789", "identifier"),
+                         _fact("verbrauch_strom", "3.432,0 kWh")])
+
+        stored = [_fact("arbeitspreis", "34,10 ct")]           # below stored, NOT below old
         docs = [live.Doc(group="A", chars=len(_TEXT), text=_TEXT, stored=stored) for _ in range(2)]
-        report = _run(docs, extract)
-        assert "DECIDES ungrounded_meters=2 ungrounded_readings=2 families_new_below_stored=2" in report
+        report = _run(docs, extract, baseline)
+        assert ("DECIDES ungrounded_meters=2 ungrounded_readings=2 new_below_old=2 new_empty_old_not=0 "
+                "old_like_meters_grounded=2 new_like_meters_grounded=0") in report
+        assert "new_below_stored=2" in report

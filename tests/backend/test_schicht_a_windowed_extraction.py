@@ -195,6 +195,7 @@ class TestDocumentLanguage:
         assert extractor.last_run.document_language is None
         assert result.facts[0].value == "12.345 kWh" and result.facts[0].normalized_value is None
         assert extractor.last_run.readings_without_normalized_form == 1
+        assert extractor.last_run.unreadable_readings == {"reading_ambiguous": 1}   # the reason, as a count
 
     async def test_language_is_decided_once_by_the_first_window_stating_it(self):
         model = _Model([{"document_language": "en", "facts": []},

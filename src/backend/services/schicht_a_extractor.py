@@ -25,7 +25,7 @@ from __future__ import annotations
 import asyncio
 import re
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -160,6 +160,9 @@ class ExtractionRun:
     duplicates: int = 0
     dropped_over_caps: int = 0
     readings_without_normalized_form: int = 0
+    # The same number by reason: reading_ambiguous / reading_contradiction /
+    # reading_malformed -> count.
+    unreadable_readings: dict[str, int] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
@@ -426,6 +429,7 @@ class SchichtAExtractor:
         }
         if unreadable:
             run.readings_without_normalized_form = sum(unreadable.values())
+            run.unreadable_readings = dict(unreadable)
             logger.warning(
                 f"Schicht A: meter reading(s) stored without a normalized form: {unreadable} "
                 f"(document language: {run.document_language or 'not stated'})"
