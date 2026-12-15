@@ -724,3 +724,8 @@ data:
   # hier ist Vorbereitung, damit das ERSTE Meeting nicht auf `medium` laeuft —
   # keine Verbesserung eines Bestands.
   MEETING_WHISPER_MODEL: "large-v3-turbo"
+  # Plugin-Seiten (docs/PLUGIN_UI.md): die Oberflaeche laedt die Seite eines
+  # Plugins, das die Instanz ueber PLUGIN_MODULES laedt, zur Laufzeit nach.
+  # Welche Plugins das sind, steht im Secret `renfield-env-private`; ohne
+  # Plugin mit Seite aendert der Schalter nichts. Eingeschaltet 2026-12-15.
+  PLUGIN_UI_ENABLED: "true"
