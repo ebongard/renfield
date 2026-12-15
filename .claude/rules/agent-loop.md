@@ -68,6 +68,11 @@ Loaded only when `agent_service.py`, `prompts/agent.yaml` or the chat handler is
 - 🛑 `AGENT_PRESELECT_PROMPT_DUMP` (dunkel) gibt den VOLLEN Prompt aus — eigener Schalter, nicht `LOG_LEVEL=DEBUG`:
   die Senke ist global und einstufig, ein DEBUG-Lauf schriebe auch gespeicherte Nachrichten mit. Der Prompt trägt
   die Nachricht ungekürzt.
+- 🛑 `AGENT_PROMPT_DUMP_DIR` + `AGENT_PROMPT_DUMP_SESSION_PREFIX` (#1793, `services/agent_prompt_dump.py`) schreiben
+  die VOLLE Anfrage jedes Agenten-LLM-Aufrufs in eine Datei, nie ins Protokoll. Jede Aufrufstelle baut EIN
+  kwargs-Dict und gibt dasselbe Objekt an `maybe_dump` und an `client.chat(**…)` — ein neuer Aufruf in der
+  Schleife bekommt beides, sonst fehlt er im Mitschnitt (`test_agent_prompt_dump_loop.py` zählt Dateien gegen
+  Aufrufe). Leeres Präfix = nichts.
 - 🛑 Ein `hint` darf kein fremdes Gebiet beanspruchen. In der Rolle `general` (`mcp_servers: null`,
   `internal_tools: null`, zugleich Rückfall des Routers) liegen ALLE Werkzeuge in einer Liste; ein Rollenzaun aus
   `agent_roles.yaml` greift dort nicht. Ein unbedingtes „<Wort> heißt immer X" zieht die Geschwister mit herein.
