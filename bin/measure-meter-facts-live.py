@@ -136,7 +136,7 @@ NEW_LINE = tuple(f"new_{key}" for key in ("error", *ARM_KEYS))
 OLD_LINE = tuple(f"old_{key}" for key in ("error", *ARM_KEYS))
 METER_LINE = (
     "meters", "readings", "norm", "no_norm", "reading_ambiguous", "reading_contradiction",
-    "reading_malformed", "reading_other", "raw_readings", "raw_no_meter", "raw_no_number", "own_meter",
+    "reading_malformed", "reading_split_number", "reading_several_numbers", "reading_other", "raw_readings", "raw_no_meter", "raw_no_number", "own_meter",
     "grounded_meters", "ungrounded_meters", "grounded_values", "ungrounded_readings",
     "dates_found", "dates_stated",
 )
@@ -428,7 +428,8 @@ def measure(text: str, new: Arm, old: Arm, stored: list) -> dict[str, Any]:
     fam_new, fam_old, fam_stored = _families(facts), _families(list(old.facts)), _families(stored)
     grounded_meters = sum(1 for key in meter_ids if key in haystack)
     grounded_values = sum(1 for f in reading_facts if _ws(f.value) and _ws(f.value) in haystack)
-    known = ("reading_ambiguous", "reading_contradiction", "reading_malformed")
+    known = ("reading_ambiguous", "reading_contradiction", "reading_malformed", "reading_split_number",
+             "reading_several_numbers")
     seconds = [float(call.get("sec", 0.0)) for call in [*new.calls, *old.calls]]
 
     row: dict[str, Any] = {

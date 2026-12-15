@@ -72,7 +72,9 @@ MEDIA: frozenset[str] = frozenset(_MEDIUM_ALIASES.values())
 
 # How a printed reading could be read (third element of :func:`read_printed`).
 READ_OK = "ok"
-READ_MALFORMED = "malformed"          # no leading number, or impossible grouping
+READ_MALFORMED = "malformed"          # no number at all, or impossible grouping
+READ_SPLIT_NUMBER = "split_number"    # a blank inside the number ("12 345,6"): which part is it?
+READ_SEVERAL_NUMBERS = "several_numbers"  # a label in front and more than one number behind it
 READ_AMBIGUOUS = "ambiguous"          # decimal or thousands, and nothing decides
 READ_CONTRADICTION = "contradiction"  # the language rule and the model's number disagree
 
@@ -88,6 +90,14 @@ _MAX_METER_ID_LEN = 64
 _MAX_UNIT_LEN = 12
 
 _LEADING_NUMBER_RE = re.compile(r"^\s*(\d+(?:[.,]\d+)*)\s*(.*)$", re.DOTALL)
+# A label in front of the number ("Stand: 4567", "Zählerstand neu 12.345,6"):
+# no digit and no sign in it. Taken only when the value holds ONE number.
+_LABELLED_NUMBER_RE = re.compile(r"^([^\d]*?)(\d+(?:[.,]\d+)*)\s*(.*)$", re.DOTALL)
+_NUMBER_TOKEN_RE = re.compile(r"\d+(?:[.,]\d+)*")
+_SIGNS = ("-", "+", "\u2212", "\u2013")
+# "12 345,6": a blank as the thousands mark -- 1-3 digits, a blank, exactly 3 digits.
+_BLANK_GROUP_HEAD_RE = re.compile(r"^\d{1,3}$")
+_BLANK_GROUP_TAIL_RE = re.compile(r"^\d{3}(?!\d)")
 _PLAIN_DECIMAL_RE = re.compile(r"^\d+(?:\.\d+)?$")
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _GROUPED_RE = re.compile(r"^\d{1,3}(?:[.,]\d{3})+$")
@@ -214,8 +224,12 @@ def read_printed(
 ) -> tuple[Decimal | None, str | None, str]:
     """``(value, unit printed behind it, how it was read)`` for a reading as printed.
 
-    The value must START with the number. An unambiguous print is read as it
-    stands, whatever the language. An ambiguous separator is decided by the
+    The value starts with the number, or with a label ("Stand: 4567") followed
+    by the ONLY number in it -- with a label and several numbers ("Stand 2024:
+    12.345") nothing says which one is the reading. A blank inside the number
+    ("12 345,6") is refused, not read as its first part. A sign in front makes
+    it no reading. An unambiguous print is read as it stands, whatever the
+    language. An ambiguous separator is decided by the
     document language where its convention is fixed here; a numeric ``hint``
     that says otherwise makes it a contradiction, not a choice between the
     two. Without such a language the ``hint`` decides, and only when it equals
@@ -224,13 +238,21 @@ def read_printed(
     if not isinstance(printed, str):
         return None, None, READ_MALFORMED
     m = _LEADING_NUMBER_RE.match(printed)
-    if not m:
+    labelled = None if m else _LABELLED_NUMBER_RE.match(printed)
+    if m:
+        token, rest = m.group(1), m.group(2)
+    elif labelled and not labelled.group(1).rstrip().endswith(_SIGNS):
+        token, rest = labelled.group(2), labelled.group(3)
+    else:
         return None, None, READ_MALFORMED
-    token = m.group(1)
+    if _BLANK_GROUP_HEAD_RE.match(token) and _BLANK_GROUP_TAIL_RE.match(rest):
+        return None, None, READ_SPLIT_NUMBER
+    if labelled and len(_NUMBER_TOKEN_RE.findall(printed)) > 1:
+        return None, None, READ_SEVERAL_NUMBERS
     candidates = _candidates(token)
     if not candidates:
         return None, None, READ_MALFORMED
-    unit = _clean_unit(m.group(2))
+    unit = _clean_unit(rest)
     if len(candidates) == 1:
         return candidates[0], unit, READ_OK
     as_decimal, as_thousands = candidates

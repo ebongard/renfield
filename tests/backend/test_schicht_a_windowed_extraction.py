@@ -240,6 +240,18 @@ class TestMappingLanguage:
             ("12.345", None), ("12.346", "reading=12346;role=unknown"), ("siehe Anlage", None)]
         assert stats == {"reading_contradiction": 1, "reading_malformed": 1}
 
+    def test_labelled_value_is_read_split_and_several_numbers_are_counted(self):
+        stats: dict[str, int] = {}
+        facts = _facts_from_payload({"document_language": "de", "facts": [
+            _fact("zaehlerstand", "Stand neu: 12.345,6 kWh", meter="S-1"),   # no `reading` sent
+            _fact("zaehlerstand", "12 345,6 kWh"),
+            _fact("zaehlerstand", "am 31.12.2024: 15.912,0 kWh"),
+        ]}, stats=stats)
+        assert [f.normalized_value for f in facts] == [
+            "meter=S-1;reading=12345.6;unit=kWh;role=unknown", None, None]
+        assert [f.value for f in facts][1:] == ["12 345,6 kWh", "am 31.12.2024: 15.912,0 kWh"]  # verbatim
+        assert stats == {"reading_split_number": 1, "reading_several_numbers": 1}
+
     @pytest.mark.parametrize("language", ["fr", "xx", 7, None])
     def test_unknown_language_is_the_strict_rule(self, language):
         stats: dict[str, int] = {}

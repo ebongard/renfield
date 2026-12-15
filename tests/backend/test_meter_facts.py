@@ -16,6 +16,8 @@ from services.meter_facts import (
     READ_CONTRADICTION,
     READ_MALFORMED,
     READ_OK,
+    READ_SEVERAL_NUMBERS,
+    READ_SPLIT_NUMBER,
     ROLE_END,
     ROLE_START,
     ROLE_UNKNOWN,
@@ -73,11 +75,44 @@ class TestPrintedReading:
         assert parse_printed_reading("12.345,6", hint=1) == (Decimal("12345.6"), None)
 
     @pytest.mark.parametrize("printed", [
-        "", "kWh", "Stand: 4567", "ca. 4567", "1.23.4567", "12,34,5", "1.2345,6",
-        "1,2,3.4", None, 4567, ["4567"],
+        "", "kWh", "1.23.4567", "12,34,5", "1.2345,6", "1,2,3.4", None, 4567, ["4567"],
     ])
     def test_malformed_is_rejected(self, printed):
         assert parse_printed_reading(printed) is None
+
+    @pytest.mark.parametrize("printed,expected,unit", [
+        ("Stand: 4567", Decimal("4567"), None),
+        ("ca. 4567 kWh", Decimal("4567"), "kWh"),
+        ("Zählerstand neu: 12.345,6 kWh", Decimal("12345.6"), "kWh"),
+        ("Endstand 0,0 kWh", Decimal("0.0"), "kWh"),
+    ])
+    def test_a_label_in_front_of_the_only_number_is_read(self, printed, expected, unit):
+        """The model was asked for the reading alone and sent its label with
+        it: with ONE number in the value, which number is meant is printed."""
+        assert parse_printed_reading(printed) == (expected, unit)
+
+    @pytest.mark.parametrize("printed", [
+        "Stand 2024: 12.345,6", "am 31.12.2024: 15.912,0 kWh", "Zähler 2: 4567",
+    ])
+    def test_a_label_with_several_numbers_is_not_read(self, printed):
+        """Negative control: a year, a date or a register number in the label
+        — nothing says which number is the reading."""
+        assert read_printed(printed, language="de") == (None, None, READ_SEVERAL_NUMBERS)
+
+    @pytest.mark.parametrize("printed", ["-5", "Stand: -5", "Saldo: +12,5", "Differenz \u22124567"])
+    def test_a_sign_in_front_makes_it_no_reading(self, printed):
+        assert read_printed(printed, language="de")[0] is None
+
+    @pytest.mark.parametrize("printed", ["12 345,6 kWh", "1 234", "Stand: 12 345", "1 234 567"])
+    def test_a_blank_inside_the_number_is_refused_not_read_as_its_first_part(self, printed):
+        """"12 345,6" used to come out as 12 — a wrong value, silently."""
+        assert read_printed(printed, language="de") == (None, None, READ_SPLIT_NUMBER)
+
+    @pytest.mark.parametrize("printed,expected", [("4567 3x", "4567"), ("12 34", "12"), ("12 3456", "12")])
+    def test_a_blank_that_is_no_thousands_mark_is_left_alone(self, printed, expected):
+        """Control: only 1-3 digits, a blank and exactly three digits look like
+        a blank thousands mark; anything else reads as before."""
+        assert read_printed(printed, language="de")[::2] == (Decimal(expected), READ_OK)
 
     def test_trailing_prose_is_not_taken_for_a_unit(self):
         assert parse_printed_reading("4567 am 31.12.2024") == (Decimal("4567"), None)
@@ -136,7 +171,7 @@ class TestDocumentLanguageRule:
     @pytest.mark.parametrize("language", ["de", "en", None])
     def test_malformed_stays_malformed_in_every_language(self, language):
         assert read_printed("1.23.4567", language=language) == (None, None, READ_MALFORMED)
-        assert read_printed("Stand: 5", language=language) == (None, None, READ_MALFORMED)
+        assert read_printed("Stand: kein Wert", language=language) == (None, None, READ_MALFORMED)
 
     def test_compose_reports_why_there_is_no_normalized_form(self):
         problems: list[str] = []

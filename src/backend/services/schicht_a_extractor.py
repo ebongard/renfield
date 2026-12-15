@@ -161,7 +161,7 @@ class ExtractionRun:
     dropped_over_caps: int = 0
     readings_without_normalized_form: int = 0
     # The same number by reason: reading_ambiguous / reading_contradiction /
-    # reading_malformed -> count.
+    # reading_malformed / reading_split_number / reading_several_numbers -> count.
     unreadable_readings: dict[str, int] = field(default_factory=dict)
 
 

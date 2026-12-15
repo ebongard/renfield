@@ -381,7 +381,14 @@ history, the tooling and the frontend wiring.
 - **Nothing is guessed.** A reading that names no meter stays without one, even when the document has exactly one
   meter. A meter number containing `;` or `=`, a unit with a blank, an unknown medium are dropped, not repaired.
   Every reading left without a normalized form is logged as a count by reason
-  (`reading_ambiguous` / `reading_contradiction` / `reading_malformed`), never with its content.
+  (`reading_ambiguous` / `reading_contradiction` / `reading_malformed` / `reading_split_number` /
+  `reading_several_numbers`), never with its content.
+- **Which number is the reading.** The value starts with it, or carries a label in front of its ONLY number
+  (`Stand: 4567`, `Zählerstand neu 12.345,6 kWh` — the model often sends the label along). A label with several
+  numbers (`Stand 2024: 12.345`, a date in front) is `several_numbers`; a blank used as thousands mark
+  (`12 345,6`, 1–3 digits, blank, exactly 3 digits) is `split_number` — it used to be read as 12, silently. A
+  sign in front makes it no reading. The model's numeric `reading` is a hint only: a value that is unambiguous
+  on its own is normalized without it.
 - **Limits:**
   - Only NEWLY extracted documents follow the convention. Existing facts keep their old labels until the document is
     re-extracted; the existing path for that is the per-document reindex (`POST /api/knowledge/documents/{id}/reindex`,
