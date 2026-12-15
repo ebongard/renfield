@@ -161,8 +161,12 @@ class ExtractionRun:
     dropped_over_caps: int = 0
     readings_without_normalized_form: int = 0
     # The same number by reason: reading_ambiguous / reading_contradiction /
-    # reading_malformed / reading_split_number / reading_several_numbers -> count.
+    # reading_split_number / reading_several_numbers / reading_malformed_<branch>
+    # (meter_facts.MALFORMED_REASONS) -> count.
     unreadable_readings: dict[str, int] = field(default_factory=dict)
+    # Readings that WERE read with text behind the number that is no unit:
+    # read_with_trailing_text / read_with_trailing_digits -> count.
+    reading_notes: dict[str, int] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
@@ -434,6 +438,9 @@ class SchichtAExtractor:
                 f"Schicht A: meter reading(s) stored without a normalized form: {unreadable} "
                 f"(document language: {run.document_language or 'not stated'})"
             )
+        run.reading_notes = {
+            note: n for note, n in stats.items() if note.startswith("read_with_")
+        }
         return facts
 
     async def _call_llm(self, text_: str, *, lang: str, model: str) -> dict:
@@ -601,7 +608,8 @@ def _facts_from_payload(
     read; when not given, the payload's own ``document_language`` is used.
     ``stats`` (optional) collects counts the caller logs: entries beyond the
     per-answer caps, and readings left without a normalized form by reason
-    (``reading_ambiguous`` / ``reading_contradiction`` / ``reading_malformed``)."""
+    (``reading_<status>``), and readings read with non-unit text behind the
+    number (``read_with_<note>``)."""
     facts: list[ExtractedFact] = []
     language = document_language or _document_language(payload)
     counts = stats if stats is not None else {}
@@ -702,6 +710,7 @@ def _facts_from_payload(
             # None when the printed value yields no certain number — the fact
             # is kept verbatim, only the linkable form is missing (and counted).
             problems: list[str] = []
+            notes: list[str] = []
             normalized = compose_reading(
                 value,
                 meter=f.get("meter"),
@@ -712,9 +721,12 @@ def _facts_from_payload(
                 hint=f.get("reading"),
                 language=language,
                 problems=problems,
+                notes=notes,
             )
             for reason in problems:
                 _count(f"reading_{reason}")
+            for note in notes:
+                _count(f"read_with_{note}")
         amount = f.get("amount") if isinstance(f.get("amount"), dict) else {}
         facts.append(ExtractedFact(
             category=DOC_FACT_CATEGORY_IDENTIFIER if is_ident else DOC_FACT_CATEGORY_UNIVERSAL,

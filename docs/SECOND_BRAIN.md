@@ -385,8 +385,12 @@ history, the tooling and the frontend wiring.
 - **Nothing is guessed.** A reading that names no meter stays without one, even when the document has exactly one
   meter. A meter number containing `;` or `=`, a unit with a blank, an unknown medium are dropped, not repaired.
   Every reading left without a normalized form is logged as a count by reason
-  (`reading_ambiguous` / `reading_contradiction` / `reading_malformed` / `reading_split_number` /
-  `reading_several_numbers`), never with its content.
+  (`reading_ambiguous` / `reading_contradiction` / `reading_split_number` / `reading_several_numbers`, and one
+  `reading_malformed_<branch>` per branch that finds no number: `not_text`, `no_digit`, `sign`, `date_like`
+  (d.m.yyyy), `grouping`), never with its content (`ExtractionRun.unreadable_readings`). A number that WAS read
+  with text behind it that is no unit is counted as a note, not a reason (`read_with_trailing_text` /
+  `read_with_trailing_digits`, `ExtractionRun.reading_notes`) — the value stands; the counters exist to see
+  what the model sends along before any parsing is loosened or tightened.
 - **Which number is the reading.** The value starts with it, or carries a label in front of its ONLY number
   (`Stand: 4567`, `Zählerstand neu 12.345,6 kWh` — the model often sends the label along). A label with several
   numbers (`Stand 2024: 12.345`, a date in front) is `several_numbers`; a blank used as thousands mark
@@ -522,9 +526,10 @@ database and model settings), runs `SchichtAExtractor._extract_llm` per document
   (`detect_document_language`, as at ingest) next to the one the model stated (mismatches counted), seconds in total
   and of the slowest call. Per arm: facts, obligations, and per model answer whether it was JSON as sent, salvaged
   by the parser, empty or unusable, and how many entries it held. For the new arm: meters and readings, readings
-  without normalized form BY REASON (the extractor's own `reading_ambiguous` / `reading_contradiction` /
-  `reading_malformed`, kept on `ExtractionRun.unreadable_readings`; readings the model sent without `meter` or
-  without `reading`); the GROUNDING — meter ids and printed reading values that occur verbatim in the text
+  without normalized form BY REASON (the extractor's own counters from `ExtractionRun.unreadable_readings`, each
+  `reading_malformed_<branch>` in its own column, plus the `read_with_*` notes); from the raw answer, readings sent
+  without `meter`, without `reading`, with `value` as a JSON number instead of a string, and with `reading` but an
+  empty `value` (the mapping drops the last two without a trace); the GROUNDING — meter ids and printed reading values that occur verbatim in the text
   (whitespace and case ignored), reading dates found as ISO or dd.mm.yyyy (a lower bound). LIKE-FOR-LIKE: meter
   numbers and reading-like facts of BOTH arms counted by family whatever the label, and how many are grounded.
   STORED METERS: found again by either arm; a missed one split by whether its value is still in today's text (if

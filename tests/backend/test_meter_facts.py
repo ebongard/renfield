@@ -10,11 +10,18 @@ from decimal import Decimal
 import pytest
 
 from services.meter_facts import (
+    MALFORMED_REASONS,
     METER_NUMBER_KIND,
     METER_READING_KIND,
+    NOTE_TRAILING_DIGITS,
+    NOTE_TRAILING_TEXT,
     READ_AMBIGUOUS,
     READ_CONTRADICTION,
-    READ_MALFORMED,
+    READ_MALFORMED_DATE,
+    READ_MALFORMED_GROUPING,
+    READ_MALFORMED_NO_DIGIT,
+    READ_MALFORMED_NOT_TEXT,
+    READ_MALFORMED_SIGN,
     READ_OK,
     READ_SEVERAL_NUMBERS,
     READ_SPLIT_NUMBER,
@@ -119,6 +126,49 @@ class TestPrintedReading:
         assert parse_printed_reading("4567 3x") == (Decimal("4567"), None)
 
 
+class TestWhyNoNumber:
+    """Every branch that finds no number names itself, content-free. The
+    parsing is unchanged: these tests pin WHICH branch, not a new reading."""
+
+    @pytest.mark.parametrize("printed,reason", [
+        (None, READ_MALFORMED_NOT_TEXT), (4567, READ_MALFORMED_NOT_TEXT), (["4567"], READ_MALFORMED_NOT_TEXT),
+        ("", READ_MALFORMED_NO_DIGIT), ("kWh", READ_MALFORMED_NO_DIGIT), ("Stand: kein Wert", READ_MALFORMED_NO_DIGIT),
+        ("-5", READ_MALFORMED_SIGN), ("Stand: -5", READ_MALFORMED_SIGN), ("Saldo: +12,5", READ_MALFORMED_SIGN),
+        ("Differenz \u22124567", READ_MALFORMED_SIGN),
+        ("31.12.2024", READ_MALFORMED_DATE), ("1.6.24", READ_MALFORMED_DATE), ("01.02.2024 kWh", READ_MALFORMED_DATE),
+        ("1.23.4567", READ_MALFORMED_GROUPING), ("12,34,5", READ_MALFORMED_GROUPING),
+        ("1.2345,6", READ_MALFORMED_GROUPING), ("1,2,3.4", READ_MALFORMED_GROUPING),
+        ("32.12.2024", READ_MALFORMED_GROUPING), ("31.13.2024", READ_MALFORMED_GROUPING),
+    ])
+    def test_each_branch_has_its_reason(self, printed, reason):
+        assert read_printed(printed, language="de") == (None, None, reason)
+
+    @pytest.mark.parametrize("printed", ["1.234.567", "12.345,6", "4567", "12.12"])
+    def test_numbers_that_merely_resemble_a_date_are_still_read(self, printed):
+        """Negative control: date-likeness is only asked once no number came out."""
+        assert read_printed(printed, language="de")[2] == READ_OK
+
+    def test_the_reasons_are_exhaustive_and_distinct(self):
+        assert len(set(MALFORMED_REASONS)) == 5
+        assert all(r.startswith("malformed_") for r in MALFORMED_REASONS)
+
+    @pytest.mark.parametrize("printed,notes", [
+        ("4567 laut Ablesung", [NOTE_TRAILING_TEXT]),
+        ("4567 kWh (geschaetzt)", [NOTE_TRAILING_TEXT]),
+        ("4567 am 31.12.2024", [NOTE_TRAILING_DIGITS]),
+        ("2024-12-31", [NOTE_TRAILING_DIGITS]),
+        # negative controls: a unit, nothing, or nothing read at all
+        ("4567 kWh", []), ("4567", []), ("  815,0  m³ ", []), ("Stand: kein Wert", []), ("12.345", []),
+    ])
+    def test_text_behind_a_read_number_is_noted_not_refused(self, printed, notes):
+        found: list[str] = []
+        problems: list[str] = []
+        normalized = compose_reading(printed, notes=found, problems=problems)
+        assert found == notes
+        if notes:
+            assert normalized is not None and not problems   # the value stands
+
+
 class TestDocumentLanguageRule:
     """An ambiguous separator is read by the conventions of the DOCUMENT's
     language — where that convention is fixed (de, en), and nowhere else."""
@@ -170,15 +220,15 @@ class TestDocumentLanguageRule:
 
     @pytest.mark.parametrize("language", ["de", "en", None])
     def test_malformed_stays_malformed_in_every_language(self, language):
-        assert read_printed("1.23.4567", language=language) == (None, None, READ_MALFORMED)
-        assert read_printed("Stand: kein Wert", language=language) == (None, None, READ_MALFORMED)
+        assert read_printed("1.23.4567", language=language) == (None, None, READ_MALFORMED_GROUPING)
+        assert read_printed("Stand: kein Wert", language=language) == (None, None, READ_MALFORMED_NO_DIGIT)
 
     def test_compose_reports_why_there_is_no_normalized_form(self):
         problems: list[str] = []
         assert compose_reading("12.345", problems=problems) is None
         assert compose_reading("12.345", hint=12.345, language="de", problems=problems) is None
         assert compose_reading("unleserlich", language="de", problems=problems) is None
-        assert problems == [READ_AMBIGUOUS, READ_CONTRADICTION, READ_MALFORMED]
+        assert problems == [READ_AMBIGUOUS, READ_CONTRADICTION, READ_MALFORMED_NO_DIGIT]
         assert compose_reading("12.345", language="de", problems=problems) == (
             "reading=12345;role=unknown")
         assert len(problems) == 3     # a reading that was read adds none

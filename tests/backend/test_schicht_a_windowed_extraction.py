@@ -196,6 +196,21 @@ class TestDocumentLanguage:
         assert result.facts[0].value == "12.345 kWh" and result.facts[0].normalized_value is None
         assert extractor.last_run.readings_without_normalized_form == 1
         assert extractor.last_run.unreadable_readings == {"reading_ambiguous": 1}   # the reason, as a count
+        assert extractor.last_run.reading_notes == {}
+
+    async def test_text_behind_a_read_number_is_a_note_not_an_unreadable_reading(self):
+        model = _Model([{"document_language": "de", "facts": [
+            _fact("zaehlerstand", "4567 am 31.12.2024", meter="S-1"),
+            _fact("zaehlerstand", "4568 laut Ablesung", meter="S-1"),
+            _fact("zaehlerstand", "4569 kWh", meter="S-1"),            # control: a unit
+        ]}])
+        extractor = SchichtAExtractor(llm_client=model)
+        result = await extractor.extract(_text(5_000), lang="de")
+        assert all(f.normalized_value for f in result.facts if f.kind == "zaehlerstand")
+        assert extractor.last_run.reading_notes == {"read_with_trailing_digits": 1,
+                                                    "read_with_trailing_text": 1}
+        assert extractor.last_run.readings_without_normalized_form == 0
+        assert extractor.last_run.unreadable_readings == {}
 
     async def test_language_is_decided_once_by_the_first_window_stating_it(self):
         model = _Model([{"document_language": "en", "facts": []},
@@ -238,7 +253,7 @@ class TestMappingLanguage:
         ]}, stats=stats)
         assert [(f.value, f.normalized_value) for f in facts] == [
             ("12.345", None), ("12.346", "reading=12346;role=unknown"), ("siehe Anlage", None)]
-        assert stats == {"reading_contradiction": 1, "reading_malformed": 1}
+        assert stats == {"reading_contradiction": 1, "reading_malformed_no_digit": 1}
 
     def test_labelled_value_is_read_split_and_several_numbers_are_counted(self):
         stats: dict[str, int] = {}

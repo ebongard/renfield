@@ -70,9 +70,21 @@ _MEDIUM_ALIASES: dict[str, str] = {
 }
 MEDIA: frozenset[str] = frozenset(_MEDIUM_ALIASES.values())
 
+# Text behind a number that WAS read, but is no unit (a note, not a reason:
+# the value stands). Counted to see what the model sends along with a reading.
+NOTE_TRAILING_TEXT = "trailing_text"      # "4567 laut Ablesung"
+NOTE_TRAILING_DIGITS = "trailing_digits"  # "4567 am 31.12.2024", "2024-12-31"
+
 # How a printed reading could be read (third element of :func:`read_printed`).
 READ_OK = "ok"
-READ_MALFORMED = "malformed"          # no number at all, or impossible grouping
+# No number could be taken from the value -- one reason per branch, content-free:
+READ_MALFORMED_NOT_TEXT = "malformed_not_text"    # the value is not a string
+READ_MALFORMED_NO_DIGIT = "malformed_no_digit"    # not a single digit in it
+READ_MALFORMED_SIGN = "malformed_sign"            # a sign in front of the only number
+READ_MALFORMED_DATE = "malformed_date_like"       # the number is shaped like d.m.yyyy
+READ_MALFORMED_GROUPING = "malformed_grouping"    # separators no number convention allows
+MALFORMED_REASONS = (READ_MALFORMED_NOT_TEXT, READ_MALFORMED_NO_DIGIT, READ_MALFORMED_SIGN,
+                     READ_MALFORMED_DATE, READ_MALFORMED_GROUPING)
 READ_SPLIT_NUMBER = "split_number"    # a blank inside the number ("12 345,6"): which part is it?
 READ_SEVERAL_NUMBERS = "several_numbers"  # a label in front and more than one number behind it
 READ_AMBIGUOUS = "ambiguous"          # decimal or thousands, and nothing decides
@@ -98,6 +110,7 @@ _SIGNS = ("-", "+", "\u2212", "\u2013")
 # "12 345,6": a blank as the thousands mark -- 1-3 digits, a blank, exactly 3 digits.
 _BLANK_GROUP_HEAD_RE = re.compile(r"^\d{1,3}$")
 _BLANK_GROUP_TAIL_RE = re.compile(r"^\d{3}(?!\d)")
+_DATE_LIKE_RE = re.compile(r"^(?:0?[1-9]|[12]\d|3[01])\.(?:0?[1-9]|1[0-2])\.(?:\d{2}|\d{4})$")
 _PLAIN_DECIMAL_RE = re.compile(r"^\d+(?:\.\d+)?$")
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _GROUPED_RE = re.compile(r"^\d{1,3}(?:[.,]\d{3})+$")
@@ -235,26 +248,45 @@ def read_printed(
     two. Without such a language the ``hint`` decides, and only when it equals
     one of the two readings.
     """
+    value, unit, status, _rest = _read(printed, hint, language)
+    return value, unit, status
+
+
+def _read(
+    printed: Any, hint: Any, language: Any,
+) -> tuple[Decimal | None, str | None, str, str]:
+    """:func:`read_printed` plus the text behind the number (for the notes)."""
     if not isinstance(printed, str):
-        return None, None, READ_MALFORMED
+        return None, None, READ_MALFORMED_NOT_TEXT, ""
     m = _LEADING_NUMBER_RE.match(printed)
+    # Matches whenever the value holds a digit at all (the label has none).
     labelled = None if m else _LABELLED_NUMBER_RE.match(printed)
     if m:
         token, rest = m.group(1), m.group(2)
-    elif labelled and not labelled.group(1).rstrip().endswith(_SIGNS):
-        token, rest = labelled.group(2), labelled.group(3)
+    elif not labelled:
+        return None, None, READ_MALFORMED_NO_DIGIT, ""
+    elif labelled.group(1).rstrip().endswith(_SIGNS):
+        return None, None, READ_MALFORMED_SIGN, ""
     else:
-        return None, None, READ_MALFORMED
+        token, rest = labelled.group(2), labelled.group(3)
     if _BLANK_GROUP_HEAD_RE.match(token) and _BLANK_GROUP_TAIL_RE.match(rest):
-        return None, None, READ_SPLIT_NUMBER
+        return None, None, READ_SPLIT_NUMBER, ""
     if labelled and len(_NUMBER_TOKEN_RE.findall(printed)) > 1:
-        return None, None, READ_SEVERAL_NUMBERS
+        return None, None, READ_SEVERAL_NUMBERS, ""
     candidates = _candidates(token)
     if not candidates:
-        return None, None, READ_MALFORMED
+        reason = READ_MALFORMED_DATE if _DATE_LIKE_RE.match(token) else READ_MALFORMED_GROUPING
+        return None, None, reason, ""
     unit = _clean_unit(rest)
+    value, status = _decide(token, candidates, hint, language)
+    return value, unit, status, rest
+
+
+def _decide(
+    token: str, candidates: list[Decimal], hint: Any, language: Any,
+) -> tuple[Decimal | None, str]:
     if len(candidates) == 1:
-        return candidates[0], unit, READ_OK
+        return candidates[0], READ_OK
     as_decimal, as_thousands = candidates
     dot = "." in token
     lang = clean_language(language)
@@ -265,11 +297,18 @@ def read_printed(
         by_language = as_decimal if dot else as_thousands
     else:
         if hinted is None or hinted not in candidates:
-            return None, unit, READ_AMBIGUOUS
-        return hinted, unit, READ_OK
+            return None, READ_AMBIGUOUS
+        return hinted, READ_OK
     if hinted is not None and hinted != by_language:
-        return None, unit, READ_CONTRADICTION
-    return by_language, unit, READ_OK
+        return None, READ_CONTRADICTION
+    return by_language, READ_OK
+
+
+def _notes(rest: str, unit: str | None) -> list[str]:
+    """What stands behind a READ number when it is not the unit."""
+    if not rest.strip() or unit is not None:
+        return []
+    return [NOTE_TRAILING_DIGITS if any(c.isdigit() for c in rest) else NOTE_TRAILING_TEXT]
 
 
 def parse_printed_reading(
@@ -296,16 +335,20 @@ def compose_reading(
     hint: Any = None,
     language: Any = None,
     problems: list[str] | None = None,
+    notes: list[str] | None = None,
 ) -> str | None:
     """The ``normalized_value`` of a ``zaehlerstand`` fact, or None when the
     printed value yields no certain number — the reason (a ``READ_*`` value) is
-    then appended to ``problems`` so the caller can count it. Unusable optional
-    fields are dropped, never repaired."""
-    value, printed_unit, status = read_printed(printed, hint, language)
+    then appended to ``problems`` so the caller can count it. A number that was
+    read with text behind it that is no unit appends a ``NOTE_*`` to ``notes``
+    (the value stands). Unusable optional fields are dropped, never repaired."""
+    value, printed_unit, status, rest = _read(printed, hint, language)
     if value is None:
         if problems is not None:
             problems.append(status)
         return None
+    if notes is not None:
+        notes.extend(_notes(rest, printed_unit))
     fields: dict[str, str | None] = {
         "meter": clean_meter_id(meter),
         "reading": format(value, "f"),

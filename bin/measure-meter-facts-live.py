@@ -75,8 +75,14 @@ unusable; and how many entries the raw answer held (before any cap or mapping).
 
 `meters` (the new arm, by the convention): meters, readings, with / without
 normalized form and WHY without (`reading_ambiguous`, `reading_contradiction`,
-`reading_malformed` from the extractor's own counters; `raw_no_meter` /
-`raw_no_number`: readings the model sent without `meter` / without `reading`).
+`reading_split_number`, `reading_several_numbers` and one `reading_malformed_*`
+per branch that finds no number -- not_text, no_digit, sign, date_like,
+grouping -- from the extractor's own counters); readings that WERE read with
+text behind the number that is no unit (`read_with_trailing_text` /
+`read_with_trailing_digits`); and from the raw answer: readings without `meter`
+(`raw_no_meter`), without `reading` (`raw_no_number`), with `value` as a JSON
+number instead of a string (`raw_value_number`) and with `reading` present but
+`value` empty (`raw_value_empty`) -- the mapping drops both of the last two.
 GROUNDING: meter ids and printed reading values that occur verbatim in the text
 (whitespace and case ignored); reading dates as ISO or dd.mm.yyyy only -- a
 date printed in words counts as not found, read `dates` as a lower bound.
@@ -135,11 +141,20 @@ HEADER = (
 ANSWER_KEYS = ("calls", "call_failed", "answer_json", "answer_salvaged", "answer_empty", "answer_unparsed",
                "raw_facts", "raw_obligations")
 ARM_KEYS = ("facts", "obligations", *ANSWER_KEYS)
+# The extractor's own `reading_<status>` counters (services/meter_facts.py).
+READING_REASONS = (
+    "reading_ambiguous", "reading_contradiction", "reading_split_number", "reading_several_numbers",
+    "reading_malformed_not_text", "reading_malformed_no_digit", "reading_malformed_sign",
+    "reading_malformed_date_like", "reading_malformed_grouping",
+)
+READING_NOTES = ("read_with_trailing_text", "read_with_trailing_digits")
+RAW_READING_KEYS = ("raw_readings", "raw_no_meter", "raw_no_number", "raw_value_number", "raw_value_empty")
 NEW_LINE = tuple(f"new_{key}" for key in ("error", *ARM_KEYS))
 OLD_LINE = tuple(f"old_{key}" for key in ("error", *ARM_KEYS))
 METER_LINE = (
     "meters", "readings", "norm", "no_norm", "reading_ambiguous", "reading_contradiction",
-    "reading_malformed", "reading_split_number", "reading_several_numbers", "reading_other", "raw_readings", "raw_no_meter", "raw_no_number", "own_meter",
+    *READING_REASONS, "reading_other", *READING_NOTES,
+    *RAW_READING_KEYS, "own_meter",
     "grounded_meters", "ungrounded_meters", "grounded_values", "ungrounded_readings",
     "dates_found", "dates_stated",
 )
@@ -317,7 +332,7 @@ def _meter_key(fact: Any) -> str:
 def classify_answer(raw: str, parse) -> dict[str, int]:
     """One raw model answer -> counts only. `parse` is the extractor's own
     parser (it strips fences and prose and repairs a truncated object)."""
-    counts = dict.fromkeys(ANSWER_KEYS, 0) | {"raw_readings": 0, "raw_no_meter": 0, "raw_no_number": 0}
+    counts = dict.fromkeys(ANSWER_KEYS, 0) | dict.fromkeys(RAW_READING_KEYS, 0)
     counts["calls"] = 1
     text = (raw or "").strip()
     if not text:
@@ -342,7 +357,12 @@ def classify_answer(raw: str, parse) -> dict[str, int]:
         if isinstance(entry, dict) and entry.get("kind") == "zaehlerstand":
             counts["raw_readings"] += 1
             counts["raw_no_meter"] += not entry.get("meter")
-            counts["raw_no_number"] += entry.get("reading") in (None, "")
+            reading_given = entry.get("reading") not in (None, "")
+            value = entry.get("value")
+            counts["raw_no_number"] += not reading_given
+            counts["raw_value_number"] += isinstance(value, (int, float)) and not isinstance(value, bool)
+            counts["raw_value_empty"] += reading_given and (
+                value is None or (isinstance(value, str) and not value.strip()))
     return counts
 
 
@@ -376,7 +396,7 @@ class Arm:
     windows: int = 0
     failed_windows: int = 0
     language: Any = None
-    reasons: dict = field(default_factory=dict)     # the extractor's `reading_<status>` counters
+    reasons: dict = field(default_factory=dict)     # the extractor's `reading_*` / `read_with_*` counters
 
 
 def _arm_counts(prefix: str, arm: Arm) -> dict[str, int]:
@@ -431,8 +451,6 @@ def measure(text: str, new: Arm, old: Arm, stored: list) -> dict[str, Any]:
     fam_new, fam_old, fam_stored = _families(facts), _families(list(old.facts)), _families(stored)
     grounded_meters = sum(1 for key in meter_ids if key in haystack)
     grounded_values = sum(1 for f in reading_facts if _ws(f.value) and _ws(f.value) in haystack)
-    known = ("reading_ambiguous", "reading_contradiction", "reading_malformed", "reading_split_number",
-             "reading_several_numbers")
     seconds = [float(call.get("sec", 0.0)) for call in [*new.calls, *old.calls]]
 
     row: dict[str, Any] = {
@@ -442,10 +460,10 @@ def measure(text: str, new: Arm, old: Arm, stored: list) -> dict[str, Any]:
         "readings": len(reading_facts),
         "norm": len(parsed.readings),
         "no_norm": len(reading_facts) - len(parsed.readings),
-        **{key: int(new.reasons.get(key, 0)) for key in known},
-        "reading_other": sum(int(n) for key, n in new.reasons.items() if key not in known),
-        **{key: sum(int(call.get(key, 0)) for call in new.calls)
-           for key in ("raw_readings", "raw_no_meter", "raw_no_number")},
+        **{key: int(new.reasons.get(key, 0)) for key in (*READING_REASONS, *READING_NOTES)},
+        "reading_other": sum(int(n) for key, n in new.reasons.items()
+                             if key.startswith("reading_") and key not in READING_REASONS),
+        **{key: sum(int(call.get(key, 0)) for call in new.calls) for key in RAW_READING_KEYS},
         "own_meter": sum(1 for r in parsed.readings if r.meter_id and _ws(r.meter_id) in meter_ids),
         "grounded_meters": grounded_meters,
         "ungrounded_meters": len(meter_ids) - grounded_meters,
@@ -715,7 +733,8 @@ async def _extract(text_: str, lang: str) -> Arm:
     last = extractor.last_run
     return Arm(facts=facts, calls=client.calls, error=error, windows=last.windows,
                failed_windows=last.failed_windows, language=last.document_language,
-               reasons=dict(getattr(last, "unreadable_readings", {}) or {}))
+               reasons={**(getattr(last, "unreadable_readings", {}) or {}),
+                        **(getattr(last, "reading_notes", {}) or {})})
 
 
 def make_baseline(prompts: dict):

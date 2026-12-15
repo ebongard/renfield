@@ -41,8 +41,8 @@ def _reading(value, **fields):
 
 
 def _call(**counts):
-    base = dict.fromkeys(live.ANSWER_KEYS, 0) | {"calls": 1, "answer_json": 1, "sec": 1.0,
-                                                 "raw_readings": 0, "raw_no_meter": 0, "raw_no_number": 0}
+    base = (dict.fromkeys(live.ANSWER_KEYS, 0) | dict.fromkeys(live.RAW_READING_KEYS, 0)
+            | {"calls": 1, "answer_json": 1, "sec": 1.0})
     return base | counts
 
 
@@ -199,6 +199,25 @@ class TestAnswers:
         assert (counts["answer_json"], counts["answer_salvaged"], counts["raw_facts"],
                 counts["raw_obligations"]) == (1, 0, 3, 1)
         assert (counts["raw_readings"], counts["raw_no_meter"], counts["raw_no_number"]) == (2, 1, 1)
+        assert (counts["raw_value_number"], counts["raw_value_empty"]) == (0, 0)
+
+    @pytest.mark.parametrize("entry,number,empty", [
+        ({"value": 4567, "reading": 4567}, 1, 0),        # value as a JSON number
+        ({"value": 12345.6}, 1, 0),
+        ({"value": "", "reading": 4567}, 0, 1),          # reading given, value empty
+        ({"value": "  ", "reading": "4567"}, 0, 1),
+        ({"reading": 4567}, 0, 1),                       # value missing
+        # negative controls
+        ({"value": "4567", "reading": 4567}, 0, 0),      # both as asked
+        ({"value": True, "reading": 4567}, 0, 0),        # a bool is no number
+        ({"value": ""}, 0, 0),                           # empty, but no reading either
+        ({"value": "", "reading": ""}, 0, 0),
+    ])
+    def test_value_as_number_and_value_empty_beside_a_reading(self, entry, number, empty):
+        raw = json.dumps({"facts": [{"kind": "zaehlerstand", **entry}]})
+        counts = live.classify_answer(raw, _parse)
+        assert (counts["raw_readings"], counts["raw_value_number"], counts["raw_value_empty"]) == (
+            1, number, empty)
 
     def test_salvaged_empty_and_unusable(self):
         assert live.classify_answer('```json\n{"facts": []}\n```', _parse)["answer_salvaged"] == 1
@@ -335,9 +354,23 @@ class TestReasons:
         row = _measure(facts, reasons={"reading_ambiguous": 1, "reading_contradiction": 1},
                        calls=[_call(raw_readings=2, raw_no_meter=2, raw_no_number=1)])
         assert (row["readings"], row["norm"], row["no_norm"], row["grounded_values"]) == (2, 0, 2, 2)
-        assert (row["reading_ambiguous"], row["reading_contradiction"], row["reading_malformed"],
-                row["reading_other"]) == (1, 1, 0, 0)
+        assert (row["reading_ambiguous"], row["reading_contradiction"], row["reading_other"]) == (1, 1, 0)
+        assert all(row[key] == 0 for key in live.READING_REASONS[2:] + live.READING_NOTES)
         assert (row["raw_readings"], row["raw_no_meter"], row["raw_no_number"]) == (2, 2, 1)
+
+    def test_every_malformed_branch_and_note_has_its_own_column(self):
+        from services.meter_facts import MALFORMED_REASONS, NOTE_TRAILING_DIGITS, NOTE_TRAILING_TEXT
+
+        assert {f"reading_{r}" for r in MALFORMED_REASONS} <= set(live.READING_REASONS)
+        assert {f"read_with_{n}" for n in (NOTE_TRAILING_TEXT, NOTE_TRAILING_DIGITS)} == set(live.READING_NOTES)
+        reasons = {"reading_malformed_date_like": 2, "reading_malformed_no_digit": 1,
+                   "read_with_trailing_digits": 3, "reading_unheard_of": 4}
+        row = _measure([], reasons=reasons, calls=[_call(raw_value_number=1, raw_value_empty=2)])
+        assert (row["reading_malformed_date_like"], row["reading_malformed_no_digit"],
+                row["reading_malformed_grouping"]) == (2, 1, 0)
+        # a note is no reason: it does not land in reading_other, an unknown reason does
+        assert (row["read_with_trailing_digits"], row["read_with_trailing_text"], row["reading_other"]) == (3, 0, 4)
+        assert (row["raw_value_number"], row["raw_value_empty"]) == (1, 2)
 
     def test_stored_meter_missed_is_split_by_whether_the_text_still_has_it(self):
         stored = [_fact("zaehlernummer_strom", "1ESY 1100 456789", "identifier"),
