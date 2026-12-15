@@ -391,6 +391,26 @@ class TestSafetyHelpers:
         assert refusal is not None and "Refusing to run" in refusal
 
     @pytest.mark.unit
+    def test_check_database_url_safety_checks_every_case_not_just_the_first(self):
+        # The loop above stops at its first failure, which hid that TWO of its
+        # URLs were accepted. Each database-name case stands alone here (#1791).
+        for url in (
+            "postgresql://u@host/production_db",
+            "postgresql://u@host/renfield-db",
+        ):
+            refusal = runner.check_database_url_safety(url, allow_prod=False)
+            assert refusal is not None, url
+            assert "database name" in refusal
+
+    @pytest.mark.unit
+    def test_check_database_url_safety_never_matches_the_credentials(self):
+        # Control: a pattern inside the user part must not refuse a safe URL.
+        # (No password in the fixture: the pre-push credential scan reads one
+        # as a real secret.)
+        url = "postgresql://production@localhost/renfield_test"
+        assert runner.check_database_url_safety(url, allow_prod=False) is None
+
+    @pytest.mark.unit
     def test_check_database_url_safety_accepts_dev_urls(self):
         cases = [
             "postgresql://user@localhost:5432/renfield_test",

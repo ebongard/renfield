@@ -249,13 +249,15 @@ def check_database_url_safety(db_url: str, allow_prod: bool = False) -> Optional
     point at prod (e.g. for forensic re-runs against a snapshot) pass
     `--i-know-this-is-prod`.
 
-    Match scope: hostname only. The earlier implementation lower-cased
+    Match scope: hostname AND database name, never the credentials. The
+    earlier implementation lower-cased
     the entire URL and ran substring matches — that produced both
     false-positives (a password containing a prod-host substring refused
     a safe URL) and false-negatives (a credentials-free 'prod-alias.local'
     URL passed when the pattern list didn't include that exact alias).
     Parsing the URL and matching `urlparse(...).hostname` removes
-    both classes of bug.
+    both classes of bug. The database name is matched as well (#1791): a
+    production database behind a neutral host alias is still production.
     """
     from urllib.parse import urlparse
 
@@ -263,7 +265,9 @@ def check_database_url_safety(db_url: str, allow_prod: bool = False) -> Optional
     # handles the embedded `+` correctly because it sees `dialect+driver`
     # as the scheme; `.hostname` returns the post-`@` host part regardless.
     try:
-        host = (urlparse(db_url).hostname or "").lower()
+        parsed = urlparse(db_url)
+        host = (parsed.hostname or "").lower()
+        database = parsed.path.lstrip("/").lower()
     except ValueError:
         # Malformed URL — refuse rather than try to interpret it.
         return (
@@ -276,17 +280,18 @@ def check_database_url_safety(db_url: str, allow_prod: bool = False) -> Optional
         # if it's local enough to lack a hostname, it's not prod.
         return None
 
-    for pattern in PROD_URL_PATTERNS:
-        if pattern in host:
-            if allow_prod:
-                return None
-            return (
-                f"Refusing to run: BASELINE_DATABASE_URL hostname {host!r} "
-                f"matches production pattern {pattern!r}. Set a dedicated "
-                f"test-DB URL, or pass --i-know-this-is-prod if you "
-                f"genuinely want to write to this database (DESTRUCTIVE "
-                f"for real users)."
-            )
+    for part, value in (("hostname", host), ("database name", database)):
+        for pattern in PROD_URL_PATTERNS:
+            if pattern in value:
+                if allow_prod:
+                    return None
+                return (
+                    f"Refusing to run: BASELINE_DATABASE_URL {part} {value!r} "
+                    f"matches production pattern {pattern!r}. Set a dedicated "
+                    f"test-DB URL, or pass --i-know-this-is-prod if you "
+                    f"genuinely want to write to this database (DESTRUCTIVE "
+                    f"for real users)."
+                )
     return None
 
 
