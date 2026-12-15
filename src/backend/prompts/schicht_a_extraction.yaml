@@ -81,6 +81,9 @@ de:
     - {"category": "other", "kind": "zaehlerstand", "value": "<nur der Stand, woertlich>", "meter": "...",
       "reading_date": "yyyy-mm-dd", "unit": "...", "role": "start|end", "medium": "strom|gas|wasser|waerme",
       "reading": 0, "excerpt": "..."} je Stand; Zusatzfelder nur, wenn gedruckt. Keinen Stand berechnen.
+    - Genau diese Labels: "zaehlerstand" fuer JEDEN Stand, auch Anfangs- und Endstand — KEINE
+      Varianten wie zaehlerstand_neu, zaehlerstand_start; "zaehlernummer" auch bei altem/neuem
+      Zaehler und jedem Medium. Ein Fakt je Zaehler, ein Fakt je Stand.
 
     Sprache des Dokuments:
     - Gib im JSON-Objekt zusaetzlich "document_language" an: die Sprache des
@@ -157,6 +160,9 @@ en:
     - {"category": "other", "kind": "zaehlerstand", "value": "<only the reading, verbatim>", "meter": "...",
       "reading_date": "yyyy-mm-dd", "unit": "...", "role": "start|end", "medium": "strom|gas|wasser|waerme",
       "reading": 0, "excerpt": "..."} per reading; extra fields only if printed. Compute no reading.
+    - Exactly these labels: "zaehlerstand" for EVERY reading, also the start and the end reading —
+      NO variants such as zaehlerstand_neu, zaehlerstand_start; "zaehlernummer" also for an old/new
+      meter and every medium. One fact per meter, one fact per reading.
 
     Language of the document:
     - Also state "document_language" in the JSON object: the language of the

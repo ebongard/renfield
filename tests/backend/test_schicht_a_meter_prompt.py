@@ -7,9 +7,11 @@ meter block is additive: the pre-existing instructions are untouched and the
 JSON schema example gained no meter entry (an example there is what a small
 model copies into documents that state no meter).
 
-The block is deliberately short (one shape line per meter kind): a measured
-noise run on short documents lost amounts and identifiers against the prompt
-without it, and every line of it is paid by every document, metered or not.
+The block is deliberately short (one shape line per meter kind plus the
+fixed-label lines): a measured noise run on short documents lost amounts and
+identifiers against the prompt without it, and every line of it is paid by
+every document, metered or not. Dropping the fixed-label lines brought the
+label drift (zaehlerstand_neu, zaehlernummer_wasser, ...) back.
 """
 import pytest
 
@@ -76,6 +78,11 @@ def test_german_block_is_conditional_and_forbids_invention():
     assert "} je Zaehler" in block and "} je Stand" in block
     assert '"<Nummer woertlich>"' in block and '"<nur der Stand, woertlich>"' in block
     assert "Zusatzfelder nur, wenn gedruckt" in block
+    # the fixed labels, said in words: without these lines the label drift came back
+    assert '"zaehlerstand" fuer JEDEN Stand, auch Anfangs- und Endstand' in block
+    assert "KEINE Varianten wie zaehlerstand_neu, zaehlerstand_start" in block
+    assert '"zaehlernummer" auch bei altem/neuem Zaehler' in block
+    assert "Ein Fakt je Zaehler, ein Fakt je Stand" in block
 
 
 def test_english_block_is_conditional_and_forbids_invention():
@@ -85,6 +92,11 @@ def test_english_block_is_conditional_and_forbids_invention():
     assert "} per meter" in block and "} per reading" in block
     assert '"<number verbatim>"' in block and '"<only the reading, verbatim>"' in block
     assert "extra fields only if printed" in block
+    # the fixed labels, said in words: without these lines the label drift came back
+    assert '"zaehlerstand" for EVERY reading, also the start and the end reading' in block
+    assert "NO variants such as zaehlerstand_neu, zaehlerstand_start" in block
+    assert '"zaehlernummer" also for an old/new meter' in block
+    assert "One fact per meter, one fact per reading" in block
 
 
 @pytest.mark.parametrize("lang,heading,schema_heading", [
@@ -92,10 +104,12 @@ def test_english_block_is_conditional_and_forbids_invention():
     ("en", "Meters (electricity", "JSON schema:"),
 ])
 def test_meter_block_stays_short(lang, heading, schema_heading):
-    """Every line of the block is paid by every document. Heading plus one
-    shape per kind; growing it back needs a measured reason."""
+    """Every line of the block is paid by every document. Heading, one shape
+    per kind and the fixed-label lines; growing it needs a measured reason.
+    (7 lines without the fixed-label lines brought the label drift back in
+    the fixture eval, so those three lines are measured, not decoration.)"""
     block = _meter_block(_system(lang), heading, schema_heading)
-    assert len([line for line in block.splitlines() if line.strip()]) <= 7
+    assert len([line for line in block.splitlines() if line.strip()]) <= 10
 
 
 @pytest.mark.parametrize("lang,heading,schema_heading,must,additive", [
