@@ -477,6 +477,41 @@ docker exec -w /<copy>/src/backend -e PYTHONPATH=/<copy>/src/backend renfield-ba
     python /<copy>/bin/measure-meter-facts.py --url http://gpu-server.local:8080/v1 --model <model> --reps 2
 ```
 
+### Measuring on real documents — without printing any content
+
+`bin/measure-meter-facts-live.py` is the counterpart for the documents an instance really holds. It runs INSIDE a
+backend or worker pod from a scratch copy of the checkout (so the checkout's extractor and prompt meet the pod's own
+database and model settings), runs `SchichtAExtractor._extract_llm` per document and stores nothing.
+
+- **It prints no content.** A report line is built by one writer (`Out.line`) that accepts only integers, booleans,
+  the fixed strings of the script, a language code from a fixed list (else `other`), a fact FAMILY from a fixed list
+  (`zaehlernummer`, `zaehlerstand`, `verbrauch`, `preis`, `betrag`, `datum`, `aussteller`, `frist`, `identifier`,
+  `other` — every model-produced kind is mapped by fixed substring rules) and the class name of an exception.
+  Anything else raises. Every other channel — stdout, stderr, both file descriptors, loguru, `logging`, warnings,
+  the exception hook — is pointed at the null device for the run. No `--json-out`, no file output. Documents appear
+  as running numbers in a shuffled order plus a length bucket.
+- **It cannot write.** One read-only transaction (`SET TRANSACTION READ ONLY`, SELECTs, rollback) loads the
+  selection, the texts and the stored facts; afterwards the session factory is replaced by one that raises. The
+  ingest hook, the only writer of facts, is not on the call path.
+- **Text:** the stored top-level chunks joined (`document_contact_points.document_text`). The ingest hook itself
+  sees the processor's `field_text`, which is not stored — the chunks are the closest stored form.
+- **Selection** (`--limit`, default 24; `--seed`): A = documents with a stored meter-like fact (at most 12), B = the
+  longest texts over 12,000 characters (at most 6), C = random others. `--max-windows-total` (default 60) bounds the
+  model calls; `--dry-run` prints group sizes and length buckets only.
+- **What it counts:** per document windows, failed windows, stated language, seconds, meters and readings; the
+  GROUNDING of the result — meter ids and printed reading values that occur verbatim in the text (whitespace and case
+  ignored), reading dates found as ISO or dd.mm.yyyy (a lower bound: a date printed in words is not found); the
+  AGREEMENT with the stored meter numbers; and per family the stored against the new number of facts. Stored facts
+  are those of the old prompt at ingest over the first 12,000 characters, so a long document gains facts. The
+  closing line carries the three numbers that decide: ungrounded meters, ungrounded readings, and families where the
+  new run yields fewer facts than are stored.
+
+```bash
+kubectl exec -n <namespace> <backend-pod> -- sh -c \
+    'cd /tmp/<copy>/src/backend && PYTHONPATH=/tmp/<copy>/src/backend \
+     python /tmp/<copy>/bin/measure-meter-facts-live.py --limit 24 --seed 1'
+```
+
 ### Obligation notifier + weekly digest — background
 
 - Design follows the cross-model learning `schicht-a-obligations-source-of-truth`: obligations ARE the scheduling
