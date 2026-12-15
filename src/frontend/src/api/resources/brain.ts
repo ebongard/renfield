@@ -177,6 +177,8 @@ export interface FeatureFlags {
   notification_bell_enabled?: boolean;
   /** Contact points on KG entities (#1240). */
   contact_points_enabled?: boolean;
+  /** Description proposals for shared entities on the review page (#1753). */
+  kg_description_proposals_enabled?: boolean;
   /** Outbound calls (#1683): "own number for calls" on the account page. */
   telephony_outbound_enabled?: boolean;
   /** Calls Renfield answered itself (#1696): the /calls page the call notes link to. */

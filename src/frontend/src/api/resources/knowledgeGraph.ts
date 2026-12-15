@@ -321,6 +321,90 @@ async function rejectMergeProposalRequest(id: number): Promise<void> {
   await apiClient.post(`/api/knowledge-graph/merge-proposals/${id}/reject`, {});
 }
 
+// ---------------------------------------------------------------------------
+// Description proposals (#1753): what a private source suggested for an entity
+// that is shared more widely. Only the owner of the source ever gets a row.
+// ---------------------------------------------------------------------------
+
+export interface DescriptionProposalEntity {
+  id: number;
+  name: string;
+  entity_type: string;
+  circle_tier: number;
+}
+
+export interface DescriptionProposalSource {
+  kind: 'turn' | 'document';
+  /** false = the caller can no longer read the source; only the kind is shown. */
+  readable: boolean;
+  title: string | null;
+  date: string | null;
+}
+
+export interface DescriptionProposal {
+  id: number;
+  entity: DescriptionProposalEntity;
+  proposed_description: string | null;
+  proposed_types: string[];
+  source: DescriptionProposalSource;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ApproveDescriptionProposalInput {
+  id: number;
+  /** Only sent when the owner edited the text. */
+  description?: string;
+  /** The subset of the proposed types to take over. */
+  types: string[];
+}
+
+async function fetchDescriptionProposals(): Promise<DescriptionProposal[]> {
+  const response = await apiClient.get<{ proposals: DescriptionProposal[] }>(
+    '/api/knowledge-graph/description-proposals',
+  );
+  return response.data.proposals;
+}
+
+async function approveDescriptionProposalRequest(input: ApproveDescriptionProposalInput): Promise<void> {
+  await apiClient.post(`/api/knowledge-graph/description-proposals/${input.id}/approve`, {
+    ...(input.description != null ? { description: input.description } : {}),
+    types: input.types,
+  });
+}
+
+async function rejectDescriptionProposalRequest(id: number): Promise<void> {
+  await apiClient.post(`/api/knowledge-graph/description-proposals/${id}/reject`, {});
+}
+
+export function useDescriptionProposalsQuery(enabled: boolean) {
+  return useApiQuery(
+    {
+      queryKey: keys.knowledgeGraph.descriptionProposals(),
+      queryFn: fetchDescriptionProposals,
+      staleTime: STALE.DEFAULT,
+      enabled,
+    },
+    'knowledgeGraph.couldNotLoad',
+  );
+}
+
+export function useApproveDescriptionProposal() {
+  const queryClient = useQueryClient();
+  return useApiMutation(
+    { mutationFn: approveDescriptionProposalRequest, onSettled: () => invalidateKg(queryClient) },
+    'common.error',
+  );
+}
+
+export function useRejectDescriptionProposal() {
+  const queryClient = useQueryClient();
+  return useApiMutation(
+    { mutationFn: rejectDescriptionProposalRequest, onSettled: () => invalidateKg(queryClient) },
+    'common.error',
+  );
+}
+
 export interface ClusterResolveInput {
   entityIds: number[];
   decision: 'merge' | 'reject';

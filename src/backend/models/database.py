@@ -2748,6 +2748,70 @@ class KgMergeProposal(Base):
     winner = relationship("KGEntity", foreign_keys=[winner_entity_id])
 
 
+# kg_description_proposals.status. A closed row (anything but pending) never
+# carries the proposed text any more.
+KG_DESCRIPTION_PROPOSAL_PENDING = "pending"
+KG_DESCRIPTION_PROPOSAL_APPROVED = "approved"
+KG_DESCRIPTION_PROPOSAL_REJECTED = "rejected"
+KG_DESCRIPTION_PROPOSAL_SUPERSEDED = "superseded"
+KG_DESCRIPTION_SOURCE_TURN = "turn"
+KG_DESCRIPTION_SOURCE_DOCUMENT = "document"
+
+
+class KgDescriptionProposal(Base):
+    """A description / extra types a private source suggested for a shared entity (#1753).
+
+    ``resolve_entity`` does not put content from a source onto an entity that is
+    readable more widely than the source (#1747). The candidate lands here
+    instead, visible to the OWNER OF THE SOURCE only, who approves (optionally
+    edited) or rejects it on /brain/review.
+
+    Deliberately NOT an atom: no ``circle_tier``, no embedding, no ``atom_id``.
+    That keeps the row out of ``circle_sql``, the polymorphic store, graph
+    expansion, federation and the reconciler by construction. Every source
+    reference is a real FK with ON DELETE CASCADE: deleting the conversation or
+    the document deletes the text drawn from it.
+    """
+    __tablename__ = "kg_description_proposals"
+
+    id = Column(Integer, primary_key=True)
+    # Owner of the SOURCE (not of the entity, which may be ownerless).
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    entity_id = Column(Integer, ForeignKey("kg_entities.id", ondelete="CASCADE"), nullable=False)
+    status = Column(String(20), nullable=False, default=KG_DESCRIPTION_PROPOSAL_PENDING,
+                    server_default=KG_DESCRIPTION_PROPOSAL_PENDING)
+    # NULL on every closing transition.
+    proposed_description = Column(Text, nullable=True)
+    # Only types the entity did not carry at capture time.
+    proposed_types = Column(JSON().with_variant(JSONB(), "postgresql"), nullable=False,
+                            default=list, server_default="[]")
+    source_kind = Column(String(16), nullable=False)
+    document_id = Column(Integer, ForeignKey("documents.id", ondelete="CASCADE"), nullable=True)
+    conversation_id = Column(Integer, ForeignKey("conversations.id", ondelete="CASCADE"), nullable=True)
+    # Keyed digests of what the owner rejected for this entity (never the text).
+    rejected_digests = Column(JSON().with_variant(JSONB(), "postgresql"), nullable=False,
+                              default=list, server_default="[]")
+    source_tier = Column(Integer, nullable=False, default=0, server_default="0")
+    entity_tier_at_capture = Column(Integer, nullable=False, default=0, server_default="0")
+    created_at = Column(DateTime, nullable=False, default=_utcnow, server_default=sa_text("now()"))
+    updated_at = Column(DateTime, nullable=False, default=_utcnow, server_default=sa_text("now()"))
+    resolved_at = Column(DateTime, nullable=True)
+    resolved_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+
+    __table_args__ = (
+        Index("ix_kg_description_proposals_user_status", "user_id", "status"),
+        # The FK columns are indexed: each is the lookup side of an ON DELETE CASCADE.
+        Index("ix_kg_description_proposals_entity_id", "entity_id"),
+        Index("ix_kg_description_proposals_document_id", "document_id"),
+        Index("ix_kg_description_proposals_conversation_id", "conversation_id"),
+        # One open proposal per (source owner, entity).
+        Index(
+            "uq_kg_description_proposals_pending", "user_id", "entity_id",
+            unique=True, postgresql_where=sa_text("status = 'pending'"),
+        ),
+    )
+
+
 class PdfSplitProposal(Base):
     """A detector-proposed multi-document PDF split awaiting owner review.
 

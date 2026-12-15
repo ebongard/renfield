@@ -2258,6 +2258,39 @@
         "undecidable_other": "Ce groupe contient {{count}} paires qui pourraient désigner deux choses différentes. Tranchez-les d'abord\u00a0: {{pairs}}"
       }
     },
+    "descriptionProposals": {
+      "sectionTitle": "Propositions de description",
+      "intro": "D'une source privée\u00a0: ces informations ne figurent pas encore sur l'entité partagée. Vous seul les voyez jusqu'à votre validation.",
+      "visibleTo": "Visible par\u00a0: {{tier}}",
+      "proposedText": "Description proposée",
+      "edit": "Modifier",
+      "editLabel": "Modifier la description de {{name}}",
+      "resetEdit": "Réinitialiser",
+      "proposedTypes": "Types proposés",
+      "typeOn": "{{type}} – sera ajouté",
+      "typeOff": "{{type}} – ne sera pas ajouté",
+      "source": {
+        "turn": "d'une conversation",
+        "turnDated": "d'une conversation du {{date}}",
+        "document": "d'un document",
+        "documentTitled": "du document «\u00a0{{title}}\u00a0»"
+      },
+      "afterApproval": "Après validation, toutes les personnes qui voient cette entité voient le texte.",
+      "afterApprovalTypes": "Après validation, toutes les personnes qui voient cette entité voient les types.",
+      "reject": "Refuser",
+      "approve": "Valider",
+      "errors": {
+        "not_found": "Cette proposition n'est plus ouverte.",
+        "description_present": "L'entité a désormais une description. Le texte n'a pas été appliqué.",
+        "edit_not_allowed": "Cette entité n'est pas seulement la vôtre. Vous pouvez seulement approuver le texte tel quel ou le refuser.",
+        "entity_gone": "L'entité n'existe plus. La proposition est close.",
+        "description_generic": "Cette description ne dit rien de la personne. Merci de préciser.",
+        "description_empty": "La description est vide.",
+        "description_too_long": "La description est trop longue (1000 caractères au plus).",
+        "nothing_to_apply": "Rien n'est sélectionné pour être appliqué.",
+        "generic": "La proposition n'a pas pu être appliquée."
+      }
+    },
     "settingsTitle": "Cercles et membres",
     "settingsSubtitle": "Gérez vos niveaux et les personnes invitées dans chacun.",
     "defaultCaptureTier": "Niveau d'enregistrement par défaut",

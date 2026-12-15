@@ -2244,6 +2244,39 @@
         "undecidable_other": "Dieses Cluster enthält {{count}} Paare, die zwei verschiedene Dinge sein könnten. Entscheide sie zuerst: {{pairs}}"
       }
     },
+    "descriptionProposals": {
+      "sectionTitle": "Beschreibungs-Vorschläge",
+      "intro": "Aus einer privaten Quelle: Diese Angaben stehen noch nicht an der geteilten Entität. Nur du siehst sie, bis du sie freigibst.",
+      "visibleTo": "Sichtbar für: {{tier}}",
+      "proposedText": "Vorgeschlagene Beschreibung",
+      "edit": "Bearbeiten",
+      "editLabel": "Beschreibung für {{name}} bearbeiten",
+      "resetEdit": "Zurücksetzen",
+      "proposedTypes": "Vorgeschlagene Arten",
+      "typeOn": "{{type}} – wird übernommen",
+      "typeOff": "{{type}} – wird nicht übernommen",
+      "source": {
+        "turn": "aus einem Gespräch",
+        "turnDated": "aus einem Gespräch vom {{date}}",
+        "document": "aus einem Dokument",
+        "documentTitled": "aus dem Dokument „{{title}}“"
+      },
+      "afterApproval": "Nach Freigabe sehen alle, die diese Entität sehen, den Text.",
+      "afterApprovalTypes": "Nach Freigabe sehen alle, die diese Entität sehen, die Arten.",
+      "reject": "Ablehnen",
+      "approve": "Freigeben",
+      "errors": {
+        "not_found": "Dieser Vorschlag ist nicht mehr offen.",
+        "description_present": "Die Entität hat inzwischen eine Beschreibung. Der Text wurde nicht übernommen.",
+        "edit_not_allowed": "Dieser Eintrag gehört nicht dir allein. Du kannst den Text nur unverändert freigeben oder ablehnen.",
+        "entity_gone": "Die Entität gibt es nicht mehr. Der Vorschlag ist erledigt.",
+        "description_generic": "Diese Beschreibung sagt nichts über die Person aus. Bitte genauer fassen.",
+        "description_empty": "Die Beschreibung ist leer.",
+        "description_too_long": "Die Beschreibung ist zu lang (höchstens 1000 Zeichen).",
+        "nothing_to_apply": "Es ist nichts zur Übernahme ausgewählt.",
+        "generic": "Der Vorschlag konnte nicht übernommen werden."
+      }
+    },
     "settingsTitle": "Kreise & Mitglieder",
     "settingsSubtitle": "Verwalte deine Kreis-Stufen und wer darin eingeladen ist.",
     "defaultCaptureTier": "Standard-Erfassungsstufe",

@@ -1556,6 +1556,24 @@ CONTACT_POINTS_FROM_DOCUMENTS_ENABLED=false   # Stufe 4: Nummern des Ausstellers
 - Bestand: `bin/backfill_document_contact_points.py --dry-run` (nur Zahlen), dann `--commit`. Der Nachlauf
   braucht nur `CONTACT_POINTS_ENABLED`.
 
+### Beschreibungsvorschläge für geteilte Entitäten (#1753)
+
+Eine Beschreibung oder weitere Typen aus einer privaten Quelle für eine weiter geteilte Entität werden als
+Vorschlag aufbewahrt, den nur der Eigentümer der Quelle sieht und freigibt.
+Entwurf: [`design/kg-description-proposals.md`](design/kg-description-proposals.md).
+
+```bash
+KG_DESCRIPTION_PROPOSALS_ENABLED=false
+```
+
+- Aus: `resolve_entity` verwirft die Angabe wie seit #1747, es entsteht keine Zeile, die Routen unter
+  `/api/knowledge-graph/description-proposals` antworten 404, der Abschnitt auf `/brain/review` fehlt.
+- Braucht die Migration `pc20261214b_kg_desc_proposals` — auch bei ausgeschaltetem Schalter, das Modell ist im Bild.
+- Die Aufbewahrungsfristen (offen 90, abgelehnt 365, freigegeben/erledigt 30 Tage) sind Konstanten im Code, keine
+  Variablen; die Aufräum-Aufgabe läuft unabhängig vom Schalter.
+- Der Schlüssel für die Hashes abgelehnter Texte wird aus `SECRET_KEY` abgeleitet. Nach einer Rotation kann ein
+  früher abgelehnter Text einmal erneut vorgeschlagen werden.
+
 ### Web Push (#79)
 
 Systemmitteilung bei geschlossenem Browser für die Personen, die eine Benachrichtigung auch in der

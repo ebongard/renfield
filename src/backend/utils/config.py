@@ -2125,6 +2125,12 @@ class Settings(BaseSettings):
     # and organizations (docs/design/kg-contact-points.md). Off = no table reads,
     # the routes 404, internal.find_contact refuses, the drawer shows nothing.
     contact_points_enabled: bool = False
+    # Description proposals (#1753, docs/design/kg-description-proposals.md): a
+    # description / extra types a private source suggests for an entity shared
+    # more widely is kept as a proposal only the source's owner sees, instead of
+    # being dropped. Off = resolve_entity behaves exactly as before, no row is
+    # written, the routes 404, the review section is absent.
+    kg_description_proposals_enabled: bool = False
     # Region for numbers written without a country code ("0170 ...").
     contact_points_default_region: str = "DE"
     # Stage 4 (#1240): the issuer's own numbers from documents (letterhead/footer

@@ -1828,6 +1828,39 @@
         "undecidable_other": "Questo gruppo contiene {{count}} coppie che potrebbero essere cose diverse. Decidile prima: {{pairs}}"
       }
     },
+    "descriptionProposals": {
+      "sectionTitle": "Proposte di descrizione",
+      "intro": "Da una fonte privata: questi dati non sono ancora sull'entità condivisa. Li vedi solo tu finché non li approvi.",
+      "visibleTo": "Visibile a: {{tier}}",
+      "proposedText": "Descrizione proposta",
+      "edit": "Modifica",
+      "editLabel": "Modifica la descrizione di {{name}}",
+      "resetEdit": "Ripristina",
+      "proposedTypes": "Tipi proposti",
+      "typeOn": "{{type}} – verrà aggiunto",
+      "typeOff": "{{type}} – non verrà aggiunto",
+      "source": {
+        "turn": "da una conversazione",
+        "turnDated": "da una conversazione del {{date}}",
+        "document": "da un documento",
+        "documentTitled": "dal documento «{{title}}»"
+      },
+      "afterApproval": "Dopo l'approvazione, chiunque veda questa entità vede il testo.",
+      "afterApprovalTypes": "Dopo l'approvazione, chiunque veda questa entità vede i tipi.",
+      "reject": "Rifiuta",
+      "approve": "Approva",
+      "errors": {
+        "not_found": "Questa proposta non è più aperta.",
+        "description_present": "L'entità ha ormai una descrizione. Il testo non è stato applicato.",
+        "edit_not_allowed": "Questa entità non è solo tua. Puoi solo approvare il testo senza modifiche oppure rifiutarlo.",
+        "entity_gone": "L'entità non esiste più. La proposta è chiusa.",
+        "description_generic": "Questa descrizione non dice nulla sulla persona. Sii più preciso.",
+        "description_empty": "La descrizione è vuota.",
+        "description_too_long": "La descrizione è troppo lunga (al massimo 1000 caratteri).",
+        "nothing_to_apply": "Non è stato selezionato nulla da applicare.",
+        "generic": "Non è stato possibile applicare la proposta."
+      }
+    },
     "settingsTitle": "Cerchie e Membri",
     "settingsSubtitle": "Gestisci i tuoi livelli e chi è invitato in ciascuno.",
     "defaultCaptureTier": "Livello di cattura predefinito",

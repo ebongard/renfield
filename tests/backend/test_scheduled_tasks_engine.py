@@ -724,7 +724,9 @@ class TestBatchBCHandlers:
         # traces, so switching capture off never keeps rows forever.
         # +1: answered calls (#1696) -- close aborted calls, delete expired ones;
         # ungated, so turning the agent off never keeps callers' words forever.
-        assert len(seeds) == 32
+        # +1: description-proposal retention (#1753) -- ungated, so switching the
+        # feature off never keeps proposed texts past their deadline.
+        assert len(seeds) == 33
         names = [s.name for s in seeds]
         # Names are the ON CONFLICT seed key — a duplicate would silently drop a
         # built-in. Expressed against len(seeds) so adding a built-in updates ONE
