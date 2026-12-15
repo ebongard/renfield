@@ -212,6 +212,20 @@ class TestDocumentLanguage:
         assert extractor.last_run.readings_without_normalized_form == 0
         assert extractor.last_run.unreadable_readings == {}
 
+    async def test_unit_in_meter_is_no_meter_and_is_counted(self):
+        model = _Model([{"document_language": "de", "facts": [
+            _fact("zaehlerstand", "815,0", meter="m3", role="start"),
+            _fact("zaehlerstand", "912,0", meter="m3", role="end"),
+            _fact("zaehlerstand", "4569", meter="M3-4471"),              # control: a real id
+        ]}])
+        extractor = SchichtAExtractor(llm_client=model)
+        result = await extractor.extract(_text(5_000), lang="de")
+        assert [f.normalized_value for f in result.facts if f.kind == "zaehlerstand"] == [
+            "reading=815.0;unit=m3;role=start", "reading=912.0;unit=m3;role=end",
+            "meter=M3-4471;reading=4569;role=unknown"]
+        assert extractor.last_run.reading_notes == {"read_with_meter_is_unit": 2}
+        assert extractor.last_run.readings_without_normalized_form == 0
+
     async def test_language_is_decided_once_by_the_first_window_stating_it(self):
         model = _Model([{"document_language": "en", "facts": []},
                         {"document_language": "de", "facts": [self.READING]}])

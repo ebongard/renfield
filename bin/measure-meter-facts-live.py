@@ -171,7 +171,7 @@ READING_REASONS = (
     "reading_malformed_not_text", "reading_malformed_no_digit", "reading_malformed_sign",
     "reading_malformed_date_like", "reading_malformed_grouping",
 )
-READING_NOTES = ("read_with_trailing_text", "read_with_trailing_digits")
+READING_NOTES = ("read_with_trailing_text", "read_with_trailing_digits", "read_with_meter_is_unit")
 RAW_READING_KEYS = ("raw_readings", "raw_no_meter", "raw_no_number", "raw_value_number", "raw_value_empty")
 NEW_LINE = tuple(f"new_{key}" for key in ("error", *ARM_KEYS))
 OLD_LINE = tuple(f"old_{key}" for key in ("error", *ARM_KEYS))

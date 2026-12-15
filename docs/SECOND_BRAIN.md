@@ -394,6 +394,11 @@ history, the tooling and the frontend wiring.
   with text behind it that is no unit is counted as a note, not a reason (`read_with_trailing_text` /
   `read_with_trailing_digits`, `ExtractionRun.reading_notes`) — the value stands; the counters exist to see
   what the model sends along before any parsing is loosened or tightened.
+- **A unit is no meter number.** A `meter` that holds only a unit token (`m3`, `m³`, `kWh`, `MWh`, `Wh`, `l`,
+  `Liter`, `cbm`, `GJ` — case, blanks and the superscript ignored) is taken as no meter, and as the unit when the
+  reading has none of its own; counted as `read_with_meter_is_unit`. The fixture eval had the model put `m3` into
+  `meter`, which tied both readings to a phantom meter "m3". An id that merely starts like a unit (`M3-4471`)
+  stays a meter.
 - **Which number is the reading.** The value starts with it, or carries a label in front of its ONLY number
   (`Stand: 4567`, `Zählerstand neu 12.345,6 kWh` — the model often sends the label along). A label with several
   numbers (`Stand 2024: 12.345`, a date in front) is `several_numbers`; a blank used as thousands mark

@@ -360,10 +360,16 @@ class TestReasons:
         assert (row["raw_readings"], row["raw_no_meter"], row["raw_no_number"]) == (2, 2, 1)
 
     def test_every_malformed_branch_and_note_has_its_own_column(self):
-        from services.meter_facts import MALFORMED_REASONS, NOTE_TRAILING_DIGITS, NOTE_TRAILING_TEXT
+        from services.meter_facts import (
+            MALFORMED_REASONS,
+            NOTE_METER_IS_UNIT,
+            NOTE_TRAILING_DIGITS,
+            NOTE_TRAILING_TEXT,
+        )
 
         assert {f"reading_{r}" for r in MALFORMED_REASONS} <= set(live.READING_REASONS)
-        assert {f"read_with_{n}" for n in (NOTE_TRAILING_TEXT, NOTE_TRAILING_DIGITS)} == set(live.READING_NOTES)
+        notes = (NOTE_TRAILING_TEXT, NOTE_TRAILING_DIGITS, NOTE_METER_IS_UNIT)
+        assert {f"read_with_{n}" for n in notes} == set(live.READING_NOTES)
         reasons = {"reading_malformed_date_like": 2, "reading_malformed_no_digit": 1,
                    "read_with_trailing_digits": 3, "reading_unheard_of": 4}
         row = _measure([], reasons=reasons, calls=[_call(raw_value_number=1, raw_value_empty=2)])

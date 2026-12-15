@@ -164,8 +164,9 @@ class ExtractionRun:
     # reading_split_number / reading_several_numbers / reading_malformed_<branch>
     # (meter_facts.MALFORMED_REASONS) -> count.
     unreadable_readings: dict[str, int] = field(default_factory=dict)
-    # Readings that WERE read with text behind the number that is no unit:
-    # read_with_trailing_text / read_with_trailing_digits -> count.
+    # Notes on readings, content-free: read_with_trailing_text /
+    # read_with_trailing_digits (text behind a read number that is no unit),
+    # read_with_meter_is_unit (`meter` held only a unit, taken as no meter) -> count.
     reading_notes: dict[str, int] = field(default_factory=dict)
 
 

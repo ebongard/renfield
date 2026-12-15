@@ -13,6 +13,7 @@ from services.meter_facts import (
     MALFORMED_REASONS,
     METER_NUMBER_KIND,
     METER_READING_KIND,
+    NOTE_METER_IS_UNIT,
     NOTE_TRAILING_DIGITS,
     NOTE_TRAILING_TEXT,
     READ_AMBIGUOUS,
@@ -167,6 +168,37 @@ class TestWhyNoNumber:
         assert found == notes
         if notes:
             assert normalized is not None and not problems   # the value stands
+
+
+class TestMeterIsUnit:
+    """The model put the unit into `meter` ("m3"): both readings attached to a
+    phantom meter "m3". A unit token is no meter."""
+
+    @pytest.mark.parametrize("meter", ["m3", "M3", "m³", "m 3", " kWh ", "KWH", "MWh", "Wh", "l", "Liter",
+                                       "cbm", "GJ", "gj"])
+    def test_a_unit_token_is_no_meter_and_becomes_the_unit(self, meter):
+        notes: list[str] = []
+        normalized = compose_reading("4567", meter=meter, role="end", language="de", notes=notes)
+        assert normalized == f"reading=4567;unit={''.join(meter.split())};role=end"
+        assert notes == [NOTE_METER_IS_UNIT]
+
+    def test_a_given_unit_wins_over_the_unit_in_meter(self):
+        assert compose_reading("4567", meter="m3", unit="kWh") == "reading=4567;unit=kWh;role=unknown"
+        assert compose_reading("4567 kWh", meter="m3") == "reading=4567;unit=kWh;role=unknown"
+
+    def test_counted_even_when_the_reading_cannot_be_read(self):
+        notes: list[str] = []
+        problems: list[str] = []
+        assert compose_reading("12.345", meter="m3", notes=notes, problems=problems) is None
+        assert notes == [NOTE_METER_IS_UNIT] and problems == [READ_AMBIGUOUS]
+
+    @pytest.mark.parametrize("meter", ["M3-4471", "m3x", "1ESY1100456789", "kWh-Zaehler 7", "L-12", "GJ1"])
+    def test_a_real_id_stays_a_meter(self, meter):
+        """Negative control: an id that merely starts like a unit is a meter."""
+        notes: list[str] = []
+        normalized = compose_reading("4567", meter=meter, notes=notes)
+        assert normalized.startswith(f"meter={''.join(meter.split())};reading=4567")
+        assert notes == []
 
 
 class TestDocumentLanguageRule:

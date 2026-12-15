@@ -74,6 +74,9 @@ MEDIA: frozenset[str] = frozenset(_MEDIUM_ALIASES.values())
 # the value stands). Counted to see what the model sends along with a reading.
 NOTE_TRAILING_TEXT = "trailing_text"      # "4567 laut Ablesung"
 NOTE_TRAILING_DIGITS = "trailing_digits"  # "4567 am 31.12.2024", "2024-12-31"
+# `meter` held only a unit ("m3"): no meter, and the unit if none was given.
+NOTE_METER_IS_UNIT = "meter_is_unit"
+_UNIT_TOKENS = frozenset({"m3", "kwh", "mwh", "wh", "l", "liter", "cbm", "gj"})
 
 # How a printed reading could be read (third element of :func:`read_printed`).
 READ_OK = "ok"
@@ -304,6 +307,16 @@ def _decide(
     return by_language, READ_OK
 
 
+def _meter_as_unit(raw: Any) -> str | None:
+    """The unit, when the model put ONLY a unit token into `meter` (case,
+    blanks and a superscript three ignored); else None. A real id that merely
+    starts like a unit ("M3-4471") is not one."""
+    if not isinstance(raw, str):
+        return None
+    collapsed = re.sub(r"\s+", "", raw)
+    return collapsed if collapsed.lower().replace("\u00b3", "3") in _UNIT_TOKENS else None
+
+
 def _notes(rest: str, unit: str | None) -> list[str]:
     """What stands behind a READ number when it is not the unit."""
     if not rest.strip() or unit is not None:
@@ -341,8 +354,14 @@ def compose_reading(
     printed value yields no certain number — the reason (a ``READ_*`` value) is
     then appended to ``problems`` so the caller can count it. A number that was
     read with text behind it that is no unit appends a ``NOTE_*`` to ``notes``
-    (the value stands). Unusable optional fields are dropped, never repaired."""
+    (the value stands); so does a ``meter`` that is only a unit token, which
+    then counts as no meter and as the unit when no other unit is known. Unusable optional fields are dropped, never repaired."""
     value, printed_unit, status, rest = _read(printed, hint, language)
+    meter_unit = _meter_as_unit(meter)
+    if meter_unit is not None:
+        meter = None
+        if notes is not None:
+            notes.append(NOTE_METER_IS_UNIT)
     if value is None:
         if problems is not None:
             problems.append(status)
@@ -352,7 +371,7 @@ def compose_reading(
     fields: dict[str, str | None] = {
         "meter": clean_meter_id(meter),
         "reading": format(value, "f"),
-        "unit": _clean_unit(unit) or printed_unit,
+        "unit": _clean_unit(unit) or printed_unit or _clean_unit(meter_unit),
         "date": reading_date.isoformat() if isinstance(reading_date, date) else None,
         "role": _clean_role(role),
         "medium": _clean_medium(medium),
