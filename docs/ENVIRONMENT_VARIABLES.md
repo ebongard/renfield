@@ -534,6 +534,20 @@ AGENT_MAX_PARALLEL_CALLS=5
 # ausschalten.
 AGENT_PRESELECT_PROMPT_DUMP=false
 
+# 🛑 DIAGNOSE, dunkel (#1793): schreibt vor JEDEM LLM-Aufruf der Agentenschleife
+# (Vorauswahl, Schritt, Wiederholung, Zusammenfassung) eine Datei
+# `{DIR}/{session_id}-step{N}-{preselect|step|retry|summary}.json` mit genau
+# dem, was an den Client geht: messages, model, options, tools/format. Beide
+# Werte müssen gesetzt sein; ein LEERES Präfix schreibt NICHTS, auch mit
+# Verzeichnis. Dateien mit Modus 0600, nie über einen vorhandenen Namen oder
+# Symlink hinweg. Ins Protokoll gehen nur Dateiname und Größe (DEBUG), ein
+# Schreibfehler als EINE Warnung mit dem Ausnahmetyp; der Zug läuft weiter.
+# Datenschutz: die Dateien enthalten ALLES, was ans Modell geht (Gedächtnis,
+# Dokumentauszüge, Gespräch). Nur mit einem Präfix benutzen, das synthetische
+# Sitzungen trifft, und danach wieder ausschalten. Nicht in der ConfigMap.
+# AGENT_PROMPT_DUMP_DIR=/tmp/prompt-dump
+# AGENT_PROMPT_DUMP_SESSION_PREFIX=canary-
+
 # Bindet die Antwort der Werkzeug-Vorauswahl an ein JSON-Schema (Wurzel-Array,
 # `enum` ueber die angebotenen Namen, `maxItems`). Der PROMPT bleibt dabei
 # unveraendert — darum unterscheiden sich an/aus in genau einer Variable.

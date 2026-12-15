@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from loguru import logger
 
+from services.agent_prompt_dump import maybe_dump as _maybe_dump_prompt
 from services.agent_tools import AgentToolRegistry, unsanitize_tool_name
 from services.prompt_manager import prompt_manager
 from services.scanner_jobs import SCAN_START_TOOL
@@ -180,6 +181,9 @@ class AgentContext:
     # paths that are NOT a plain final_answer (summary triggers, LLM-error
     # fallback, unparsable final step); run() records it once per turn.
     outcome: str | None = None
+
+    # The turn's session id, for the opt-in payload dump (#1793) only.
+    session_id: str | None = None
 
     # Adaptive tool result budget (set by _enforce_token_budget, 0=unlimited)
     tool_result_budget_chars: int = 0
@@ -1552,6 +1556,7 @@ class AgentService:
         agent_model: str,
         lang: str = "de",
         corrected_intent: str | None = None,
+        session_id: str | None = None,
     ) -> dict | None:
         """Pre-select relevant tools via LLM when there are many available.
 
@@ -1652,14 +1657,18 @@ class AgentService:
             )
             if typed_format is not None:
                 classification_kwargs["format"] = typed_format
+            # One dict for the dump AND the call (#1793): the file cannot
+            # drift from what the client receives.
+            call_kwargs: dict = dict(
+                model=agent_model,
+                messages=[{"role": "user", "content": preselect_prompt}],
+                options=preselect_options,
+                **classification_kwargs,
+            )
+            await _maybe_dump_prompt(settings, session_id, 0, "preselect", call_kwargs)
             with observe_duration(record_llm_call, agent_model, "agent_preselect"):
                 raw_response = await asyncio.wait_for(
-                    agent_client.chat(
-                        model=agent_model,
-                        messages=[{"role": "user", "content": preselect_prompt}],
-                        options=preselect_options,
-                        **classification_kwargs,
-                    ),
+                    agent_client.chat(**call_kwargs),
                     timeout=settings.agent_preselect_timeout,
                 )
             response_text = extract_response_content(raw_response) or ""
@@ -2345,7 +2354,7 @@ class AgentService:
         token_budget_info.set(None)
         token_usage_info.set(None)
 
-        context = AgentContext(original_message=message)
+        context = AgentContext(original_message=message, session_id=session_id)
         if context_vars_out is not None:
             context.extracted_vars = context_vars_out
         last_step: AgentStep | None = None
@@ -2523,6 +2532,7 @@ class AgentService:
             self._preselected_tools = await self._preselect_tools(
                 message, agent_client, agent_model, lang,
                 corrected_intent=corrected_intent,
+                session_id=context.session_id,
             )
             # `is not None`: an empty selection (#1599) is 0 tools, not all.
             if self._preselected_tools is not None:
@@ -2602,17 +2612,20 @@ class AgentService:
                 chat_kwargs: dict = dict(classification_kwargs)
                 if use_native_fc and native_fc_tools:
                     chat_kwargs["tools"] = native_fc_tools
+                # One dict for the dump AND the call (#1793).
+                step_call: dict = dict(
+                    model=agent_model,
+                    messages=[
+                        {"role": "system", "content": json_system_message},
+                        {"role": "user", "content": prompt},
+                    ],
+                    options=llm_options,
+                    **chat_kwargs,
+                )
+                await _maybe_dump_prompt(settings, context.session_id, step_num, "step", step_call)
                 with observe_duration(record_llm_call, agent_model, "agent_step"):
                     raw_response = await asyncio.wait_for(
-                        agent_client.chat(
-                            model=agent_model,
-                            messages=[
-                                {"role": "system", "content": json_system_message},
-                                {"role": "user", "content": prompt},
-                            ],
-                            options=llm_options,
-                            **chat_kwargs,
-                        ),
+                        agent_client.chat(**step_call),
                         timeout=self.step_timeout,
                     )
                 if use_native_fc:
@@ -2703,17 +2716,19 @@ class AgentService:
                     retry_kwargs: dict = dict(classification_kwargs)
                     if use_native_fc and native_fc_tools:
                         retry_kwargs["tools"] = native_fc_tools
+                    retry_call: dict = dict(
+                        model=agent_model,
+                        messages=[
+                            {"role": "system", "content": json_system_message},
+                            {"role": "user", "content": nudge},
+                        ],
+                        options=llm_options_retry,
+                        **retry_kwargs,
+                    )
+                    await _maybe_dump_prompt(settings, context.session_id, step_num, "retry", retry_call)
                     with observe_duration(record_llm_call, agent_model, "agent_retry"):
                         retry_response = await asyncio.wait_for(
-                            agent_client.chat(
-                                model=agent_model,
-                                messages=[
-                                    {"role": "system", "content": json_system_message},
-                                    {"role": "user", "content": nudge},
-                                ],
-                                options=llm_options_retry,
-                                **retry_kwargs,
-                            ),
+                            agent_client.chat(**retry_call),
                             timeout=self.step_timeout,
                         )
                     _warn_if_truncated(retry_response, agent_model, "agent_retry", step_num)
@@ -3010,7 +3025,8 @@ class AgentService:
                         # before a preview led up to it.)
                         told = await self._summarize_results(
                             [*told_nowhere, prompt_manager.get("agent", "summary_preview_follows", lang=lang)],
-                            context, message, ollama, agent_model, lang, agent_client)
+                            context, message, ollama, agent_model, lang, agent_client,
+                            step_num=step_num)
                         if told:
                             answer = f"{told}\n\n{answer}"
                     yield AgentStep(
@@ -3375,7 +3391,8 @@ class AgentService:
             )
 
         summary = await self._summarize_results(
-            collected, context, original_message, ollama, agent_model, lang, agent_client)
+            collected, context, original_message, ollama, agent_model, lang, agent_client,
+            step_num=step_num)
         if summary:
             reason_text = "LLM summary of collected results" if lang == "en" else "LLM-Zusammenfassung der gesammelten Ergebnisse"
             return AgentStep(
@@ -3403,10 +3420,13 @@ class AgentService:
         agent_model: str,
         lang: str,
         agent_client=None,
+        *,
+        step_num: int = 0,
     ) -> str | None:
         """One LLM call that words ``results`` as an answer to the user's
         message. None when the call fails or returns nothing -- what stands
-        in for it is the caller's decision."""
+        in for it is the caller's decision. ``step_num`` names the step in
+        the payload dump's file name only (#1793)."""
         summary_prompt_text = prompt_manager.get(
             "agent", "summary_prompt", lang=lang,
             message=original_message,
@@ -3421,17 +3441,19 @@ class AgentService:
         client = agent_client or ollama.client
         try:
             classification_kwargs = get_classification_chat_kwargs(agent_model)
+            summary_call: dict = dict(
+                model=agent_model,
+                messages=[
+                    {"role": "system", "content": summary_system},
+                    {"role": "user", "content": summary_prompt_text},
+                ],
+                options=llm_options_summary,
+                **classification_kwargs,
+            )
+            await _maybe_dump_prompt(settings, context.session_id, step_num, "summary", summary_call)
             with observe_duration(record_llm_call, agent_model, "agent_summary"):
                 raw_response = await asyncio.wait_for(
-                    client.chat(
-                        model=agent_model,
-                        messages=[
-                            {"role": "system", "content": summary_system},
-                            {"role": "user", "content": summary_prompt_text},
-                        ],
-                        options=llm_options_summary,
-                        **classification_kwargs,
-                    ),
+                    client.chat(**summary_call),
                     timeout=self.step_timeout,
                 )
             _warn_if_truncated(raw_response, agent_model, "agent_summary")

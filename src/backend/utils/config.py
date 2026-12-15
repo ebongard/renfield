@@ -453,6 +453,16 @@ class Settings(BaseSettings):
     search, and the input signature proved reproducibility -- but WHAT was in
     the prompt could not be read anywhere, and every reconstruction (6, then 10
     of 33 tools) chose correctly and therefore proved nothing."""
+    agent_prompt_dump_dir: str = ""
+    """Directory for the per-call agent payload dump (#1793). Empty = off.
+
+    🛑 The files hold EVERYTHING sent to the model (memory, document
+    excerpts, conversation). Only together with
+    `agent_prompt_dump_session_prefix`; see `services/agent_prompt_dump.py`."""
+    agent_prompt_dump_session_prefix: str = ""
+    """Only sessions whose `session_id` starts with this are dumped (#1793).
+    🛑 Empty = NO session is dumped, even with a directory set. Use a prefix
+    that matches synthetic canary sessions only, switch off afterwards."""
     agent_preselect_empty_means_none: bool = False
     """An empty preselect answer (`[]`) means "this task needs no tool" (#1599).
 
