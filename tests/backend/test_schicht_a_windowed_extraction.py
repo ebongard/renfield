@@ -137,6 +137,7 @@ class TestWindows:
         assert [f.kind for f in result.facts] == ["a", "c"]
         assert result.error == ERROR_LLM_PARTIAL          # ... and says it is incomplete
         assert extractor.last_run.failed_windows == 1
+        assert (result.windows, result.failed_windows) == (3, 1)   # what the hook logs
 
     async def test_all_windows_failing_is_a_failed_extraction(self):
         model = _Model([RuntimeError("down"), "kein json"])
@@ -154,9 +155,10 @@ class TestWindows:
         text = _text(_MAX_DOC_CHARS * (_MAX_WINDOWS + 3))
         model = _Model([{"facts": []}] * _MAX_WINDOWS)
         extractor = SchichtAExtractor(llm_client=model)
-        await extractor.extract(text, lang="de")
+        result = await extractor.extract(text, lang="de")
         assert len(model.sent) == _MAX_WINDOWS
         assert extractor.last_run.chars_read < extractor.last_run.chars == len(text)
+        assert result.chars_read < result.chars == len(text) and result.error is None
 
     async def test_caps_hold_across_windows_and_the_drop_is_counted(self):
         model = _Model([{"facts": [_fact(f"k{w}_{i}", "v") for i in range(40)]} for w in range(3)])
@@ -265,24 +267,54 @@ class TestMappingLanguage:
         assert stats == {}
 
 
-class TestAmountWithBothMarks:
-    """`_parse_amount`: with both marks the LAST one is the decimal sign. The
-    English form used to come out as 1.23456."""
+class TestAmountEnglishGrouping:
+    """`_parse_amount` reads ONE form differently from origin/main: a number
+    with comma groups and a decimal point ("1,234.56"), which came out as
+    1.23456. Everything else returns exactly what origin/main returned — the
+    expected values of the first table were produced by origin/main's code."""
 
-    @pytest.mark.parametrize("raw,expected", [
-        ("1,234.56", Decimal("1234.56")),
-        ("12,345,678.90", Decimal("12345678.90")),
-        ("$ 1,234.56", Decimal("1234.56")),
-        ("1.234,56", Decimal("1234.56")),          # German, as before
+    @pytest.mark.parametrize("raw,as_on_main", [
+        # a dot in what FOLLOWS the number is not a decimal sign (review finding:
+        # a rule over the whole string made these 1250, 8500, 15, None, None, None)
+        ("12,50 EUR.", Decimal("12.50")),
+        ("85,00 €/Mon.", Decimal("85.00")),
+        ("1,5 Mio.", Decimal("1.5")),
+        ("19,00 inkl. MwSt.", Decimal("19.00")),
+        ("1.234,56 zzgl. Gebühr", Decimal("1234.56")),
+        ("EUR 85,00 p.a.", Decimal("85.00")),
+        ("ca. 1.234,56", Decimal("1234.56")),
+        # the cases this file's sibling has always tested
+        ("107.10", Decimal("107.10")),
+        ("1.234,56", Decimal("1234.56")),
+        ("1234,56", Decimal("1234.56")),
+        (107.10, Decimal("107.1")),
+        ("€ 99,00", Decimal("99.00")),
+        (None, None),
+        ("", None),
+        # one mark, groups of every length, signs, junk
+        ("1.234", Decimal("1.234")),
+        ("1,234", Decimal("1.234")),
         ("12.345.678,90", Decimal("12345678.90")),
+        ("-12,50", Decimal("-12.50")),
+        ("0,00", Decimal("0.00")),
+        ("3,5 %", Decimal("3.5")),
+        ("abc", None),
+        ("1.2.3", None),
+        ("p.a.", None),
+        # NOT the English form (groups are not three digits): the old rule still applies
+        ("1,23.45", Decimal("1.2345")),
+        ("1,2345.6", Decimal("1.23456")),
     ])
-    def test_last_mark_is_the_decimal_sign(self, raw, expected):
-        assert _parse_amount(raw) == expected
+    def test_everything_else_is_read_as_on_main(self, raw, as_on_main):
+        assert _parse_amount(raw) == as_on_main
 
-    @pytest.mark.parametrize("raw,expected", [
-        ("107.10", Decimal("107.10")), ("1234,56", Decimal("1234.56")),
-        (107.10, Decimal("107.1")), ("1.234", Decimal("1.234")),
+    @pytest.mark.parametrize("raw,on_main,now", [
+        ("1,234.56", "1.23456", "1234.56"),
+        ("$ 1,234.56", "1.23456", "1234.56"),
+        ("-1,234.56", "-1.23456", "-1234.56"),
+        ("USD 1,234.56 p.a.", "1.23456", "1234.56"),
+        ("12,345,678.90", None, "12345678.90"),
     ])
-    def test_single_mark_is_read_as_before(self, raw, expected):
-        """Negative control: the fix is confined to strings carrying both marks."""
-        assert _parse_amount(raw) == expected
+    def test_the_one_form_that_changed(self, raw, on_main, now):
+        assert _parse_amount(raw) == Decimal(now)
+        assert on_main is None or Decimal(on_main) != Decimal(now)

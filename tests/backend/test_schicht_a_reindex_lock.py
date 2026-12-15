@@ -558,3 +558,144 @@ async def test_reindex_with_llm_error_heals_duplicates_left_by_a_crash_before_th
     rows = {r[3]: r for r in await _fact_rows(pg_async_engine, did)}
     assert sorted(rows) == ["114/5876/5298", "Rechnung"]
     assert rows["114/5876/5298"] == new_row   # the surviving row is kept, not rewritten
+
+
+# ============================================================================
+# A long text read in windows, of which some FAILED (llm_extraction_partial)
+# ============================================================================
+# The result then holds real LLM facts — those of the windows that answered —
+# but not all of them. A first extraction has nothing better and stores them; a
+# re-extraction must not replace a complete prior set by an incomplete one. And
+# the document that was not fully read is named in the log, counts only.
+
+
+def _windowed_partial(*, with_identifier: bool = True) -> SchichtAResult:
+    """extract() after 1 of 3 windows failed: the deterministic identifier (it
+    runs over the whole text) plus the LLM fact of a window that answered."""
+    facts = [ExtractedFact(category="identifier", kind="kundennummer", value="K-77",
+                           normalized_value="K-77", source="llm")]
+    if with_identifier:
+        facts.insert(0, _two_facts().facts[0])
+    return SchichtAResult(facts=facts, error="llm_extraction_partial",
+                          windows=3, failed_windows=1, chars=30_000, chars_read=30_000)
+
+
+@pytest.mark.postgres
+@pytest.mark.asyncio
+async def test_first_extraction_with_a_failed_window_stores_the_facts_in_hand(
+    pg_async_engine, _patch_extractor, _wire_session, monkeypatch
+):
+    from unittest.mock import patch
+
+    from services import schicht_a_extractor as mod
+
+    monkeypatch.setattr(mod.SchichtAExtractor, "extract",
+                        AsyncMock(return_value=_windowed_partial()))
+    uid, did = await _seed_user_and_doc(pg_async_engine)
+
+    with patch("services.schicht_a_extractor.logger") as mock_logger:
+        await schicht_a_post_document_ingest_hook([], document_id=did, user_id=uid,
+                                                  field_text="some field text")
+
+    assert await _fact_values(pg_async_engine, did) == ["114/5876/5293", "K-77"]
+    msg = _warnings(mock_logger)
+    assert (
+        f"doc {did} NOT fully read (llm_extraction_partial): 1 of 3 window(s) failed; "
+        f"2 fact(s) from the windows that answered"
+    ) in msg
+    assert "K-77" not in msg and "some field text" not in msg   # counts only
+
+
+@pytest.mark.postgres
+@pytest.mark.asyncio
+async def test_reindex_with_a_failed_window_keeps_the_prior_llm_facts_title_and_date(
+    pg_async_engine, _patch_extractor, _wire_session, monkeypatch
+):
+    from unittest.mock import patch
+
+    uid, did = await _ingest_full_set(pg_async_engine, monkeypatch)
+    await _set_document_date(pg_async_engine, did, dt.date(2026, 2, 1))
+    before = await _doc_title_and_date(pg_async_engine, did)
+    rows_before = await _fact_rows(pg_async_engine, did)
+    assert before == ("Rechnung Stadtwerke", dt.date(2026, 2, 1))
+
+    with patch("services.schicht_a_extractor.logger") as mock_logger:
+        title = await _reindex_with(pg_async_engine, monkeypatch, uid, did, _windowed_partial())
+
+    # The incomplete LLM set (K-77) did NOT replace the prior one (Rechnung);
+    # the unchanged identifier kept its row.
+    assert await _fact_rows(pg_async_engine, did) == rows_before
+    assert await _doc_title_and_date(pg_async_engine, did) == before
+    title.assert_not_awaited()
+    msg = _warnings(mock_logger)
+    assert f"doc {did} NOT fully read (llm_extraction_partial): 1 of 3 window(s) failed" in msg
+    assert (
+        f"doc {did} re-extraction incomplete; kept 1 LLM fact(s), title and "
+        f"document date; deterministic facts: 1 kept, 0 added, 0 removed"
+    ) in msg
+    assert "K-77" not in msg and "some field text" not in msg
+
+
+@pytest.mark.postgres
+@pytest.mark.asyncio
+async def test_reindex_with_a_failed_window_and_no_identifier_keeps_everything(
+    pg_async_engine, _patch_extractor, _wire_session, monkeypatch
+):
+    uid, did = await _ingest_full_set(pg_async_engine, monkeypatch)
+    before = await _doc_title_and_date(pg_async_engine, did)
+    rows_before = await _fact_rows(pg_async_engine, did)
+
+    title = await _reindex_with(pg_async_engine, monkeypatch, uid, did,
+                                _windowed_partial(with_identifier=False))
+
+    assert await _fact_rows(pg_async_engine, did) == rows_before
+    assert await _doc_title_and_date(pg_async_engine, did) == before
+    title.assert_not_awaited()
+
+
+@pytest.mark.postgres
+@pytest.mark.asyncio
+async def test_reindex_with_every_window_answering_replaces_the_facts(
+    pg_async_engine, _patch_extractor, _wire_session, monkeypatch
+):
+    """Negative control for the two tests above: the same windowed result
+    WITHOUT a failed window is a complete set and replaces the prior one — and
+    logs no 'NOT fully read'."""
+    from unittest.mock import patch
+
+    uid, did = await _ingest_full_set(pg_async_engine, monkeypatch)
+    complete = _windowed_partial()
+    complete.error, complete.failed_windows = None, 0
+
+    with patch("services.schicht_a_extractor.logger") as mock_logger:
+        await _reindex_with(pg_async_engine, monkeypatch, uid, did, complete)
+
+    assert await _fact_values(pg_async_engine, did) == ["114/5876/5293", "K-77"]
+    assert "NOT fully read" not in _warnings(mock_logger)
+
+
+@pytest.mark.postgres
+@pytest.mark.asyncio
+async def test_hook_names_the_document_whose_text_exceeds_the_window_bound(
+    pg_async_engine, _patch_extractor, _wire_session, monkeypatch
+):
+    """No window failed, but the text is longer than the windows may read: the
+    facts are stored (the set is what the bound allows) and the document is
+    named with how much of it was read."""
+    from unittest.mock import patch
+
+    from services import schicht_a_extractor as mod
+
+    bounded = _two_facts()
+    bounded.windows, bounded.chars, bounded.chars_read = 8, 120_000, 85_500
+    monkeypatch.setattr(mod.SchichtAExtractor, "extract", AsyncMock(return_value=bounded))
+    uid, did = await _seed_user_and_doc(pg_async_engine)
+
+    with patch("services.schicht_a_extractor.logger") as mock_logger:
+        await schicht_a_post_document_ingest_hook([], document_id=did, user_id=uid,
+                                                  field_text="some field text")
+
+    assert await _count_facts(pg_async_engine, did) == 2
+    msg = _warnings(mock_logger)
+    assert f"doc {did} NOT fully read: 85500 of 120000 characters in 8 windows" in msg
+    assert "some field text" not in msg

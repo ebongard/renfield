@@ -14,7 +14,8 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from typing import Any
 
 from services.meter_facts import METER_READING_KIND, ROLE_UNKNOWN, parse_normalized_reading
@@ -57,6 +58,10 @@ def split_windows(
     that end, at a line start. Consecutive windows never leave a gap. At most
     ``max_windows`` are returned; ``characters covered`` is then smaller than
     ``len(text)`` and the caller says so — the rest is not read.
+
+    Guaranteed reach of ``n`` windows: the first ends no earlier than
+    ``size - size // 8``, every further one adds more than
+    ``size - size // 8 - overlap`` — see :func:`min_chars_covered`.
     """
     slack = size // 8
     if size <= 0 or max_windows <= 0 or overlap < 0 or overlap + slack >= size:
@@ -75,6 +80,13 @@ def split_windows(
     return windows, end
 
 
+def min_chars_covered(*, size: int, overlap: int, max_windows: int) -> int:
+    """What ``max_windows`` windows read at the very least — when every boundary
+    search gives up its whole slack and every overlap is the full one."""
+    slack = size // 8
+    return (size - slack + 1) + (max_windows - 1) * (size - slack - overlap + 1)
+
+
 # ---------------------------------------------------------------------------
 # Merging
 # ---------------------------------------------------------------------------
@@ -83,7 +95,7 @@ def split_windows(
 @dataclass
 class MergeStats:
     """What the merge removed — every number is logged by the caller."""
-    duplicates: int = 0             # the same fact seen in more than one window
+    duplicates: int = 0             # the same fact seen again in a LATER window
     dropped_obligations: int = 0    # over the obligation cap
     dropped_facts: int = 0          # over the open-facts cap
 
@@ -93,17 +105,25 @@ class _Entry:
     window: int
     index: int
     fact: Any
+    # Later windows whose copy of this fact was already removed: one kept fact
+    # absorbs at most ONE fact per later window, so a window stating the same
+    # fact twice keeps the second one, as a single answer does.
+    absorbed: set[int] = field(default_factory=set)
 
 
 def _squish(text: Any) -> str:
     return re.sub(r"[^a-z0-9]", "", str(text or "").lower())
 
 
+def _is_obligation(fact: Any) -> bool:
+    return str(getattr(fact, "category", "") or "").lower() == _OBLIGATION
+
+
 def _generic_key(fact: Any) -> tuple:
-    """Same fact = same category, kind and normalized value (the value where
-    there is none). An obligation's value is its excerpt, which the model cuts
-    differently in every window, so a dated obligation is identified by kind,
-    date and amount instead."""
+    """Bucket of facts that MAY be the same one. For a dated obligation that is
+    kind + date + amount (its value is an excerpt, see :func:`_same_excerpt`);
+    for everything else category + kind + normalized value (the value where
+    there is none), which already is the identity."""
     category = str(getattr(fact, "category", "") or "").lower()
     kind = str(getattr(fact, "kind", "") or "").lower()
     due = getattr(fact, "obligation_date", None)
@@ -114,10 +134,30 @@ def _generic_key(fact: Any) -> tuple:
     return (category, kind, _squish(signature))
 
 
+def _same_excerpt(a: Any, b: Any) -> bool:
+    """Do two excerpts quote the SAME passage? The overlap is read twice and
+    the model cuts its excerpt differently each time, so equality is too
+    strict; but two appointments on one day are two facts, so kind + date
+    alone is too loose. Same passage = one contains the other, or they share
+    one run of at least 8 characters that is at least half of the shorter."""
+    a, b = _squish(a), _squish(b)
+    if not a or not b:
+        return a == b
+    if a in b or b in a:
+        return True
+    run = SequenceMatcher(None, a, b, autojunk=False).find_longest_match().size
+    return run >= 8 and run * 2 >= min(len(a), len(b))
+
+
 def _same_reading(a: dict, b: dict) -> bool:
     """Two readings of one meter with one value are the same reading unless
-    they state different dates or different roles (start vs end)."""
-    if a.get("reading_date") and b.get("reading_date") and a["reading_date"] != b["reading_date"]:
+    they state different dates, different roles (start vs end), different
+    units or different media. What only one of them states does not separate
+    them — a window edge loses context, it does not invent any."""
+    for key in ("reading_date", "medium"):
+        if a.get(key) and b.get(key) and a[key] != b[key]:
+            return False
+    if a.get("unit") and b.get("unit") and a["unit"].casefold() != b["unit"].casefold():
         return False
     roles = {a["role"], b["role"]} - {ROLE_UNKNOWN}
     return len(roles) <= 1
@@ -129,15 +169,23 @@ def _richness(reading: dict) -> int:
 
 
 def _take(entries: list[_Entry], cap: int, priority_kinds: Collection[str]) -> list[_Entry]:
-    """At most ``cap`` entries: the priority kinds first, the rest window by
-    window in turn — so a cap never costs exactly the last pages."""
+    """At most ``cap`` entries.
+
+    The priority kinds get a RESERVE of half the cap, not the whole of it: with
+    more of them than that, the rest compete like every other fact. The
+    remaining places are filled window by window in turn, each window in its
+    own answer order — so a cap never costs exactly the last pages, and the
+    priority kinds can never crowd out the facts a document's title and date
+    are derived from (60 readings used to leave no room for anything else).
+    """
     if len(entries) <= cap:
         return entries
-    first = [e for e in entries if e.fact.kind in priority_kinds]
-    chosen = first[:cap]
+    reserved = [e for e in entries if e.fact.kind in priority_kinds][:cap // 2]
+    taken = {id(e) for e in reserved}
+    chosen = list(reserved)
     queues: dict[int, list[_Entry]] = {}
     for e in entries:
-        if e.fact.kind not in priority_kinds:
+        if id(e) not in taken:
             queues.setdefault(e.window, []).append(e)
     while len(chosen) < cap and queues:
         for window in sorted(queues):
@@ -158,16 +206,23 @@ def merge_window_facts(
 ) -> tuple[list[Any], MergeStats]:
     """One fact list from the lists of the windows, in window order.
 
-    Duplicates (the overlap is read twice, a header repeats on every page) are
-    removed: the first occurrence stays. For an obligation seen twice
-    ``legal_gate`` is kept if EITHER states it; for a meter reading seen twice
-    the one stating more (meter, date, role, unit, medium) stays. Then the
-    caps apply ACROSS the windows, see :func:`_take`.
+    Only what the OVERLAP duplicated is removed: a fact is a duplicate when an
+    EARLIER window already yielded the same one. Two equal facts in one
+    window's answer both stay, exactly as a single call keeps them, and one
+    kept fact absorbs at most one fact per later window. The first occurrence
+    stays; for an obligation seen again ``legal_gate`` is kept if EITHER states
+    it; for a meter reading seen again the one stating more (meter, date, role,
+    unit, medium) stays. Then the caps apply ACROSS the windows, see
+    :func:`_take`.
     """
     stats = MergeStats()
     kept: list[_Entry] = []
-    by_key: dict[tuple, _Entry] = {}
+    by_key: dict[tuple, list[_Entry]] = {}
     readings: dict[tuple, list[tuple[_Entry, dict]]] = {}
+
+    def _free(entry: _Entry, window: int) -> bool:
+        return entry.window < window and window not in entry.absorbed
+
     for window, facts in enumerate(per_window):
         for index, fact in enumerate(facts):
             entry = _Entry(window, index, fact)
@@ -177,28 +232,40 @@ def merge_window_facts(
             if reading is not None:
                 bucket = readings.setdefault(
                     ((reading.get("meter_id") or "").casefold(), reading["value"]), [])
-                match = next((pair for pair in bucket if _same_reading(pair[1], reading)), None)
-                if match is None:
+                at = next((i for i, (seen, known) in enumerate(bucket)
+                           if _free(seen, window) and _same_reading(known, reading)), None)
+                if at is None:
                     bucket.append((entry, reading))
                     kept.append(entry)
                     continue
+                seen, known = bucket[at]
+                seen.absorbed.add(window)
                 stats.duplicates += 1
-                if _richness(reading) > _richness(match[1]):
-                    match[0].fact = fact            # keeps the first one's position
-                    bucket[bucket.index(match)] = (match[0], reading)
+                if _richness(reading) > _richness(known):
+                    seen.fact = fact                # keeps the first one's position
+                    bucket[at] = (seen, reading)
                 continue
             key = _generic_key(fact)
-            seen = by_key.get(key)
+            dated_obligation = (
+                _is_obligation(fact) and getattr(fact, "obligation_date", None) is not None
+            )
+            seen = next(
+                (e for e in by_key.get(key, [])
+                 if _free(e, window) and (
+                     not dated_obligation
+                     or _same_excerpt(getattr(e.fact, "value", None), getattr(fact, "value", None)))),
+                None)
             if seen is None:
-                by_key[key] = entry
+                by_key.setdefault(key, []).append(entry)
                 kept.append(entry)
                 continue
+            seen.absorbed.add(window)
             stats.duplicates += 1
-            if key[0] == _OBLIGATION and getattr(fact, "legal_gate", False):
+            if _is_obligation(fact) and getattr(fact, "legal_gate", False):
                 seen.fact.legal_gate = True
 
-    obligations = [e for e in kept if str(getattr(e.fact, "category", "")).lower() == _OBLIGATION]
-    others = [e for e in kept if str(getattr(e.fact, "category", "")).lower() != _OBLIGATION]
+    obligations = [e for e in kept if _is_obligation(e.fact)]
+    others = [e for e in kept if not _is_obligation(e.fact)]
     kept_obligations = _take(obligations, max_obligations, priority_kinds)
     kept_others = _take(others, max_open_facts, priority_kinds)
     stats.dropped_obligations = len(obligations) - len(kept_obligations)

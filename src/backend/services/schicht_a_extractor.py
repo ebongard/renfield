@@ -81,9 +81,10 @@ _MAX_DOC_CHARS = 12_000  # prompt budget of ONE model call = the window size
 # window: 1,500 characters are about 20 printed lines.
 _WINDOW_OVERLAP_CHARS = 1_500
 # Hard bound on the calls one document may cost the shared model server. Eight
-# windows read at least 75,000 characters (12,000 + 7 x 9,000 in the worst
-# case of the boundary search); the longest household text measured 2026-12 is
-# ~68,000. Beyond it the text is NOT read, and the run says so in the log.
+# windows read at least 73,508 characters (10,501 + 7 x 9,001: every boundary
+# search giving up its whole 1,500-character slack, every overlap the full one
+# — schicht_a_windowing.min_chars_covered); the longest household text measured
+# 2026-12 is ~68,000. Beyond it the text is NOT read, and the run says so.
 _MAX_WINDOWS = 8
 _MAX_OBLIGATIONS = 50    # hard cap on LLM obligations (hostile/garbage JSON guard)
 _MAX_OPEN_FACTS = 60     # hard cap on open LLM key-facts per source (write-amplification guard)
@@ -135,6 +136,11 @@ class ExtractedFact(BaseModel):
 class SchichtAResult(BaseModel):
     facts: list[ExtractedFact] = Field(default_factory=list)
     error: str | None = None
+    # How much of the text the LLM pass read (counts only; 0 = not recorded).
+    windows: int = 0
+    failed_windows: int = 0
+    chars: int = 0
+    chars_read: int = 0
 
 
 # ``SchichtAResult.error`` values. PARTIAL: a long text was read in windows and
@@ -323,7 +329,11 @@ class SchichtAExtractor:
             logger.warning(f"Schicht A LLM extraction failed: {e}")
             error = ERROR_LLM_FAILED
 
-        return SchichtAResult(facts=facts, error=error)
+        run = self.last_run
+        return SchichtAResult(
+            facts=facts, error=error, windows=run.windows,
+            failed_windows=run.failed_windows, chars=run.chars, chars_read=run.chars_read,
+        )
 
     async def _extract_llm(self, field_text: str, *, lang: str) -> list[ExtractedFact]:
         """The LLM facts of the whole text.
@@ -755,6 +765,11 @@ def _parse_date(value: Any) -> date | None:
     return None
 
 
+# "1,234.56" / "12,345,678.9" as a whole number token: comma groups of three,
+# then a decimal point — not part of a longer run of digits or marks.
+_ENGLISH_GROUPED_AMOUNT_RE = re.compile(r"(?<![\d.,])(-)?(\d{1,3}(?:,\d{3})+\.\d+)(?![\d,])")
+
+
 def _parse_amount(value: Any) -> Decimal | None:
     if value is None:
         return None
@@ -762,14 +777,17 @@ def _parse_amount(value: Any) -> Decimal | None:
         if isinstance(value, (int, float)):
             return Decimal(str(value))
         s = str(value).strip().replace(" ", "")
-        # With both marks the LAST one is the decimal sign: German "1.234,56"
-        # and English "1,234.56" are both 1234.56 (the English form used to be
-        # read as 1.23456). Plain "107.10" passes through.
+        # ONE case is read differently from the rule below: a number written
+        # the English way, comma groups and a decimal point ("1,234.56"), which
+        # the rule turns into 1.23456. Only the NUMBER decides that — a dot in
+        # what follows it ("12,50 EUR.", "85,00 p.a.") is not a decimal sign,
+        # so every other input takes the rule exactly as before.
+        english = _ENGLISH_GROUPED_AMOUNT_RE.search(s)
+        if english:
+            return Decimal(("-" if english.group(1) else "") + english.group(2).replace(",", ""))
+        # German "1.234,56" → "1234.56"; plain "107.10" passes through.
         if "," in s and "." in s:
-            if s.rfind(",") > s.rfind("."):
-                s = s.replace(".", "").replace(",", ".")
-            else:
-                s = s.replace(",", "")
+            s = s.replace(".", "").replace(",", ".")
         elif "," in s:
             s = s.replace(",", ".")
         s = re.sub(r"[^\d.\-]", "", s)
@@ -1155,12 +1173,16 @@ async def schicht_a_post_document_ingest_hook(
 
             result = await SchichtAExtractor().extract(field_text, lang=lang)
             if result.error == ERROR_LLM_PARTIAL:
-                # Some windows of a long text failed; the facts of the others
+                # Some windows of a long text failed (a timeout, the model
+                # server restarting under a deploy); the facts of the others
                 # are in the result (stored on a first extraction, see below).
+                # Counts only — this line is how an incompletely read document
+                # is found again.
                 logger.warning(
-                    f"Schicht A: extraction for doc {document_id} incomplete "
-                    f"({result.error}); {len(result.facts)} fact(s) from the "
-                    f"windows that answered"
+                    f"Schicht A: doc {document_id} NOT fully read "
+                    f"({result.error}): {result.failed_windows} of "
+                    f"{result.windows} window(s) failed; {len(result.facts)} "
+                    f"fact(s) from the windows that answered"
                 )
             elif result.error:
                 # extract() logs the failure itself, but without the document: the
@@ -1169,6 +1191,13 @@ async def schicht_a_post_document_ingest_hook(
                     f"Schicht A: extraction for doc {document_id} failed "
                     f"({result.error}); kept {len(result.facts)} deterministic "
                     f"fact(s)"
+                )
+            if result.chars_read < result.chars:
+                # The window bound: extract() says so too, but without the document.
+                logger.warning(
+                    f"Schicht A: doc {document_id} NOT fully read: "
+                    f"{result.chars_read} of {result.chars} characters in "
+                    f"{result.windows} windows (the bound per document)"
                 )
             # An LLM failure with no deterministic facts still has to reach the
             # lock below: on a REINDEX it retires the prior deterministic facts.

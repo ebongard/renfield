@@ -409,30 +409,45 @@ history, the tooling and the frontend wiring.
     the last paragraph break (else line break, else blank) in its final 1,500 characters; the next one starts at a
     line start inside the overlap. Windows never leave a gap.
   - One model call per window, strictly one after the other — the model server is shared, there is no fan-out.
-  - At most 8 windows per document (at least 75,000 characters). Beyond that the text is NOT read and the run logs
-    `Schicht A: text NOT fully read — R of N characters in 8 windows`.
+  - At most 8 windows per document. They read at least 73,508 characters: the first window ends no earlier than
+    10,501 (12,000 minus the 1,500 it may give up to find a boundary), every further one adds at least 9,001 (minus
+    the overlap as well) — `min_chars_covered`; without any boundary to look for it is 85,500. Beyond that the text
+    is NOT read, and the log says so twice: `Schicht A: text NOT fully read — R of N characters in 8 windows` and,
+    naming the document, `Schicht A: doc D NOT fully read: R of N characters in 8 windows`.
   - The document language is decided once, by the first window that states it, and applies to every window.
 - **Why these numbers:** 12,000 is the size one call is proven with (prompt budget, answer length), and keeping it
   is what makes the short path identical. 1,500 characters are about 20 printed lines: a table row keeps its
   heading, a deadline its sentence, in at least one window. 8 windows cover the longest text measured and bound the
   cost for the shared server at 8 sequential calls for one document.
-- **Merge** (`merge_window_facts`): the same fact from two windows is kept once, first occurrence wins.
+- **Merge** (`merge_window_facts`) removes only what the OVERLAP duplicated: a fact is a duplicate when an EARLIER
+  window already yielded the same one. Two equal facts in ONE window's answer both stay, exactly as a single call
+  keeps them, and one kept fact absorbs at most one fact per later window. First occurrence wins.
   - Same fact = same category + kind + normalized value (the value where there is none).
-  - A dated obligation = kind + date + amount (its value is an excerpt, cut differently in every window); if either
-    copy says `legal_gate`, the kept one does.
-  - A meter reading = meter + value, unless the two state different dates or different roles; the copy that states
-    more (meter, date, role, unit, medium) is kept. Value is part of the key on purpose: two tariff registers of
-    one meter have the same date and role.
+  - A dated obligation = kind + date + amount AND the same passage: its value is an excerpt the model cuts
+    differently in every window, so equality is too strict — but two appointments on one day are two facts. Same
+    passage = one excerpt contains the other, or they share one run of at least 8 characters that is at least half
+    of the shorter one. If either copy says `legal_gate`, the kept one does.
+  - A meter reading = meter + value, unless the two state different dates, roles, units or media (what only ONE
+    copy states does not separate them); the copy that states more is kept. Value is part of the key on purpose:
+    two tariff registers of one meter have the same date and role.
 - **Caps hold across the windows:** 50 obligations and 60 open facts per DOCUMENT, as for a single call (so the
-  per-document total of 120 still fits). Over a cap the two meter kinds are kept first and the rest is taken window
-  by window in turn — a cap never costs exactly the last pages. What is dropped is logged as a count
+  per-document total of 120 still fits). Over a cap the two meter kinds get a RESERVE of half the cap — not the
+  whole of it, or sixty readings leave no room for the issuer and the invoice date the title and document date are
+  derived from — and every remaining place is filled window by window in turn, each window in its own answer
+  order. So a cap never costs exactly the last pages and never a whole kind. What is dropped is logged as a count
   (`dropped N obligation(s) … and M fact(s) … across the windows`); entries of a single answer beyond the
   per-answer caps are counted and logged too (they used to be sliced silently).
 - **A failing window** (call failed, answer unusable) is logged and skipped; the facts of the others stay. The result
   then carries `error='llm_extraction_partial'`: a FIRST extraction stores what there is, a RE-extraction keeps the
   prior model facts, title and date and refreshes only the deterministic ones — the same rule as for a failed
   extraction, so an incomplete run never replaces a complete set. If no window answers it is
-  `llm_extraction_failed`, as before.
+  `llm_extraction_failed`, as before. The hook names the document, counts only:
+  `Schicht A: doc D NOT fully read (llm_extraction_partial): F of W window(s) failed; N fact(s) from the windows
+  that answered` — the line to search for after a model-server restart or a run of timeouts; such a document is
+  completed by reindexing it.
+- **Amounts:** `_parse_amount` reads exactly one form differently than before — a number with comma groups and a
+  decimal point (`1,234.56`, formerly 1.23456). Only the number token decides; a dot in what follows it
+  (`12,50 EUR.`, `85,00 p.a.`) is not a decimal sign.
 - **Unchanged:** the deterministic identifiers always ran over the whole text; title, document date, contact points
   and the per-document cap of 120 work on the merged list as they did on the single one.
 - **Cost:** a 68,000-character document is 7 calls instead of 1, in sequence, in the worker.
