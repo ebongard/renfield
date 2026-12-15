@@ -510,6 +510,15 @@ database and model settings), runs `SchichtAExtractor._extract_llm` per document
   ingest hook, the only writer of facts, is not on the call path.
 - **Text:** the stored top-level chunks joined (`document_contact_points.document_text`). The ingest hook itself
   sees the processor's `field_text`, which is not stored — the chunks are the closest stored form.
+- **File mode** (`--files-dir DIR --filenames-file <file>`): documents that were never ingested. Exactly the listed
+  files of DIR in the listed order (group `F`, `doc=1` = first line; a name that is not a plain file in DIR matches
+  0 and is not processed). The text is what ingest hands the extractor: `DocumentProcessor().process_document(path)`
+  (built as `RAGService` builds it) and its `field_text`; the prompt language `detect_document_language(field_text,
+  settings.default_language)`. No database at all: the session factory is replaced by one that raises before
+  anything runs, so every `stored` column is 0. Per file: found 1/0, page count, `field_text` length bucket,
+  processing seconds, and a failure as exception class or one of the processor's fixed error codes (else `other`).
+  Docling processes as at ingest — it may fill its model caches and the OCR engine uses temp files; it writes
+  nothing next to the input.
 - **Selection** (`--limit`, default 24; `--seed`): A = documents with a stored meter-like fact (at most 12), B = the
   longest texts over 12,000 characters (at most 6), C = random others. `--max-windows-total` (default 120) bounds the
   model calls of BOTH arms; `--dry-run` prints group sizes and length buckets only. `--reps N` runs the selection N

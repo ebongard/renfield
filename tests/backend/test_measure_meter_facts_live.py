@@ -15,6 +15,7 @@ import sys
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -614,3 +615,157 @@ class TestReps:
                       count_windows=lambda _text: 1)
         assert "window-budget-reached windows_used=4 budget=5 not_run=2" in report
         assert "reps-new-below-old runs=2" in report
+
+
+
+# ---------------------------------------------------------------------------
+# File mode: files that were never ingested, no database
+# ---------------------------------------------------------------------------
+
+
+_FILE_TEXT = (f"{MARK} Stadtwerke\nZählernummer {MARK}-1ESY1100456789\n"
+              f"Zählerstand am 31.12.2024: 54.321,5 kWh\nGesamtbetrag 4.711,99 EUR\n")
+
+
+class _Processor:
+    """Stands in for DocumentProcessor.process_document: records the paths it
+    was called with and answers per file name."""
+
+    def __init__(self, answers=None):
+        self.paths: list[str] = []
+        self.answers = answers or {}
+
+    async def __call__(self, path):
+        self.paths.append(path)
+        answer = self.answers.get(Path(path).name)
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer or {"status": "completed", "metadata": {"page_count": 3, "title": MARK},
+                          "chunks": [{"text": MARK}], "field_text": _FILE_TEXT}
+
+
+def _files(tmp_path, *names):
+    for name in names:
+        (tmp_path / name).write_bytes(b"%PDF-1.4 " + MARK.encode())
+    return tmp_path
+
+
+def _run_files(files_dir, names, process, extract=None, baseline=None, *, detect=None, dry_run=False, reps=1):
+    async def _new(_body, _lang):
+        return _arm([_reading("54.321,5", meter=f"{MARK}-1ESY1100456789", unit="kWh"),
+                     _fact("zaehlernummer", f"{MARK}-1ESY1100456789", "identifier", f"{MARK}-1ESY1100456789")])
+
+    async def _old(_body, _lang):
+        return _arm([_fact("gesamtbetrag", "4.711,99 EUR")])
+
+    lines: list[str] = []
+    asyncio.run(live.run_files(live.Out(lines.append), files_dir, names, process=process,
+                               detect=detect or (lambda _body: "de"), extract=extract or _new,
+                               baseline=baseline or _old, max_windows_total=120,
+                               count_windows=lambda _text: 1, reps=reps, dry_run=dry_run))
+    return "".join(lines)
+
+
+class TestFileMode:
+    def test_no_name_text_or_value_reaches_the_report(self, tmp_path):
+        names = [f"{MARK}-rechnung.pdf", f"{MARK} zweite.pdf"]
+        report = _run_files(_files(tmp_path, *names), names, _Processor())
+        assert MARK not in report and MARK.lower() not in report.lower()
+        for digits in ("1100456789", "54321", "54.321", "4711", "2024"):
+            assert digits not in report, digits
+        assert live.FILE_HEADER[0] in report
+        assert "file doc=1 group=F matches=1 pages=3 len=0-12k" in report
+        assert "processor-ok error=none" in report
+        assert "selection requested=2 matches=2" in report
+        assert report.endswith("done\n")
+
+    def test_the_arms_get_the_field_text_and_the_language_derived_from_it(self, tmp_path):
+        seen: list[tuple[str, str]] = []
+        detected: list[str] = []
+
+        async def extract(body, lang):
+            seen.append((body, lang))
+            return _arm([])
+
+        def detect(body):
+            detected.append(body)
+            return "en"
+
+        _run_files(_files(tmp_path, "a.pdf"), ["a.pdf"], _Processor(), extract, detect=detect)
+        assert seen == [(_FILE_TEXT, "en")] and detected == [_FILE_TEXT]
+
+    def test_grounding_is_against_the_field_text_and_stored_is_zero(self, tmp_path):
+        report = _run_files(_files(tmp_path, "a.pdf"), ["a.pdf"], _Processor())
+        assert "grounded_meters=1" in report and "ungrounded_meters=0" in report
+        assert "grounded_values=1" in report
+        assert "stored-meters stored_meters=0 refound=0" in report
+        assert "families stored-old-new zaehlernummer=0/0/1 zaehlerstand=0/0/1" in report
+
+    def test_missing_file_matches_zero_and_is_not_processed(self, tmp_path):
+        processor = _Processor()
+        files_dir = _files(tmp_path, "b.pdf")
+        (tmp_path / "sub").mkdir()
+        names = ["missing.pdf", "b.pdf", "../b.pdf", "sub", "sub/b.pdf"]
+        report = _run_files(files_dir, names, processor)
+        assert processor.paths == [str(files_dir / "b.pdf")]       # only the plain, present file
+        assert "file doc=1 group=F matches=0 pages=none len=0-12k proc_sec=0 file-missing" in report
+        assert "file doc=2 group=F matches=1 pages=3" in report
+        for number in (3, 4, 5):
+            assert f"file doc={number} group=F matches=0" in report
+        assert "selection requested=5 matches=1" in report
+        assert "total overall documents=1" in report               # only the found file ran
+
+    def test_processor_failures_show_class_or_fixed_code_never_the_message(self, tmp_path):
+        names = ["raises.pdf", "coded.pdf", "free.pdf"]
+        processor = _Processor({
+            "raises.pdf": ValueError(f"{MARK} cannot read /tmp/{MARK}.pdf"),
+            "coded.pdf": {"status": "failed", "metadata": {"page_count": 2}, "error": "ocr_quality_low"},
+            "free.pdf": {"status": "failed", "metadata": {}, "error": f"file not found: /tmp/{MARK}.pdf"},
+        })
+        report = _run_files(_files(tmp_path, *names), names, processor)
+        assert MARK not in report
+        assert ("file doc=1 group=F matches=1 pages=none len=0-12k proc_sec=0 processor-failed "
+                "error=ValueError") in report
+        assert ("file doc=2 group=F matches=1 pages=2 len=0-12k proc_sec=0 processor-failed "
+                "error=ocr_quality_low") in report
+        assert "processor-failed error=other" in report
+        assert "total overall documents=0" in report
+
+    def test_reps_are_honoured(self, tmp_path):
+        calls: list[str] = []
+
+        async def extract(_body, _lang):
+            calls.append("new")
+            return _arm([])
+
+        processor = _Processor()
+        report = _run_files(_files(tmp_path, "a.pdf"), ["a.pdf"], processor, extract, reps=3)
+        assert calls == ["new"] * 3 and len(processor.paths) == 1   # processed once, measured thrice
+        assert "total overall documents=3" in report
+
+    def test_dry_run_checks_the_files_and_processes_nothing(self, tmp_path):
+        processor = _Processor()
+        report = _run_files(_files(tmp_path, "a.pdf"), ["a.pdf", "b.pdf"], processor, dry_run=True)
+        assert processor.paths == []
+        assert "selection requested=2 matches=1" in report and "dry-run nothing-was-called" in report
+
+    def test_no_database_session_is_ever_opened(self, tmp_path, monkeypatch):
+        """File mode runs without the database: the factory is never called,
+        and after `forbid_sessions` calling it raises."""
+        import services
+
+        fake = SimpleNamespace(AsyncSessionLocal=MagicMock(name="AsyncSessionLocal"))
+        original = fake.AsyncSessionLocal
+        monkeypatch.setitem(sys.modules, "services.database", fake)
+        monkeypatch.setattr(services, "database", fake, raising=False)
+
+        live.forbid_sessions()
+        with pytest.raises(RuntimeError):
+            fake.AsyncSessionLocal()
+        _run_files(_files(tmp_path, "a.pdf"), ["a.pdf", "missing.pdf"], _Processor())
+        original.assert_not_called()
+
+    def test_files_dir_needs_a_filenames_file(self, tmp_path):
+        proc = subprocess.run([sys.executable, str(_SCRIPT), "--files-dir", str(tmp_path)],
+                              capture_output=True, text=True, timeout=60)
+        assert proc.returncode == 2 and "--files-dir needs --filenames-file" in proc.stderr

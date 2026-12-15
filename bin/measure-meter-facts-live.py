@@ -12,6 +12,21 @@ backend or worker pod, from a scratch copy of this branch's `src/backend` and
          python /tmp/<copy>/bin/measure-meter-facts-live.py --limit 24 --seed 1'
 
 `--dry-run` prints only the group sizes and length buckets and calls no model.
+
+File mode -- documents that were never ingested, no database at all:
+
+    ... measure-meter-facts-live.py --files-dir /tmp/<dir> --filenames-file /tmp/<dir>/names.txt
+
+runs exactly the listed files of DIR in the listed order (group `F`, doc=1 is
+the first line). The text is what ingest hands the extractor: the processor
+call of the ingest / reindex path (`DocumentProcessor().process_document(path)`,
+built as `RAGService` builds it) and its `field_text`; the prompt language is
+`detect_document_language(field_text, settings.default_language)` as at
+ingest. No session is opened -- the session factory is replaced by one that
+raises before anything else runs -- so the `stored` columns are 0. Per file the
+report shows whether it was found (`matches` 1/0), the processor's page count,
+the `field_text` length bucket and the processing seconds; a processor failure
+shows as an exception class or a fixed error code, never as its message.
 `--reps N` runs every selected document N times (both arms each time), to tell a
 real loss from the noise of a non-deterministic model; `--group A|B|C` runs only
 that group of the same selection (same `--seed`, same documents).
@@ -123,7 +138,7 @@ FAMILIES = ("zaehlernummer", "zaehlerstand", "verbrauch", "preis", "betrag", "da
 NON_METER_FAMILIES = FAMILIES[2:]
 LANGUAGES = frozenset({"de", "en", "fr", "it", "es", "nl", "pl", "pt", "tr", "da", "sv", "cs"})
 BUCKETS = ("0-12k", "12-24k", "24-60k", "60k+")
-GROUPS = ("A", "B", "C", "U")   # U = named by the owner (--filenames-file)
+GROUPS = ("A", "B", "C", "U", "F")   # U = named by the owner (--filenames-file), F = files (--files-dir)
 
 HEADER = (
     "measure-meter-facts-live: the extractor of this checkout over real documents; nothing is stored",
@@ -137,6 +152,15 @@ HEADER = (
     "dates as ISO or dd.mm.yyyy only, a lower bound",
     "text = the stored top-level chunks joined (document_text); the ingest hook saw the processor's field_text",
 )
+
+FILE_HEADER = (
+    "file mode: the listed files of --files-dir, processed as at ingest (DocumentProcessor.process_document, "
+    "field_text); no database session is opened, so every stored column is 0",
+)
+# The processor's own failure codes (services/document_processor.py); any other
+# `error` it returns may hold a path or a message and is shown as `other`.
+PROCESSOR_ERRORS = ("conversion_failed", "ocr_quality_low", "ocr_quality_low_after_forced_ocr",
+                    "ocr_retry_conversion_failed")
 
 ANSWER_KEYS = ("calls", "call_failed", "answer_json", "answer_salvaged", "answer_empty", "answer_unparsed",
                "raw_facts", "raw_obligations")
@@ -174,15 +198,17 @@ DECIDES = ("ungrounded_meters", "ungrounded_readings", "new_below_old", "new_emp
 
 KEYS = (
     "doc", "group", "len", "lang", "prompt_lang", "error", "documents", "selected", "candidates", "not_run",
-    "windows_used", "budget", "limit", "seed", "rep", "reps", "runs", "requested", "matches", *SUMMED,
+    "windows_used", "budget", "limit", "seed", "rep", "reps", "runs", "requested", "matches", "pages",
+    "proc_sec", *SUMMED,
 )
 WORDS = (
     "none", "other", "total", "overall", "dry-run", "families", "stored-old-new", "DECIDES", "empty-text",
     "window-budget-reached", "model-calls", "selection", "buckets", "run-failed", "|", "per-group",
     "nothing-was-called", "done", "at-load", "at-selection", "at-run", "new", "old", "like-for-like",
     "stored-meters", "verdict", "per-rep", "reps-new-below-old", "reps-new-above-old",
+    "file", "file-missing", "processor-ok", "processor-failed", "at-files", *PROCESSOR_ERRORS,
 )
-FIXED = frozenset(HEADER + KEYS + WORDS + FAMILIES + BUCKETS + GROUPS) | LANGUAGES
+FIXED = frozenset(HEADER + FILE_HEADER + KEYS + WORDS + FAMILIES + BUCKETS + GROUPS) | LANGUAGES
 
 _CLASS_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}\Z")
 
@@ -509,6 +535,12 @@ class Doc:
     text: str = ""
     stored: list = field(default_factory=list)
     lang: str = "de"          # the language the PROMPT is sent in, as at ingest
+    # file mode: a fixed word when there is nothing to run (file-missing,
+    # processor-failed); the file line has already been printed then.
+    note: str | None = None
+    error: Any = None         # an `error_class` or a word of PROCESSOR_ERRORS / "other"
+    pages: int | None = None
+    proc_sec: int = 0
 
 
 def select_named(rows: list[tuple[Candidate, str]], names: list[str]) -> tuple[list[tuple[Candidate, str]], list[int]]:
@@ -613,6 +645,8 @@ async def run(docs: list[Doc], extract, baseline, out: Out, *, max_windows_total
     used = 0
     jobs = _jobs(docs, reps)
     for index, (rep, number, doc) in enumerate(jobs):
+        if doc.note:                                   # file mode: reported on its file line
+            continue
         if not doc.text.strip():
             if rep == 1:
                 out.line(("doc", number), ("group", doc.group), ("len", bucket(doc.chars)), "empty-text")
@@ -714,6 +748,91 @@ async def load(*, limit: int, seed: int, with_text: bool,
     return len(candidates), chosen, docs, matches
 
 
+def forbid_sessions() -> None:
+    """File mode: replace the session factory BEFORE anything runs, so no code
+    on the path -- processor, extractor, model client -- can open a session."""
+    from services import database
+
+    database.AsyncSessionLocal = _refuse_session
+
+
+async def load_files(files_dir: Path, names: list[str], process, detect) -> tuple[list[Doc], list[int]]:
+    """The listed files of `files_dir`, in the listed order. `process(path)` is
+    the processor call of the ingest path (None = only check that the files are
+    there, for --dry-run); `detect(field_text)` the prompt language as at
+    ingest. A name that is not a plain file name directly in `files_dir`, or is
+    missing, matches 0 and is not processed. Per name the match count (1/0)."""
+    docs: list[Doc] = []
+    matches: list[int] = []
+    for name in names:
+        path = files_dir / name
+        found = bool(name) and Path(name).name == name and name not in (".", "..") and path.is_file()
+        matches.append(int(found))
+        if not found:
+            docs.append(Doc(group="F", chars=0, note="file-missing"))
+            continue
+        if process is None:
+            docs.append(Doc(group="F", chars=0))
+            continue
+        started = time.perf_counter()
+        try:
+            result = await process(str(path))
+        except Exception as exc:
+            docs.append(Doc(group="F", chars=0, note="processor-failed", error=error_class(exc),
+                            proc_sec=round(time.perf_counter() - started)))
+            continue
+        seconds = round(time.perf_counter() - started)
+        result = result if isinstance(result, dict) else {}
+        metadata = result.get("metadata") if isinstance(result.get("metadata"), dict) else {}
+        pages = metadata.get("page_count")
+        pages = pages if isinstance(pages, int) and not isinstance(pages, bool) else None
+        if result.get("status") != "completed":
+            code = result.get("error")
+            docs.append(Doc(group="F", chars=0, note="processor-failed", pages=pages, proc_sec=seconds,
+                            error=code if code in PROCESSOR_ERRORS else "other"))
+            continue
+        body = result.get("field_text") or ""
+        body = body if isinstance(body, str) else ""
+        docs.append(Doc(group="F", chars=len(body), text=body, lang=detect(body), pages=pages,
+                        proc_sec=seconds))
+    return docs, matches
+
+
+def print_files(out: Out, docs: list[Doc], matches: list[int]) -> None:
+    for number, (doc, matched) in enumerate(zip(docs, matches, strict=True), start=1):
+        out.line("file", ("doc", number), ("group", doc.group), ("matches", matched),
+                 ("pages", doc.pages if doc.pages is not None else "none"), ("len", bucket(len(doc.text))),
+                 ("proc_sec", doc.proc_sec), doc.note or "processor-ok",
+                 ("error", doc.error if doc.error is not None else "none"))
+    out.line("selection", ("requested", len(matches)), ("matches", sum(matches)))
+
+
+async def run_files(out: Out, files_dir: Path, names: list[str], *, process, detect, extract, baseline,
+                    max_windows_total: int, count_windows, reps: int, dry_run: bool) -> None:
+    """File mode end to end: process the files, then both arms as for stored
+    documents, grounded against the processor's field_text."""
+    for header_line in FILE_HEADER:
+        out.line(header_line)
+    docs, matches = await load_files(files_dir, names, None if dry_run else process, detect)
+    print_files(out, docs, matches)
+    if dry_run:
+        out.line("dry-run", "nothing-was-called")
+        return
+    await run(docs, extract, baseline, out, max_windows_total=max_windows_total,
+              count_windows=count_windows, reps=reps)
+
+
+def _processor_and_detect():
+    """The processor exactly as `RAGService.__init__` builds it, and the
+    prompt language exactly as the ingest path derives it."""
+    from services.document_processor import DocumentProcessor
+    from services.rag_service import detect_document_language
+    from utils.config import settings
+
+    processor = DocumentProcessor()
+    return processor.process_document, lambda body: detect_document_language(body, settings.default_language)
+
+
 def _counting_extractor():
     from services import schicht_a_extractor as S
     from utils.llm_client import get_default_client
@@ -789,10 +908,15 @@ async def main() -> int:
     ap.add_argument("--filenames-file", type=Path,
                     help="run exactly the documents with these filenames (one per line, in this order; "
                          "doc=1 is the first line). Names are read, never printed: only match counts")
+    ap.add_argument("--files-dir", type=Path,
+                    help="with --filenames-file: run exactly these files of this directory (not ingested), "
+                         "processed as at ingest, WITHOUT the database")
     ap.add_argument("--dry-run", action="store_true", help="group sizes and length buckets only; no model call")
     args = ap.parse_args()
     if args.reps < 1:
         ap.error("--reps must be at least 1")
+    if args.files_dir and not args.filenames_file:
+        ap.error("--files-dir needs --filenames-file")
 
     out = silence_everything()
     stage = "at-load"           # where a failure happened: a fixed word, since its message is never printed
@@ -807,6 +931,16 @@ async def main() -> int:
         if args.filenames_file:
             names = [line.strip() for line in args.filenames_file.read_text(encoding="utf-8").splitlines()
                      if line.strip()]
+        if args.files_dir:
+            stage = "at-files"
+            forbid_sessions()
+            process, detect = _processor_and_detect()
+            drop_log_sinks()
+            await run_files(out, args.files_dir, names or [], process=process, detect=detect,
+                            extract=_extract, baseline=make_baseline(prompts),
+                            max_windows_total=args.max_windows_total, count_windows=_count_windows,
+                            reps=args.reps, dry_run=args.dry_run)
+            return 0
         total, chosen, docs, matches = await load(limit=args.limit, seed=args.seed,
                                                   with_text=not args.dry_run, names=names)
         drop_log_sinks()
