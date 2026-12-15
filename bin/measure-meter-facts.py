@@ -20,6 +20,10 @@ merge), reads the result with the real `parse_meter_facts`, and prints
     drifted     facts under a meter-LIKE label that is not one of the two
     lang        the document language the model stated (expected in brackets)
     calls       model calls of the run (= windows) and their total seconds
+    keep        NON-meter fact families found / expected (the fixture's `keep`:
+                consumption per medium, unit and base price where printed,
+                total amount, date, issuer), and in brackets how many the OLD
+                prompt found in its run -- what the meter block must not cost
 
 and, as a second run per fixture, what `origin/main` did: the OLD system prompt
 (a copy kept for this comparison only, `bin/extraction-cases/meter-baseline-prompt.json`),
@@ -28,10 +32,11 @@ are compared by kind + value:
 
     other  =N  the same in both     -N  only with the old prompt    +N  only now
 
-`-N` is what the meter block may have cost; read the kinds printed below the
-table (and the raw answers in `--json-out`) before believing a number: the
-model is not deterministic, so compare `--reps`, and a long fixture gains facts
-simply because its end is read now.
+`-N` is a reading aid, not a verdict: labels drift between two runs of a
+non-deterministic model (`kosten_strom` / `gesamtbetrag_strom`), so the number
+that counts is `keep`. A first run lost every consumption fact while `other`
+looked like noise. A long fixture gains facts simply because its end is read
+now (the old prompt cannot find a family printed behind 12,000 characters).
 
 What this does NOT touch
 ------------------------
@@ -111,6 +116,36 @@ def other_facts(facts: list) -> set[tuple[str, str]]:
         else:
             out.add((f.kind, _squish(f.normalized_value or f.value)))
     return out
+
+
+def _words(text: Any) -> str:
+    """Lowercase words, separators inside a number dropped: `3.432,0 kWh` and
+    `3432,0kWh` both read ` 34320 kwh `."""
+    text = re.sub(r"(?<=\d)[.,](?=\d)", "", str(text or "").lower())
+    text = re.sub(r"(?<=\d)(?=[a-zäöüß])", " ", text)
+    return " " + " ".join(re.findall(r"[a-z0-9äöüß]+", text)) + " "
+
+
+def score_keep(case: dict, facts: list) -> dict:
+    """Which of the fixture's NON-meter fact families a run yielded. Lenient on
+    purpose: any of the label substrings in the kind, any of the value variants
+    as whole words in the value, the normalized value or the amount."""
+    from services.meter_facts import METER_NUMBER_KIND, METER_READING_KIND
+
+    rest = [f for f in facts if f.kind not in (METER_NUMBER_KIND, METER_READING_KIND)]
+    missing: list[str] = []
+    for family in case.get("keep", []):
+        labels = [_squish(label) for label in family["label"]]
+        wanted = [_words(value) for value in family["value"]]
+        hit = any(
+            (not labels or any(label in _squish(f.kind) for label in labels))
+            and any(want in _words(part) for want in wanted
+                    for part in (f.value, f.normalized_value, getattr(f, "amount_value", None)))
+            for f in rest)
+        if not hit:
+            missing.append(family["family"])
+    total = len(case.get("keep", []))
+    return {"found": total - len(missing), "expected": total, "missing": missing}
 
 
 def score(case: dict, facts: list) -> dict:
@@ -200,7 +235,8 @@ async def run_baseline(case: dict, text: str, recorder, baseline: dict) -> dict:
 def _dump(facts: list) -> list[dict]:
     return [{"category": f.category, "kind": f.kind, "value": f.value,
              "normalized_value": f.normalized_value,
-             "obligation_date": str(f.obligation_date) if f.obligation_date else None}
+             "obligation_date": str(f.obligation_date) if f.obligation_date else None,
+             "amount_value": str(f.amount_value) if f.amount_value is not None else None}
             for f in facts]
 
 
@@ -256,7 +292,8 @@ async def main() -> int:
             print(f"{case['id']}: {len(text)} chars, {len(windows)} window(s) "
                   f"{[len(w) for w in windows]}, {read} read, {run['calls']} call(s) "
                   f"-- expects {len(case['expect']['meters'])} meter(s), "
-                  f"{len(case['expect']['readings'])} reading(s)")
+                  f"{len(case['expect']['readings'])} reading(s), "
+                  f"{len(case.get('keep', []))} non-meter famil(ies) to keep")
             if index == 0:
                 print_messages(f"{case['id']} (prompt language {case['prompt_lang']})", recorder.snapshot())
         print("nothing was called")
@@ -266,7 +303,7 @@ async def main() -> int:
     print("EXTRACT ONLY -- real prompt, options, parser, windows and merge; nothing is stored, "
           "no database is opened, every document is invented.\n")
     header = (f"{'fixture':34} {'rep':>3} {'meters':>6} {'readings':>8} {'date':>4} {'role':>4} {'unit':>4} "
-              f"{'extra':>5} {'no_norm':>7} {'drifted':>7} {'lang':>8} {'calls':>5} {'sec':>6}  other")
+              f"{'extra':>5} {'no_norm':>7} {'drifted':>7} {'lang':>8} {'calls':>5} {'sec':>6} {'keep':>11}  other")
     print(header)
     jobs: list[dict] = []
     notes: list[str] = []
@@ -275,10 +312,20 @@ async def main() -> int:
         for rep in range(1, args.reps + 1):
             current = await run_current(case, text, recorder)
             verdict = score(case, current["facts"])
+            kept = score_keep(case, current["facts"])
+            verdict["keep"] = kept
+            keep = f"{kept['found']}/{kept['expected']}"
+            if kept["missing"]:
+                notes.append(f"{case['id']} rep {rep}: 🛑 NON-meter family NOT found: {kept['missing']}")
             other = "-"
             base = None
             if not args.no_baseline:
                 base = await run_baseline(case, text, recorder, baseline)
+                kept_before = score_keep(case, base["facts"])
+                verdict["keep_baseline"] = kept_before
+                keep += f" (old {kept_before['found']})"
+                if kept_before["missing"]:
+                    notes.append(f"{case['id']} rep {rep}: the OLD prompt did not find: {kept_before['missing']}")
                 now, before = other_facts(current["facts"]), other_facts(base["facts"])
                 other = f"={len(now & before)} -{len(before - now)} +{len(now - before)}"
                 if before - now:
@@ -293,7 +340,7 @@ async def main() -> int:
                   f"{_pair(verdict['readings']):>8} {verdict['date']:>4} {verdict['role']:>4} "
                   f"{verdict['unit']:>4} {len(verdict['extra']):>5} {verdict['no_norm']:>7} "
                   f"{len(verdict['drifted']):>7} {stated + '(' + case['expect']['document_language'] + ')':>8} "
-                  f"{current['calls']:>5} {current['seconds']:6.1f}  {other}")
+                  f"{current['calls']:>5} {current['seconds']:6.1f} {keep:>11}  {other}")
             for key, label in (("missing", "reading NOT found"), ("extra", "reading nobody expected"),
                                ("meters_unexpected", "meter nobody expected"), ("drifted", "drifted label")):
                 if verdict[key]:

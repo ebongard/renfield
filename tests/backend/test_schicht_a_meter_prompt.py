@@ -67,24 +67,49 @@ class TestMeterBlock:
 
 def test_german_block_is_conditional_and_forbids_invention():
     block = _squash(_meter_block(_system("de"), "Zaehler (Strom", "JSON-Schema:"))
-    assert "NUR wenn das Dokument einen Zaehler ausdruecklich nennt" in block
-    assert "lege KEINEN dieser Fakten an" in block
-    assert "Nichts ableiten, schaetzen oder berechnen" in block
+    assert ("Zaehlernummer und Zaehlerstand NUR, wenn das Dokument einen Zaehler "
+            "ausdruecklich nennt") in block
+    assert "Keinen Stand ableiten, schaetzen oder berechnen" in block
     assert "KEINE Varianten" in block
     assert "Ein Fakt je Zaehler" in block and "Ein Fakt je Stand" in block
     assert "WOERTLICH wie gedruckt" in block
-    assert "ist KEIN Zaehlerstand" in block
+    assert 'Ein Verbrauch ist nur kein "zaehlerstand"' in block
 
 
 def test_english_block_is_conditional_and_forbids_invention():
     block = _squash(_meter_block(_system("en"), "Meters (electricity", "JSON schema:"))
-    assert "ONLY if the document explicitly states a meter" in block
-    assert "create NONE of these facts" in block
-    assert "Do not infer, estimate or compute anything" in block
+    assert ("Meter number and meter reading ONLY if the document explicitly states a "
+            "meter") in block
+    assert "Do not infer, estimate or compute a reading" in block
     assert "NO variants" in block
     assert "One fact per meter" in block and "One fact per reading" in block
     assert "VERBATIM as printed" in block
-    assert "is NOT a meter reading" in block
+    assert 'A consumption just is not a "zaehlerstand"' in block
+
+
+@pytest.mark.parametrize("lang,heading,schema_heading,must,additive", [
+    ("de", "Zaehler (Strom", "JSON-Schema:",
+     "Verbrauch, Arbeitspreis, Grundpreis, Kosten und Betraege extrahierst du WEITERHIN "
+     "als gewoehnliche Fakten mit eigenem Label und Einheit",
+     "ZUSAETZLICH zu allen anderen Fakten"),
+    ("en", "Meters (electricity", "JSON schema:",
+     "Consumption, unit price, base price, costs and amounts you STILL extract as "
+     "ordinary facts with their own label and unit",
+     "IN ADDITION to all other facts"),
+])
+def test_consumption_and_prices_stay_facts(lang, heading, schema_heading, must, additive):
+    """The first wording ("a consumption is NOT a meter reading", "create NONE
+    of these facts. Do not infer ... anything") cost the consumption, unit-price
+    and base-price facts in a measured run against the production model. The
+    block now says positively that they are still extracted, and its only
+    prohibitions are scoped to the two meter kinds."""
+    block = _squash(_meter_block(_system(lang), heading, schema_heading))
+    assert must in block and additive in block
+    assert '"kind": "verbrauch_strom"' in block
+    # no unscoped prohibition left in the block
+    for unscoped in ("KEINEN dieser Fakten", "Nichts ableiten", "ist KEIN Zaehlerstand",
+                     "NONE of these facts", "compute anything", "is NOT a meter reading"):
+        assert unscoped not in block, unscoped
 
 
 def test_german_prompt_asks_for_the_language_of_the_document():

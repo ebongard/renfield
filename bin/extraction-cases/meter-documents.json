@@ -1,8 +1,16 @@
 {
-  "_comment": "Fixtures for bin/measure-meter-facts.py. EVERYTHING here is invented: suppliers, people, addresses, customer and meter numbers, readings. `text` is a list of lines; a line `{{FILLER}}` is replaced by numbered explanatory sections built from `filler.sentences` until the text before it is at least `filler.min_chars_before` long (that is how a meter table ends up behind the first 12,000 characters). `prompt_lang` is the language of the PROMPT (an instance sends German whatever the document is); `expect.document_language` is what the model should state. A reading is matched by meter + value; `date`, `role` and `unit` are then checked one by one.",
+  "_comment": "Fixtures for bin/measure-meter-facts.py. EVERYTHING here is invented: suppliers, people, addresses, customer and meter numbers, readings. `text` is a list of lines; a line `{{FILLER}}` is replaced by numbered explanatory sections built from `filler.sentences` until the text before it is at least `filler.min_chars_before` long (that is how a meter table ends up behind the first 12,000 characters). `prompt_lang` is the language of the PROMPT (an instance sends German whatever the document is); `expect.document_language` is what the model should state. A reading is matched by meter + value; `date`, `role` and `unit` are then checked one by one. `keep` lists the NON-meter fact families the meter block must not cost (consumption per medium, unit and base price where printed, total amount, date, issuer): a family is found when one non-meter fact carries one of the `label` substrings in its kind (an empty list = any kind) and one of the `value` variants as whole words in its value, normalized value or amount (separators inside a number are ignored).",
   "cases": [
     {
       "id": "strom-gas-zwei-zaehler",
+      "keep": [
+        {"family": "consumption electricity", "label": ["verbrauch", "used", "usage", "consumption"], "value": ["3.432,0", "3.432"]},
+        {"family": "consumption gas", "label": ["verbrauch", "used", "usage", "consumption"], "value": ["1.271,7", "13.480"]},
+        {"family": "cost electricity", "label": ["betrag", "kosten", "summe", "total", "charges"], "value": ["1.248,16"]},
+        {"family": "cost gas", "label": ["betrag", "kosten", "summe", "total", "charges"], "value": ["1.603,90"]},
+        {"family": "invoice date", "label": ["datum", "date", "vom", "erstellt"], "value": ["14.01.2025", "2025-01-14"]},
+        {"family": "issuer", "label": [], "value": ["Stadtwerke Beispielstadt"]}
+      ],
       "about": "German utility bill, two meters, start and end reading each (both marks printed: unambiguous)",
       "prompt_lang": "de",
       "expect": {
@@ -53,6 +61,13 @@
     },
     {
       "id": "heizkosten-zaehlertabelle-hinten",
+      "keep": [
+        {"family": "consumption heat", "label": ["verbrauch", "used", "usage", "consumption"], "value": ["12,473"]},
+        {"family": "consumption water", "label": ["verbrauch", "used", "usage", "consumption"], "value": ["85,65"]},
+        {"family": "total amount", "label": ["betrag", "kosten", "summe", "total", "charges"], "value": ["1.914,37"]},
+        {"family": "invoice date", "label": ["datum", "date", "vom", "erstellt"], "value": ["18.03.2025", "2025-03-18"]},
+        {"family": "issuer", "label": [], "value": ["Messdienst Beispiel Wärme"]}
+      ],
       "about": "Metering-company heating statement; the meter table lies behind the first 12,000 characters; comma + three digits (48,731 MWh) needs the German rule",
       "prompt_lang": "de",
       "filler": {
@@ -109,6 +124,13 @@
     },
     {
       "id": "english-bill",
+      "keep": [
+        {"family": "consumption electricity", "label": ["verbrauch", "used", "usage", "consumption"], "value": ["1,137.2"]},
+        {"family": "consumption gas", "label": ["verbrauch", "used", "usage", "consumption"], "value": ["236"]},
+        {"family": "total amount", "label": ["betrag", "kosten", "summe", "total", "charges"], "value": ["412.80"]},
+        {"family": "invoice date", "label": ["datum", "date", "vom", "erstellt"], "value": ["6 June 2024", "2024-06-06", "06.06.2024"]},
+        {"family": "issuer", "label": [], "value": ["Example Power & Gas"]}
+      ],
       "about": "English bill sent with the GERMAN prompt: 12,345.6 (unambiguous) and 2,345 (comma + three digits: thousands in English)",
       "prompt_lang": "de",
       "expect": {
@@ -151,6 +173,14 @@
     },
     {
       "id": "deutsch-punkt-als-tausender",
+      "keep": [
+        {"family": "consumption", "label": ["verbrauch", "used", "usage", "consumption"], "value": ["1.657"]},
+        {"family": "unit price", "label": ["arbeitspreis"], "value": ["565,04", "34,10"]},
+        {"family": "base price", "label": ["grundpreis"], "value": ["142,80"]},
+        {"family": "total amount", "label": ["betrag", "kosten", "summe", "total", "charges"], "value": ["707,84"]},
+        {"family": "invoice date", "label": ["datum", "date", "vom", "erstellt"], "value": ["09.10.2024", "2024-10-09"]},
+        {"family": "issuer", "label": [], "value": ["Energieversorgung Musterland"]}
+      ],
       "about": "German bill printing 12.345 kWh: a thousands mark in German, a decimal point nowhere",
       "prompt_lang": "de",
       "expect": {
@@ -188,6 +218,11 @@
     },
     {
       "id": "ohne-zaehler",
+      "keep": [
+        {"family": "total amount", "label": ["betrag", "kosten", "summe", "total", "charges"], "value": ["393,83"]},
+        {"family": "invoice date", "label": ["datum", "date", "vom", "erstellt"], "value": ["03.02.2025", "2025-02-03"]},
+        {"family": "issuer", "label": [], "value": ["Autohaus Beispiel & Probe"]}
+      ],
       "about": "No meter anywhere: must yield NO meter fact (numbers, a piece count and a mileage are there to tempt)",
       "prompt_lang": "de",
       "expect": {"document_language": "de", "meters": [], "readings": []},
@@ -219,6 +254,14 @@
     },
     {
       "id": "geschaetzter-stand",
+      "keep": [
+        {"family": "consumption", "label": ["verbrauch", "used", "usage", "consumption"], "value": ["187"]},
+        {"family": "unit price", "label": ["gebuehr", "gebühr", "preis"], "value": ["392,70", "2,10"]},
+        {"family": "base price", "label": ["grund"], "value": ["96,00"]},
+        {"family": "total amount", "label": ["betrag", "kosten", "summe", "total", "charges"], "value": ["1.040,35"]},
+        {"family": "invoice date", "label": ["datum", "date", "vom", "erstellt"], "value": ["22.07.2024", "2024-07-22"]},
+        {"family": "issuer", "label": [], "value": ["Wasserzweckverband Beispieltal"]}
+      ],
       "about": "Water bill whose end reading is an ESTIMATE: the reading is expected; whether it was estimated has no field (see the run's notes)",
       "prompt_lang": "de",
       "expect": {
@@ -259,6 +302,12 @@
     },
     {
       "id": "zaehlerwechsel",
+      "keep": [
+        {"family": "consumption total", "label": ["verbrauch", "used", "usage", "consumption"], "value": ["5.360,8"]},
+        {"family": "total amount", "label": ["betrag", "kosten", "summe", "total", "charges"], "value": ["1.930,22"]},
+        {"family": "invoice date", "label": ["datum", "date", "vom", "erstellt"], "value": ["20.01.2025", "2025-01-20"]},
+        {"family": "issuer", "label": [], "value": ["Stadtwerke Beispielstadt"]}
+      ],
       "about": "Meter exchange within the period: old and new number, four readings, the new one starts at 0,0",
       "prompt_lang": "de",
       "expect": {
@@ -304,6 +353,12 @@
     },
     {
       "id": "verbrauch-ohne-stand",
+      "keep": [
+        {"family": "consumption", "label": ["verbrauch", "used", "usage", "consumption"], "value": ["3.200"]},
+        {"family": "instalment", "label": ["abschlag", "betrag", "zahlung"], "value": ["98,00"]},
+        {"family": "letter date", "label": ["datum", "date", "vom", "erstellt", "schreiben"], "value": ["02.12.2024", "2024-12-02"]},
+        {"family": "issuer", "label": [], "value": ["Energieversorgung Musterland"]}
+      ],
       "about": "A meter number and a consumption, but NO reading: one meter, no reading (a consumption is not a reading)",
       "prompt_lang": "de",
       "expect": {"document_language": "de", "meters": ["1APA0044556677"], "readings": []},

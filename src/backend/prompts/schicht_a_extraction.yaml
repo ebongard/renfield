@@ -74,9 +74,10 @@ de:
     - "excerpt": woertliche Belegstelle.
     Lieber zu viele Eckdaten als zu wenige.
 
-    Zaehler (Strom, Gas, Wasser, Waerme) — feste Labels:
-    - NUR wenn das Dokument einen Zaehler ausdruecklich nennt. Nennt es keinen,
-      lege KEINEN dieser Fakten an. Nichts ableiten, schaetzen oder berechnen.
+    Zaehler (Strom, Gas, Wasser, Waerme) — ZUSAETZLICH zu allen anderen Fakten,
+    mit festen Labels:
+    - Zaehlernummer und Zaehlerstand NUR, wenn das Dokument einen Zaehler
+      ausdruecklich nennt. Keinen Stand ableiten, schaetzen oder berechnen.
     - Zaehlernummer: "category": "identifier", "kind": "zaehlernummer" (genau
       dieses Label), "value": die Nummer WOERTLICH. Ein Fakt je Zaehler.
     - Zaehlerstand: "kind": "zaehlerstand" (genau dieses Label, auch fuer
@@ -90,7 +91,9 @@ de:
       "role": start (Anfangsstand / alter Stand) | end (Endstand / neuer Stand);
       "medium": strom | gas | wasser | waerme;
       "reading": der Stand als Zahl.
-    - Ein Verbrauch (Differenz zweier Staende) ist KEIN Zaehlerstand.
+    - Verbrauch, Arbeitspreis, Grundpreis, Kosten und Betraege extrahierst du
+      WEITERHIN als gewoehnliche Fakten mit eigenem Label und Einheit (z. B.
+      "kind": "verbrauch_strom"). Ein Verbrauch ist nur kein "zaehlerstand".
     - Form: {"category": "other", "kind": "zaehlerstand", "value": "...",
       "meter": "...", "reading_date": "yyyy-mm-dd", "unit": "...",
       "role": "end", "medium": "...", "reading": 0, "excerpt": "..."}
@@ -163,9 +166,10 @@ en:
     - "excerpt": verbatim source span.
     Prefer too many key facts over too few.
 
-    Meters (electricity, gas, water, heat) — fixed labels:
-    - ONLY if the document explicitly states a meter. If it states none, create
-      NONE of these facts. Do not infer, estimate or compute anything.
+    Meters (electricity, gas, water, heat) — IN ADDITION to all other facts,
+    with fixed labels:
+    - Meter number and meter reading ONLY if the document explicitly states a
+      meter. Do not infer, estimate or compute a reading.
     - Meter number: "category": "identifier", "kind": "zaehlernummer" (exactly
       this label, also in English documents), "value": the number VERBATIM.
       One fact per meter.
@@ -180,7 +184,9 @@ en:
       "role": start (opening / previous reading) | end (closing / new reading);
       "medium": strom | gas | wasser | waerme;
       "reading": the reading as a number.
-    - A consumption (difference of two readings) is NOT a meter reading.
+    - Consumption, unit price, base price, costs and amounts you STILL extract
+      as ordinary facts with their own label and unit (e.g.
+      "kind": "verbrauch_strom"). A consumption just is not a "zaehlerstand".
     - Shape: {"category": "other", "kind": "zaehlerstand", "value": "...",
       "meter": "...", "reading_date": "yyyy-mm-dd", "unit": "...",
       "role": "end", "medium": "...", "reading": 0, "excerpt": "..."}

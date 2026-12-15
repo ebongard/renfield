@@ -359,7 +359,8 @@ history, the tooling and the frontend wiring.
   `;`-separated in that fixed order. One fact per reading — several meters and several readings are several rows.
 - **Who writes it:** the prompt (`prompts/schicht_a_extraction.yaml`, block „Zaehler") asks for the two fixed kinds
   only when the document explicitly states a meter, and for the extra keys `meter`, `reading_date`, `unit`, `role`,
-  `medium`, `reading` on a reading. The model never writes the normalized string: `_facts_from_payload` builds it with
+  `medium`, `reading` on a reading; consumption, prices, costs and amounts stay ordinary facts and the block says
+  so (measured, see below). The model never writes the normalized string: `_facts_from_payload` builds it with
   `compose_reading` and fixes the bucket of both kinds. Every other kind is mapped as before. The JSON schema example
   carries no meter entry on purpose (an example there is what a small model copies into documents without a meter).
   No feature flag (owner decision 2026-12-15): this is how the extractor works.
@@ -461,6 +462,15 @@ history, the tooling and the frontend wiring.
 prints expected vs. found meters and readings per fixture. A second run per fixture sends the system prompt as it
 was before the meter block (`bin/extraction-cases/meter-baseline-prompt.json`, kept for this comparison only) and
 compares the non-meter facts. It extracts only: nothing is stored and no database is opened.
+
+The column that guards the REST of the extraction is `keep`: per fixture a list of non-meter fact families that must
+survive the meter block (consumption per medium, unit and base price where printed, total amount, date, issuer),
+matched leniently — a label substring in the kind plus the printed value — and printed as found/expected next to
+what the old prompt found. It exists because the first wording of the block ("a consumption is NOT a meter reading")
+was read as "do not extract consumption": a first run against the production model found every meter and reading
+and lost the consumption, unit-price and base-price facts in both repetitions (56 of 78 families, the old prompt 74).
+The block now states positively that these stay ordinary facts and scopes its only prohibitions to the two meter
+kinds. A prompt change to this block is not done until `keep` is back at the old prompt's number.
 
 ```bash
 docker exec -w /<copy>/src/backend -e PYTHONPATH=/<copy>/src/backend renfield-backend \
