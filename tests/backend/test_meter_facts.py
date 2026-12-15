@@ -1,0 +1,242 @@
+"""Meter facts convention (services/meter_facts.py) — write end, read end, round trip.
+
+Pure: no database, no model. All values are synthetic. The negative controls
+matter most here — a reading that cannot be read with certainty must be
+skipped, never guessed, and two meters in one document must stay apart.
+"""
+from datetime import date
+from decimal import Decimal
+
+import pytest
+
+from services.meter_facts import (
+    METER_NUMBER_KIND,
+    METER_READING_KIND,
+    ROLE_END,
+    ROLE_START,
+    ROLE_UNKNOWN,
+    compose_reading,
+    parse_meter_facts,
+    parse_printed_reading,
+)
+
+pytestmark = [pytest.mark.unit]
+
+
+def _number(fact_id, value, document_id=7):
+    return {"id": fact_id, "document_id": document_id, "category": "identifier",
+            "kind": METER_NUMBER_KIND, "value": value,
+            "normalized_value": "".join(value.split())}
+
+
+def _reading(fact_id, value, normalized, document_id=7):
+    return {"id": fact_id, "document_id": document_id, "category": "universal",
+            "kind": METER_READING_KIND, "value": value, "normalized_value": normalized}
+
+
+class TestPrintedReading:
+    @pytest.mark.parametrize("printed,expected,unit", [
+        ("4567", Decimal("4567"), None),
+        ("004567 kWh", Decimal("4567"), "kWh"),
+        ("12.345,6 kWh", Decimal("12345.6"), "kWh"),      # German grouping + decimal
+        ("12,345.6 kWh", Decimal("12345.6"), "kWh"),      # English grouping + decimal
+        ("1.234.567", Decimal("1234567"), None),          # several marks = thousands
+        ("123,45 m3", Decimal("123.45"), "m3"),           # lone comma, 2 places = decimal
+        ("123.4", Decimal("123.4"), None),
+        ("  815,0  m³ ", Decimal("815.0"), "m³"),
+    ])
+    def test_unambiguous(self, printed, expected, unit):
+        assert parse_printed_reading(printed) == (expected, unit)
+
+    @pytest.mark.parametrize("printed", ["12.345", "12.345 kWh", "1,234 m3"])
+    def test_ambiguous_separator_is_not_guessed(self, printed):
+        """One mark followed by exactly three digits: decimal or thousands —
+        the print alone cannot tell, so there is no value without a hint."""
+        assert parse_printed_reading(printed) is None
+
+    def test_ambiguous_separator_resolved_by_a_matching_hint(self):
+        assert parse_printed_reading("12.345 kWh", hint=12345) == (Decimal("12345"), "kWh")
+        assert parse_printed_reading("12.345 kWh", hint=12.345) == (Decimal("12.345"), "kWh")
+        assert parse_printed_reading("12.345 kWh", hint="12345") == (Decimal("12345"), "kWh")
+
+    @pytest.mark.parametrize("hint", [99999, "viel", True, None, -12345, [12345]])
+    def test_hint_that_matches_neither_reading_resolves_nothing(self, hint):
+        assert parse_printed_reading("12.345 kWh", hint=hint) is None
+
+    def test_hint_never_overrides_an_unambiguous_print(self):
+        assert parse_printed_reading("12.345,6", hint=1) == (Decimal("12345.6"), None)
+
+    @pytest.mark.parametrize("printed", [
+        "", "kWh", "Stand: 4567", "ca. 4567", "1.23.4567", "12,34,5", "1.2345,6",
+        "1,2,3.4", None, 4567, ["4567"],
+    ])
+    def test_malformed_is_rejected(self, printed):
+        assert parse_printed_reading(printed) is None
+
+    def test_trailing_prose_is_not_taken_for_a_unit(self):
+        assert parse_printed_reading("4567 am 31.12.2024") == (Decimal("4567"), None)
+        assert parse_printed_reading("4567 3x") == (Decimal("4567"), None)
+
+
+class TestComposeReading:
+    def test_all_fields_in_fixed_order(self):
+        assert compose_reading(
+            "12.345,6", meter="1 EMH 00 1234", unit="kWh",
+            reading_date=date(2024, 12, 31), role="end", medium="Strom",
+        ) == "meter=1EMH001234;reading=12345.6;unit=kWh;date=2024-12-31;role=end;medium=strom"
+
+    def test_only_reading_and_role_are_mandatory(self):
+        assert compose_reading("4567") == "reading=4567;role=unknown"
+
+    def test_unit_falls_back_to_the_printed_one(self):
+        assert compose_reading("4567 m3") == "reading=4567;unit=m3;role=unknown"
+        assert compose_reading("4567 m3", unit="kWh") == "reading=4567;unit=kWh;role=unknown"
+
+    @pytest.mark.parametrize("raw,stored", [
+        ("start", ROLE_START), ("Anfang", ROLE_START), ("alt", ROLE_START),
+        ("end", ROLE_END), ("Ende", ROLE_END), ("neu", ROLE_END),
+        ("zwischen", ROLE_UNKNOWN), (None, ROLE_UNKNOWN), (3, ROLE_UNKNOWN),
+    ])
+    def test_role_folded_or_unknown(self, raw, stored):
+        assert compose_reading("4567", role=raw) == f"reading=4567;role={stored}"
+
+    def test_unusable_optional_fields_are_dropped_not_repaired(self):
+        assert compose_reading(
+            "4567", meter="A;B=1", unit="k W h", reading_date="2024-12-31",
+            medium="oel",
+        ) == "reading=4567;role=unknown"
+
+    def test_no_certain_number_no_normalized_form(self):
+        assert compose_reading("12.345", meter="M1") is None
+        assert compose_reading("unleserlich", meter="M1") is None
+
+
+class TestParseMeterFacts:
+    def test_round_trip_one_meter_two_readings(self):
+        start = compose_reading("11.000,0", meter="M-100", unit="kWh",
+                                reading_date=date(2024, 1, 1), role="start", medium="strom")
+        end = compose_reading("12.345,6", meter="M-100", unit="kWh",
+                              reading_date=date(2024, 12, 31), role="end", medium="strom")
+        out = parse_meter_facts([
+            _number(1, "M-100"),
+            _reading(2, "11.000,0", start),
+            _reading(3, "12.345,6", end),
+            {"id": 4, "document_id": 7, "kind": "rechnungsdatum", "value": "15.01.2025"},
+        ])
+        assert out.skipped == 0
+        assert [(m.meter_id, m.medium, m.printed, m.fact_id) for m in out.meters] == [
+            ("M-100", "strom", "M-100", 1)]
+        first, second = out.readings
+        assert (first.meter_id, first.value, first.unit, first.reading_date, first.role) == (
+            "M-100", Decimal("11000.0"), "kWh", date(2024, 1, 1), ROLE_START)
+        assert (second.value, second.reading_date, second.role, second.printed, second.fact_id) == (
+            Decimal("12345.6"), date(2024, 12, 31), ROLE_END, "12.345,6", 3)
+
+    def test_two_meters_in_one_document_are_kept_apart(self):
+        out = parse_meter_facts([
+            _number(1, "S-1"),
+            _number(2, "W-2"),
+            _reading(3, "500", "meter=S-1;reading=500;unit=kWh;role=end;medium=strom"),
+            _reading(4, "80", "meter=W-2;reading=80;unit=m3;role=end;medium=wasser"),
+            _reading(5, "450", "meter=S-1;reading=450;unit=kWh;role=start;medium=strom"),
+        ])
+        assert {m.meter_id: m.medium for m in out.meters} == {"S-1": "strom", "W-2": "wasser"}
+        by_meter = {}
+        for r in out.readings:
+            by_meter.setdefault(r.meter_id, []).append(r.value)
+        assert by_meter == {"S-1": [Decimal("500"), Decimal("450")], "W-2": [Decimal("80")]}
+
+    def test_reading_without_meter_is_not_attached_to_the_only_meter(self):
+        """Negative control: one meter in the document and a reading that names
+        none — the link is not invented."""
+        out = parse_meter_facts([
+            _number(1, "S-1"),
+            _reading(2, "500", "reading=500;role=unknown"),
+        ])
+        assert [r.meter_id for r in out.readings] == [None]
+        assert [m.meter_id for m in out.meters] == ["S-1"]
+
+    def test_meter_named_only_by_a_reading_is_listed(self):
+        out = parse_meter_facts([_reading(1, "500", "meter=X9;reading=500;role=end")])
+        assert [(m.meter_id, m.fact_id, m.printed) for m in out.meters] == [("X9", None, None)]
+
+    def test_meter_spelling_follows_the_number_fact(self):
+        out = parse_meter_facts([
+            _number(1, "ab 12"),
+            _reading(2, "500", "meter=AB12;reading=500;role=end"),
+        ])
+        assert [m.meter_id for m in out.meters] == ["ab12"]
+        assert out.readings[0].meter_id == "ab12"
+
+    def test_disagreeing_media_leave_the_meter_medium_open(self):
+        out = parse_meter_facts([
+            _reading(1, "1", "meter=M;reading=1;role=start;medium=strom"),
+            _reading(2, "2", "meter=M;reading=2;role=end;medium=gas"),
+        ])
+        assert [m.medium for m in out.meters] == [None]
+
+    @pytest.mark.parametrize("normalized", [
+        None,                                        # older fact, no normalized form
+        "",
+        "12345",                                     # bare number, not the format
+        "meter=M;role=end",                          # no reading
+        "meter=M;reading=12.345,6;role=end",         # reading not a plain decimal
+        "meter=M;reading=-5;role=end",
+        "meter=M;reading=5",                         # no role
+        "meter=M;reading=5;role=mitte",
+        "meter=M;reading=5;role=end;date=31.12.2024",
+        "meter=M;reading=5;role=end;date=2024-02-30",
+        "meter=M;reading=5;role=end;medium=oel",
+        "meter=M;reading=5;role=end;verbrauch=3",    # unknown field
+        "meter=M;reading=5;reading=6;role=end",      # field twice
+        "meter=;reading=5;role=end",
+        "meter=M N;reading=5;role=end",
+        "meter=M;reading=5;role=end;unit=k Wh",
+        "meter=M;reading=5;role=end;",
+    ])
+    def test_malformed_reading_is_skipped_not_guessed(self, normalized):
+        out = parse_meter_facts([
+            _reading(1, "5", normalized),
+            _reading(2, "7", "meter=OK;reading=7;role=end"),
+        ])
+        assert out.skipped == 1
+        assert [(r.meter_id, r.value) for r in out.readings] == [("OK", Decimal("7"))]
+        assert [m.meter_id for m in out.meters] == ["OK"]
+
+    def test_drifted_labels_are_not_meter_facts(self):
+        """Negative control for the vocabulary: the labels the model used to
+        invent are ignored, even with a well-formed normalized value."""
+        out = parse_meter_facts([
+            {"id": 1, "document_id": 7, "kind": "zaehlerstand_neu", "value": "5",
+             "normalized_value": "meter=M;reading=5;role=end"},
+            {"id": 2, "document_id": 7, "kind": "verbrauch", "value": "3"},
+        ])
+        assert (out.meters, out.readings, out.skipped) == ([], [], 0)
+
+    def test_unusable_meter_number_is_skipped(self):
+        out = parse_meter_facts([
+            {"id": 1, "document_id": 7, "kind": METER_NUMBER_KIND, "value": "  ",
+             "normalized_value": None},
+            {"id": 2, "document_id": 7, "kind": METER_NUMBER_KIND, "value": "A=1;B"},
+        ])
+        assert (out.meters, out.skipped) == ([], 2)
+
+    def test_older_meter_number_without_normalized_value_is_read(self):
+        out = parse_meter_facts([
+            {"id": 1, "document_id": 7, "kind": METER_NUMBER_KIND, "value": "1 EMH 00"},
+        ])
+        assert [(m.meter_id, m.printed) for m in out.meters] == [("1EMH00", "1 EMH 00")]
+
+    def test_repeated_meter_number_is_one_meter(self):
+        out = parse_meter_facts([_number(1, "M-1"), _number(2, "M - 1")])
+        assert [(m.meter_id, m.fact_id) for m in out.meters] == [("M-1", 1)]
+
+    def test_facts_of_two_documents_are_refused(self):
+        with pytest.raises(ValueError):
+            parse_meter_facts([_number(1, "M-1", document_id=7),
+                               _reading(2, "5", "meter=M-1;reading=5;role=end", document_id=8)])
+
+    def test_empty_and_non_mapping_input(self):
+        assert parse_meter_facts([]).meters == []
+        out = parse_meter_facts(["garbage", None, 5])
+        assert (out.meters, out.readings, out.skipped) == ([], [], 0)

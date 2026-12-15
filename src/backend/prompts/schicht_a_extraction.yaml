@@ -14,6 +14,11 @@
 # Storage collapses each fact's open `category` into 2 stored buckets
 # (identifier/reference → identifier, everything else → universal); obligations
 # are stored separately from the obligations[] array. The `kind` is a free label.
+# Exception: meter data uses the two FIXED kinds `zaehlernummer` / `zaehlerstand`
+# plus extra keys on the reading (meter, reading_date, unit, role, medium,
+# reading) — the mapping folds them into `normalized_value`, see
+# services/meter_facts.py. The block is additive and conditional on the
+# document stating a meter.
 # Deterministic identifiers (Steuernummer, IBAN) are extracted in code BEFORE
 # this call — the prompt is told NOT to repeat them.
 #
@@ -63,6 +68,27 @@ de:
     - "amount": {"value": <Zahl>, "currency": "EUR"} nur bei Geldbetraegen.
     - "excerpt": woertliche Belegstelle.
     Lieber zu viele Eckdaten als zu wenige.
+
+    Zaehler (Strom, Gas, Wasser, Waerme) — feste Labels:
+    - NUR wenn das Dokument einen Zaehler ausdruecklich nennt. Nennt es keinen,
+      lege KEINEN dieser Fakten an. Nichts ableiten, schaetzen oder berechnen.
+    - Zaehlernummer: "category": "identifier", "kind": "zaehlernummer" (genau
+      dieses Label), "value": die Nummer WOERTLICH. Ein Fakt je Zaehler.
+    - Zaehlerstand: "kind": "zaehlerstand" (genau dieses Label, auch fuer
+      Anfangs- und Endstand — KEINE Varianten wie zaehlerstand_neu),
+      "value": NUR der Stand, WOERTLICH wie gedruckt. Ein Fakt je Stand; bei
+      mehreren Zaehlern oder Ablesungen entsprechend mehrere Fakten.
+    - Zusatzfelder am Zaehlerstand — nur soweit gedruckt, sonst weglassen:
+      "meter": die Zaehlernummer, zu der der Stand gehoert;
+      "reading_date": Ablesedatum als ISO yyyy-mm-dd, nicht berechnet;
+      "unit": Einheit wie gedruckt (z. B. kWh, m3);
+      "role": start (Anfangsstand / alter Stand) | end (Endstand / neuer Stand);
+      "medium": strom | gas | wasser | waerme;
+      "reading": der Stand als Zahl.
+    - Ein Verbrauch (Differenz zweier Staende) ist KEIN Zaehlerstand.
+    - Form: {"category": "other", "kind": "zaehlerstand", "value": "...",
+      "meter": "...", "reading_date": "yyyy-mm-dd", "unit": "...",
+      "role": "end", "medium": "...", "reading": 0, "excerpt": "..."}
 
     JSON-Schema:
     {
@@ -122,6 +148,28 @@ en:
     - "amount": {"value": <number>, "currency": "EUR"} only for monetary facts.
     - "excerpt": verbatim source span.
     Prefer too many key facts over too few.
+
+    Meters (electricity, gas, water, heat) — fixed labels:
+    - ONLY if the document explicitly states a meter. If it states none, create
+      NONE of these facts. Do not infer, estimate or compute anything.
+    - Meter number: "category": "identifier", "kind": "zaehlernummer" (exactly
+      this label, also in English documents), "value": the number VERBATIM.
+      One fact per meter.
+    - Meter reading: "kind": "zaehlerstand" (exactly this label, also for the
+      start and the end reading — NO variants such as zaehlerstand_neu),
+      "value": ONLY the reading, VERBATIM as printed. One fact per reading;
+      several meters or readings mean several facts.
+    - Extra fields on a meter reading — only as far as printed, else omit:
+      "meter": the meter number the reading belongs to;
+      "reading_date": the reading date as ISO yyyy-mm-dd, not computed;
+      "unit": the unit as printed (e.g. kWh, m3);
+      "role": start (opening / previous reading) | end (closing / new reading);
+      "medium": strom | gas | wasser | waerme;
+      "reading": the reading as a number.
+    - A consumption (difference of two readings) is NOT a meter reading.
+    - Shape: {"category": "other", "kind": "zaehlerstand", "value": "...",
+      "meter": "...", "reading_date": "yyyy-mm-dd", "unit": "...",
+      "role": "end", "medium": "...", "reading": 0, "excerpt": "..."}
 
     JSON schema:
     {

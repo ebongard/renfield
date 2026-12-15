@@ -1,6 +1,7 @@
 ---
 paths:
   - "src/backend/services/schicht_a_extractor.py"
+  - "src/backend/services/meter_facts.py"
   - "src/backend/services/document_date*.py"
   - "src/backend/services/document_search.py"
   - "src/backend/services/document_fact_retrieval.py"
@@ -70,3 +71,12 @@ gleichnamige Föderationsschalter: Peer-Begrenzung lebt allein in `circle_sql.Pe
 - Write-then-purge is serialized by a per-document advisory lock on a dedicated connection (`_reindex_lock`, NS
   `0x5341`); the loser skips. Acquisition is bounded-timeout and degrades to UNLOCKED under pool pressure — a
   best-effort guard that never blocks ingest.
+
+## Meter facts — two FIXED kinds, no column (`services/meter_facts.py`)
+- `zaehlernummer` (always `identifier`, `normalized_value` = collapsed number) and `zaehlerstand` (always `universal`,
+  `value` as printed, `normalized_value` = `meter=…;reading=…;unit=…;date=…;role=start|end|unknown;medium=…`, built by
+  `compose_reading` in the payload mapping — never by the model). Every other kind stays a free label.
+- 🛑 `parse_meter_facts` takes facts ALREADY fetched via `facts_for_document(..., asker_id=…)`; it never queries.
+- Nothing is guessed: `12.345` (decimal or thousands?) needs the model's numeric `reading` to match one reading of it,
+  else no normalized form; a reading without `meter` is NOT attached to the document's only meter.
+- Limits: new extractions only (old facts change on a reindex), first 12,000 characters, the model may mislabel.

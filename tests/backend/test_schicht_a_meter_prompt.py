@@ -1,0 +1,141 @@
+"""The Schicht-A extraction prompt carries the meter instructions — and still
+carries every instruction it had before.
+
+These tests do not exercise the model. They assert the INSTRUCTION lines the
+model needs to see (fixed labels, the condition, the extra fields) and that the
+meter block is additive: the pre-existing instructions are untouched and the
+JSON schema example gained no meter entry (an example there is what a small
+model copies into documents that state no meter).
+"""
+import pytest
+
+from services.meter_facts import MEDIA, METER_NUMBER_KIND, METER_READING_KIND
+
+pytestmark = [pytest.mark.unit]
+
+_READING_FIELDS = ('"meter"', '"reading_date"', '"unit"', '"role"', '"medium"', '"reading"')
+
+
+@pytest.fixture(autouse=True)
+def _reload_prompts():
+    from services.prompt_manager import prompt_manager
+    prompt_manager.reload()
+
+
+def _system(lang: str) -> str:
+    from services.prompt_manager import prompt_manager
+    return prompt_manager.get("schicht_a_extraction", "system", lang=lang)
+
+
+def _meter_block(system: str, heading: str, schema_heading: str) -> str:
+    start = system.index(heading)
+    return system[start:system.index(schema_heading)]
+
+
+def _squash(text: str) -> str:
+    return " ".join(text.split())
+
+
+@pytest.mark.parametrize("lang,heading,schema_heading", [
+    ("de", "Zaehler (Strom, Gas, Wasser, Waerme)", "JSON-Schema:"),
+    ("en", "Meters (electricity, gas, water, heat)", "JSON schema:"),
+])
+class TestMeterBlock:
+    def test_fixed_labels_named_exactly(self, lang, heading, schema_heading):
+        block = _meter_block(_system(lang), heading, schema_heading)
+        assert f'"kind": "{METER_NUMBER_KIND}"' in block
+        assert f'"kind": "{METER_READING_KIND}"' in block
+        assert len(METER_NUMBER_KIND) <= 32 and len(METER_READING_KIND) <= 32
+
+    def test_every_reading_field_and_token_is_instructed(self, lang, heading, schema_heading):
+        block = _meter_block(_system(lang), heading, schema_heading)
+        for key in _READING_FIELDS:
+            assert key in block, key
+        assert "start (" in block and "| end (" in block
+        for medium in MEDIA:
+            assert medium in block, medium
+        assert "yyyy-mm-dd" in block
+
+    def test_schema_example_has_no_meter_entry(self, lang, heading, schema_heading):
+        system = _system(lang)
+        schema = system[system.index(schema_heading):]
+        assert "zaehler" not in schema and '"meter"' not in schema
+
+
+def test_german_block_is_conditional_and_forbids_invention():
+    block = _squash(_meter_block(_system("de"), "Zaehler (Strom", "JSON-Schema:"))
+    assert "NUR wenn das Dokument einen Zaehler ausdruecklich nennt" in block
+    assert "lege KEINEN dieser Fakten an" in block
+    assert "Nichts ableiten, schaetzen oder berechnen" in block
+    assert "KEINE Varianten" in block
+    assert "Ein Fakt je Zaehler" in block and "Ein Fakt je Stand" in block
+    assert "WOERTLICH wie gedruckt" in block
+    assert "ist KEIN Zaehlerstand" in block
+
+
+def test_english_block_is_conditional_and_forbids_invention():
+    block = _squash(_meter_block(_system("en"), "Meters (electricity", "JSON schema:"))
+    assert "ONLY if the document explicitly states a meter" in block
+    assert "create NONE of these facts" in block
+    assert "Do not infer, estimate or compute anything" in block
+    assert "NO variants" in block
+    assert "One fact per meter" in block and "One fact per reading" in block
+    assert "VERBATIM as printed" in block
+    assert "is NOT a meter reading" in block
+
+
+# Instructions the prompt carried before the meter block, squashed to one line
+# each. They must all still be there, in this order — additive means none was
+# reworded, dropped or moved.
+_PRE_EXISTING = {
+    "de": [
+        "Gib AUSSCHLIESSLICH ein JSON-Objekt zurueck, keinen Fliesstext.",
+        "Extrahiere nur, was im Text steht. Erfinde nichts.",
+        "Steuernummer und IBAN werden bereits separat erfasst — NICHT wiederholen.",
+        '"date": Datum GENAU WIE GEDRUCKT als ISO yyyy-mm-dd. Rechne nichts um.',
+        '"legal_gate": true bei gesetzlichen Fristen (Widerspruch, Einspruch, Klage).',
+        'Keine Verpflichtung -> "obligations": [].',
+        '"facts" (offene Eckdaten — NICHT auf eine feste Liste beschraenkt):',
+        '"category": party | date | amount | identifier | reference | status | other',
+        "gesamtbetrag, leistungszeitraum, aussteller), hoechstens 32 Zeichen.",
+        '"value": WOERTLICH wie gedruckt.',
+        "Lieber zu viele Eckdaten als zu wenige.",
+        "JSON-Schema:",
+        '{"category": "date", "kind": "rechnungsdatum", "value": "28.10.2024", "excerpt": "..."}',
+    ],
+    "en": [
+        "Return ONLY a JSON object, no prose.",
+        "Extract only what the text says. Invent nothing.",
+        "Steuernummer and IBAN are already captured separately — do NOT repeat them.",
+        '"date": EXACTLY AS PRINTED, ISO yyyy-mm-dd. Do not compute.',
+        '"legal_gate": true for statutory deadlines (Widerspruch, appeal, lawsuit).',
+        'No obligation -> "obligations": [].',
+        '"facts" (OPEN key data — NOT limited to a fixed list):',
+        '"category": party | date | amount | identifier | reference | status | other',
+        "gesamtbetrag, leistungszeitraum, aussteller), at most 32 chars.",
+        '"value": VERBATIM as printed.',
+        "Prefer too many key facts over too few.",
+        "JSON schema:",
+        '{"category": "date", "kind": "invoice_date", "value": "2024-10-28", "excerpt": "..."}',
+    ],
+}
+
+
+@pytest.mark.parametrize("lang", ["de", "en"])
+def test_pre_existing_instructions_unchanged_and_in_order(lang):
+    system = _squash(_system(lang))
+    position = 0
+    for line in _PRE_EXISTING[lang]:
+        found = system.find(line, position)
+        assert found >= 0, line
+        position = found + len(line)
+
+
+@pytest.mark.parametrize("lang", ["de", "en"])
+def test_user_template_still_carries_the_document(lang):
+    from services.prompt_manager import prompt_manager
+
+    user = prompt_manager.get(
+        "schicht_a_extraction", "user", lang=lang, document_text="BEISPIELTEXT 4711",
+    )
+    assert "BEISPIELTEXT 4711" in user

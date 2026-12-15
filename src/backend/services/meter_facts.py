@@ -1,0 +1,356 @@
+"""Meter data carried by Schicht-A document facts — one convention, both ends.
+
+The fact table has no column that ties a meter reading to its meter and its
+date, and the extraction prompt used to leave the label to the model, so the
+same datum arrived as ``zaehlerstand_neu``, ``zaehlerstand_ende``,
+``ablesung_beginn`` … This module fixes the convention WITHOUT a schema change:
+
+  * kind ``zaehlernummer`` (category ``identifier``): ``value`` is the meter
+    number as printed, ``normalized_value`` the whitespace-collapsed number.
+  * kind ``zaehlerstand`` (category ``universal``): ``value`` is the reading as
+    printed; ``normalized_value`` is the linkable form built by
+    :func:`compose_reading`::
+
+        meter=<number>;reading=<decimal>;unit=<unit>;date=<yyyy-mm-dd>;role=<start|end|unknown>;medium=<medium>
+
+    ``reading`` and ``role`` are always present; every other field only when
+    the document states it. One fact per reading, so several meters and several
+    readings per document are just several rows.
+
+The write end (:func:`compose_reading`) is called by the extractor's payload
+mapping; the read end (:func:`parse_meter_facts`) turns the facts of ONE
+document into typed records. Both are pure: no database, no model call.
+
+🛑 Read rule: :func:`parse_meter_facts` takes facts the CALLER already fetched
+with ``DocumentFactRetrieval.facts_for_document(document_id, asker_id=…)``. It
+never queries, so it cannot widen what the asker may see; a fact the asker
+cannot read is simply not in the input. Do not add a query without the asker.
+
+Nothing is guessed: a value that does not parse, a number whose separator is
+ambiguous without a matching numeric hint, an unknown field — the reading is
+left without a normalized form on the write end and skipped on the read end.
+"""
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import date
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+METER_NUMBER_KIND = "zaehlernummer"
+METER_READING_KIND = "zaehlerstand"
+
+ROLE_START = "start"
+ROLE_END = "end"
+ROLE_UNKNOWN = "unknown"
+
+# What a model may answer for the role, folded to the stored token. Anything
+# else is ROLE_UNKNOWN — the reading is still kept, only its role is not known.
+_ROLE_ALIASES: dict[str, str] = {
+    "start": ROLE_START, "anfang": ROLE_START, "anfangsstand": ROLE_START,
+    "alt": ROLE_START, "beginn": ROLE_START,
+    "end": ROLE_END, "ende": ROLE_END, "endstand": ROLE_END, "neu": ROLE_END,
+}
+
+# Stored medium tokens (German, like the kinds) and the spellings folded to them.
+_MEDIUM_ALIASES: dict[str, str] = {
+    "strom": "strom", "electricity": "strom",
+    "gas": "gas", "erdgas": "gas",
+    "wasser": "wasser", "water": "wasser",
+    "waerme": "waerme", "wärme": "waerme", "fernwaerme": "waerme",
+    "fernwärme": "waerme", "heat": "waerme",
+}
+MEDIA: frozenset[str] = frozenset(_MEDIUM_ALIASES.values())
+
+_FIELD_ORDER = ("meter", "reading", "unit", "date", "role", "medium")
+_MAX_METER_ID_LEN = 64
+_MAX_UNIT_LEN = 12
+
+_LEADING_NUMBER_RE = re.compile(r"^\s*(\d+(?:[.,]\d+)*)\s*(.*)$", re.DOTALL)
+_PLAIN_DECIMAL_RE = re.compile(r"^\d+(?:\.\d+)?$")
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_GROUPED_RE = re.compile(r"^\d{1,3}(?:[.,]\d{3})+$")
+_UNIT_RE = re.compile(r"^[^\W\d_][^\s;=]*$")
+
+
+@dataclass(frozen=True)
+class Meter:
+    """One meter a document names — by a ``zaehlernummer`` fact, a reading, or both."""
+    meter_id: str
+    medium: str | None = None        # only when its readings agree on one
+    printed: str | None = None       # the number as printed (zaehlernummer fact)
+    fact_id: int | None = None       # the zaehlernummer fact, if there is one
+
+
+@dataclass(frozen=True)
+class MeterReading:
+    """One reading. ``meter_id`` is None when the document did not tie it to a meter."""
+    value: Decimal
+    printed: str
+    role: str = ROLE_UNKNOWN
+    meter_id: str | None = None
+    unit: str | None = None
+    reading_date: date | None = None
+    medium: str | None = None
+    fact_id: int | None = None
+
+
+@dataclass
+class MeterFacts:
+    """The meter data of one document. ``skipped`` counts meter-kind facts that
+    could not be read under the convention (older or malformed facts)."""
+    meters: list[Meter] = field(default_factory=list)
+    readings: list[MeterReading] = field(default_factory=list)
+    skipped: int = 0
+
+
+# ---------------------------------------------------------------------------
+# Field cleaning
+# ---------------------------------------------------------------------------
+
+
+def clean_meter_id(raw: Any) -> str | None:
+    """Whitespace-collapsed meter number, or None. A number containing the
+    format's own separators is refused rather than escaped."""
+    if not isinstance(raw, str):
+        return None
+    collapsed = re.sub(r"\s+", "", raw)
+    if not collapsed or len(collapsed) > _MAX_METER_ID_LEN or re.search(r"[;=]", collapsed):
+        return None
+    return collapsed
+
+
+def _clean_unit(raw: Any) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    unit = raw.strip()
+    if not unit or len(unit) > _MAX_UNIT_LEN or not _UNIT_RE.match(unit):
+        return None
+    return unit
+
+
+def _clean_role(raw: Any) -> str:
+    if not isinstance(raw, str):
+        return ROLE_UNKNOWN
+    return _ROLE_ALIASES.get(raw.strip().lower(), ROLE_UNKNOWN)
+
+
+def _clean_medium(raw: Any) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    return _MEDIUM_ALIASES.get(raw.strip().lower())
+
+
+def _hint_decimal(hint: Any) -> Decimal | None:
+    """A model-supplied number, read plainly (no separator interpretation)."""
+    if isinstance(hint, bool) or hint is None:
+        return None
+    if isinstance(hint, (int, float)):
+        hint = str(hint)
+    if not isinstance(hint, str):
+        return None
+    try:
+        value = Decimal(hint.strip())
+    except (InvalidOperation, ValueError):
+        return None
+    return value if value.is_finite() and value >= 0 else None
+
+
+def _candidates(token: str) -> list[Decimal]:
+    """Every value a printed number can mean. One entry = unambiguous, two =
+    the separator could be a decimal point or a thousands mark, none = malformed."""
+    dots, commas = token.count("."), token.count(",")
+    if not dots and not commas:
+        return [Decimal(token)]
+    if dots and commas:
+        # The LAST separator is the decimal mark; the other one must group by 3.
+        decimal_mark = "." if token.rfind(".") > token.rfind(",") else ","
+        integer_part, _, fraction = token.rpartition(decimal_mark)
+        if decimal_mark in integer_part or not _GROUPED_RE.match(integer_part):
+            return []
+        return [Decimal(re.sub(r"[.,]", "", integer_part) + "." + fraction)]
+    separator = "." if dots else ","
+    if token.count(separator) > 1:
+        # Several identical separators can only be thousands marks.
+        return [Decimal(token.replace(separator, ""))] if _GROUPED_RE.match(token) else []
+    as_decimal = Decimal(token.replace(separator, "."))
+    if _GROUPED_RE.match(token):
+        # "12.345" / "1,234": decimal or thousands — the print alone cannot tell.
+        return [as_decimal, Decimal(token.replace(separator, ""))]
+    return [as_decimal]
+
+
+def parse_printed_reading(printed: Any, hint: Any = None) -> tuple[Decimal, str | None] | None:
+    """``(value, unit printed behind it)`` for a reading as printed, or None.
+
+    The value must START with the number. An ambiguous separator is resolved
+    only by a numeric ``hint`` that equals one of the two readings of it;
+    without such a hint the reading is not normalized (never guessed).
+    """
+    if not isinstance(printed, str):
+        return None
+    m = _LEADING_NUMBER_RE.match(printed)
+    if not m:
+        return None
+    candidates = _candidates(m.group(1))
+    if not candidates:
+        return None
+    if len(candidates) == 1:
+        value = candidates[0]
+    else:
+        hinted = _hint_decimal(hint)
+        if hinted is None or hinted not in candidates:
+            return None
+        value = hinted
+    return value, _clean_unit(m.group(2))
+
+
+# ---------------------------------------------------------------------------
+# Write end — called by the extractor's payload mapping
+# ---------------------------------------------------------------------------
+
+
+def compose_reading(
+    printed: Any,
+    *,
+    meter: Any = None,
+    unit: Any = None,
+    reading_date: date | None = None,
+    role: Any = None,
+    medium: Any = None,
+    hint: Any = None,
+) -> str | None:
+    """The ``normalized_value`` of a ``zaehlerstand`` fact, or None when the
+    printed value yields no certain number. Unusable optional fields are
+    dropped, never repaired."""
+    parsed = parse_printed_reading(printed, hint)
+    if parsed is None:
+        return None
+    value, printed_unit = parsed
+    fields: dict[str, str | None] = {
+        "meter": clean_meter_id(meter),
+        "reading": format(value, "f"),
+        "unit": _clean_unit(unit) or printed_unit,
+        "date": reading_date.isoformat() if isinstance(reading_date, date) else None,
+        "role": _clean_role(role),
+        "medium": _clean_medium(medium),
+    }
+    return ";".join(f"{k}={fields[k]}" for k in _FIELD_ORDER if fields[k])
+
+
+# ---------------------------------------------------------------------------
+# Read end
+# ---------------------------------------------------------------------------
+
+
+def _parse_normalized_reading(normalized: Any) -> dict[str, Any] | None:
+    """Strict inverse of :func:`compose_reading`; anything off returns None."""
+    if not isinstance(normalized, str) or not normalized:
+        return None
+    raw: dict[str, str] = {}
+    for part in normalized.split(";"):
+        key, sep, val = part.partition("=")
+        if not sep or key not in _FIELD_ORDER or key in raw or not val:
+            return None
+        raw[key] = val
+    if "reading" not in raw or not _PLAIN_DECIMAL_RE.match(raw["reading"]):
+        return None
+    if raw.get("role") not in (ROLE_START, ROLE_END, ROLE_UNKNOWN):
+        return None
+    out: dict[str, Any] = {"value": Decimal(raw["reading"]), "role": raw["role"]}
+    if "meter" in raw:
+        if clean_meter_id(raw["meter"]) != raw["meter"]:
+            return None
+        out["meter_id"] = raw["meter"]
+    if "unit" in raw:
+        if _clean_unit(raw["unit"]) != raw["unit"]:
+            return None
+        out["unit"] = raw["unit"]
+    if "date" in raw:
+        if not _ISO_DATE_RE.match(raw["date"]):
+            return None
+        try:
+            out["reading_date"] = date.fromisoformat(raw["date"])
+        except ValueError:
+            return None
+    if "medium" in raw:
+        if raw["medium"] not in MEDIA:
+            return None
+        out["medium"] = raw["medium"]
+    return out
+
+
+def parse_meter_facts(facts: Iterable[Mapping[str, Any]]) -> MeterFacts:
+    """Typed meter records from the facts of ONE document.
+
+    ``facts`` are the dicts returned by
+    ``DocumentFactRetrieval.facts_for_document(document_id, asker_id=…)`` — see
+    the read rule in the module docstring. Facts of other kinds are ignored;
+    a meter-kind fact that does not follow the convention is counted in
+    ``skipped``. Raises ``ValueError`` when the facts span several documents:
+    a reading must never be attached to another document's meter.
+    """
+    rows = [f for f in facts if isinstance(f, Mapping)]
+    document_ids = {f.get("document_id") for f in rows if f.get("document_id") is not None}
+    if len(document_ids) > 1:
+        raise ValueError("parse_meter_facts takes the facts of one document")
+
+    result = MeterFacts()
+    numbered: dict[str, Meter] = {}          # casefolded id -> meter with a number fact
+    for f in rows:
+        if f.get("kind") != METER_NUMBER_KIND:
+            continue
+        meter_id = clean_meter_id(f.get("normalized_value")) or clean_meter_id(f.get("value"))
+        if meter_id is None:
+            result.skipped += 1
+            continue
+        numbered.setdefault(meter_id.casefold(), Meter(
+            meter_id=meter_id,
+            printed=f.get("value") if isinstance(f.get("value"), str) else None,
+            fact_id=f.get("id"),
+        ))
+
+    for f in rows:
+        if f.get("kind") != METER_READING_KIND:
+            continue
+        parsed = _parse_normalized_reading(f.get("normalized_value"))
+        printed = f.get("value")
+        if parsed is None or not isinstance(printed, str):
+            result.skipped += 1
+            continue
+        meter_id = parsed.get("meter_id")
+        if meter_id is not None and meter_id.casefold() in numbered:
+            meter_id = numbered[meter_id.casefold()].meter_id   # one spelling per meter
+        result.readings.append(MeterReading(
+            value=parsed["value"],
+            printed=printed,
+            role=parsed["role"],
+            meter_id=meter_id,
+            unit=parsed.get("unit"),
+            reading_date=parsed.get("reading_date"),
+            medium=parsed.get("medium"),
+            fact_id=f.get("id"),
+        ))
+
+    # Meters: every numbered one, plus those only a reading names. A meter's
+    # medium is taken from its readings only when they agree.
+    meters: dict[str, Meter] = dict(numbered)
+    media: dict[str, set[str]] = {}
+    for r in result.readings:
+        if r.meter_id is None:
+            continue
+        key = r.meter_id.casefold()
+        meters.setdefault(key, Meter(meter_id=r.meter_id))
+        if r.medium:
+            media.setdefault(key, set()).add(r.medium)
+    for key, meter in meters.items():
+        stated = media.get(key, set())
+        result.meters.append(Meter(
+            meter_id=meter.meter_id,
+            medium=next(iter(stated)) if len(stated) == 1 else None,
+            printed=meter.printed,
+            fact_id=meter.fact_id,
+        ))
+    return result

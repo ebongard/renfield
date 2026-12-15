@@ -341,6 +341,48 @@ history, the tooling and the frontend wiring.
   K fact(s), title and document date`. Before, the old regex identifiers from the possibly garbled text survived even
   when the new text read different ones, and a document whose LLM step always failed stayed frozen.
 
+### Meter facts — fixed labels and a linkable value (#1742)
+
+- **Why:** the extraction left the label to the model, so the same datum arrived as `zaehlerstand`,
+  `zaehlerstand_neu`, `zaehlerstand_ende`, `ablesung_beginn` … (household, 2026-12: 9 of 363 documents carried
+  meter-like facts, under 14 different labels), and a fact row has no column that ties a reading to its meter and
+  its date. A consumer would have had to re-read the document.
+- **Convention, no schema change** (`services/meter_facts.py`, both ends in one module):
+
+  | kind | bucket | `value` | `normalized_value` |
+  |---|---|---|---|
+  | `zaehlernummer` | `identifier` | the number as printed, e.g. `1 EMH 00 1234` | whitespace-collapsed: `1EMH001234` |
+  | `zaehlerstand` | `universal` | the reading as printed, e.g. `12.345,6 kWh` | `meter=1EMH001234;reading=12345.6;unit=kWh;date=2024-12-31;role=end;medium=strom` |
+
+  `reading` (plain decimal) and `role` (`start` \| `end` \| `unknown`) are always present; `meter`, `unit`, `date`
+  (ISO) and `medium` (`strom` \| `gas` \| `wasser` \| `waerme`) only when the document states them. Fields are
+  `;`-separated in that fixed order. One fact per reading — several meters and several readings are several rows.
+- **Who writes it:** the prompt (`prompts/schicht_a_extraction.yaml`, block „Zaehler") asks for the two fixed kinds
+  only when the document explicitly states a meter, and for the extra keys `meter`, `reading_date`, `unit`, `role`,
+  `medium`, `reading` on a reading. The model never writes the normalized string: `_facts_from_payload` builds it with
+  `compose_reading` and fixes the bucket of both kinds. Every other kind takes the unchanged path; the prompt block
+  is additive (no existing line changed, no meter entry in the JSON schema example).
+- **Who reads it:** `parse_meter_facts(facts)` returns `Meter` / `MeterReading` records plus a `skipped` count. It
+  takes the facts the caller fetched with `DocumentFactRetrieval.facts_for_document(document_id, asker_id=…)` and
+  never queries on its own, so it cannot show more than the asker may read. Facts of two documents raise.
+- **Nothing is guessed.** A printed number whose single separator is followed by exactly three digits (`12.345`) can
+  be a decimal or a thousands mark; it is normalized only when the model's numeric `reading` equals one of the two,
+  otherwise the fact is stored verbatim without a normalized form and the parser skips it. A reading that names no
+  meter stays without one, even when the document has exactly one meter. A meter number containing `;` or `=`, a
+  unit with a blank, an unknown medium are dropped, not repaired.
+- **Limits:**
+  - Only NEWLY extracted documents follow the convention. Existing facts keep their old labels until the document is
+    re-extracted; the existing path for that is the per-document reindex (`POST /api/knowledge/documents/{id}/reindex`,
+    the `user_reindex` worker task — purge + rebuild including Schicht A). There is no bulk re-extraction of facts;
+    `internal.reindex_documents` only covers documents without a searchable chunk. Older `zaehlernummer` facts are
+    read as they are; older reading labels are not.
+  - The extractor sees the first 12,000 characters of the text (`_MAX_DOC_CHARS`). A meter table on a later page of
+    a long bill is not extracted.
+  - A local model may still miss a reading, use another label, or attach a reading to the wrong meter. The mapping
+    checks the form, not the truth; `excerpt` remains the trust anchor, and a consumer should present these values
+    as a pre-fill to confirm, not as a record.
+  - A meter's medium comes from its readings and only when they agree; a `zaehlernummer` fact alone carries none.
+
 ### Obligation notifier + weekly digest — background
 
 - Design follows the cross-model learning `schicht-a-obligations-source-of-truth`: obligations ARE the scheduling

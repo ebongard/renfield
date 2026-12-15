@@ -41,6 +41,7 @@ from models.database import (
     DOC_FACT_SOURCE_DETERMINISTIC,
     DOC_FACT_SOURCE_LLM,
 )
+from services.meter_facts import METER_NUMBER_KIND, METER_READING_KIND, compose_reading
 from services.prompt_manager import prompt_manager
 from utils.config import settings
 from utils.llm_client import (
@@ -515,12 +516,33 @@ def _facts_from_payload(payload: dict) -> list[ExtractedFact]:
         # _clean_str (not raw .strip()) so a non-str category from a hostile
         # payload can't raise AttributeError and discard the whole batch.
         is_ident = (_clean_str(f.get("category"), 16) or "").lower() in ("identifier", "reference")
+        normalized = re.sub(r"\s+", "", value) if is_ident else None
+        # Meter data has no column of its own: the two fixed kinds carry it by
+        # convention (services/meter_facts.py), so their bucket and normalized
+        # form must not depend on the category the model happened to pick.
+        # Every other kind takes the unchanged path above.
+        if kind == METER_NUMBER_KIND:
+            is_ident = True
+            normalized = re.sub(r"\s+", "", value)
+        elif kind == METER_READING_KIND:
+            is_ident = False
+            # None when the printed value yields no certain number — the fact
+            # is kept verbatim, only the linkable form is missing.
+            normalized = compose_reading(
+                value,
+                meter=f.get("meter"),
+                unit=f.get("unit"),
+                reading_date=_parse_date(f.get("reading_date")),
+                role=f.get("role"),
+                medium=f.get("medium"),
+                hint=f.get("reading"),
+            )
         amount = f.get("amount") if isinstance(f.get("amount"), dict) else {}
         facts.append(ExtractedFact(
             category=DOC_FACT_CATEGORY_IDENTIFIER if is_ident else DOC_FACT_CATEGORY_UNIVERSAL,
             kind=kind,
             value=value,
-            normalized_value=re.sub(r"\s+", "", value) if is_ident else None,
+            normalized_value=normalized,
             excerpt=_clean_str(f.get("excerpt"), 500),
             amount_value=_parse_amount(amount.get("value")),
             amount_currency=_clean_currency(amount.get("currency")),
