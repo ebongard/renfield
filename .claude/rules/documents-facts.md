@@ -72,11 +72,11 @@ gleichnamige Föderationsschalter: Peer-Begrenzung lebt allein in `circle_sql.Pe
   `0x5341`); the loser skips. Acquisition is bounded-timeout and degrades to UNLOCKED under pool pressure — a
   best-effort guard that never blocks ingest.
 
-## Meter facts — two FIXED kinds, no column (`services/meter_facts.py`)
-- `zaehlernummer` (always `identifier`, `normalized_value` = collapsed number) and `zaehlerstand` (always `universal`,
-  `value` as printed, `normalized_value` = `meter=…;reading=…;unit=…;date=…;role=start|end|unknown;medium=…`, built by
-  `compose_reading` in the payload mapping — never by the model). Every other kind stays a free label.
+## Meter facts + long texts (`services/meter_facts.py`, `schicht_a_windowing.py`) — detail: `docs/SECOND_BRAIN.md`
+- Two FIXED kinds, no column: `zaehlernummer` (`identifier`) and `zaehlerstand` (`universal`, `value` as printed,
+  `normalized_value` = `meter=…;reading=…;unit=…;date=…;role=…;medium=…`, built by `compose_reading`, never by the model).
 - 🛑 `parse_meter_facts` takes facts ALREADY fetched via `facts_for_document(..., asker_id=…)`; it never queries.
-- Nothing is guessed: `12.345` (decimal or thousands?) needs the model's numeric `reading` to match one reading of it,
-  else no normalized form; a reading without `meter` is NOT attached to the document's only meter.
-- Limits: new extractions only (old facts change on a reindex), first 12,000 characters, the model may mislabel.
+- Nothing is guessed: `12.345` is read by the DOCUMENT's language the model states (`de` / `en`), else only by a
+  matching numeric `reading`; a contradiction or a reading without `meter` stays unnormalized / unattached.
+- Text > 12,000 chars = overlapping windows, SEQUENTIAL calls, max 8; ≤ 12,000 = one call. Caps apply across the
+  windows; every drop, failed window and unread rest is LOGGED as a count. A failed window → `llm_extraction_partial`.

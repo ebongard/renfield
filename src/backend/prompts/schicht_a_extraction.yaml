@@ -17,8 +17,13 @@
 # Exception: meter data uses the two FIXED kinds `zaehlernummer` / `zaehlerstand`
 # plus extra keys on the reading (meter, reading_date, unit, role, medium,
 # reading) — the mapping folds them into `normalized_value`, see
-# services/meter_facts.py. The block is additive and conditional on the
-# document stating a meter.
+# services/meter_facts.py. The block is conditional on the document stating a
+# meter. The answer also states `document_language` (the language of the
+# DOCUMENT, not of this prompt): it decides how an ambiguous printed number
+# such as 12.345 is read.
+#
+# A text longer than one window (12,000 characters) is sent in several
+# overlapping windows, one call each — the prompt is the same for every window.
 # Deterministic identifiers (Steuernummer, IBAN) are extracted in code BEFORE
 # this call — the prompt is told NOT to repeat them.
 #
@@ -90,8 +95,17 @@ de:
       "meter": "...", "reading_date": "yyyy-mm-dd", "unit": "...",
       "role": "end", "medium": "...", "reading": 0, "excerpt": "..."}
 
+    Sprache des Dokuments:
+    - Gib im JSON-Objekt zusaetzlich "document_language" an: die Sprache des
+      DOKUMENTTEXTES als ISO-639-1-Code (z. B. "de", "en"). Bestimme sie aus
+      dem Dokumenttext selbst, nicht aus der Sprache dieser Anweisung.
+    - Lies jede Zahl, jedes Datum und jedes Dezimalzeichen nach den
+      Gepflogenheiten DIESER Sprache: in einem deutschen Dokument ist 12.345
+      zwoelftausend und 12,345 eine Dezimalzahl, in einem englischen umgekehrt.
+
     JSON-Schema:
     {
+      "document_language": "..",
       "obligations": [
         {"kind": "...", "date": "yyyy-mm-dd", "amount": {"value": 0, "currency": "EUR"},
          "excerpt": "...", "legal_gate": false, "payment_method": "manual"}
@@ -171,8 +185,17 @@ en:
       "meter": "...", "reading_date": "yyyy-mm-dd", "unit": "...",
       "role": "end", "medium": "...", "reading": 0, "excerpt": "..."}
 
+    Language of the document:
+    - Also state "document_language" in the JSON object: the language of the
+      DOCUMENT TEXT as an ISO 639-1 code (e.g. "de", "en"). Determine it from
+      the document text itself, not from the language of these instructions.
+    - Read every number, date and decimal sign by the conventions of THAT
+      language: in a German document 12.345 is twelve thousand and 12,345 a
+      decimal number, in an English one the reverse.
+
     JSON schema:
     {
+      "document_language": "..",
       "obligations": [
         {"kind": "...", "date": "yyyy-mm-dd", "amount": {"value": 0, "currency": "EUR"},
          "excerpt": "...", "legal_gate": false, "payment_method": "manual"}

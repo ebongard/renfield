@@ -26,9 +26,15 @@ with ``DocumentFactRetrieval.facts_for_document(document_id, asker_id=…)``. It
 never queries, so it cannot widen what the asker may see; a fact the asker
 cannot read is simply not in the input. Do not add a query without the asker.
 
-Nothing is guessed: a value that does not parse, a number whose separator is
-ambiguous without a matching numeric hint, an unknown field — the reading is
-left without a normalized form on the write end and skipped on the read end.
+Nothing is guessed: a value that does not parse, an unknown field — the reading
+is left without a normalized form on the write end and skipped on the read end.
+A number whose single separator could be a decimal or a thousands mark
+(``12.345``) is read by the conventions of the DOCUMENT's language, which the
+model states (``document_language``): German ``.`` groups and ``,`` is the
+decimal sign, English the reverse. For any other or no language it is read
+only when the model's numeric ``reading`` equals one of the two readings of
+it. Where the language rule and that number contradict each other, there is no
+normalized form either (:data:`READ_CONTRADICTION`).
 """
 from __future__ import annotations
 
@@ -63,6 +69,19 @@ _MEDIUM_ALIASES: dict[str, str] = {
     "fernwärme": "waerme", "heat": "waerme",
 }
 MEDIA: frozenset[str] = frozenset(_MEDIUM_ALIASES.values())
+
+# How a printed reading could be read (third element of :func:`read_printed`).
+READ_OK = "ok"
+READ_MALFORMED = "malformed"          # no leading number, or impossible grouping
+READ_AMBIGUOUS = "ambiguous"          # decimal or thousands, and nothing decides
+READ_CONTRADICTION = "contradiction"  # the language rule and the model's number disagree
+
+# Languages whose number convention is fixed here. Everything else (and no
+# language) falls back to the strict rule — a wrong convention is worse than
+# no normalized form.
+_COMMA_DECIMAL_LANGUAGES = frozenset({"de"})   # 12.345,6 — incl. de-AT / de-CH documents
+_DOT_DECIMAL_LANGUAGES = frozenset({"en"})     # 12,345.6
+_LANGUAGE_RE = re.compile(r"^([a-z]{2,3})(?:[-_][a-z0-9]{2,8})*$")
 
 _FIELD_ORDER = ("meter", "reading", "unit", "date", "role", "medium")
 _MAX_METER_ID_LEN = 64
@@ -143,6 +162,14 @@ def _clean_medium(raw: Any) -> str | None:
     return _MEDIUM_ALIASES.get(raw.strip().lower())
 
 
+def clean_language(raw: Any) -> str | None:
+    """Primary subtag of a stated language (``de``, ``de-AT`` -> ``de``), or None."""
+    if not isinstance(raw, str):
+        return None
+    m = _LANGUAGE_RE.match(raw.strip().lower())
+    return m.group(1) if m else None
+
+
 def _hint_decimal(hint: Any) -> Decimal | None:
     """A model-supplied number, read plainly (no separator interpretation)."""
     if isinstance(hint, bool) or hint is None:
@@ -182,29 +209,53 @@ def _candidates(token: str) -> list[Decimal]:
     return [as_decimal]
 
 
-def parse_printed_reading(printed: Any, hint: Any = None) -> tuple[Decimal, str | None] | None:
-    """``(value, unit printed behind it)`` for a reading as printed, or None.
+def read_printed(
+    printed: Any, hint: Any = None, language: Any = None,
+) -> tuple[Decimal | None, str | None, str]:
+    """``(value, unit printed behind it, how it was read)`` for a reading as printed.
 
-    The value must START with the number. An ambiguous separator is resolved
-    only by a numeric ``hint`` that equals one of the two readings of it;
-    without such a hint the reading is not normalized (never guessed).
+    The value must START with the number. An unambiguous print is read as it
+    stands, whatever the language. An ambiguous separator is decided by the
+    document language where its convention is fixed here; a numeric ``hint``
+    that says otherwise makes it a contradiction, not a choice between the
+    two. Without such a language the ``hint`` decides, and only when it equals
+    one of the two readings.
     """
     if not isinstance(printed, str):
-        return None
+        return None, None, READ_MALFORMED
     m = _LEADING_NUMBER_RE.match(printed)
     if not m:
-        return None
-    candidates = _candidates(m.group(1))
+        return None, None, READ_MALFORMED
+    token = m.group(1)
+    candidates = _candidates(token)
     if not candidates:
-        return None
+        return None, None, READ_MALFORMED
+    unit = _clean_unit(m.group(2))
     if len(candidates) == 1:
-        value = candidates[0]
+        return candidates[0], unit, READ_OK
+    as_decimal, as_thousands = candidates
+    dot = "." in token
+    lang = clean_language(language)
+    hinted = _hint_decimal(hint)
+    if lang in _COMMA_DECIMAL_LANGUAGES:
+        by_language = as_thousands if dot else as_decimal
+    elif lang in _DOT_DECIMAL_LANGUAGES:
+        by_language = as_decimal if dot else as_thousands
     else:
-        hinted = _hint_decimal(hint)
         if hinted is None or hinted not in candidates:
-            return None
-        value = hinted
-    return value, _clean_unit(m.group(2))
+            return None, unit, READ_AMBIGUOUS
+        return hinted, unit, READ_OK
+    if hinted is not None and hinted != by_language:
+        return None, unit, READ_CONTRADICTION
+    return by_language, unit, READ_OK
+
+
+def parse_printed_reading(
+    printed: Any, hint: Any = None, language: Any = None,
+) -> tuple[Decimal, str | None] | None:
+    """``(value, unit)`` of :func:`read_printed`, or None when it yields no value."""
+    value, unit, _status = read_printed(printed, hint, language)
+    return None if value is None else (value, unit)
 
 
 # ---------------------------------------------------------------------------
@@ -221,14 +272,18 @@ def compose_reading(
     role: Any = None,
     medium: Any = None,
     hint: Any = None,
+    language: Any = None,
+    problems: list[str] | None = None,
 ) -> str | None:
     """The ``normalized_value`` of a ``zaehlerstand`` fact, or None when the
-    printed value yields no certain number. Unusable optional fields are
-    dropped, never repaired."""
-    parsed = parse_printed_reading(printed, hint)
-    if parsed is None:
+    printed value yields no certain number — the reason (a ``READ_*`` value) is
+    then appended to ``problems`` so the caller can count it. Unusable optional
+    fields are dropped, never repaired."""
+    value, printed_unit, status = read_printed(printed, hint, language)
+    if value is None:
+        if problems is not None:
+            problems.append(status)
         return None
-    value, printed_unit = parsed
     fields: dict[str, str | None] = {
         "meter": clean_meter_id(meter),
         "reading": format(value, "f"),
@@ -245,7 +300,7 @@ def compose_reading(
 # ---------------------------------------------------------------------------
 
 
-def _parse_normalized_reading(normalized: Any) -> dict[str, Any] | None:
+def parse_normalized_reading(normalized: Any) -> dict[str, Any] | None:
     """Strict inverse of :func:`compose_reading`; anything off returns None."""
     if not isinstance(normalized, str) or not normalized:
         return None
@@ -315,7 +370,7 @@ def parse_meter_facts(facts: Iterable[Mapping[str, Any]]) -> MeterFacts:
     for f in rows:
         if f.get("kind") != METER_READING_KIND:
             continue
-        parsed = _parse_normalized_reading(f.get("normalized_value"))
+        parsed = parse_normalized_reading(f.get("normalized_value"))
         printed = f.get("value")
         if parsed is None or not isinstance(printed, str):
             result.skipped += 1

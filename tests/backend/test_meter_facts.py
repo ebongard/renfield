@@ -12,12 +12,18 @@ import pytest
 from services.meter_facts import (
     METER_NUMBER_KIND,
     METER_READING_KIND,
+    READ_AMBIGUOUS,
+    READ_CONTRADICTION,
+    READ_MALFORMED,
+    READ_OK,
     ROLE_END,
     ROLE_START,
     ROLE_UNKNOWN,
+    clean_language,
     compose_reading,
     parse_meter_facts,
     parse_printed_reading,
+    read_printed,
 )
 
 pytestmark = [pytest.mark.unit]
@@ -76,6 +82,79 @@ class TestPrintedReading:
     def test_trailing_prose_is_not_taken_for_a_unit(self):
         assert parse_printed_reading("4567 am 31.12.2024") == (Decimal("4567"), None)
         assert parse_printed_reading("4567 3x") == (Decimal("4567"), None)
+
+
+class TestDocumentLanguageRule:
+    """An ambiguous separator is read by the conventions of the DOCUMENT's
+    language — where that convention is fixed (de, en), and nowhere else."""
+
+    @pytest.mark.parametrize("printed,language,expected", [
+        ("12.345 kWh", "de", Decimal("12345")),      # German: the dot groups
+        ("12,345 m3", "de", Decimal("12.345")),      # German: the comma is the decimal sign
+        ("12.345 kWh", "en", Decimal("12.345")),     # English: the reverse
+        ("12,345 kWh", "en", Decimal("12345")),
+        ("12.345", "de-AT", Decimal("12345")),       # region subtags follow the language
+        ("12.345", "de_CH", Decimal("12345")),
+        ("12.345", " DE ", Decimal("12345")),
+        ("12,345", "en-GB", Decimal("12345")),
+    ])
+    def test_language_decides_the_ambiguous_separator(self, printed, language, expected):
+        value, _unit, status = read_printed(printed, language=language)
+        assert (value, status) == (expected, READ_OK)
+
+    @pytest.mark.parametrize("language", [None, "", "fr", "it", "nl", "xx", "deutsch!", 7, ["de"]])
+    def test_other_or_no_language_keeps_the_strict_rule(self, language):
+        """Negative control: French and Italian print 12.345 like German does —
+        the convention is still not assumed for them."""
+        assert read_printed("12.345 kWh", language=language) == (None, "kWh", READ_AMBIGUOUS)
+        assert read_printed("12.345 kWh", hint=12345, language=language) == (
+            Decimal("12345"), "kWh", READ_OK)
+
+    @pytest.mark.parametrize("language,hint", [
+        ("de", 12.345),      # German rule says 12345, the model says 12.345
+        ("de", 99),          # ... or something that is neither reading
+        ("en", 12345),
+        ("en", "12345"),
+    ])
+    def test_language_and_model_number_contradict_nothing_is_stored(self, language, hint):
+        assert read_printed("12.345 kWh", hint=hint, language=language) == (
+            None, "kWh", READ_CONTRADICTION)
+
+    def test_agreeing_or_unusable_model_number_does_not_contradict(self):
+        assert read_printed("12.345", hint=12345, language="de")[::2] == (Decimal("12345"), READ_OK)
+        assert read_printed("12.345", hint="viel", language="de")[::2] == (Decimal("12345"), READ_OK)
+        assert read_printed("12.345", hint=None, language="en")[::2] == (Decimal("12.345"), READ_OK)
+
+    @pytest.mark.parametrize("language", ["de", "en", None])
+    def test_unambiguous_print_is_read_the_same_in_every_language(self, language):
+        """The language rule only decides what the print leaves open."""
+        assert read_printed("12.345,6", language=language)[::2] == (Decimal("12345.6"), READ_OK)
+        assert read_printed("12,345.6", language=language)[::2] == (Decimal("12345.6"), READ_OK)
+        assert read_printed("123.4", language=language)[::2] == (Decimal("123.4"), READ_OK)
+        assert read_printed("4567", hint=1, language=language)[::2] == (Decimal("4567"), READ_OK)
+
+    @pytest.mark.parametrize("language", ["de", "en", None])
+    def test_malformed_stays_malformed_in_every_language(self, language):
+        assert read_printed("1.23.4567", language=language) == (None, None, READ_MALFORMED)
+        assert read_printed("Stand: 5", language=language) == (None, None, READ_MALFORMED)
+
+    def test_compose_reports_why_there_is_no_normalized_form(self):
+        problems: list[str] = []
+        assert compose_reading("12.345", problems=problems) is None
+        assert compose_reading("12.345", hint=12.345, language="de", problems=problems) is None
+        assert compose_reading("unleserlich", language="de", problems=problems) is None
+        assert problems == [READ_AMBIGUOUS, READ_CONTRADICTION, READ_MALFORMED]
+        assert compose_reading("12.345", language="de", problems=problems) == (
+            "reading=12345;role=unknown")
+        assert len(problems) == 3     # a reading that was read adds none
+
+    @pytest.mark.parametrize("raw,expected", [
+        ("de", "de"), ("DE", "de"), ("de-AT", "de"), ("en_US", "en"), (" en ", "en"),
+        ("gsw", "gsw"), ("german", None), ("d", None), ("", None), (None, None), (5, None),
+        ("de;drop", None),
+    ])
+    def test_clean_language(self, raw, expected):
+        assert clean_language(raw) == expected
 
 
 class TestComposeReading:

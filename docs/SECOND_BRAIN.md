@@ -360,28 +360,97 @@ history, the tooling and the frontend wiring.
 - **Who writes it:** the prompt (`prompts/schicht_a_extraction.yaml`, block „Zaehler") asks for the two fixed kinds
   only when the document explicitly states a meter, and for the extra keys `meter`, `reading_date`, `unit`, `role`,
   `medium`, `reading` on a reading. The model never writes the normalized string: `_facts_from_payload` builds it with
-  `compose_reading` and fixes the bucket of both kinds. Every other kind takes the unchanged path; the prompt block
-  is additive (no existing line changed, no meter entry in the JSON schema example).
+  `compose_reading` and fixes the bucket of both kinds. Every other kind is mapped as before. The JSON schema example
+  carries no meter entry on purpose (an example there is what a small model copies into documents without a meter).
+  No feature flag (owner decision 2026-12-15): this is how the extractor works.
 - **Who reads it:** `parse_meter_facts(facts)` returns `Meter` / `MeterReading` records plus a `skipped` count. It
   takes the facts the caller fetched with `DocumentFactRetrieval.facts_for_document(document_id, asker_id=…)` and
   never queries on its own, so it cannot show more than the asker may read. Facts of two documents raise.
-- **Nothing is guessed.** A printed number whose single separator is followed by exactly three digits (`12.345`) can
-  be a decimal or a thousands mark; it is normalized only when the model's numeric `reading` equals one of the two,
-  otherwise the fact is stored verbatim without a normalized form and the parser skips it. A reading that names no
-  meter stays without one, even when the document has exactly one meter. A meter number containing `;` or `=`, a
-  unit with a blank, an unknown medium are dropped, not repaired.
+- **The document's language decides how a number is read.** The prompt language (`lang`, the instance default) says
+  nothing about the document, so the model states `document_language` (ISO 639-1, determined from the document text)
+  in its answer. A printed number whose single separator is followed by exactly three digits (`12.345`, `1,234`) can
+  be a decimal or a thousands mark:
+  - `de` (also `de-AT`, `de-CH`): `.` groups, `,` is the decimal sign — `12.345` is 12345.
+  - `en`: the reverse — `12.345` is 12.345, `12,345` is 12345.
+  - any other or no language: the strict rule — normalized only when the model's numeric `reading` equals one of
+    the two readings of it.
+  - language rule and the model's `reading` contradict each other: stored verbatim, `normalized_value` NULL, counted.
+  An unambiguous print (`12.345,6`, `12,345.6`, `123.4`) is read as it stands in every language. The language is not
+  stored: it is used during the mapping only (see „open points").
+- **Nothing is guessed.** A reading that names no meter stays without one, even when the document has exactly one
+  meter. A meter number containing `;` or `=`, a unit with a blank, an unknown medium are dropped, not repaired.
+  Every reading left without a normalized form is logged as a count by reason
+  (`reading_ambiguous` / `reading_contradiction` / `reading_malformed`), never with its content.
 - **Limits:**
   - Only NEWLY extracted documents follow the convention. Existing facts keep their old labels until the document is
     re-extracted; the existing path for that is the per-document reindex (`POST /api/knowledge/documents/{id}/reindex`,
     the `user_reindex` worker task — purge + rebuild including Schicht A). There is no bulk re-extraction of facts;
     `internal.reindex_documents` only covers documents without a searchable chunk. Older `zaehlernummer` facts are
     read as they are; older reading labels are not.
-  - The extractor sees the first 12,000 characters of the text (`_MAX_DOC_CHARS`). A meter table on a later page of
-    a long bill is not extracted.
-  - A local model may still miss a reading, use another label, or attach a reading to the wrong meter. The mapping
-    checks the form, not the truth; `excerpt` remains the trust anchor, and a consumer should present these values
-    as a pre-fill to confirm, not as a record.
-  - A meter's medium comes from its readings and only when they agree; a `zaehlernummer` fact alone carries none.
+  - A local model may still miss a reading, use another label, attach a reading to the wrong meter or state the
+    wrong language. The mapping checks the form, not the truth; `excerpt` remains the trust anchor, and a consumer
+    should present these values as a pre-fill to confirm, not as a record. Whether the model honours the block is
+    MEASURED, not assumed: `bin/measure-meter-facts.py` (below).
+  - Whether a reading was estimated has no field. A meter's medium comes from its readings and only when they
+    agree; a `zaehlernummer` fact alone carries none.
+- **Open points:** `document_language` is not persisted. A column on `documents` would let the amount parser, the
+  document date and the search use it and would make a wrong language visible in the UI; it needs a migration and
+  was left out on purpose. `_parse_amount` still reads a STRING amount with one mark and three digits (`"1.234"`)
+  as 1.234 — the prompt asks for a JSON number there, so a string is ambiguous between the print and the JSON form.
+
+### Long texts — windows instead of a cut at 12,000 characters (#1742)
+
+- **Before:** the model saw `field_text[:12000]` and nothing else, silently. Household 2026-12 (text lengths only):
+  58 of 364 documents are longer, 26 longer than 24,000, the longest ~68,000 — the long supplier and metering
+  statements, whose meter table sits at the end.
+- **Now** (`services/schicht_a_windowing.py`, pure; called from `SchichtAExtractor._extract_llm`):
+  - A text of at most 12,000 characters is ONE call, the text itself — nothing changes for it.
+  - A longer text is cut into windows of at most 12,000 characters with ~1,500 characters overlap. A window ends at
+    the last paragraph break (else line break, else blank) in its final 1,500 characters; the next one starts at a
+    line start inside the overlap. Windows never leave a gap.
+  - One model call per window, strictly one after the other — the model server is shared, there is no fan-out.
+  - At most 8 windows per document (at least 75,000 characters). Beyond that the text is NOT read and the run logs
+    `Schicht A: text NOT fully read — R of N characters in 8 windows`.
+  - The document language is decided once, by the first window that states it, and applies to every window.
+- **Why these numbers:** 12,000 is the size one call is proven with (prompt budget, answer length), and keeping it
+  is what makes the short path identical. 1,500 characters are about 20 printed lines: a table row keeps its
+  heading, a deadline its sentence, in at least one window. 8 windows cover the longest text measured and bound the
+  cost for the shared server at 8 sequential calls for one document.
+- **Merge** (`merge_window_facts`): the same fact from two windows is kept once, first occurrence wins.
+  - Same fact = same category + kind + normalized value (the value where there is none).
+  - A dated obligation = kind + date + amount (its value is an excerpt, cut differently in every window); if either
+    copy says `legal_gate`, the kept one does.
+  - A meter reading = meter + value, unless the two state different dates or different roles; the copy that states
+    more (meter, date, role, unit, medium) is kept. Value is part of the key on purpose: two tariff registers of
+    one meter have the same date and role.
+- **Caps hold across the windows:** 50 obligations and 60 open facts per DOCUMENT, as for a single call (so the
+  per-document total of 120 still fits). Over a cap the two meter kinds are kept first and the rest is taken window
+  by window in turn — a cap never costs exactly the last pages. What is dropped is logged as a count
+  (`dropped N obligation(s) … and M fact(s) … across the windows`); entries of a single answer beyond the
+  per-answer caps are counted and logged too (they used to be sliced silently).
+- **A failing window** (call failed, answer unusable) is logged and skipped; the facts of the others stay. The result
+  then carries `error='llm_extraction_partial'`: a FIRST extraction stores what there is, a RE-extraction keeps the
+  prior model facts, title and date and refreshes only the deterministic ones — the same rule as for a failed
+  extraction, so an incomplete run never replaces a complete set. If no window answers it is
+  `llm_extraction_failed`, as before.
+- **Unchanged:** the deterministic identifiers always ran over the whole text; title, document date, contact points
+  and the per-document cap of 120 work on the merged list as they did on the single one.
+- **Cost:** a 68,000-character document is 7 calls instead of 1, in sequence, in the worker.
+
+### Measuring the meter block against a real model
+
+`bin/measure-meter-facts.py` (same conventions as `bin/measure-extraction.py`: `--url` / `--model` without default,
+`--dry-run`, `--json-out` with every raw answer) runs the real extractor on eight invented documents
+(`bin/extraction-cases/meter-documents.json`: two meters, a meter table behind 12,000 characters, an English bill,
+`12.345` in German, no meter at all, an estimated reading, a meter exchange, a consumption without a reading) and
+prints expected vs. found meters and readings per fixture. A second run per fixture sends the system prompt as it
+was before the meter block (`bin/extraction-cases/meter-baseline-prompt.json`, kept for this comparison only) and
+compares the non-meter facts. It extracts only: nothing is stored and no database is opened.
+
+```bash
+docker exec -w /<copy>/src/backend -e PYTHONPATH=/<copy>/src/backend renfield-backend \
+    python /<copy>/bin/measure-meter-facts.py --url http://gpu-server.local:8080/v1 --model <model> --reps 2
+```
 
 ### Obligation notifier + weekly digest — background
 

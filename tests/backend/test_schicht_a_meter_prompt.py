@@ -27,9 +27,12 @@ def _system(lang: str) -> str:
     return prompt_manager.get("schicht_a_extraction", "system", lang=lang)
 
 
+_LANGUAGE_HEADING = {"JSON-Schema:": "Sprache des Dokuments:", "JSON schema:": "Language of the document:"}
+
+
 def _meter_block(system: str, heading: str, schema_heading: str) -> str:
     start = system.index(heading)
-    return system[start:system.index(schema_heading)]
+    return system[start:system.index(_LANGUAGE_HEADING[schema_heading])]
 
 
 def _squash(text: str) -> str:
@@ -82,6 +85,29 @@ def test_english_block_is_conditional_and_forbids_invention():
     assert "One fact per meter" in block and "One fact per reading" in block
     assert "VERBATIM as printed" in block
     assert "is NOT a meter reading" in block
+
+
+def test_german_prompt_asks_for_the_language_of_the_document():
+    system = _squash(_system("de"))
+    assert 'Gib im JSON-Objekt zusaetzlich "document_language" an' in system
+    assert "ISO-639-1-Code" in system
+    assert "Bestimme sie aus dem Dokumenttext selbst, nicht aus der Sprache dieser Anweisung" in system
+    assert ("Lies jede Zahl, jedes Datum und jedes Dezimalzeichen nach den "
+            "Gepflogenheiten DIESER Sprache") in system
+    schema = system[system.index("JSON-Schema:"):]
+    assert schema.startswith('JSON-Schema: { "document_language": "..",')
+
+
+def test_english_prompt_asks_for_the_language_of_the_document():
+    system = _squash(_system("en"))
+    assert 'Also state "document_language" in the JSON object' in system
+    assert "ISO 639-1 code" in system
+    assert ("Determine it from the document text itself, not from the language of "
+            "these instructions") in system
+    assert ("Read every number, date and decimal sign by the conventions of THAT "
+            "language") in system
+    schema = system[system.index("JSON schema:"):]
+    assert schema.startswith('JSON schema: { "document_language": "..",')
 
 
 # Instructions the prompt carried before the meter block, squashed to one line

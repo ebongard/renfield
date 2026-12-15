@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import re
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -41,8 +42,14 @@ from models.database import (
     DOC_FACT_SOURCE_DETERMINISTIC,
     DOC_FACT_SOURCE_LLM,
 )
-from services.meter_facts import METER_NUMBER_KIND, METER_READING_KIND, compose_reading
+from services.meter_facts import (
+    METER_NUMBER_KIND,
+    METER_READING_KIND,
+    clean_language,
+    compose_reading,
+)
 from services.prompt_manager import prompt_manager
+from services.schicht_a_windowing import merge_window_facts, split_windows
 from utils.config import settings
 from utils.llm_client import (
     extract_response_content,
@@ -67,7 +74,17 @@ _LEGAL_GATE_KEYWORDS = (
 # suffix/infix ("Anklage", "Beklagte", "Preisrevision", "Verklagen").
 _LEGAL_GATE_RE = re.compile(r"\b(?:" + "|".join(_LEGAL_GATE_KEYWORDS) + r")")
 
-_MAX_DOC_CHARS = 12_000  # prompt budget; field_text beyond this is truncated
+_MAX_DOC_CHARS = 12_000  # prompt budget of ONE model call = the window size
+# A longer text is read in overlapping windows, one call each, one after the
+# other (services/schicht_a_windowing.py). The overlap is what keeps a table row
+# with its heading, or a deadline with its sentence, whole in at least one
+# window: 1,500 characters are about 20 printed lines.
+_WINDOW_OVERLAP_CHARS = 1_500
+# Hard bound on the calls one document may cost the shared model server. Eight
+# windows read at least 75,000 characters (12,000 + 7 x 9,000 in the worst
+# case of the boundary search); the longest household text measured 2026-12 is
+# ~68,000. Beyond it the text is NOT read, and the run says so in the log.
+_MAX_WINDOWS = 8
 _MAX_OBLIGATIONS = 50    # hard cap on LLM obligations (hostile/garbage JSON guard)
 _MAX_OPEN_FACTS = 60     # hard cap on open LLM key-facts per source (write-amplification guard)
 # Per-doc total cap. Keep >= _MAX_OBLIGATIONS + _MAX_OPEN_FACTS so the store-side
@@ -118,6 +135,25 @@ class ExtractedFact(BaseModel):
 class SchichtAResult(BaseModel):
     facts: list[ExtractedFact] = Field(default_factory=list)
     error: str | None = None
+
+
+# ``SchichtAResult.error`` values. PARTIAL: a long text was read in windows and
+# at least one window failed — the facts of the others are in the result.
+ERROR_LLM_FAILED = "llm_extraction_failed"
+ERROR_LLM_PARTIAL = "llm_extraction_partial"
+
+
+@dataclass
+class ExtractionRun:
+    """What the last LLM pass of an extractor did — counts only, no content."""
+    chars: int = 0
+    chars_read: int = 0
+    windows: int = 0
+    failed_windows: int = 0
+    document_language: str | None = None
+    duplicates: int = 0
+    dropped_over_caps: int = 0
+    readings_without_normalized_form: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -251,6 +287,7 @@ class SchichtAExtractor:
 
     def __init__(self, llm_client: Any = None):
         self._llm_client = llm_client
+        self.last_run = ExtractionRun()
 
     async def extract(self, field_text: str, *, lang: str = "de") -> SchichtAResult:
         """Deterministic identifiers + LLM obligations/universal facts, merged
@@ -263,6 +300,7 @@ class SchichtAExtractor:
         seen_ident = {(f.kind, f.normalized_value or f.value) for f in facts}
 
         error: str | None = None
+        self.last_run = ExtractionRun()
         try:
             llm_facts = await self._extract_llm(field_text, lang=lang)
             for f in llm_facts:
@@ -276,13 +314,26 @@ class SchichtAExtractor:
                 ) in seen_ident:
                     continue
                 facts.append(f)
+            if self.last_run.failed_windows:
+                # Not every window answered: the facts in hand are real, the
+                # set is incomplete. The hook stores them on a first extraction
+                # and keeps the prior LLM facts on a re-extraction.
+                error = ERROR_LLM_PARTIAL
         except Exception as e:
             logger.warning(f"Schicht A LLM extraction failed: {e}")
-            error = "llm_extraction_failed"
+            error = ERROR_LLM_FAILED
 
         return SchichtAResult(facts=facts, error=error)
 
     async def _extract_llm(self, field_text: str, *, lang: str) -> list[ExtractedFact]:
+        """The LLM facts of the whole text.
+
+        A text of at most ``_MAX_DOC_CHARS`` characters is ONE call. A longer
+        one is read in overlapping windows, sequentially, and the facts of the
+        windows are merged. A failing window does not cost the others (it is
+        counted in ``last_run.failed_windows``); only when NO window answers
+        does this raise, as the single call does.
+        """
         model = (
             settings.schicht_a_extraction_model
             or settings.ollama_chat_model
@@ -291,6 +342,89 @@ class SchichtAExtractor:
         if not model:
             raise RuntimeError("No extraction model configured")
 
+        windows, chars_read = split_windows(
+            field_text, size=_MAX_DOC_CHARS, overlap=_WINDOW_OVERLAP_CHARS,
+            max_windows=_MAX_WINDOWS,
+        )
+        run = self.last_run = ExtractionRun(
+            chars=len(field_text), chars_read=chars_read, windows=len(windows),
+        )
+        if chars_read < len(field_text):
+            logger.warning(
+                f"Schicht A: text NOT fully read — {chars_read} of {len(field_text)} "
+                f"characters in {len(windows)} windows (the bound per document)"
+            )
+
+        payloads: list[dict] = []
+        for number, window in enumerate(windows, start=1):
+            # One after the other: the model server is shared.
+            try:
+                payloads.append(await self._call_llm(window, lang=lang, model=model))
+            except Exception as e:
+                if len(windows) == 1:
+                    raise
+                run.failed_windows += 1
+                logger.warning(
+                    f"Schicht A: window {number}/{len(windows)} failed "
+                    f"({error_text_without_content(e)}); the other windows are kept"
+                )
+        if not payloads:
+            raise ValueError("no window produced a usable answer")
+
+        # The language of the DOCUMENT is decided once — by the first window
+        # that states it — and applies to every window: a later window may be
+        # a bare table that says nothing about its language.
+        run.document_language = next(
+            (lang_ for lang_ in map(_document_language, payloads) if lang_), None
+        )
+        stats: dict[str, int] = {}
+        per_window = [
+            _facts_from_payload(p, document_language=run.document_language, stats=stats)
+            for p in payloads
+        ]
+        if len(windows) == 1:
+            facts = per_window[0]
+        else:
+            facts, merged = merge_window_facts(
+                per_window,
+                max_obligations=_MAX_OBLIGATIONS,
+                max_open_facts=_MAX_OPEN_FACTS,
+                priority_kinds=(METER_NUMBER_KIND, METER_READING_KIND),
+            )
+            run.duplicates = merged.duplicates
+            run.dropped_over_caps = merged.dropped_obligations + merged.dropped_facts
+            logger.info(
+                f"Schicht A: {len(windows)} windows ({run.failed_windows} failed), "
+                f"{len(facts)} fact(s) after removing {merged.duplicates} duplicate(s)"
+            )
+            if run.dropped_over_caps:
+                logger.warning(
+                    f"Schicht A: dropped {merged.dropped_obligations} obligation(s) over "
+                    f"the cap of {_MAX_OBLIGATIONS} and {merged.dropped_facts} fact(s) over "
+                    f"the cap of {_MAX_OPEN_FACTS} across the windows"
+                )
+        over_cap = stats.get("obligations_over_cap", 0) + stats.get("facts_over_cap", 0)
+        if over_cap:
+            run.dropped_over_caps += over_cap
+            logger.warning(
+                f"Schicht A: {stats.get('obligations_over_cap', 0)} obligation(s) and "
+                f"{stats.get('facts_over_cap', 0)} fact(s) of a single answer were beyond "
+                f"the per-answer caps and dropped"
+            )
+        unreadable = {
+            reason: n for reason, n in stats.items() if reason.startswith("reading_")
+        }
+        if unreadable:
+            run.readings_without_normalized_form = sum(unreadable.values())
+            logger.warning(
+                f"Schicht A: meter reading(s) stored without a normalized form: {unreadable} "
+                f"(document language: {run.document_language or 'not stated'})"
+            )
+        return facts
+
+    async def _call_llm(self, text_: str, *, lang: str, model: str) -> dict:
+        """One model call over one window; the parsed JSON object. Raises on a
+        failed call and on an answer the parser cannot use."""
         system = prompt_manager.get(
             "schicht_a_extraction", "system",
             default="Extract obligations and facts as JSON.", lang=lang,
@@ -298,7 +432,7 @@ class SchichtAExtractor:
         user = prompt_manager.get(
             "schicht_a_extraction", "user",
             default="{document_text}", lang=lang,
-            document_text=field_text[:_MAX_DOC_CHARS],
+            document_text=text_[:_MAX_DOC_CHARS],
         )
 
         client = self._llm_client or get_default_client()
@@ -321,9 +455,14 @@ class SchichtAExtractor:
         )
         raw = extract_response_content(response) or ""
         payload = _parse_llm_json(raw)
-        if payload is None:
+        if not isinstance(payload, dict):
             raise ValueError("unparseable LLM response")
-        return _facts_from_payload(payload)
+        return payload
+
+
+def _document_language(payload: Any) -> str | None:
+    """The language the model states for the DOCUMENT (not the prompt language)."""
+    return clean_language(payload.get("document_language")) if isinstance(payload, dict) else None
 
 
 # ---------------------------------------------------------------------------
@@ -431,14 +570,34 @@ async def generate_document_title(
 # ---------------------------------------------------------------------------
 
 
-def _facts_from_payload(payload: dict) -> list[ExtractedFact]:
+def _facts_from_payload(
+    payload: dict,
+    *,
+    document_language: str | None = None,
+    stats: dict[str, int] | None = None,
+) -> list[ExtractedFact]:
     """Map the LLM JSON to facts. Current prompt schema is
     {obligations:[...], facts:[{category,kind,value,amount?,excerpt}, ...]}; the
     legacy {universal_facts:{issuer,total,identifiers}} shape is still mapped as a
     safety net in case the model emits the older shape (the prompt no longer asks
     for it). Tolerant of missing/oddly-typed fields — a malformed entry is skipped,
-    not fatal (recall: keep the good ones)."""
+    not fatal (recall: keep the good ones).
+
+    ``document_language`` decides how an ambiguous printed meter reading is
+    read; when not given, the payload's own ``document_language`` is used.
+    ``stats`` (optional) collects counts the caller logs: entries beyond the
+    per-answer caps, and readings left without a normalized form by reason
+    (``reading_ambiguous`` / ``reading_contradiction`` / ``reading_malformed``)."""
     facts: list[ExtractedFact] = []
+    language = document_language or _document_language(payload)
+    counts = stats if stats is not None else {}
+
+    def _count(name: str, n: int = 1) -> None:
+        if n > 0:
+            counts[name] = counts.get(name, 0) + n
+
+    _count("obligations_over_cap", len(_as_list(payload.get("obligations"))) - _MAX_OBLIGATIONS)
+    _count("facts_over_cap", len(_as_list(payload.get("facts"))) - _MAX_OPEN_FACTS)
 
     for ob in _as_list(payload.get("obligations"))[:_MAX_OBLIGATIONS]:
         if not isinstance(ob, dict):
@@ -527,7 +686,8 @@ def _facts_from_payload(payload: dict) -> list[ExtractedFact]:
         elif kind == METER_READING_KIND:
             is_ident = False
             # None when the printed value yields no certain number — the fact
-            # is kept verbatim, only the linkable form is missing.
+            # is kept verbatim, only the linkable form is missing (and counted).
+            problems: list[str] = []
             normalized = compose_reading(
                 value,
                 meter=f.get("meter"),
@@ -536,7 +696,11 @@ def _facts_from_payload(payload: dict) -> list[ExtractedFact]:
                 role=f.get("role"),
                 medium=f.get("medium"),
                 hint=f.get("reading"),
+                language=language,
+                problems=problems,
             )
+            for reason in problems:
+                _count(f"reading_{reason}")
         amount = f.get("amount") if isinstance(f.get("amount"), dict) else {}
         facts.append(ExtractedFact(
             category=DOC_FACT_CATEGORY_IDENTIFIER if is_ident else DOC_FACT_CATEGORY_UNIVERSAL,
@@ -598,9 +762,14 @@ def _parse_amount(value: Any) -> Decimal | None:
         if isinstance(value, (int, float)):
             return Decimal(str(value))
         s = str(value).strip().replace(" ", "")
-        # German "1.234,56" → "1234.56"; plain "107.10" passes through.
+        # With both marks the LAST one is the decimal sign: German "1.234,56"
+        # and English "1,234.56" are both 1234.56 (the English form used to be
+        # read as 1.23456). Plain "107.10" passes through.
         if "," in s and "." in s:
-            s = s.replace(".", "").replace(",", ".")
+            if s.rfind(",") > s.rfind("."):
+                s = s.replace(".", "").replace(",", ".")
+            else:
+                s = s.replace(",", "")
         elif "," in s:
             s = s.replace(",", ".")
         s = re.sub(r"[^\d.\-]", "", s)
@@ -985,7 +1154,15 @@ async def schicht_a_post_document_ingest_hook(
             lang = lang or settings.default_language
 
             result = await SchichtAExtractor().extract(field_text, lang=lang)
-            if result.error:
+            if result.error == ERROR_LLM_PARTIAL:
+                # Some windows of a long text failed; the facts of the others
+                # are in the result (stored on a first extraction, see below).
+                logger.warning(
+                    f"Schicht A: extraction for doc {document_id} incomplete "
+                    f"({result.error}); {len(result.facts)} fact(s) from the "
+                    f"windows that answered"
+                )
+            elif result.error:
                 # extract() logs the failure itself, but without the document: the
                 # line could not be tied to the document it cost. Name it here.
                 logger.warning(

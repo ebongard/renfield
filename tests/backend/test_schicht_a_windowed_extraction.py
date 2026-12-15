@@ -1,0 +1,288 @@
+"""Schicht A over a long text: windows, one call each, merged — and the
+document language deciding how a printed number is read.
+
+The model is a mock: these tests are about what the extractor sends, in which
+order, and what it makes of the answers. All texts and values are synthetic.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+from decimal import Decimal
+from unittest.mock import MagicMock
+
+import pytest
+
+# Stub modules unavailable in a bare test env (mirrors sibling test files).
+_missing_stubs = [
+    "asyncpg", "whisper", "piper", "piper.voice", "speechbrain",
+    "speechbrain.inference", "speechbrain.inference.speaker",
+    "openwakeword", "openwakeword.model",
+]
+import importlib as _importlib
+
+for _mod in _missing_stubs:
+    if _mod in sys.modules:
+        continue
+    try:
+        _importlib.import_module(_mod)
+    except Exception:
+        sys.modules[_mod] = MagicMock()
+
+from services.schicht_a_extractor import (
+    _MAX_DOC_CHARS,
+    _MAX_OPEN_FACTS,
+    _MAX_WINDOWS,
+    ERROR_LLM_FAILED,
+    ERROR_LLM_PARTIAL,
+    SchichtAExtractor,
+    _facts_from_payload,
+    _parse_amount,
+)
+
+pytestmark = [pytest.mark.unit]
+
+
+def _text(chars: int) -> str:
+    """Numbered 40-character lines with a blank line after every fifth."""
+    out, i = [], 0
+    while sum(map(len, out)) < chars:
+        out.append(f"Zeile {i:05d} ".ljust(39, "x") + "\n" + ("\n" if i % 5 == 4 else ""))
+        i += 1
+    return "".join(out)[:chars]
+
+
+class _Model:
+    """A chat client answering from a list — one entry per call, in order. An
+    entry is a dict (sent as JSON), a str (sent as is) or an exception (raised).
+    Records what it was sent and how many calls were in flight at once."""
+
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.sent: list[str] = []
+        self.in_flight = 0
+        self.max_in_flight = 0
+
+    async def chat(self, *, model, messages, **kwargs):
+        self.in_flight += 1
+        self.max_in_flight = max(self.max_in_flight, self.in_flight)
+        try:
+            await asyncio.sleep(0)
+            self.sent.append(messages[1]["content"])
+            reply = self.replies[len(self.sent) - 1]
+            if isinstance(reply, Exception):
+                raise reply
+            content = reply if isinstance(reply, str) else json.dumps(reply)
+            return MagicMock(message=MagicMock(content=content))
+        finally:
+            self.in_flight -= 1
+
+
+def _fact(kind, value, category="other", **extra):
+    return {"category": category, "kind": kind, "value": value, "excerpt": value, **extra}
+
+
+@pytest.fixture(autouse=True)
+def _model_configured(monkeypatch):
+    monkeypatch.setattr("services.schicht_a_extractor.settings.schicht_a_extraction_model", "x")
+    monkeypatch.setattr("services.schicht_a_extractor.settings.schicht_a_extraction_num_predict", 0)
+
+
+@pytest.mark.asyncio
+class TestWindows:
+    @pytest.mark.parametrize("chars", [200, _MAX_DOC_CHARS])
+    async def test_text_within_one_window_is_exactly_one_call(self, chars):
+        text = _text(chars)
+        model = _Model([{"obligations": [], "facts": [_fact("aussteller", "Beispiel GmbH")]}])
+        extractor = SchichtAExtractor(llm_client=model)
+        result = await extractor.extract(text, lang="de")
+        assert len(model.sent) == 1
+        assert text in model.sent[0]                      # the whole text, uncut
+        assert [f.kind for f in result.facts] == ["aussteller"] and result.error is None
+        assert (extractor.last_run.windows, extractor.last_run.chars_read) == (1, chars)
+
+    async def test_one_character_more_is_a_second_call(self):
+        """Negative control for the boundary above."""
+        model = _Model([{"facts": []}, {"facts": []}])
+        await SchichtAExtractor(llm_client=model).extract(_text(_MAX_DOC_CHARS + 1), lang="de")
+        assert len(model.sent) == 2
+
+    async def test_long_text_is_read_to_its_end_one_call_after_the_other(self):
+        text = _text(30_000) + "SCHLUSSZEILE Zaehlertabelle\n"
+        model = _Model([{"facts": [_fact(f"k{i}", f"v{i}")]} for i in range(4)])
+        extractor = SchichtAExtractor(llm_client=model)
+        result = await extractor.extract(text, lang="de")
+        assert len(model.sent) == extractor.last_run.windows == 3
+        assert model.max_in_flight == 1                   # sequential, no fan-out
+        assert "Zeile 00000" in model.sent[0] and "SCHLUSSZEILE" not in model.sent[0]
+        assert "SCHLUSSZEILE Zaehlertabelle" in model.sent[-1]   # main never saw this
+        assert extractor.last_run.chars_read == len(text)
+        assert [f.kind for f in result.facts] == ["k0", "k1", "k2"] and result.error is None
+
+    async def test_fact_seen_in_two_windows_is_stored_once(self):
+        same = _fact("aussteller", "Beispiel Energie GmbH")
+        model = _Model([{"facts": [same]}, {"facts": [same, _fact("kundennummer", "K-1")]}])
+        extractor = SchichtAExtractor(llm_client=model)
+        result = await extractor.extract(_text(20_000), lang="de")
+        assert [f.kind for f in result.facts] == ["aussteller", "kundennummer"]
+        assert extractor.last_run.duplicates == 1
+
+    @pytest.mark.parametrize("broken", [RuntimeError("timeout"), "kein json", "[1, 2]"])
+    async def test_failing_window_does_not_cost_the_others(self, broken):
+        model = _Model([{"facts": [_fact("a", "1")]}, broken, {"facts": [_fact("c", "3")]}])
+        extractor = SchichtAExtractor(llm_client=model)
+        result = await extractor.extract(_text(30_000), lang="de")
+        assert len(model.sent) == 3                       # the run went on after the failure
+        assert [f.kind for f in result.facts] == ["a", "c"]
+        assert result.error == ERROR_LLM_PARTIAL          # ... and says it is incomplete
+        assert extractor.last_run.failed_windows == 1
+
+    async def test_all_windows_failing_is_a_failed_extraction(self):
+        model = _Model([RuntimeError("down"), "kein json"])
+        result = await SchichtAExtractor(llm_client=model).extract(
+            "IBAN DE89 3704 0044 0532 0130 00\n" + _text(15_000), lang="de")
+        assert result.error == ERROR_LLM_FAILED
+        assert [f.kind for f in result.facts] == ["iban"]  # the deterministic layer stays
+
+    async def test_single_call_failure_is_still_a_failed_extraction(self):
+        result = await SchichtAExtractor(llm_client=_Model(["kein json"])).extract(
+            _text(500), lang="de")
+        assert result.error == ERROR_LLM_FAILED and result.facts == []
+
+    async def test_window_bound_stops_the_calls_and_is_recorded(self):
+        text = _text(_MAX_DOC_CHARS * (_MAX_WINDOWS + 3))
+        model = _Model([{"facts": []}] * _MAX_WINDOWS)
+        extractor = SchichtAExtractor(llm_client=model)
+        await extractor.extract(text, lang="de")
+        assert len(model.sent) == _MAX_WINDOWS
+        assert extractor.last_run.chars_read < extractor.last_run.chars == len(text)
+
+    async def test_caps_hold_across_windows_and_the_drop_is_counted(self):
+        model = _Model([{"facts": [_fact(f"k{w}_{i}", "v") for i in range(40)]} for w in range(3)])
+        extractor = SchichtAExtractor(llm_client=model)
+        result = await extractor.extract(_text(30_000), lang="de")
+        assert len(result.facts) == _MAX_OPEN_FACTS
+        assert extractor.last_run.dropped_over_caps == 120 - _MAX_OPEN_FACTS
+        assert {f.kind[:2] for f in result.facts} == {"k0", "k1", "k2"}   # no window lost entirely
+
+    async def test_deterministic_identifier_beyond_the_first_window_is_not_duplicated(self):
+        text = _text(15_000) + "IBAN DE89 3704 0044 0532 0130 00\n"
+        model = _Model([{"facts": []}, {"facts": [
+            _fact("iban", "DE89 3704 0044 0532 0130 00", "identifier")]}])
+        result = await SchichtAExtractor(llm_client=model).extract(text, lang="de")
+        assert [(f.kind, f.source) for f in result.facts] == [("iban", "deterministic")]
+
+
+@pytest.mark.asyncio
+class TestDocumentLanguage:
+    READING = _fact("zaehlerstand", "12.345 kWh", meter="S-1", role="end")
+
+    async def test_language_of_the_first_window_applies_to_a_later_window(self):
+        model = _Model([{"document_language": "de", "facts": []}, {"facts": [self.READING]}])
+        extractor = SchichtAExtractor(llm_client=model)
+        result = await extractor.extract(_text(20_000), lang="en")   # prompt language is NOT it
+        assert extractor.last_run.document_language == "de"
+        assert result.facts[0].normalized_value == "meter=S-1;reading=12345;unit=kWh;role=end"
+
+    async def test_no_window_states_a_language_strict_rule(self):
+        """Negative control: the prompt language (`lang`) decides nothing."""
+        model = _Model([{"facts": []}, {"facts": [self.READING]}])
+        extractor = SchichtAExtractor(llm_client=model)
+        result = await extractor.extract(_text(20_000), lang="de")
+        assert extractor.last_run.document_language is None
+        assert result.facts[0].value == "12.345 kWh" and result.facts[0].normalized_value is None
+        assert extractor.last_run.readings_without_normalized_form == 1
+
+    async def test_language_is_decided_once_by_the_first_window_stating_it(self):
+        model = _Model([{"document_language": "en", "facts": []},
+                        {"document_language": "de", "facts": [self.READING]}])
+        result = await SchichtAExtractor(llm_client=model).extract(_text(20_000), lang="de")
+        assert result.facts[0].normalized_value == "meter=S-1;reading=12.345;unit=kWh;role=end"
+
+    async def test_failed_first_window_leaves_the_decision_to_the_next(self):
+        model = _Model([RuntimeError("down"),
+                        {"document_language": "de", "facts": [self.READING]}])
+        result = await SchichtAExtractor(llm_client=model).extract(_text(20_000), lang="de")
+        assert result.facts[0].normalized_value.startswith("meter=S-1;reading=12345;")
+
+    async def test_single_call_uses_its_own_stated_language(self):
+        model = _Model([{"document_language": "en", "facts": [
+            _fact("zaehlerstand", "12,345 kWh", meter="E-9")]}])
+        result = await SchichtAExtractor(llm_client=model).extract("Meter reading 12,345 kWh", lang="de")
+        assert result.facts[0].normalized_value == "meter=E-9;reading=12345;unit=kWh;role=unknown"
+
+
+class TestMappingLanguage:
+    def test_payload_language_decides_and_value_stays_as_printed(self):
+        facts = _facts_from_payload({"document_language": "de", "facts": [
+            _fact("zaehlerstand", "12.345", meter="M1")]})
+        assert (facts[0].value, facts[0].normalized_value) == (
+            "12.345", "meter=M1;reading=12345;role=unknown")
+
+    def test_explicit_language_wins_over_the_payload(self):
+        facts = _facts_from_payload(
+            {"document_language": "de", "facts": [_fact("zaehlerstand", "12.345")]},
+            document_language="en")
+        assert facts[0].normalized_value == "reading=12.345;role=unknown"
+
+    def test_contradiction_is_stored_verbatim_and_counted(self):
+        stats: dict[str, int] = {}
+        facts = _facts_from_payload({"document_language": "de", "facts": [
+            _fact("zaehlerstand", "12.345", reading=12.345),      # rule: 12345, model: 12.345
+            _fact("zaehlerstand", "12.346", reading=12346),       # agree
+            _fact("zaehlerstand", "siehe Anlage"),
+        ]}, stats=stats)
+        assert [(f.value, f.normalized_value) for f in facts] == [
+            ("12.345", None), ("12.346", "reading=12346;role=unknown"), ("siehe Anlage", None)]
+        assert stats == {"reading_contradiction": 1, "reading_malformed": 1}
+
+    @pytest.mark.parametrize("language", ["fr", "xx", 7, None])
+    def test_unknown_language_is_the_strict_rule(self, language):
+        stats: dict[str, int] = {}
+        facts = _facts_from_payload({"document_language": language, "facts": [
+            _fact("zaehlerstand", "12.345")]}, stats=stats)
+        assert facts[0].normalized_value is None and stats == {"reading_ambiguous": 1}
+
+    def test_language_does_not_touch_other_kinds(self):
+        """Negative control: only the meter reading is read by the language rule."""
+        with_language = _facts_from_payload({"document_language": "de", "facts": [
+            _fact("verbrauch", "12.345 kWh"), _fact("kundennummer", "12.345", "identifier")]})
+        without = _facts_from_payload({"facts": [
+            _fact("verbrauch", "12.345 kWh"), _fact("kundennummer", "12.345", "identifier")]})
+        shape = lambda fs: [(f.category, f.kind, f.value, f.normalized_value) for f in fs]  # noqa: E731
+        assert shape(with_language) == shape(without)
+
+    def test_entries_beyond_the_per_answer_cap_are_counted(self):
+        stats: dict[str, int] = {}
+        facts = _facts_from_payload(
+            {"facts": [_fact(f"k{i}", "v") for i in range(_MAX_OPEN_FACTS + 7)]}, stats=stats)
+        assert len(facts) == _MAX_OPEN_FACTS and stats == {"facts_over_cap": 7}
+
+    def test_nothing_to_count_leaves_stats_empty(self):
+        stats: dict[str, int] = {}
+        _facts_from_payload({"facts": [_fact("a", "1")], "obligations": "nope"}, stats=stats)
+        assert stats == {}
+
+
+class TestAmountWithBothMarks:
+    """`_parse_amount`: with both marks the LAST one is the decimal sign. The
+    English form used to come out as 1.23456."""
+
+    @pytest.mark.parametrize("raw,expected", [
+        ("1,234.56", Decimal("1234.56")),
+        ("12,345,678.90", Decimal("12345678.90")),
+        ("$ 1,234.56", Decimal("1234.56")),
+        ("1.234,56", Decimal("1234.56")),          # German, as before
+        ("12.345.678,90", Decimal("12345678.90")),
+    ])
+    def test_last_mark_is_the_decimal_sign(self, raw, expected):
+        assert _parse_amount(raw) == expected
+
+    @pytest.mark.parametrize("raw,expected", [
+        ("107.10", Decimal("107.10")), ("1234,56", Decimal("1234.56")),
+        (107.10, Decimal("107.1")), ("1.234", Decimal("1.234")),
+    ])
+    def test_single_mark_is_read_as_before(self, raw, expected):
+        """Negative control: the fix is confined to strings carrying both marks."""
+        assert _parse_amount(raw) == expected
