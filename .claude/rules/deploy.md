@@ -65,7 +65,8 @@ Umgebungstest wäre genau dort grün, wo er nichts beweist; geprüft wird deshal
 neue Bild). Ein grüner Testlauf beweist hier nichts.
 🛑 **Der Testcontainer der Build-Box altert für sich** (2026-12-15, #1788): er trug FastAPI 0.136, die Produktion
 0.165 — dort stehen eingebundene Router nicht mehr in `app.routes`, und eine Suche nach `route.path` meldete in
-Produktion „nicht eingebunden", während die Suite grün blieb. Routen fragt man über `utils/route_table.py` ab.
+Produktion „nicht eingebunden", während die Suite grün blieb. Routen fragt man über `utils/route_table.py` ab,
+nie über `app.routes` (auch das Test-Geschirr hängte so jeden Router bei jedem Aufruf neu ein).
 Der Lauf, der zählt, ist **die Suite IM NEUEN Bild**: Wegwerf-Container aus dem gebauten Bild mit
 `--volumes-from renfield-backend`, dessen Netz und Umgebung, Testpakete nachinstalliert, dann
 `bin/run-backend-tests.sh` wie gewohnt.

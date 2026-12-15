@@ -1319,13 +1319,20 @@ def override_get_db(db_session: AsyncSession):
 # (see api/lifecycle.py). The bare ``from main import app`` used below never
 # triggers the lifespan, so without this explicit mount every HA route 404s.
 #
-# Each router is mounted at most once: we probe ``app.routes`` for a known
-# path before calling ``include_router`` so repeated fixture invocations
+# Each router is mounted at most once: we ask whether a known path of it
+# answers before calling ``include_router`` so repeated fixture invocations
 # don't stack duplicates. A per-router probe (rather than a single global
 # flag) makes this self-healing — a transient import failure on the first
 # fixture call doesn't permanently disable every HA route for the session.
-def _has_route(app, path: str) -> bool:
-    return any(getattr(r, "path", None) == path for r in app.routes)
+#
+# Asked by MATCHING (``utils.route_table``), never by reading ``app.routes``:
+# with a current FastAPI an included router is one entry there, the old
+# path/identity search found nothing, and every fixture call mounted all ten
+# routers again (#1788).
+def _has_route(app, path: str, *, websocket: bool = False) -> bool:
+    from utils.route_table import route_is_mounted
+
+    return route_is_mounted(app, path, websocket=websocket)
 
 
 def _ensure_ha_glue_routes(app):
@@ -1334,7 +1341,8 @@ def _ensure_ha_glue_routes(app):
     Mirrors ha_glue.bootstrap.ha_glue_register_routes — replicated here
     (rather than awaited) because this runs inside an already-running
     event loop where the coroutine cannot be driven to completion."""
-    # (module import path, include_router kwargs, sentinel path to probe)
+    # (module import path, include_router kwargs, sentinel path to probe);
+    # a sentinel starting with "ws:" is a WebSocket path.
     specs = [
         ("ha_glue.api.admin", {}, "/admin/refresh-keywords"),
         ("ha_glue.api.routes.camera", {"prefix": "/api/camera"}, "/api/camera/events"),
@@ -1354,26 +1362,21 @@ def _ensure_ha_glue_routes(app):
             "/api/satellite-enrollment",
         ),
         ("ha_glue.api.routes.rooms", {"prefix": "/api/rooms"}, "/api/rooms"),
-        ("ha_glue.api.routes.presence", {}, None),
-        ("ha_glue.api.routes.paperless_audit", {}, None),
-        ("ha_glue.api.websocket.device_handler", {}, None),
-        ("ha_glue.api.websocket.satellite_handler", {}, None),
+        ("ha_glue.api.routes.presence", {}, "/api/presence/status"),
+        ("ha_glue.api.routes.paperless_audit", {}, "/api/admin/paperless-audit/start"),
+        ("ha_glue.api.websocket.device_handler", {}, "ws:/ws/device"),
+        ("ha_glue.api.websocket.satellite_handler", {}, "ws:/ws/satellite"),
     ]
     import importlib
 
     for module_path, kwargs, sentinel in specs:
-        if sentinel is not None and _has_route(app, sentinel):
+        websocket = sentinel.startswith("ws:")
+        if _has_route(app, sentinel.removeprefix("ws:"), websocket=websocket):
             continue
         try:
             module = importlib.import_module(module_path)
             router = module.router
         except Exception:
-            continue
-        # For routers with no easily-probed sentinel path, fall back to a
-        # router-identity check so they're still mounted only once.
-        if sentinel is None and any(
-            r is route for r in app.routes for route in getattr(router, "routes", [])
-        ):
             continue
         app.include_router(router, **kwargs)
 

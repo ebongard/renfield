@@ -79,3 +79,19 @@ def test_the_feature_flag_sees_a_surface_mounted_through_a_router(monkeypatch):
 
     app.include_router(router, prefix="/api/wissensbasis")
     assert config_routes._reva_wissensbasis_mounted(request) is True
+
+
+def test_the_ha_glue_fixture_mounts_each_router_once():
+    """The test harness mounts the ha_glue routers on the shared app before
+    each test that needs them. With the old lookup every call mounted all of
+    them again; the list of the app's routes must not grow on a second call."""
+    from tests.backend.conftest import _ensure_ha_glue_routes as ensure_ha_glue_routes
+
+    app = FastAPI()
+    ensure_ha_glue_routes(app)
+    once = len(app.routes)
+    assert once > 4, "the control: the first call mounted something"
+    assert route_is_mounted(app, "/ws/satellite", websocket=True)
+    assert route_is_mounted(app, "/api/presence/status")
+    ensure_ha_glue_routes(app)
+    assert len(app.routes) == once
