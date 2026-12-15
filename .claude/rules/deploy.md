@@ -63,6 +63,13 @@ Behoben: `sqlalchemy[asyncio]>=2.0.25,<2.1`, dazu `tests/backend/test_async_stac
 Umgebungstest wäre genau dort grün, wo er nichts beweist; geprüft wird deshalb die **Deklaration**.
 🛑 **Nach einem Bau, der Abhängigkeiten neu auflöst, die Versionen vergleichen** (`pip show` im alten gegen das
 neue Bild). Ein grüner Testlauf beweist hier nichts.
+🛑 **Der Testcontainer der Build-Box altert für sich** (2026-12-15, #1788): er trug FastAPI 0.136, die Produktion
+0.165 — dort stehen eingebundene Router nicht mehr in `app.routes`, und eine Suche nach `route.path` meldete in
+Produktion „nicht eingebunden", während die Suite grün blieb. Routen fragt man über `utils/route_table.py` ab,
+nie über `app.routes` (auch das Test-Geschirr hängte so jeden Router bei jedem Aufruf neu ein).
+Der Lauf, der zählt, ist **die Suite IM NEUEN Bild**: Wegwerf-Container aus dem gebauten Bild mit
+`--volumes-from renfield-backend`, dessen Netz und Umgebung, Testpakete nachinstalliert, dann
+`bin/run-backend-tests.sh` wie gewohnt.
 
 ## Das Vorflug-Tor: Alembic-Kopf im BILD gegen die laufende Datenbank
 🛑 `--migrate` ist ein Schalter, den der Bediener setzen muss — also prüft `bin/deploy-production.sh` ihn nicht

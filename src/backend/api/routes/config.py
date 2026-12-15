@@ -24,6 +24,7 @@ from models.database import User
 from services.auth_service import get_user_or_default
 from services.push_preconditions import push_active
 from utils.config import settings
+from utils.route_table import route_is_mounted
 
 
 def telephony_outbound_active() -> bool:
@@ -44,10 +45,7 @@ _REVA_WISSENSBASIS_PROBE_PATH = "/api/wissensbasis/me/mix"
 
 
 def _reva_wissensbasis_mounted(request: Request) -> bool:
-    return any(
-        getattr(r, "path", None) == _REVA_WISSENSBASIS_PROBE_PATH
-        for r in request.app.routes
-    )
+    return route_is_mounted(request.app, _REVA_WISSENSBASIS_PROBE_PATH)
 
 
 def _simba_available(request: Request) -> bool:
