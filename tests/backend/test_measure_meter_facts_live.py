@@ -469,6 +469,26 @@ class TestSelect:
         assert lines[1] == "group A documents=12 buckets 0-12k=12 12-24k=0 24-60k=0 60k+=0\n"
         assert lines[2] == "group B documents=6 buckets 0-12k=0 12-24k=6 24-60k=0 60k+=0\n"
 
+    def test_named_documents_keep_the_named_order_and_count_matches(self):
+        rows = [(live.Candidate(5, 100, False), "b.pdf"), (live.Candidate(3, 200, True), "a.pdf"),
+                (live.Candidate(9, 300, False), "a.pdf")]
+        chosen, matches = live.select_named(rows, ["a.pdf", "missing.pdf", "b.pdf"])
+        assert [(c.document_id, g) for c, g in chosen] == [(3, "U"), (9, "U"), (5, "U")]
+        assert matches == [2, 0, 1]
+        # Control: a name that matches nothing selects nothing.
+        assert live.select_named(rows, ["nope.pdf"]) == ([], [0])
+
+    def test_named_selection_prints_counts_never_a_name(self):
+        lines: list[str] = []
+        rows = [(live.Candidate(5, 100, False), f"{MARK}.pdf")]
+        chosen, matches = live.select_named(rows, [f"{MARK}.pdf"])
+        out = live.Out(lines.append)
+        live.print_selection(out, chosen, candidates=1, limit=24, seed=1)
+        out.line("selection", ("requested", 1), ("matches", *matches))
+        assert "group U documents=1" in "".join(lines)
+        assert lines[-1] == "selection requested=1 matches=1\n"
+        assert MARK not in "".join(lines)
+
     @pytest.mark.parametrize("chars,expected", [
         (0, "0-12k"), (12_000, "0-12k"), (12_001, "12-24k"), (24_000, "12-24k"),
         (24_001, "24-60k"), (60_000, "24-60k"), (60_001, "60k+"),

@@ -117,7 +117,7 @@ FAMILIES = ("zaehlernummer", "zaehlerstand", "verbrauch", "preis", "betrag", "da
 NON_METER_FAMILIES = FAMILIES[2:]
 LANGUAGES = frozenset({"de", "en", "fr", "it", "es", "nl", "pl", "pt", "tr", "da", "sv", "cs"})
 BUCKETS = ("0-12k", "12-24k", "24-60k", "60k+")
-GROUPS = ("A", "B", "C")
+GROUPS = ("A", "B", "C", "U")   # U = named by the owner (--filenames-file)
 
 HEADER = (
     "measure-meter-facts-live: the extractor of this checkout over real documents; nothing is stored",
@@ -159,7 +159,7 @@ DECIDES = ("ungrounded_meters", "ungrounded_readings", "new_below_old", "new_emp
 
 KEYS = (
     "doc", "group", "len", "lang", "prompt_lang", "error", "documents", "selected", "candidates", "not_run",
-    "windows_used", "budget", "limit", "seed", "rep", "reps", "runs", *SUMMED,
+    "windows_used", "budget", "limit", "seed", "rep", "reps", "runs", "requested", "matches", *SUMMED,
 )
 WORDS = (
     "none", "other", "total", "overall", "dry-run", "families", "stored-old-new", "DECIDES", "empty-text",
@@ -493,6 +493,19 @@ class Doc:
     lang: str = "de"          # the language the PROMPT is sent in, as at ingest
 
 
+def select_named(rows: list[tuple[Candidate, str]], names: list[str]) -> tuple[list[tuple[Candidate, str]], list[int]]:
+    """The documents the owner named, in the order named (doc=1 is the first
+    name). Returns the selection and, per name, how many documents matched --
+    counts only; a name or a filename is never printed."""
+    chosen: list[tuple[Candidate, str]] = []
+    matches: list[int] = []
+    for name in names:
+        hits = sorted((c for c, filename in rows if filename == name), key=lambda c: c.document_id)
+        matches.append(len(hits))
+        chosen.extend((c, "U") for c in hits)
+    return chosen, matches
+
+
 def select(candidates: list[Candidate], *, limit: int, seed: int,
            cap_a: int = 12, cap_b: int = 6) -> list[tuple[Candidate, str]]:
     """A: documents with a stored meter-like fact (at most `cap_a`, drawn at
@@ -647,7 +660,8 @@ def _refuse_session(*_args: Any, **_kwargs: Any):
     raise RuntimeError("no database session after the read")
 
 
-async def load(*, limit: int, seed: int, with_text: bool) -> tuple[int, list[tuple[Candidate, str]], list[Doc]]:
+async def load(*, limit: int, seed: int, with_text: bool,
+               names: list[str] | None = None) -> tuple[int, list[tuple[Candidate, str]], list[Doc], list[int]]:
     """The ONLY database access of the script: one read-only transaction,
     SELECTs, rollback. Afterwards no session can be opened any more."""
     from sqlalchemy import text
@@ -660,7 +674,12 @@ async def load(*, limit: int, seed: int, with_text: bool) -> tuple[int, list[tup
         await db.execute(text("SET TRANSACTION READ ONLY"))
         candidates = [Candidate(int(row[0]), int(row[1]), bool(row[2]))
                       for row in (await db.execute(text(_CANDIDATES_SQL))).all()]
-        chosen = select(candidates, limit=limit, seed=seed)
+        matches: list[int] = []
+        if names:
+            filenames = dict((await db.execute(text("SELECT id, filename FROM documents"))).all())
+            chosen, matches = select_named([(c, filenames.get(c.document_id) or "") for c in candidates], names)
+        else:
+            chosen = select(candidates, limit=limit, seed=seed)
         if with_text:
             from services.rag_service import detect_document_language
             from utils.config import settings
@@ -674,7 +693,7 @@ async def load(*, limit: int, seed: int, with_text: bool) -> tuple[int, list[tup
         await db.rollback()
     database.AsyncSessionLocal = _refuse_session
     await database.engine.dispose()
-    return len(candidates), chosen, docs
+    return len(candidates), chosen, docs, matches
 
 
 def _counting_extractor():
@@ -748,6 +767,9 @@ async def main() -> int:
     ap.add_argument("--reps", type=int, default=1,
                     help="run every selected document this many times, both arms each time (default 1)")
     ap.add_argument("--group", choices=GROUPS, help="run only this group of the selection")
+    ap.add_argument("--filenames-file", type=Path,
+                    help="run exactly the documents with these filenames (one per line, in this order; "
+                         "doc=1 is the first line). Names are read, never printed: only match counts")
     ap.add_argument("--dry-run", action="store_true", help="group sizes and length buckets only; no model call")
     args = ap.parse_args()
     if args.reps < 1:
@@ -762,10 +784,17 @@ async def main() -> int:
         for header_line in HEADER:
             out.line(header_line)
         prompts = json.loads((here / "extraction-cases" / "meter-baseline-prompt.json").read_text(encoding="utf-8"))
-        total, chosen, docs = await load(limit=args.limit, seed=args.seed, with_text=not args.dry_run)
+        names = None
+        if args.filenames_file:
+            names = [line.strip() for line in args.filenames_file.read_text(encoding="utf-8").splitlines()
+                     if line.strip()]
+        total, chosen, docs, matches = await load(limit=args.limit, seed=args.seed,
+                                                  with_text=not args.dry_run, names=names)
         drop_log_sinks()
         stage = "at-selection"
         print_selection(out, chosen, candidates=total, limit=args.limit, seed=args.seed)
+        if names:
+            out.line("selection", ("requested", len(names)), ("matches", *matches) if matches else ("matches", 0))
         if args.group:
             docs = [doc for doc in docs if doc.group == args.group]
             out.line("group", args.group, ("documents", len(docs)), ("reps", args.reps))
