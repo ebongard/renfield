@@ -546,7 +546,8 @@ history, the tooling and the frontend wiring.
   → queued, never counts. `/metrics` alone: nothing processing and nothing deferred → no progress. Abort only
   after 6 consecutive polls without progress (a minute of the server reporting standstill): these two numbers fix
   how a standstill is measured, not how long a progressing call may run. An abort closes the stream (the server
-  frees the slot) and the window is sent ONCE more, fresh, with a new seed (`no_progress_retries`); a second
+  frees the slot; both `_chat_stream`s — fail-over wrapper and `OpenAICompatibleClient` — close their inner stream in
+  a `finally`, so the close reaches the openai `AsyncStream` and its HTTP response) and the window is sent ONCE more, fresh, with a new seed (`no_progress_retries`); a second
   standstill fails it (`window_failures`, reason `no_progress_server`). For this call only the client sets no read
   timeout and no SDK retries (`OpenAICompatibleClient.chat(request_options=…)`, opt-in, `AsyncOpenAI.with_options`;
   the fail-over wrapper hands it to the primary only, never to Ollama; every other caller keeps the SDK defaults),

@@ -352,6 +352,18 @@ class FallbackContextTooSmall(Exception):
         self.prompt_tokens = prompt_tokens
 
 
+async def _close_stream(stream: Any) -> None:
+    """Close a stream that was read to its end or abandoned: an async generator
+    (``aclose``) or an openai ``AsyncStream`` (``close``). A stream with neither
+    is left alone; a stream already finished closes as a no-op."""
+    closer = getattr(stream, "aclose", None) or getattr(stream, "close", None)
+    if closer is None:
+        return
+    result = closer()
+    if hasattr(result, "__await__"):
+        await result
+
+
 class _OpenAICompatFallbackClient:
     """Wrap the OpenAI-compat chat/agent client with a transparent retry on the
     in-cluster Ollama when the primary (external llama-server, e.g. cuda.local)
@@ -572,13 +584,21 @@ class _OpenAICompatFallbackClient:
             fb_model, fb_kwargs, fb_messages = self._prepare_fallback(
                 exc, messages, kwargs, stream=True, answer_tokens=answer_tokens)
             fb_gen = await self._fallback.chat(model=fb_model, messages=fb_messages, stream=True, **fb_kwargs)
-            async for chunk in fb_gen:
-                yield chunk
+            try:
+                async for chunk in fb_gen:
+                    yield chunk
+            finally:
+                await _close_stream(fb_gen)
             return
         # Primary opened successfully → stream it through (no mid-stream failover).
-        yield first
-        async for chunk in primary_gen:
-            yield chunk
+        # A caller that stops early closes this generator; the close has to
+        # reach the inner stream, or the server keeps generating for nobody.
+        try:
+            yield first
+            async for chunk in primary_gen:
+                yield chunk
+        finally:
+            await _close_stream(primary_gen)
 
     async def embeddings(self, *args: Any, **kwargs: Any) -> Any:
         # No fail-over: embeddings route via get_embed_client(), not this client.
@@ -997,23 +1017,28 @@ class OpenAICompatibleClient:
             extra_body=extra_body or None,
             **oa_kwargs,
         )
-        async for chunk in stream:
-            choice = chunk.choices[0] if chunk.choices else None
-            if not choice:
-                continue
-            delta = choice.delta
-            content = (delta.content or "") if delta else ""
-            tool_calls = getattr(delta, "tool_calls", None) if delta else None
-            yield _OllamaShapedResponse(
-                _OllamaShapedMessage(
-                    role="assistant",
-                    content=content,
-                    tool_calls=tool_calls,
-                    thinking=None,
-                ),
-                model,
-                done_reason=getattr(choice, "finish_reason", None),
-            )
+        # Closing the openai stream closes the HTTP response, which is how the
+        # server learns that nobody reads on (llama-server then frees the slot).
+        try:
+            async for chunk in stream:
+                choice = chunk.choices[0] if chunk.choices else None
+                if not choice:
+                    continue
+                delta = choice.delta
+                content = (delta.content or "") if delta else ""
+                tool_calls = getattr(delta, "tool_calls", None) if delta else None
+                yield _OllamaShapedResponse(
+                    _OllamaShapedMessage(
+                        role="assistant",
+                        content=content,
+                        tool_calls=tool_calls,
+                        thinking=None,
+                    ),
+                    model,
+                    done_reason=getattr(choice, "finish_reason", None),
+                )
+        finally:
+            await _close_stream(stream)
 
     @staticmethod
     def _wrap_response(response: Any, model: str) -> _OllamaShapedResponse:

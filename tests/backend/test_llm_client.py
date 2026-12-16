@@ -2131,3 +2131,77 @@ class TestRequestOptionsOptIn:
         w = self._wrapper(monkeypatch, primary, fallback)
         await w.chat(model="qwen3.6", messages=[])
         assert "request_options" not in primary.chat.call_args.kwargs
+
+
+class _FakeAsyncStream:
+    """Stands in for openai's AsyncStream: iterates chunks, has ``async close()``."""
+
+    def __init__(self, n: int):
+        from types import SimpleNamespace
+
+        self._chunks = [
+            SimpleNamespace(choices=[SimpleNamespace(
+                delta=SimpleNamespace(content=f"t{i}", tool_calls=None),
+                finish_reason=None,
+            )])
+            for i in range(n)
+        ]
+        self.closed = 0
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        if not self._chunks:
+            raise StopAsyncIteration
+        return self._chunks.pop(0)
+
+    async def close(self):
+        self.closed += 1
+
+
+class TestStreamCloseReachesTheServer:
+    """A caller that stops reading closes its generator; that close has to reach
+    the openai stream through the REAL wrapper chain (fail-over wrapper ->
+    OpenAICompatibleClient), or llama-server keeps generating for nobody (#1742)."""
+
+    def _chain(self, monkeypatch, fake_stream):
+        from utils import llm_client
+
+        adapter = _make_openai_compat(monkeypatch)
+        adapter._client.chat.completions.create.return_value = fake_stream
+        monkeypatch.setattr(llm_client.settings, "llm_openai_model", "qwen3.6", raising=False)
+        monkeypatch.setattr(llm_client.settings, "ollama_model", "qwen3:14b", raising=False)
+        monkeypatch.setattr(llm_client.settings, "llm_openai_fallback_model", "", raising=False)
+        return llm_client._OpenAICompatFallbackClient(adapter, AsyncMock())
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_early_exit_closes_the_openai_stream(self, monkeypatch):
+        fake = _FakeAsyncStream(5)
+        w = self._chain(monkeypatch, fake)
+        stream = await w.chat(model="qwen3.6", messages=[], stream=True)
+        first = await stream.__anext__()
+        assert first.message.content == "t0"
+        await stream.aclose()
+        assert fake.closed == 1
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_early_exit_on_the_adapter_alone_closes_the_stream(self, monkeypatch):
+        fake = _FakeAsyncStream(5)
+        adapter = _make_openai_compat(monkeypatch)
+        adapter._client.chat.completions.create.return_value = fake
+        stream = await adapter.chat(model="qwen3.6", messages=[], stream=True)
+        await stream.__anext__()
+        await stream.aclose()
+        assert fake.closed == 1
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_a_stream_read_to_its_end_yields_every_chunk(self, monkeypatch):
+        """Normal completion: the same chunks as before, in order."""
+        fake = _FakeAsyncStream(3)
+        w = self._chain(monkeypatch, fake)
+        stream = await w.chat(model="qwen3.6", messages=[], stream=True)
+        assert [c.message.content async for c in stream] == ["t0", "t1", "t2"]
