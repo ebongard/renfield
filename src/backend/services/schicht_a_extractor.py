@@ -111,8 +111,6 @@ _FALLBACK_WINDOW_CHARS = 12_000
 # How long the server's answer to "what is your context" may take; a slow or
 # absent answer costs the fallback size, never the extraction.
 _CONTEXT_PROBE_TIMEOUT_S = 5.0
-# A context the server stated, per (endpoint, model): asked once per process.
-_slot_context_cache: dict[tuple[str, str], int] = {}
 # Below this a window refused by the fail-over is not split further; it takes
 # the emergency path's own handling.
 _MIN_RESPLIT_CHARS = 500
@@ -923,35 +921,23 @@ async def _server_slot_context(model: str) -> int | None:
     llama-server (the chat tier on the OpenAI-compatible endpoint): ``/props``
     -- the PRIMARY alone; the emergency fail-over never shrinks it, it splits a
     window it cannot hold itself (_window_payloads). Ollama: the model's ``num_ctx``
-    from ``/api/show``. A stated context is cached per endpoint and model;
-    a failure is not (the next document asks again)."""
+    from ``/api/show``. Asked once per document, never cached: a server
+    restarted with a smaller context must not get windows cut for the old one."""
     import httpx
 
     if use_openai_for_tier("chat") and settings.llm_openai_base_url:
         base = settings.llm_openai_base_url.rstrip("/")
         base = base[:-3] if base.endswith("/v1") else base
-        key = (base, model)
-        if key not in _slot_context_cache:
-            async with httpx.AsyncClient(timeout=_CONTEXT_PROBE_TIMEOUT_S) as http:
-                response = await http.get(f"{base}/props")
-                response.raise_for_status()
-                context = slot_context_from_props(response.json())
-            if not context:
-                return None
-            _slot_context_cache[key] = context
-        return _slot_context_cache[key]
+        async with httpx.AsyncClient(timeout=_CONTEXT_PROBE_TIMEOUT_S) as http:
+            response = await http.get(f"{base}/props")
+            response.raise_for_status()
+            return slot_context_from_props(response.json()) or None
 
     base = settings.ollama_url.rstrip("/")
-    key = (base, model)
-    if key not in _slot_context_cache:
-        async with httpx.AsyncClient(timeout=_CONTEXT_PROBE_TIMEOUT_S) as http:
-            response = await http.post(f"{base}/api/show", json={"model": model})
-            response.raise_for_status()
-            context = num_ctx_from_show(response.json())
-        if not context:
-            return None
-        _slot_context_cache[key] = context
-    return _slot_context_cache[key]
+    async with httpx.AsyncClient(timeout=_CONTEXT_PROBE_TIMEOUT_S) as http:
+        response = await http.post(f"{base}/api/show", json={"model": model})
+        response.raise_for_status()
+        return num_ctx_from_show(response.json()) or None
 
 
 async def _read_stream(stream: Any, progress: _CallProgress | None = None) -> tuple[str, str | None]:

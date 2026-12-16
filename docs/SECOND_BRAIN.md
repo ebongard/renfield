@@ -455,8 +455,9 @@ history, the tooling and the frontend wiring.
 - **Now** (`services/schicht_a_windowing.py`, pure; called from `SchichtAExtractor._extract_llm`):
   - **Window size from the model, not a constant:** the extractor asks the server for the context of ONE slot —
     llama-server `/props` (`default_generation_settings.n_ctx`, else `n_ctx / total_slots`; in production a slot
-    may use 262,144 with a unified KV cache), Ollama the model's `num_ctx` from `/api/show` — once per process, a
-    failure is asked again next document. The PRIMARY alone decides: the Ollama fail-over is an emergency mode and
+    may use 262,144 with a unified KV cache), Ollama the model's `num_ctx` from `/api/show` — once per DOCUMENT,
+    never cached (a server restarted with a smaller context gets windows cut for the new size; until #1742's review
+    the answer was cached per process). The PRIMARY alone decides: the Ollama fail-over is an emergency mode and
     never shrinks the window. When a call fails over and the window does not fit the fallback's context
     (`ollama_num_ctx` minus 8,192 answer tokens), the fail-over client raises `FallbackContextTooSmall` instead
     of sending it middle-cut (opt-in `fallback_answer_tokens`, only the extractor passes it — every other caller

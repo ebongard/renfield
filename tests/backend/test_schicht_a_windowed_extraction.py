@@ -674,12 +674,14 @@ class TestEmergencyFailover:
 
         from services import schicht_a_extractor as mod  # its _server_slot_context is faked here
 
+        n_ctx = {"value": 262_144}
+
         class _Response:
             def raise_for_status(self):
                 return None
 
             def json(self):
-                return {"default_generation_settings": {"n_ctx": 262_144}, "total_slots": 4}
+                return {"default_generation_settings": {"n_ctx": n_ctx["value"]}, "total_slots": 4}
 
         class _Http:
             def __init__(self, **_kwargs):
@@ -700,11 +702,11 @@ class TestEmergencyFailover:
         monkeypatch.setattr(mod.settings, "llm_openai_base_url", "http://primary.invalid:8081/v1", raising=False)
         monkeypatch.setattr(mod.settings, "llm_openai_fallback_enabled", True, raising=False)
         monkeypatch.setattr(mod.settings, "ollama_num_ctx", 32_768, raising=False)
-        mod._slot_context_cache.clear()
-        try:
-            assert await _real_slot_context("x") == 262_144
-        finally:
-            mod._slot_context_cache.clear()
+        assert await _real_slot_context("x") == 262_144
+        # The server restarts with a smaller context between two documents: the
+        # second document is cut for the new size, not a remembered one (#1742).
+        n_ctx["value"] = 65_536
+        assert await _real_slot_context("x") == 65_536
 
 
 # ---------------------------------------------------------------------------
