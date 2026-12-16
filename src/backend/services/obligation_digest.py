@@ -66,7 +66,8 @@ SOURCE = "obligation_digest"
 
 # How many entries (documents; a plugin obligation is an entry of its own) to
 # name explicitly in the digest body before summarizing the rest as a count —
-# keeps the message readable. A named document lists all its deadlines.
+# keeps the message readable. A named document names its next
+# ``NAMED_PER_DOCUMENT`` deadlines and counts the rest.
 _MAX_LISTED = 5
 
 
@@ -138,16 +139,25 @@ def _build_digest(obligations: list[Any], today: date) -> tuple[str, str]:
                 line += f" und {rest} weitere in „{name}“"
             parts.append(line)
     if len(entries) > _MAX_LISTED:
-        rest = entries[_MAX_LISTED:]
-        rest_count = sum(len(g) for g in rest)
-        if rest_count == len(rest):
-            parts.append(f"… und {rest_count} weitere.")
-        else:
-            parts.append(f"… und {rest_count} weitere aus {len(rest)} Dokumenten.")
+        parts.append(_overflow_line(entries[_MAX_LISTED:]))
 
     if legal:
         parts.append("Rechtliche Fristen bitte in /brain/review bestätigen.")
     return title, "\n".join(parts)
+
+
+def _overflow_line(rest: list[list[Any]]) -> str:
+    """The count line for the entries not named. An entry is a document (its
+    deadlines) or a plugin obligation (``document_id`` None, always alone)."""
+    total = sum(len(g) for g in rest)
+    if total == len(rest):
+        return f"… und {total} weitere."
+    documents = sum(1 for g in rest if getattr(g[0], "document_id", None) is not None)
+    if documents == len(rest):
+        where = "einem Dokument" if documents == 1 else f"{documents} Dokumenten"
+    else:
+        where = f"{len(rest)} Einträgen"
+    return f"… und {total} weitere aus {where}."
 
 
 class ObligationDigest:

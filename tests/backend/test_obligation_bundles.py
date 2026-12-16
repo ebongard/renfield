@@ -119,3 +119,51 @@ def test_the_email_ledger_status_is_the_ingest_contract_value():
 
     assert EMAIL_LEDGER_INGESTED == IngestStatus.INGESTED.value
     assert AUTO_INGEST_PARAMS["email_ingested"] == IngestStatus.INGESTED.value
+
+
+# ---------------------------------------------------------------------------
+# Digest overflow line: entries are documents OR plugin obligations (#1742 review)
+# ---------------------------------------------------------------------------
+
+
+def _digest_rest_line(rest_rows):
+    """The digest of five named plugin obligations (early) + ``rest_rows``
+    (late, so they are the unnamed rest); returns its overflow line."""
+    import datetime as dt
+    from types import SimpleNamespace
+
+    from services.obligation_digest import _build_digest, _PluginEntry
+
+    today = dt.date(2026, 12, 14)
+    named = [_PluginEntry(kind=f"p{i}", obligation_date=today + dt.timedelta(days=i)) for i in range(5)]
+    late = today + dt.timedelta(days=20)
+    rows = named + [
+        _PluginEntry(kind=k, obligation_date=late) if doc is None
+        else SimpleNamespace(kind=k, obligation_date=late, legal_gate=False, document_id=doc, document_name="d.pdf")
+        for k, doc in rest_rows
+    ]
+    _title, body = _build_digest(rows, today)
+    return body.splitlines()[-1]
+
+
+@pytest.mark.unit
+def test_digest_rest_of_a_document_and_a_plugin_entry_counts_entries_not_documents():
+    line = _digest_rest_line([("a", 7), ("b", 7), ("c", 7), ("x", None)])
+    assert line == "… und 4 weitere aus 2 Einträgen."
+
+
+@pytest.mark.unit
+def test_digest_rest_of_one_document_says_one_document():
+    assert _digest_rest_line([("a", 7), ("b", 7)]) == "… und 2 weitere aus einem Dokument."
+
+
+@pytest.mark.unit
+def test_digest_rest_of_documents_only_counts_documents():
+    line = _digest_rest_line([("a", 7), ("b", 7), ("c", 8), ("d", 8)])
+    assert line == "… und 4 weitere aus 2 Dokumenten."
+
+
+@pytest.mark.unit
+def test_digest_rest_of_single_obligations_is_a_plain_count():
+    """Control: every unnamed entry is one obligation → no "aus …"."""
+    assert _digest_rest_line([("a", 7), ("x", None)]) == "… und 2 weitere."

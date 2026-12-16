@@ -737,7 +737,9 @@ kubectl exec -n <namespace> <backend-pod> -- sh -c \
   (`process_webhook(tts_message=…)`, a transient attribute the ha_glue TTS reads — never stored). Up to three due
   obligations read as before (all named, no short spoken form); one keeps the old message and payload byte-identical.
   The ledger stays per obligation and milestone. The digest shows ONE entry per document, same shape: next three by
-  date + `und N weitere in „<display name>“` (`_MAX_LISTED` now counts entries; the summary counts obligations). The calendar sync gives an AUTO-INGESTED
+  date + `und N weitere in „<display name>“` (`_MAX_LISTED` now counts entries; the summary counts obligations; the
+  overflow line says `aus N Dokumenten` only when every unnamed entry is a document, else `aus N Einträgen` — a plugin
+  obligation is an entry of its own). The calendar sync gives an AUTO-INGESTED
   document — `documents.source = folder_ingest`, or an `email_ingest_log` row with status `ingested` for it or its PDF-split parent (a `duplicate` row = the
   document was already there, e.g. uploaded by hand and then mailed; email
   ingest records no source) — ONE event for its earliest open deadline in the window (summary `(+N weitere Fristen im
