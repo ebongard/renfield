@@ -24,7 +24,11 @@ run). So while the call is open, the caller asks the server itself, every
   - prompt processing (nothing decoded, no chunk) on a server that shows no
     prompt counter cannot be judged and NEVER counts as no progress.
   - not found while every slot is busy or requests are deferred → queued:
-    progress (a queue never counts).
+    progress (a queue never counts) -- but only while our request was never
+    seen: once it was identified in a slot or delivered chunks, it is past the
+    queue, and a slot list without it means the server is no longer working on
+    it → no progress (otherwise a vanished request on a busy server would wait
+    forever).
 - ``/metrics`` alone (no ``/slots``): no request processing and none deferred
   while ours is open → no progress; any processing or queue → progress.
 - Neither answers, or our slot cannot be identified: UNKNOWN -- the caller
@@ -163,6 +167,9 @@ class ProgressWatch:
                     return STATE_PROGRESS, None
                 # ANY counter moving is progress; standstill = all stand still.
                 return STATE_PROGRESS, (decoded, prompt, chunks)
+            if not ours and (self.identified or chunks > 0):
+                # Past the queue already: gone from every slot = not worked on.
+                return STATE_STALE, None
             busy = [s for s in slots if isinstance(s, dict)]
             if not ours and (deferred or (busy and all(_processing(s) for s in busy))):
                 return STATE_QUEUED, None

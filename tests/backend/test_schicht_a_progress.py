@@ -167,3 +167,32 @@ def test_parse_metrics_reads_llamacpp_samples_only():
             'llamacpp:prompt_tokens_total{model="m"} 1.5e3\nother_metric 9\nllamacpp:broken x\n')
     assert parse_metrics(text) == {"llamacpp:requests_processing": 2.0, "llamacpp:prompt_tokens_total": 1500.0}
     assert parse_metrics(None) == {}
+
+
+class TestVanishedAfterIdentified:
+    """Once our request was seen in a slot (or delivered chunks) it is past the
+    queue; a busy slot list without it is no progress, not a queue -- else a
+    request the server dropped would wait forever on a busy server (#1742)."""
+
+    def test_identified_then_vanished_while_all_slots_busy_aborts(self):
+        watch = ProgressWatch(seed=SEED)
+        assert not _poll(watch, [_slot(decoded=3)], chunks=1).abort
+        others = [_slot(seed=1, decoded=5, slot_id=i) for i in range(4)]
+        verdicts = [_poll(watch, others, chunks=1) for _ in range(NO_PROGRESS_POLLS)]
+        assert [v.abort for v in verdicts] == [False] * (NO_PROGRESS_POLLS - 1) + [True]
+        assert verdicts[-1].reason == REASON_NO_PROGRESS_SERVER
+
+    def test_chunks_received_then_absent_from_busy_slots_aborts(self):
+        """Never matched by seed, but the stream delivered: also past the queue."""
+        watch = ProgressWatch(seed=SEED)
+        others = [_slot(seed=1, decoded=5, slot_id=i) for i in range(4)]
+        verdicts = [_poll(watch, others, chunks=2) for _ in range(NO_PROGRESS_POLLS)]
+        assert verdicts[-1].abort
+
+    def test_never_identified_and_all_busy_keeps_waiting(self):
+        """Negative control: a request still in the queue is never stopped."""
+        watch = ProgressWatch(seed=SEED)
+        others = [_slot(seed=1, decoded=5, slot_id=i) for i in range(4)]
+        verdicts = [_poll(watch, others, chunks=0, silent_s=10_000) for _ in range(50)]
+        assert not any(v.abort for v in verdicts)
+        assert {v.state for v in verdicts} == {STATE_QUEUED}

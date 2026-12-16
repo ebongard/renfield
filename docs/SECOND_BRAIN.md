@@ -545,7 +545,8 @@ history, the tooling and the frontend wiring.
   only all of them standing still is a standstill (real slot keys, 2026-12: `id, id_task, is_processing, n_ctx,
   n_prompt_tokens, n_prompt_tokens_cache, n_prompt_tokens_processed, next_token, params, speculative`; no
   `n_past`). Nothing decoded, no chunk and no prompt counter shown: a prefill is never judged; our request in no slot while every slot is busy or requests are deferred (`/metrics`)
-  → queued, never counts. `/metrics` alone: nothing processing and nothing deferred → no progress. Abort only
+  → queued, never counts — but only while our request was never seen: once identified in a slot or after a chunk,
+  a slot list without it is no progress (a dropped request on a busy server otherwise waited forever). `/metrics` alone: nothing processing and nothing deferred → no progress. Abort only
   after 6 consecutive polls without progress (a minute of the server reporting standstill): these two numbers fix
   how a standstill is measured, not how long a progressing call may run. An abort closes the stream (the server
   frees the slot; both `_chat_stream`s — fail-over wrapper and `OpenAICompatibleClient` — close their inner stream in
