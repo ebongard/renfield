@@ -261,6 +261,16 @@ history, the tooling and the frontend wiring.
 - The kind sets come from the kinds the extractor actually emits, including the date kinds the first cut left
   unranked (both instances measured, names/counts only).
 - The Simba booking period (`simba_ingest_review._document_period`) uses the same helper.
+- Ranking: explicit document-date kinds (`rechnungsdatum`, then `belegdatum`/`dokumentdatum`/`ausstellungsdatum`)
+  are trusted even AHEAD of the import (a pre-dated invoice); event/period kinds (`leistungsdatum`/
+  `transaktionsdatum`/`leistungszeitraum` …) and the title's date only up to `created_at` + 7 days, below the
+  shortest common payment term.
+- The canonical key (`_canonical_kind`) drops separators, strips a trailing 1–2 digit enumeration (a 4-digit year
+  tail like `rechnungsdatum_2024` stays a different fact), folds `datum_X`→`Xdatum`, `X_vom`→`Xdatum` and a linking
+  `s` before `datum` — so `Rechnungs-Datum`/`rechnung_datum`/`datum_rechnung`/`rechnung_vom` keep their rank.
+  Deliberately not folded: `_am` (`faellig_am` is a deadline; document-date `_am` forms are explicit entries);
+  `zahlungsdatum`/`payment_date` and bare `stichtag` stay unlisted (the import-relative limit cannot tell an old
+  document's due/debit date from a real date).
 
 ### Document-date backfill tooling
 
