@@ -21,9 +21,23 @@ SEED = 424242
 
 
 def _slot(seed=SEED, *, processing=True, decoded=0, slot_id=0, **extra):
+    """The shape of a real llama-server slot (2026-12): ``next_token`` a list,
+    no ``n_past``; prompt counters only when a test passes them."""
     return {"id": slot_id, "id_task": 7, "n_ctx": 262144, "is_processing": processing,
-            "params": {"seed": seed, "temperature": 0.1},
-            "next_token": {"has_next_token": True, "n_remain": -1, "n_decoded": decoded}, **extra}
+            "params": {"seed": seed, "temperature": 0.1}, "speculative": False,
+            "next_token": [{"has_next_token": True, "has_new_line": False, "n_remain": -1, "n_decoded": decoded}],
+            **extra}
+
+
+def _real(n_prompt_tokens, n_decoded, n_remain, *, processing=True):
+    """Verbatim from two polls of the real server 1.5 s apart (only the seed is
+    ours): n_prompt_tokens_processed stays 24 (prompt cache), n_prompt_tokens
+    grows with the generated tokens."""
+    return {"id": 0, "id_task": 1234, "is_processing": processing, "n_ctx": 262144,
+            "n_prompt_tokens": n_prompt_tokens, "n_prompt_tokens_cache": 0, "n_prompt_tokens_processed": 24,
+            "next_token": [{"has_next_token": True, "has_new_line": True, "n_remain": n_remain,
+                            "n_decoded": n_decoded}],
+            "params": {"seed": SEED}, "speculative": False}
 
 
 def _poll(watch, slots, metrics=None, *, chunks=0, silent_s=1.0):
@@ -76,12 +90,50 @@ class TestAbort:
 
     def test_an_exposed_prompt_counter_that_stands_still_aborts(self):
         watch = ProgressWatch(seed=SEED)
-        verdicts = [_poll(watch, [_slot(n_past=4096)]) for _ in range(NO_PROGRESS_POLLS + 1)]
+        verdicts = [_poll(watch, [_slot(n_prompt_tokens_processed=4096)]) for _ in range(NO_PROGRESS_POLLS + 1)]
         assert verdicts[-1].abort and not any(v.abort for v in verdicts[:-1])
 
     def test_an_exposed_prompt_counter_that_moves_does_not(self):
         watch = ProgressWatch(seed=SEED)
-        assert not any(_poll(watch, [_slot(n_past=n * 512)]).abort for n in range(50))
+        assert not any(_poll(watch, [_slot(n_prompt_tokens_processed=n * 512)]).abort for n in range(50))
+
+
+class TestRealSlotShape:
+    """The /slots shape measured on the real server (2026-12)."""
+
+    def test_decoding_with_a_constant_processed_prompt_count_never_aborts(self):
+        watch = ProgressWatch(seed=SEED)
+        polls = [_real(280, 256, 344), _real(524, 501, 99)]
+        polls += [_real(524 + 245 * i, 501 + 245 * i, 99) for i in range(1, 40)]
+        assert not any(_poll(watch, [slot], chunks=0).abort for slot in polls)
+
+    def test_the_two_real_polls_differ_only_by_their_moving_counters(self):
+        watch = ProgressWatch(seed=SEED)
+        first, second = _poll(watch, [_real(280, 256, 344)]), _poll(watch, [_real(524, 501, 99)])
+        assert not first.abort and not second.abort and watch.stale_polls == 0 and watch.identified
+
+    def test_all_three_counters_standing_still_while_processing_aborts(self):
+        watch = ProgressWatch(seed=SEED)
+        verdicts = [_poll(watch, [_real(524, 501, 99)], chunks=12) for _ in range(NO_PROGRESS_POLLS + 1)]
+        assert [v.abort for v in verdicts] == [False] * NO_PROGRESS_POLLS + [True]
+        assert verdicts[-1].reason == REASON_NO_PROGRESS_SERVER
+
+    def test_n_decoded_alone_moving_is_progress(self):
+        watch = ProgressWatch(seed=SEED)
+        slots = [dict(_real(524, 501 + i, 99), n_prompt_tokens=524) for i in range(40)]
+        assert not any(_poll(watch, [slot]).abort for slot in slots)
+
+    def test_n_prompt_tokens_alone_moving_is_progress(self):
+        watch = ProgressWatch(seed=SEED)
+        assert not any(_poll(watch, [_real(524 + i, 501, 99)]).abort for i in range(40))
+
+    @pytest.mark.parametrize("next_token", [
+        [{"n_decoded": 3}, {"n_decoded": 4}],           # one entry per sequence: summed
+        {"n_decoded": 7},                               # a dict accepted too
+    ])
+    def test_next_token_list_or_dict(self, next_token):
+        from services.schicht_a_progress import _decoded
+        assert _decoded({"next_token": next_token}) == 7
 
     def test_metrics_alone_nothing_processing_aborts_something_processing_does_not(self):
         idle, busy = "llamacpp:requests_processing 0\nllamacpp:requests_deferred 0\n", \

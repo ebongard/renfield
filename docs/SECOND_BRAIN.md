@@ -533,9 +533,12 @@ history, the tooling and the frontend wiring.
 - **Progress watch, not a time limit** (`services/schicht_a_progress.py`, wired in `SchichtAExtractor._consume`):
   while a window call is open, the extractor asks llama-server itself every 10 s how far it is with OUR request.
   The call carries a `seed` unique to it; the slot of `/slots` whose `params.seed` matches (exactly one) is ours.
-  Our slot idle while our stream is open, or decoding with no counter moving → no progress; prompt processing
-  counts only where the server exposes a prompt counter (`n_past`, `n_prompt_tokens_processed`) — without one a
-  prefill is never judged; our request in no slot while every slot is busy or requests are deferred (`/metrics`)
+  Our slot idle while our stream is open → no progress; while it processes, ANY moving counter is progress —
+  `n_decoded` (summed over `next_token`, a LIST on the real server), `n_prompt_tokens` (grows while decoding too),
+  `n_prompt_tokens_processed` (constant while decoding after a prompt-cache hit), or the chunks we received — and
+  only all of them standing still is a standstill (real slot keys, 2026-12: `id, id_task, is_processing, n_ctx,
+  n_prompt_tokens, n_prompt_tokens_cache, n_prompt_tokens_processed, next_token, params, speculative`; no
+  `n_past`). Nothing decoded, no chunk and no prompt counter shown: a prefill is never judged; our request in no slot while every slot is busy or requests are deferred (`/metrics`)
   → queued, never counts. `/metrics` alone: nothing processing and nothing deferred → no progress. Abort only
   after 6 consecutive polls without progress (a minute of the server reporting standstill): these two numbers fix
   how a standstill is measured, not how long a progressing call may run. An abort closes the stream (the server

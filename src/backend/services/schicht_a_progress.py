@@ -12,11 +12,17 @@ run). So while the call is open, the caller asks the server itself, every
   random number unique to the call, sent with it and echoed in the slot's
   ``params``. Exactly one match is required; none or several = not identified.
   - idle while our stream is still open → no progress;
-  - decoding (our slot decoded tokens, or chunks reached us) → progress when any
-    of its counters moved since the last poll;
-  - prompt processing → progress when a prompt counter (``n_past``,
-    ``n_prompt_tokens_processed``) moved; a server that shows none cannot be
-    judged in this phase and it NEVER counts as no progress.
+  - processing → progress when ANY of its counters moved since the last poll:
+    ``n_decoded`` (summed over the ``next_token`` entries -- a list on the real
+    server, a dict accepted too), ``n_prompt_tokens`` (grows while decoding as
+    well), ``n_prompt_tokens_processed`` (constant while decoding: a prompt-cache
+    hit), or the chunks our stream received. Measured shape (llama-server,
+    2026-12): keys ``id, id_task, is_processing, n_ctx, n_prompt_tokens,
+    n_prompt_tokens_cache, n_prompt_tokens_processed, next_token, params,
+    speculative``; ``next_token`` = ``[{has_next_token, has_new_line, n_remain,
+    n_decoded}]``; no ``n_past``;
+  - prompt processing (nothing decoded, no chunk) on a server that shows no
+    prompt counter cannot be judged and NEVER counts as no progress.
   - not found while every slot is busy or requests are deferred → queued:
     progress (a queue never counts).
 - ``/metrics`` alone (no ``/slots``): no request processing and none deferred
@@ -53,8 +59,8 @@ STATE_UNKNOWN = "unknown"
 REASON_NO_PROGRESS_SERVER = "no_progress_server"
 REASON_SILENCE_UNKNOWN = "silence_progress_unknown"
 
-_PREFILL_FIELDS = ("n_past", "n_prompt_tokens_processed")
-_STATIC_FIELDS = frozenset({"id", "id_task", "n_ctx", "params", "speculative", "prompt"})
+# The slot's own progress counters besides n_decoded (n_past: older builds).
+_PROMPT_COUNTERS = ("n_prompt_tokens", "n_prompt_tokens_processed", "n_past")
 
 
 def parse_metrics(text: Any) -> dict[str, float]:
@@ -87,25 +93,20 @@ def _processing(slot: dict) -> bool:
     return slot.get("is_processing") is True or slot.get("state") in (1, "processing")
 
 
-def _numbers(value: Any, prefix: str = "") -> dict[str, float]:
-    """Every numeric counter of a slot (nested), without its static fields."""
-    out: dict[str, float] = {}
-    if isinstance(value, dict):
-        for key, inner in value.items():
-            if not prefix and key in _STATIC_FIELDS:
-                continue
-            out.update(_numbers(inner, f"{prefix}{key}."))
-    elif isinstance(value, (int, float)) and not isinstance(value, bool):
-        out[prefix.rstrip(".")] = float(value)
-    return out
+def _number(value: Any) -> float | None:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
 def _decoded(slot: dict) -> float:
+    """``n_decoded`` summed over the ``next_token`` entries (a list on the real
+    server, one entry per sequence; a single dict accepted too)."""
     nxt = slot.get("next_token")
-    if isinstance(nxt, list):          # some builds report one entry per sequence
-        nxt = nxt[0] if nxt else None
-    value = nxt.get("n_decoded") if isinstance(nxt, dict) else None
-    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
+    entries = nxt if isinstance(nxt, list) else [nxt]
+    return sum(_number(e.get("n_decoded")) or 0.0 for e in entries if isinstance(e, dict))
+
+
+def _prompt_counters(slot: dict) -> tuple[tuple[str, float], ...]:
+    return tuple((key, value) for key in _PROMPT_COUNTERS if (value := _number(slot.get(key))) is not None)
 
 
 @dataclass
@@ -155,14 +156,13 @@ class ProgressWatch:
                 slot = ours[0]
                 if not _processing(slot):
                     return STATE_STALE, None
-                if _decoded(slot) > 0 or chunks > 0:
-                    return STATE_PROGRESS, ("decode", tuple(sorted(_numbers(slot).items())), chunks)
-                prefill = tuple((k, slot.get(k)) for k in _PREFILL_FIELDS if k in slot)
-                if not prefill:
+                decoded, prompt = _decoded(slot), _prompt_counters(slot)
+                if decoded == 0 and chunks == 0 and not prompt:
                     # Prompt processing the server does not expose: cannot be
                     # judged, and a long prefill must never count.
                     return STATE_PROGRESS, None
-                return STATE_PROGRESS, ("prefill", prefill)
+                # ANY counter moving is progress; standstill = all stand still.
+                return STATE_PROGRESS, (decoded, prompt, chunks)
             busy = [s for s in slots if isinstance(s, dict)]
             if not ours and (deferred or (busy and all(_processing(s) for s in busy))):
                 return STATE_QUEUED, None
