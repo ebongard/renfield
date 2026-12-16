@@ -809,3 +809,33 @@ async def test_an_iban_like_amount_keeps_every_fact(
             "SELECT amount_value, amount_currency FROM document_facts "
             "WHERE document_id = :d AND kind = 'total'"), {"d": did})).one()
     assert row.amount_value is None and row.amount_currency == "EUR"
+
+
+# ============================================================================
+# Tier comes from the document as it is when the facts are stored (#1742 review)
+# ============================================================================
+
+
+@pytest.mark.postgres
+@pytest.mark.asyncio
+async def test_a_document_made_private_during_the_extraction_gets_private_facts(
+    pg_async_engine, _patch_extractor, _wire_session, monkeypatch
+):
+    """The extraction runs minutes with no session open; the owner may narrow
+    the document meanwhile. Its facts must not be stored at the old, wider tier."""
+    from services import schicht_a_extractor as mod
+
+    uid, did = await _seed_user_and_doc(pg_async_engine, tier=3)
+
+    async def _extract(self, text_, lang=None, pages=None):
+        async with pg_async_engine.begin() as conn:
+            await conn.execute(text("UPDATE documents SET circle_tier = 0 WHERE id = :d"), {"d": did})
+        return _two_facts()
+
+    monkeypatch.setattr(mod.SchichtAExtractor, "extract", _extract)
+    await schicht_a_post_document_ingest_hook([], document_id=did, user_id=uid,
+                                              field_text="some field text")
+    async with pg_async_engine.connect() as conn:
+        fact_tiers = (await conn.execute(text(
+            "SELECT circle_tier FROM document_facts WHERE document_id = :d"), {"d": did})).scalars().all()
+    assert len(fact_tiers) == 2 and set(fact_tiers) == {0}

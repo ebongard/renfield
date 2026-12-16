@@ -336,8 +336,10 @@ history, the tooling and the frontend wiring.
 - The per-document advisory lock (`_reindex_lock`, NS `0x5341`) exists so two overlapping re-extractions of one
   document cannot both leave their new set behind (duplicate facts).
 - The hook holds NO database session while the model reads the document (minutes, one call per page): it reads
-  document, owner and tier, commits and gives the connection back, and opens a fresh session for the storage. A
-  document deleted meanwhile stores nothing (INFO line, counter `HOOK_COUNTERS["document_deleted_during_extraction"]`).
+  the document (and checks it has an owner), commits and gives the connection back, and opens a fresh session for the
+  storage, which re-reads the document and takes tier and owner from THAT read — a document made private meanwhile
+  gets facts no more visible than itself. A document deleted meanwhile stores nothing (INFO line, counter
+  `HOOK_COUNTERS["document_deleted_during_extraction"]`).
   Before (#1742 review), the session sat idle in a transaction for the whole extraction.
 - Every fact is fitted to its `document_facts` row before it is written (`fit_fact_columns`, in `_store_fact`): an
   amount `Numeric(14,2)` cannot hold (an IBAN or reference read as a sum) is dropped and the fact kept

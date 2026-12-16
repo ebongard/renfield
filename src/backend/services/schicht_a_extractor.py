@@ -1665,6 +1665,22 @@ async def _refresh_deterministic_facts(
 HOOK_COUNTERS: Counter[str] = Counter()
 
 
+async def _document_owner(db: Any, doc: Any, fallback: int | None) -> int | None:
+    """The document's own atom owner (authoritative); else ``fallback`` (the
+    ingesting user)."""
+    from sqlalchemy import select
+
+    from models.database import Atom
+
+    if doc.atom_id:
+        doc_atom = (await db.execute(
+            select(Atom).where(Atom.atom_id == doc.atom_id)
+        )).scalar_one_or_none()
+        if doc_atom is not None:
+            return doc_atom.owner_user_id
+    return fallback
+
+
 async def schicht_a_post_document_ingest_hook(
     chunks: list[str],
     document_id: int | None = None,
@@ -1712,7 +1728,7 @@ async def schicht_a_post_document_ingest_hook(
 
     from sqlalchemy import select
 
-    from models.database import Atom, Document, DocumentFact
+    from models.database import Document, DocumentFact
     from services.atom_purge_service import AtomPurgeService
     from services.atom_service import AtomService
     from services.database import AsyncSessionLocal
@@ -1729,22 +1745,12 @@ async def schicht_a_post_document_ingest_hook(
             if doc is None:
                 return
 
-            # Owner = the document's own atom owner (authoritative); fall back to
-            # the ingesting user. Without an owner we can't mint atoms — skip.
-            owner_id: int | None = user_id
-            if doc.atom_id:
-                doc_atom = (await db.execute(
-                    select(Atom).where(Atom.atom_id == doc.atom_id)
-                )).scalar_one_or_none()
-                if doc_atom is not None:
-                    owner_id = doc_atom.owner_user_id
-            if owner_id is None:
+            # Without an owner we can't mint atoms — skip before the model runs.
+            if await _document_owner(db, doc, user_id) is None:
                 logger.warning(
                     f"Schicht A: no owner for doc {document_id}; skipping fact storage"
                 )
                 return
-
-            tier = int(doc.circle_tier or 0)
             await db.commit()
         lang = lang or settings.default_language
 
@@ -1763,6 +1769,15 @@ async def schicht_a_post_document_ingest_hook(
                     f"nothing stored"
                 )
                 return
+            # Tier and owner as they are NOW: a document made private while the
+            # model read it must not get facts more visible than itself.
+            owner_id = await _document_owner(db, doc, user_id)
+            if owner_id is None:
+                logger.warning(
+                    f"Schicht A: no owner for doc {document_id}; skipping fact storage"
+                )
+                return
+            tier = int(doc.circle_tier or 0)
             if result.error == ERROR_LLM_PARTIAL:
                 # Some windows of a long text failed (a timeout, the model
                 # server restarting under a deploy); the facts of the others
