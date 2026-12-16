@@ -929,13 +929,16 @@ class TestWindowLines:
          "readings_no_meter": 1, "readings_meter_prev_page_only": 2, "readings_meter_in_overlap": 1},
     ]
     FAILURES = [
-        {"error": "ReadTimeout", "stage": "stream", "sec": 1582, "idle_sec": 600, "chunks": 7, "chars": 120},
-        {"error": f"{MARK} not a class name", "stage": f"{MARK}", "sec": f"{MARK}", "chunks": True},
+        {"error": "NoProgressAbort", "stage": "stream", "reason": "no_progress_server", "sec": 1582,
+         "idle_sec": 600, "chunks": 7, "chars": 120},
+        {"error": f"{MARK} not a class name", "stage": f"{MARK}", "reason": f"{MARK}", "sec": f"{MARK}",
+         "chunks": True},
     ]
 
     def _report(self):
         async def extract(_body, _lang, _pages=None):
-            return _arm([], window_stats=self.STATS, window_failures=self.FAILURES)
+            return _arm([], window_stats=self.STATS, window_failures=self.FAILURES,
+                        progress={"stalled_no_entry": 1, "no_progress_retries": 2, "progress_unknown": f"{MARK}"})
 
         return _run([live.Doc(group="A", chars=100, text="Zaehler Z-1 Stand 1")], extract)
 
@@ -943,11 +946,14 @@ class TestWindowLines:
         report = self._report()
         assert ("| window w=2 page=1 overlap_chars=42 overlap_table=yes failed=1 meters=0 readings=3 "
                 "readings_no_meter=1 readings_meter_prev_page_only=2 readings_meter_in_overlap=1") in report
-        assert "| window-failed error=ReadTimeout stage=stream sec=1582 idle_sec=600 chunks=7 chars=120" in report
+        assert ("| window-failed error=NoProgressAbort stage=stream reason=no_progress_server sec=1582 "
+                "idle_sec=600 chunks=7 chars=120") in report
+        assert ("| progress stalled_no_entry=1 no_progress_retries=2 progress_unknown=0 "
+                "progress_unavailable=0") in report
         assert ("| page-breaks overlap_tables=1 win_readings_no_meter=1 win_readings_meter_prev_page_only=2 "
                 "win_readings_meter_in_overlap=1 failure_open=0 failure_stream=1 failure_parse=0") in report
 
     def test_odd_values_become_fixed_words_or_zero(self):
         report = self._report()
-        assert "| window-failed error=Exception stage=other sec=0 idle_sec=0 chunks=0 chars=0" in report
+        assert "| window-failed error=Exception stage=other reason=other sec=0 idle_sec=0 chunks=0 chars=0" in report
         assert MARK not in report

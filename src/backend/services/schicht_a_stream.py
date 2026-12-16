@@ -18,6 +18,15 @@ neither is an answer that revisits an earlier fact now and then (one new
 entry resets the run). On a stall the caller keeps everything up to the last
 NEW entry.
 
+A second stop catches an answer that keeps streaming but completes no entry
+at all (one runaway value, endless blanks): once the characters since the end
+of the last completed entry exceed :data:`NO_ENTRY_RATIO` times the longest
+entry this answer has completed so far, the answer stops and keeps everything
+up to that last completed entry (``stop_reason == "no_entry"``). Relative to
+the answer's own entries, never a fixed length: it needs one completed entry
+before it can fire, and every completed entry -- new or repeated -- resets it,
+so it never fires while entries keep arriving.
+
 Pure: no model, no settings. The caller feeds the text pieces as they arrive.
 """
 from __future__ import annotations
@@ -28,6 +37,14 @@ import re
 # A run of repeats shorter than this is never a stall, whatever its cycle:
 # a model restating a handful of facts at the end of a long answer is not a loop.
 MIN_RUN = 20
+# Characters without a completed entry, as a multiple of the longest entry so
+# far, that count as "streaming but saying nothing". An entry is a few hundred
+# characters, a long excerpt a few thousand: 20 times the longest is far
+# beyond any entry this answer has shown it writes.
+NO_ENTRY_RATIO = 20
+
+STOP_LOOP = "loop"
+STOP_NO_ENTRY = "no_entry"
 
 
 def _squish(text: object) -> str:
@@ -54,8 +71,9 @@ class AnswerWatch:
     once the answer is looping; :meth:`kept_text` is then the answer up to the
     end of the last entry that was new."""
 
-    def __init__(self, min_run: int = MIN_RUN) -> None:
+    def __init__(self, min_run: int = MIN_RUN, no_entry_ratio: int = NO_ENTRY_RATIO) -> None:
         self.min_run = min_run
+        self.no_entry_ratio = no_entry_ratio
         self._parts: list[str] = []
         self._length = 0               # characters fed so far
         self._stack: list[str] = []
@@ -66,13 +84,18 @@ class AnswerWatch:
         self._seen: set[tuple[str, str]] = set()
         self._run: list[tuple[str, str]] = []
         self._last_new_end = 0
+        self._last_entry_end = 0       # end of the last completed entry, new or repeated
+        self._longest_entry = 0
         self.entries = 0
         self.stalled = False
+        self.stop_reason: str | None = None
 
     def text(self) -> str:
         return "".join(self._parts)
 
     def kept_text(self) -> str:
+        if self.stop_reason == STOP_NO_ENTRY:
+            return self.text()[:self._last_entry_end]
         return self.text()[:self._last_new_end] if self.stalled else self.text()
 
     def feed(self, piece: str) -> bool:
@@ -113,10 +136,15 @@ class AnswerWatch:
                     self._entry = None
                     if self._close_entry("".join(entry), offset + i + 1):
                         return True
-        return False
+        if self._longest_entry and self._length - self._last_entry_end > self.no_entry_ratio * self._longest_entry:
+            self.stalled = True
+            self.stop_reason = STOP_NO_ENTRY
+        return self.stalled
 
     def _close_entry(self, raw: str, end: int) -> bool:
         self.entries += 1
+        self._longest_entry = max(self._longest_entry, len(raw))
+        self._last_entry_end = end
         try:
             signature = entry_signature(json.loads(raw))
         except ValueError:
@@ -130,4 +158,5 @@ class AnswerWatch:
         self._run.append(signature)
         if len(self._run) >= max(self.min_run, 2 * len(set(self._run))):
             self.stalled = True
+            self.stop_reason = STOP_LOOP
         return self.stalled

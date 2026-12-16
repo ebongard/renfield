@@ -112,6 +112,8 @@ def _model_configured(monkeypatch):
         return None                         # the server states no context: the fallback size
 
     monkeypatch.setattr("services.schicht_a_extractor._server_slot_context", _silent_server)
+    # No test asks a real model server for its progress (tests that do inject a source).
+    monkeypatch.setattr("services.schicht_a_extractor._default_progress_source", lambda: None)
 
 
 @pytest.mark.asyncio
@@ -947,14 +949,14 @@ class TestWindowFailureDetail:
         extractor = SchichtAExtractor(llm_client=model)
         await extractor.extract(_text(_FALLBACK_WINDOW_CHARS + 1), lang="de")
         assert extractor.last_run.window_failures == [
-            {"error": "RuntimeError", "stage": "open", "sec": 0, "idle_sec": 0, "chunks": 0, "chars": 0}]
+            {"error": "RuntimeError", "stage": "open", "reason": None, "sec": 0, "idle_sec": 0, "chunks": 0, "chars": 0}]
 
     async def test_failure_mid_stream_counts_chunks_chars_and_the_silence(self, clock):
         extractor = SchichtAExtractor(llm_client=_BreakingStream(3, TimeoutError(), clock))
         result = await extractor.extract("kurzer Text", lang="de")
         assert result.error is not None
         assert extractor.last_run.window_failures == [
-            {"error": "TimeoutError", "stage": "stream", "sec": 115, "idle_sec": 100, "chunks": 3, "chars": 30}]
+            {"error": "TimeoutError", "stage": "stream", "reason": None, "sec": 115, "idle_sec": 100, "chunks": 3, "chars": 30}]
 
     async def test_unparseable_answer_is_stage_parse(self, clock):
         model = _Model(["kein json", {"facts": []}])
@@ -1011,3 +1013,149 @@ class TestPageBreakMeterStats:
         extractor = SchichtAExtractor(llm_client=_Model([{"facts": []}]))
         await extractor.extract("kurzer Text", lang="de")
         assert [w["page"] for w in extractor.last_run.window_stats] == [-1]
+
+
+class _HangingStreams:
+    """A streaming client: per call either a normal answer or a stream that
+    sends `chunks` pieces and then hangs until it is closed. Records each
+    call's seed and request options, and whether a hanging stream was closed."""
+
+    supports_request_options = True
+
+    def __init__(self, plan, answer=None):
+        self.plan = list(plan)             # per call: "hang" or "answer"
+        self.answer = answer or {"facts": []}
+        self.seeds: list = []
+        self.request_options: list = []
+        self.closed = 0
+
+    async def chat(self, *, model, messages, stream=False, options=None, request_options=None, **kwargs):
+        self.seeds.append((options or {}).get("seed"))
+        self.request_options.append(request_options)
+        kind = self.plan.pop(0)
+        text = json.dumps(self.answer)
+
+        async def gen():
+            if kind == "answer":
+                for i in range(0, len(text), 9):
+                    yield MagicMock(message=MagicMock(content=text[i:i + 9]))
+                return
+            try:
+                yield MagicMock(message=MagicMock(content='{"facts": ['))
+                await asyncio.Event().wait()           # the server went silent
+            finally:
+                self.closed += 1
+        return gen()
+
+
+class _Source:
+    """A progress source answering from a function of the current seed."""
+    interval = 0.001
+
+    def __init__(self, client, slots=None, metrics=None):
+        self.client, self._slots, self._metrics = client, slots, metrics
+
+    async def slots(self):
+        return self._slots(self.client.seeds[-1]) if self._slots else None
+
+    async def metrics(self):
+        return self._metrics
+
+
+def _standing(seed):
+    return [{"id": 0, "is_processing": True, "params": {"seed": seed}, "next_token": {"n_decoded": 4}}]
+
+
+class TestProgressWatchInTheExtractor:
+    async def test_a_real_standstill_is_aborted_and_sent_once_more(self):
+        client = _HangingStreams(["hang", "answer"], answer={"facts": [_fact("aussteller", "Beispiel GmbH")]})
+        extractor = SchichtAExtractor(llm_client=client, progress_source=_Source(client, _standing))
+        result = await extractor.extract("Beispiel GmbH", lang="de")
+        assert [f.kind for f in result.facts] == ["aussteller"] and result.error is None
+        assert extractor.last_run.no_progress_retries == 1 and client.closed == 1
+        assert extractor.last_run.window_failures == []
+        assert client.seeds[0] != client.seeds[1]              # a fresh call, its own seed
+
+    async def test_a_second_standstill_fails_the_window_with_the_reason(self):
+        client = _HangingStreams(["hang", "hang"])
+        extractor = SchichtAExtractor(llm_client=client, progress_source=_Source(client, _standing))
+        result = await extractor.extract("Beispiel GmbH", lang="de")
+        assert result.error is not None and extractor.last_run.no_progress_retries == 1
+        [failure] = extractor.last_run.window_failures
+        assert (failure["error"], failure["stage"], failure["reason"]) == (
+            "NoProgressAbort", "stream", "no_progress_server")
+        assert client.closed == 2
+
+    async def test_a_long_queue_is_waited_out(self):
+        """Negative control: our request in no slot, every slot busy -- the
+        answer arrives after many polls and nothing is aborted."""
+        class _SlowAnswer(_HangingStreams):
+            async def chat(self, **kwargs):
+                gen = await super().chat(**kwargs)
+
+                async def slow():
+                    for _ in range(30):
+                        await asyncio.sleep(0.002)     # queued: no chunk yet
+                    async for chunk in gen:
+                        yield chunk
+                return slow()
+
+        client = _SlowAnswer(["answer"])
+        busy = lambda _seed: [{"id": i, "is_processing": True, "params": {"seed": 1}} for i in range(4)]  # noqa: E731
+        extractor = SchichtAExtractor(llm_client=client, progress_source=_Source(client, busy))
+        result = await extractor.extract("Beispiel GmbH", lang="de")
+        assert result.error is None and extractor.last_run.no_progress_retries == 0
+
+    async def test_an_unidentified_slot_keeps_todays_behaviour_and_is_counted(self):
+        client = _HangingStreams(["answer"])
+        nobody = lambda _seed: [{"id": 0, "is_processing": False, "params": {"seed": 1}}]  # noqa: E731
+
+        extractor = SchichtAExtractor(llm_client=client, progress_source=_Source(client, nobody))
+        original = client.chat
+
+        async def delayed(**kwargs):
+            gen = await original(**kwargs)
+
+            async def slow():
+                await asyncio.sleep(0.02)
+                async for chunk in gen:
+                    yield chunk
+            return slow()
+
+        client.chat = delayed
+        result = await extractor.extract("Beispiel GmbH", lang="de")
+        assert result.error is None
+        assert extractor.last_run.progress_unknown == 1 and extractor.last_run.no_progress_retries == 0
+
+    async def test_the_watched_call_carries_a_seed_and_no_read_timeout_or_sdk_retries(self):
+        client = _HangingStreams(["answer"])
+        await SchichtAExtractor(llm_client=client, progress_source=_Source(client)).extract("x y", lang="de")
+        [options] = client.request_options
+        assert options["max_retries"] == 0 and options["timeout"].read is None
+        assert isinstance(client.seeds[0], int)
+
+    async def test_without_a_progress_source_nothing_changes_and_it_is_counted(self):
+        """Negative control (the Ollama path): no seed, no request options."""
+        client = _HangingStreams(["answer"])
+        extractor = SchichtAExtractor(llm_client=client)          # autouse: no default source
+        await extractor.extract("x y", lang="de")
+        assert client.seeds == [None] and client.request_options == [None]
+        assert extractor.last_run.progress_unavailable == 1
+
+    async def test_a_client_without_request_options_gets_none(self):
+        client = _HangingStreams(["answer"])
+        client.supports_request_options = False
+        await SchichtAExtractor(llm_client=client, progress_source=_Source(client)).extract("x y", lang="de")
+        assert client.request_options == [None] and isinstance(client.seeds[0], int)
+
+
+class TestNoEntryStopInTheExtractor:
+    async def test_a_runaway_answer_keeps_its_entries_and_is_counted(self):
+        text = '{"facts": [' + json.dumps(_fact("aussteller", "Beispiel GmbH")) + ', {"kind": "x", "value": "' \
+            + "a" * 50_000 + '"}]}'
+        model = _StreamModel([text], piece=200)
+        extractor = SchichtAExtractor(llm_client=model)
+        result = await extractor.extract("Beispiel GmbH", lang="de")
+        assert [f.kind for f in result.facts] == ["aussteller"]
+        assert extractor.last_run.stalled_no_entry == 1 and extractor.last_run.stalled_windows == 1
+        assert model.closed_early == [True]

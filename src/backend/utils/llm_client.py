@@ -392,6 +392,9 @@ class _OpenAICompatFallbackClient:
     # Callers check this before passing fallback_answer_tokens (a plain client
     # takes no such keyword).
     supports_fallback_context_check = True
+    # Opt-in per-call options for the PRIMARY (OpenAICompatibleClient.chat
+    # ``request_options``); never handed to the fallback.
+    supports_request_options = True
 
     def __init__(self, primary: LLMClient, fallback: LLMClient) -> None:
         self._primary = primary
@@ -538,12 +541,14 @@ class _OpenAICompatFallbackClient:
         *,
         stream: bool = False,
         fallback_answer_tokens: int | None = None,
+        request_options: dict[str, Any] | None = None,
         **kwargs: Any,
     ) -> Any:
+        primary_kwargs = {**kwargs, "request_options": request_options} if request_options else kwargs
         if stream:
-            return self._chat_stream(model, messages, kwargs, fallback_answer_tokens)
+            return self._chat_stream(model, messages, kwargs, fallback_answer_tokens, primary_kwargs)
         try:
-            return await self._primary.chat(model=model, messages=messages, stream=False, **kwargs)
+            return await self._primary.chat(model=model, messages=messages, stream=False, **primary_kwargs)
         except Exception as exc:
             if not _should_fallback(exc):
                 raise
@@ -553,10 +558,11 @@ class _OpenAICompatFallbackClient:
 
     async def _chat_stream(
         self, model: str, messages: list[dict[str, Any]] | None, kwargs: dict[str, Any],
-        answer_tokens: int | None = None,
+        answer_tokens: int | None = None, primary_kwargs: dict[str, Any] | None = None,
     ) -> Any:
         try:
-            primary_gen = await self._primary.chat(model=model, messages=messages, stream=True, **kwargs)
+            primary_gen = await self._primary.chat(
+                model=model, messages=messages, stream=True, **(primary_kwargs or kwargs))
             first = await primary_gen.__anext__()
         except StopAsyncIteration:
             return  # primary produced an empty (but successful) stream
@@ -813,6 +819,13 @@ class OpenAICompatibleClient:
     NotImplementedError so the caller falls through to the Ollama embed path.
     """
 
+    # Opt-in per-call options (``chat(request_options=...)``): handed to
+    # ``AsyncOpenAI.with_options`` for that one request -- e.g. the Schicht-A
+    # extraction sets no read timeout and no SDK retries, because its own
+    # progress watch decides (services/schicht_a_progress.py). Every other
+    # caller passes nothing and keeps the SDK defaults.
+    supports_request_options = True
+
     def __init__(self, base_url: str, api_key: str, default_model: str) -> None:
         import openai
 
@@ -935,8 +948,10 @@ class OpenAICompatibleClient:
         *,
         stream: bool = False,
         options: dict[str, Any] | None = None,
+        request_options: dict[str, Any] | None = None,
         **kwargs: Any,
     ) -> Any:
+        client = self._client.with_options(**request_options) if request_options else self._client
         oa_messages = self._convert_messages(messages)
         oa_kwargs = self._options_to_openai(options, kwargs)
         extra_body = self._think_extra_body(kwargs)
@@ -956,9 +971,9 @@ class OpenAICompatibleClient:
         request_model = model or self._default_model
 
         if stream:
-            return self._chat_stream(request_model, oa_messages, oa_kwargs, extra_body)
+            return self._chat_stream(request_model, oa_messages, oa_kwargs, extra_body, client)
 
-        response = await self._client.chat.completions.create(
+        response = await client.chat.completions.create(
             model=request_model,
             messages=oa_messages,
             stream=False,
@@ -973,8 +988,9 @@ class OpenAICompatibleClient:
         messages: list[dict[str, Any]],
         oa_kwargs: dict[str, Any],
         extra_body: dict[str, Any],
+        client: Any = None,
     ) -> Any:
-        stream = await self._client.chat.completions.create(
+        stream = await (client or self._client).chat.completions.create(
             model=model,
             messages=messages,
             stream=True,

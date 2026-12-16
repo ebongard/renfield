@@ -23,7 +23,9 @@ hook. Spec: ``tests/eval/schicht_a_fixtures_local/labels.yaml`` (local/gitignore
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
+import secrets
 import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -59,7 +61,8 @@ from services.meter_facts import (
     parse_normalized_reading,
 )
 from services.prompt_manager import prompt_manager
-from services.schicht_a_stream import AnswerWatch
+from services.schicht_a_progress import POLL_INTERVAL_S, ProgressWatch
+from services.schicht_a_stream import STOP_NO_ENTRY, AnswerWatch
 from services.schicht_a_windowing import (
     MIN_ANSWER_TOKENS,
     PageWindow,
@@ -200,6 +203,19 @@ class ExtractionRun:
     # Per window, content-free (window_meter_stats): page, overlap, meter facts
     # and the readings whose meter stands only on the previous page.
     window_stats: list[dict[str, Any]] = field(default_factory=list)
+    # Answers stopped because they streamed far beyond their longest entry
+    # without completing one (schicht_a_stream.STOP_NO_ENTRY); also counted in
+    # stalled_windows.
+    stalled_no_entry: int = 0
+    # Calls the server reported no progress on (schicht_a_progress) and that
+    # were therefore sent once more, fresh.
+    no_progress_retries: int = 0
+    # Calls whose progress could not be told: our slot not identified
+    # (progress_unknown), or no progress source at all -- no llama-server
+    # /slots or /metrics, e.g. the Ollama path (progress_unavailable). Those
+    # keep today's behaviour.
+    progress_unknown: int = 0
+    progress_unavailable: int = 0
     # Windows whose answer fell into a loop and was stopped (services/
     # schicht_a_stream.py): everything up to the loop is kept, the window
     # counts as answered, not as failed.
@@ -358,8 +374,11 @@ def _window(text: str, start: int, end: int, pad: int = 40) -> str:
 class SchichtAExtractor:
     """Hybrid extractor. One per request; ``llm_client`` injectable for tests."""
 
-    def __init__(self, llm_client: Any = None, context_probe: Any = None):
+    def __init__(self, llm_client: Any = None, context_probe: Any = None, progress_source: Any = None):
         self._llm_client = llm_client
+        # Where the call's progress is asked (``slots()``, ``metrics()``,
+        # ``interval``); default: the configured llama-server, None without one.
+        self._progress_source = progress_source if progress_source is not None else _default_progress_source()
         # async (model) -> context tokens of one server slot, or None. Default:
         # ask the configured model server (_server_slot_context).
         self._context_probe = context_probe or _server_slot_context
@@ -583,13 +602,14 @@ class SchichtAExtractor:
         boundary rules, and every piece is sent: nothing is lost in the
         emergency path. A failing piece is counted like a failing window."""
         try:
-            return [await self._call_llm(window, lang=lang, model=model)]
+            return [await self._call_once_more_on_no_progress(window, lang=lang, model=model)]
         except FallbackContextTooSmall as e:
             size = min(window_chars_for_context(e.context_tokens, self._prompt_chars(lang)),
                        len(window) // 2)
             if size < _MIN_RESPLIT_CHARS:
                 # Nothing smaller to send: the emergency path's own handling.
-                return [await self._call_llm(window, lang=lang, model=model, context_check=False)]
+                return [await self._call_once_more_on_no_progress(
+                    window, lang=lang, model=model, context_check=False)]
             self.last_run.fallback_resplit_windows += 1
             logger.warning(
                 f"Schicht A: the fail-over model's context ({e.context_tokens} tokens) is too "
@@ -606,6 +626,19 @@ class SchichtAExtractor:
             raise ValueError("no fail-over piece produced a usable answer")
         return payloads
 
+    async def _call_once_more_on_no_progress(
+        self, text_: str, *, lang: str, model: str, context_check: bool = True,
+    ) -> dict:
+        """:meth:`_call_llm`; when the server reported no progress on it, sent
+        ONCE more, fresh (counted) -- the SDK's own silent retries are off for
+        this call. A second standstill fails the window."""
+        try:
+            return await self._call_llm(text_, lang=lang, model=model, context_check=context_check)
+        except NoProgressAbort as e:
+            self.last_run.no_progress_retries += 1
+            logger.warning(f"Schicht A: the model server made no progress on a window ({e.reason}); sent once more")
+            return await self._call_llm(text_, lang=lang, model=model, context_check=context_check)
+
     def _record_failure(self, exc: Exception, where: str) -> None:
         """Note WHY a call failed, content-free, on ``last_run.window_failures``
         and in the log: the exception class, the stage (no chunk yet / mid-
@@ -614,6 +647,7 @@ class SchichtAExtractor:
         now = time.monotonic()
         progress = getattr(self, "_progress", None)
         failure: dict[str, Any] = {"error": type(exc).__name__, "stage": STAGE_BEFORE_CALL,
+                                   "reason": exc.reason if isinstance(exc, NoProgressAbort) else None,
                                    "sec": 0, "idle_sec": 0, "chunks": 0, "chars": 0}
         if progress is not None:
             failure.update(stage=progress.stage, sec=int(now - progress.started),
@@ -677,6 +711,17 @@ class SchichtAExtractor:
         # caller splits the window (_window_payloads).
         if context_check and getattr(client, "supports_fallback_context_check", False) is True:
             classification_kwargs = {**classification_kwargs, "fallback_answer_tokens": MIN_ANSWER_TOKENS}
+        # The progress watch (services/schicht_a_progress.py) decides when a call
+        # is dead, not 600 s of silence: the call carries a seed unique to it
+        # (our slot is found by it), and -- where the client lets this call set
+        # it -- no read timeout and no SDK retries (a timeout must never re-send
+        # the window silently; our own retry is counted).
+        source = self._progress_source
+        seed = secrets.randbelow(2**31 - 1) + 1
+        if source is not None:
+            options["seed"] = seed
+            if getattr(client, "supports_request_options", False) is True:
+                classification_kwargs = {**classification_kwargs, "request_options": _watched_request_options()}
         # Streamed, so a looping answer can be stopped while it loops instead
         # of when the server's context is full (see services/schicht_a_stream).
         # No length cap: a long answer of distinct facts always runs to its end.
@@ -694,8 +739,15 @@ class SchichtAExtractor:
             # A client that answers whole despite stream=True (no stall stop possible).
             raw = extract_response_content(response) or ""
         else:
-            raw, stalled = await _read_stream(response, progress)
-            if stalled:
+            raw, stop = await self._consume(response, progress, source, seed)
+            if stop == STOP_NO_ENTRY:
+                self.last_run.stalled_windows += 1
+                self.last_run.stalled_no_entry += 1
+                logger.warning(
+                    "Schicht A: the answer streamed far beyond its longest entry without "
+                    "completing one and was stopped; the entries before are kept"
+                )
+            elif stop:
                 self.last_run.stalled_windows += 1
                 logger.warning(
                     "Schicht A: the answer repeated itself and was stopped; "
@@ -706,6 +758,97 @@ class SchichtAExtractor:
         if not isinstance(payload, dict):
             raise ValueError("unparseable LLM response")
         return payload
+
+
+    async def _consume(
+        self, response: Any, progress: _CallProgress, source: Any, seed: int,
+    ) -> tuple[str, str | None]:
+        """Read the stream; with a progress source, ask the server every
+        ``source.interval`` whether it still works on this call and abort with
+        :class:`NoProgressAbort` when it reports none (schicht_a_progress)."""
+        run = self.last_run
+        if source is None:
+            run.progress_unavailable += 1
+            return await _read_stream(response, progress)
+        watch = ProgressWatch(seed=seed)
+        reader = asyncio.ensure_future(_read_stream(response, progress))
+        try:
+            while True:
+                done, _pending = await asyncio.wait({reader}, timeout=source.interval)
+                if reader in done:
+                    return reader.result()
+                slots, metrics = await source.slots(), await source.metrics()
+                verdict = watch.observe(slots, metrics, chunks=progress.chunks,
+                                        silent_s=time.monotonic() - progress.last)
+                if verdict.abort:
+                    raise NoProgressAbort(verdict.reason or "")
+        finally:
+            if not reader.done():
+                reader.cancel()                 # closes the stream: the server frees the slot
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await reader
+            if not watch.identified and watch.unavailable_polls:
+                run.progress_unavailable += 1
+            elif not watch.identified and watch.unknown_polls:
+                run.progress_unknown += 1
+
+
+class NoProgressAbort(Exception):
+    """The model server reported no progress on this call (content-free reason)."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+# The extraction call under the progress watch: SDK defaults (5 s connect,
+# 600 s write/pool) except the read timeout -- the watch, not silence, decides
+# -- and no SDK retries (they would re-send the same window unseen).
+def _watched_request_options() -> dict[str, Any]:
+    import httpx
+
+    return {"timeout": httpx.Timeout(connect=5.0, read=None, write=600.0, pool=600.0), "max_retries": 0}
+
+
+
+class _HttpProgressSource:
+    """llama-server's own ``/slots`` and ``/metrics``; None on any failure."""
+    interval = POLL_INTERVAL_S
+
+    def __init__(self, base: str) -> None:
+        self.base = base
+
+    async def _get(self, path: str) -> Any:
+        import httpx
+
+        try:
+            async with httpx.AsyncClient(timeout=_CONTEXT_PROBE_TIMEOUT_S) as http:
+                response = await http.get(f"{self.base}{path}")
+                response.raise_for_status()
+                return response
+        except Exception:
+            return None
+
+    async def slots(self) -> Any:
+        response = await self._get("/slots")
+        try:
+            return response.json() if response is not None else None
+        except ValueError:
+            return None
+
+    async def metrics(self) -> Any:
+        response = await self._get("/metrics")
+        return response.text if response is not None else None
+
+
+def _default_progress_source() -> _HttpProgressSource | None:
+    """The configured llama-server (the chat tier on the OpenAI-compatible
+    endpoint), else None: Ollama has no /slots -- today's behaviour, counted."""
+    base = getattr(settings, "llm_openai_base_url", "") or ""
+    if not isinstance(base, str) or not base or use_openai_for_tier("chat") is not True:
+        return None
+    base = base.rstrip("/")
+    return _HttpProgressSource(base[:-3] if base.endswith("/v1") else base)
 
 
 # Where a call failed (ExtractionRun.window_failures): before the call began,
@@ -810,11 +953,12 @@ async def _server_slot_context(model: str) -> int | None:
     return _slot_context_cache[key]
 
 
-async def _read_stream(stream: Any, progress: _CallProgress | None = None) -> tuple[str, bool]:
-    """The streamed answer and whether it was stopped as a loop. On a stop the
-    stream is closed (the server frees its slot) and the text ends after the
-    last entry that was new — the parser's salvage closes it. ``progress``
-    counts chunks and characters and notes when the last chunk came."""
+async def _read_stream(stream: Any, progress: _CallProgress | None = None) -> tuple[str, str | None]:
+    """The streamed answer and why it was stopped (``AnswerWatch.stop_reason``:
+    a loop, or no completed entry for far too long), None when it ran to its
+    end. On a stop the stream is closed (the server frees its slot) and the
+    text ends after the last entry kept — the parser's salvage closes it.
+    ``progress`` counts chunks and characters and notes when the last chunk came."""
     watch = AnswerWatch()
     try:
         async for chunk in stream:
@@ -831,7 +975,7 @@ async def _read_stream(stream: Any, progress: _CallProgress | None = None) -> tu
         aclose = getattr(stream, "aclose", None)
         if aclose is not None:
             await aclose()
-    return watch.kept_text(), watch.stalled
+    return watch.kept_text(), watch.stop_reason
 
 
 def _document_language(payload: Any) -> str | None:

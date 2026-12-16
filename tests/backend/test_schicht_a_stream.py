@@ -111,3 +111,34 @@ class TestScanner:
         assert entry_signature({"kind": "Rechnungs-Nummer", "value": " R 1 "}) == ("rechnungsnummer", "r1")
         assert entry_signature({"kind": "k", "excerpt": "E"}) == ("k", "e")
         assert entry_signature({"value": "x"}) is None and entry_signature("x") is None
+
+
+class TestNoEntryStop:
+    """Streaming on without completing an entry: stopped relative to the
+    answer's own longest entry, never while entries keep arriving."""
+
+    def test_a_runaway_value_is_stopped_and_the_entries_before_are_kept(self):
+        head = '{"facts": [' + json.dumps(_fact(1))
+        text = head + ', {"kind": "x", "value": "' + "a" * 100_000 + '"}]}'
+        watch, fed = _feed(text, piece=50)
+        assert watch.stalled and watch.stop_reason == "no_entry"
+        assert fed < len(text) // 10
+        assert watch.kept_text() == head
+
+    def test_long_distinct_entries_never_trigger_it(self):
+        """A short first entry, then entries 15 times as long: below the ratio,
+        and every completed entry resets the count."""
+        facts = [{"kind": "k0", "value": "v"}] + [
+            {"kind": f"k{i}", "value": f"{i}-" + "x" * (15 * 30)} for i in range(1, 40)]
+        text = _answer(facts)
+        watch, fed = _feed(text)
+        assert not watch.stalled and watch.stop_reason is None and fed == len(text)
+
+    def test_nothing_before_the_first_entry_can_trigger_it(self):
+        text = '{"document_language": "' + "d" * 50_000 + '", "facts": [' + json.dumps(_fact(1)) + "]}"
+        watch, _fed = _feed(text)
+        assert not watch.stalled
+
+    def test_a_loop_still_reports_loop(self):
+        watch, _fed = _feed(_answer([_fact(1)] * (MIN_RUN + 5)))
+        assert watch.stop_reason == "loop"

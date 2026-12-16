@@ -2049,3 +2049,85 @@ class TestCountingEmbedClient:
         assert await client.list() == "l"
         assert await client.generate(model="m") == "g"
         assert client.inner is inner
+
+
+class TestRequestOptionsOptIn:
+    """Per-call request options (the Schicht-A progress watch: no read timeout,
+    no SDK retries) reach ONLY the call that passes them, and only the primary."""
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_without_request_options_the_shared_client_is_used(self, monkeypatch):
+        """Negative control: every other caller keeps the SDK defaults."""
+        adapter = _make_openai_compat(monkeypatch)
+        adapter._client.chat.completions.create.return_value = _stub_openai_response(content="ok")
+        await adapter.chat(model="qwen3.6", messages=[{"role": "user", "content": "hi"}])
+        adapter._client.with_options.assert_not_called()
+        adapter._client.chat.completions.create.assert_awaited_once()
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_request_options_apply_to_that_call_only(self, monkeypatch):
+        adapter = _make_openai_compat(monkeypatch)
+        scoped = MagicMock()
+        scoped.chat.completions.create = AsyncMock(return_value=_stub_openai_response(content="ok"))
+        adapter._client.with_options = MagicMock(return_value=scoped)
+        opts = {"timeout": object(), "max_retries": 0}
+        await adapter.chat(model="qwen3.6", messages=[{"role": "user", "content": "hi"}], request_options=opts)
+        adapter._client.with_options.assert_called_once_with(**opts)
+        scoped.chat.completions.create.assert_awaited_once()
+        adapter._client.chat.completions.create.assert_not_called()
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_request_options_apply_to_a_stream(self, monkeypatch):
+        adapter = _make_openai_compat(monkeypatch)
+        scoped = MagicMock()
+        scoped.chat.completions.create = AsyncMock(return_value=_async_iter([]))
+        adapter._client.with_options = MagicMock(return_value=scoped)
+        stream = await adapter.chat(model="qwen3.6", messages=[], stream=True, request_options={"max_retries": 0})
+        assert [chunk async for chunk in stream] == []
+        scoped.chat.completions.create.assert_awaited_once()
+
+    def _wrapper(self, monkeypatch, primary, fallback):
+        from utils import llm_client
+        monkeypatch.setattr(llm_client.settings, "llm_openai_model", "qwen3.6", raising=False)
+        monkeypatch.setattr(llm_client.settings, "ollama_model", "qwen3:14b", raising=False)
+        monkeypatch.setattr(llm_client.settings, "llm_openai_fallback_model", "", raising=False)
+        return llm_client._OpenAICompatFallbackClient(primary, fallback)
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_the_fallback_never_receives_request_options(self, monkeypatch):
+        import httpx
+        primary = AsyncMock(); fallback = AsyncMock()
+        primary.chat.side_effect = httpx.ConnectError("refused")
+        fallback.chat.return_value = "ok"
+        w = self._wrapper(monkeypatch, primary, fallback)
+        assert w.supports_request_options is True
+        assert await w.chat(model="qwen3.6", messages=[], request_options={"max_retries": 0}) == "ok"
+        assert primary.chat.call_args.kwargs["request_options"] == {"max_retries": 0}
+        assert "request_options" not in fallback.chat.call_args.kwargs
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_the_fallback_stream_never_receives_request_options(self, monkeypatch):
+        import httpx
+        primary = AsyncMock(); fallback = AsyncMock()
+        primary.chat.side_effect = httpx.ConnectError("refused")
+        fallback.chat.return_value = _async_iter(["a"])
+        w = self._wrapper(monkeypatch, primary, fallback)
+        stream = await w.chat(model="qwen3.6", messages=[], stream=True, request_options={"max_retries": 0})
+        assert [chunk async for chunk in stream] == ["a"]
+        assert primary.chat.call_args.kwargs["request_options"] == {"max_retries": 0}
+        assert "request_options" not in fallback.chat.call_args.kwargs
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_without_request_options_the_primary_gets_none(self, monkeypatch):
+        """Negative control: the wrapper adds nothing for other callers."""
+        primary = AsyncMock(); fallback = AsyncMock()
+        primary.chat.return_value = "primary"
+        w = self._wrapper(monkeypatch, primary, fallback)
+        await w.chat(model="qwen3.6", messages=[])
+        assert "request_options" not in primary.chat.call_args.kwargs

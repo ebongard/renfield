@@ -49,6 +49,8 @@ def _no_context_probe(monkeypatch):
         return None
 
     monkeypatch.setattr("services.schicht_a_extractor._server_slot_context", _silent_server)
+    # No test asks a real model server for its progress (tests that do inject a source).
+    monkeypatch.setattr("services.schicht_a_extractor._default_progress_source", lambda: None)
 
 
 class TestCleanCurrency:

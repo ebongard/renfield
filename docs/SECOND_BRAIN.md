@@ -528,10 +528,27 @@ history, the tooling and the frontend wiring.
 - **Why a window failed** (`ExtractionRun.window_failures`, logged, content-free): the exception class, the stage —
   `open` (no chunk yet: request, queue for a server slot, prompt processing), `stream` (after at least one chunk),
   `parse` (the complete answer unusable) —, seconds since the call started and since the last chunk, chunks and
-  characters streamed. Chunks without characters would show a model streaming nothing visible. What bounds a call
-  today is no limit of ours: the OpenAI-compatible client is built without a timeout, so the openai SDK default
-  applies (600 s per read/write, 5 s connect, two retries on a timeout — retries only before the response
-  starts), and llama-server runs without `--timeout` (its default, 600 s). There is no bound on the whole call.
+  characters streamed, and for an abort the reason (`no_progress_server`, `silence_progress_unknown`). Chunks
+  without characters would show a model streaming nothing visible.
+- **Progress watch, not a time limit** (`services/schicht_a_progress.py`, wired in `SchichtAExtractor._consume`):
+  while a window call is open, the extractor asks llama-server itself every 10 s how far it is with OUR request.
+  The call carries a `seed` unique to it; the slot of `/slots` whose `params.seed` matches (exactly one) is ours.
+  Our slot idle while our stream is open, or decoding with no counter moving → no progress; prompt processing
+  counts only where the server exposes a prompt counter (`n_past`, `n_prompt_tokens_processed`) — without one a
+  prefill is never judged; our request in no slot while every slot is busy or requests are deferred (`/metrics`)
+  → queued, never counts. `/metrics` alone: nothing processing and nothing deferred → no progress. Abort only
+  after 6 consecutive polls without progress (a minute of the server reporting standstill): these two numbers fix
+  how a standstill is measured, not how long a progressing call may run. An abort closes the stream (the server
+  frees the slot) and the window is sent ONCE more, fresh, with a new seed (`no_progress_retries`); a second
+  standstill fails it (`window_failures`, reason `no_progress_server`). For this call only the client sets no read
+  timeout and no SDK retries (`OpenAICompatibleClient.chat(request_options=…)`, opt-in, `AsyncOpenAI.with_options`;
+  the fail-over wrapper hands it to the primary only, never to Ollama; every other caller keeps the SDK defaults),
+  so neither 600 s of silence nor a silent re-send of the window decides. Our slot not identified (none or several
+  matches, nothing queued): today's behaviour — abort after 600 s without a chunk, the read timeout the watch
+  replaces (`silence_progress_unknown`, counted `progress_unknown`). No llama-server at all (the Ollama path) or
+  neither endpoint answers: no watch, counted `progress_unavailable`, the client's own timeouts as before.
+  Before this, a call was bounded only by the openai SDK default (600 s per read, 5 s connect, two silent retries on
+  a timeout before the response starts) and llama-server's default `--timeout` (600 s), never by progress.
 - **Stall stop, not a length cap** (`services/schicht_a_stream.py`): the answer is STREAMED and read entry by entry
   (`AnswerWatch`). It is stopped only when the model demonstrably stopped producing new information: the last
   entries are ALL repeats of entries this answer already emitted (same label + value, squished), and that run is at
@@ -542,6 +559,12 @@ history, the tooling and the frontend wiring.
   answer of a real bill held ~1,100 entries of which 63 were distinct, another call ran 31 minutes and failed —
   `schicht_a_extraction_num_predict` stays 0 (off), because every length cap cut real facts. A client that answers
   whole despite `stream=True` is read as before (no stop possible); a stream gets no mid-stream fail-over.
+  **No completed entry:** an answer that keeps streaming without completing an entry (one runaway value, endless
+  blanks) stops once the characters since the end of the last completed entry exceed 20 times the longest entry
+  this answer completed so far (`NO_ENTRY_RATIO`, relative to the answer's own entries, never a fixed length); it
+  needs one completed entry first, and every completed entry — new or repeated — resets it, so it never fires
+  while entries arrive. Kept: everything up to that last completed entry. Counted `stalled_no_entry` (also in
+  `stalled_windows`).
 - **Amounts:** `_parse_amount` reads exactly one form differently than before — a number with comma groups and a
   decimal point (`1,234.56`, formerly 1.23456). Only the number token decides; a dot in what follows it
   (`12,50 EUR.`, `85,00 p.a.`) is not a decimal sign.
@@ -620,7 +643,8 @@ database and model settings), runs `SchichtAExtractor._extract_llm` per document
   or layout rows), failed, meters, readings, readings without a meter, readings whose meter stands on the previous
   page but not on their own (a meter table cut by a page break), and of those with a meter how many had it in the
   carried block; summed per document in the `page-breaks` section. Per failed call a `window-failed` line (class,
-  stage, seconds, idle seconds, chunks, characters).
+  stage, abort reason, seconds, idle seconds, chunks, characters); a `progress` section with `stalled_no_entry`,
+  `no_progress_retries`, `progress_unknown`, `progress_unavailable`.
 - **What it counts:** per document windows, pages given, `page_info_missing`, failed windows, the language the PROMPT was sent in
   (`detect_document_language`, as at ingest) next to the one the model stated (mismatches counted), seconds in total
   and of the slowest call. Per arm: facts, obligations, windows whose answer looped and was stopped (`stalled`;

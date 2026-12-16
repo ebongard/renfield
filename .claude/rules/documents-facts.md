@@ -78,6 +78,8 @@ gleichnamige Föderationsschalter: Peer-Begrenzung lebt allein in `circle_sql.Pe
 - 🛑 One window PER PAGE (`field_pages` from the processor → hook `field_pages=` → `extract(pages=)`; a caller
   without pages falls back to the context-size cut, counted `page_info_missing`). A new extractor caller passes pages.
 - 🛑 NO fixed limits that cost content: every window is read (size from the server's slot context, fallback counted),
-  no fact/obligation count cap — a model entry is kept when the text holds it, drops counted by reason; a looping
+  no wall-clock bound: a call stops only when llama-server reports no progress on OUR slot (`schicht_a_progress.py`,
+  queue/prefill never count; unidentified → today's 600 s, counted) or the answer loops / completes no entry.
+  No fact/obligation count cap — a model entry is kept when the text holds it, drops counted by reason; a looping
   answer is stopped by `schicht_a_stream.py`, never cut by length. Loosen the MATCHER, never reintroduce a cap.
   A failed window → `llm_extraction_partial` (a re-extraction then keeps the prior model facts).

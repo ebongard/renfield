@@ -207,15 +207,18 @@ WINDOW_KEYS = ("page", "overlap_chars", "overlap_table", "failed", "meters", "re
                "readings_meter_prev_page_only", "readings_meter_in_overlap")
 FAILURE_KEYS = ("sec", "idle_sec", "chunks", "chars")
 STAGES = ("before_call", "open", "stream", "parse")
+FAILURE_REASONS = ("no_progress_server", "silence_progress_unknown")
+# The progress watch and the no-entry stop (ExtractionRun counters).
+PROGRESS_LINE = ("stalled_no_entry", "no_progress_retries", "progress_unknown", "progress_unavailable")
 SUMMED = (RUN_LINE + NEW_LINE + OLD_LINE + METER_LINE + LIKE_LINE + STORED_LINE + VERDICT_LINE + GROUND_LINE
-          + PAGE_LINE)
+          + PAGE_LINE + PROGRESS_LINE)
 DECIDES = ("ungrounded_meters", "ungrounded_readings", "new_below_old", "new_empty_old_not",
            "old_like_meters_grounded", "new_like_meters_grounded")
 
 KEYS = (
     "doc", "group", "len", "lang", "prompt_lang", "error", "documents", "selected", "candidates", "not_run",
     "windows_used", "budget", "limit", "seed", "rep", "reps", "runs", "requested", "matches", "pages",
-    "proc_sec", "window_chars", *SUMMED, *WINDOW_KEYS, *FAILURE_KEYS, "w", "stage",
+    "proc_sec", "window_chars", *SUMMED, *WINDOW_KEYS, *FAILURE_KEYS, "w", "stage", "reason",
 )
 WORDS = (
     "none", "other", "total", "overall", "dry-run", "families", "stored-old-new", "DECIDES", "empty-text",
@@ -224,7 +227,7 @@ WORDS = (
     "stored-meters", "verdict", "per-rep", "reps-new-below-old", "reps-new-above-old",
     "file", "file-missing", "processor-ok", "processor-failed", "at-files", *PROCESSOR_ERRORS,
     "grounding", "dropped-by-family", "value_and_excerpt-no_excerpt", "window-size",
-    "window", "window-failed", "page-breaks", *STAGES,
+    "window", "window-failed", "page-breaks", "progress", *STAGES, *FAILURE_REASONS,
 )
 FIXED = frozenset(HEADER + FILE_HEADER + KEYS + WORDS + FAMILIES + BUCKETS + GROUPS) | LANGUAGES
 
@@ -481,6 +484,7 @@ class Arm:
     page_info_missing: int = 0                      # 1 = no page info, field_text cut instead
     window_failures: list = field(default_factory=list)   # ExtractionRun.window_failures
     window_stats: list = field(default_factory=list)      # ExtractionRun.window_stats
+    progress: dict = field(default_factory=dict)          # PROGRESS_LINE counters
     dropped: list = field(default_factory=list)     # (reason, category, kind) not admitted by grounding
     parts_dropped: dict = field(default_factory=dict)   # meter_ungrounded / unit_ungrounded -> count
 
@@ -558,6 +562,7 @@ def measure(text: str, new: Arm, old: Arm, stored: list) -> dict[str, Any]:
            for key in ("readings_no_meter", "readings_meter_prev_page_only", "readings_meter_in_overlap")},
         **{f"failure_{stage}": sum(1 for f in new.window_failures if f.get("stage") == stage)
            for stage in ("open", "stream", "parse")},
+        **{key: _count(new.progress.get(key)) for key in PROGRESS_LINE},
         "sec": round(sum(seconds)), "sec_max": round(max(seconds, default=0.0)),
         "meters": len(meter_ids),
         "readings": len(reading_facts),
@@ -681,7 +686,7 @@ def print_selection(out: Out, chosen: list[tuple[Any, str]], *, candidates: int,
 
 _SECTIONS = (("new", NEW_LINE), ("old", OLD_LINE), ("meters", METER_LINE), ("like-for-like", LIKE_LINE),
              ("stored-meters", STORED_LINE), ("verdict", VERDICT_LINE), ("grounding", GROUND_LINE),
-             ("page-breaks", PAGE_LINE))
+             ("page-breaks", PAGE_LINE), ("progress", PROGRESS_LINE))
 
 
 def _count(value: Any) -> int:
@@ -697,9 +702,10 @@ def print_windows(out: Out, lead: tuple, arm: Arm) -> None:
                  *[(key, stats.get(key) is True) if key == "overlap_table" else (key, _count(stats.get(key)))
                    for key in WINDOW_KEYS])
     for failure in arm.window_failures:
-        stage = failure.get("stage")
+        stage, reason = failure.get("stage"), failure.get("reason")
         out.line(*lead, "window-failed", ("error", error_name(failure.get("error"))),
                  ("stage", stage if stage in STAGES else "other"),
+                 ("reason", reason if reason in FAILURE_REASONS else ("none" if reason is None else "other")),
                  *[(key, _count(failure.get(key))) for key in FAILURE_KEYS])
 
 
@@ -971,6 +977,7 @@ async def _extract(text_: str, lang: str, pages: list | None = None) -> Arm:
                page_info_missing=int(getattr(last, "page_info_missing", 0)),
                window_failures=list(getattr(last, "window_failures", []) or []),
                window_stats=list(getattr(last, "window_stats", []) or []),
+               progress={key: getattr(last, key, 0) for key in PROGRESS_LINE},
                dropped=list(getattr(last, "dropped_entries", []) or []),
                parts_dropped=dict(getattr(last, "reading_parts_dropped", {}) or {}),
                reasons={**(getattr(last, "unreadable_readings", {}) or {}),
