@@ -1076,3 +1076,36 @@ class TestFieldPagesEndToEnd:
         assert result["status"] == "completed" and result["ocr_engine"] == "poppler_text_layer"
         assert result["field_text"] == layer
         assert result["field_pages"] == layer.split("\f")[:2]
+
+    async def test_page_texts_are_built_off_the_event_loop(
+        self, processor, tmp_path, monkeypatch
+    ):
+        """The page walk touches every item of the document; on the event loop it
+        blocks every other request for that long (#1742 review)."""
+        import threading
+
+        from services.document_processor import DocumentProcessor
+
+        f = tmp_path / "hybrid.pdf"
+        f.write_bytes(b"%PDF-1.4")
+        layer = ("Rechnung Seite eins " * 6) + "\f" + ("Zaehlerstand Seite zwei " * 6) + "\f"
+        TestProcessDocumentTextLayerChunkPath._wire(
+            None, processor,
+            first_chunks=[GARBAGE_CHUNK, GARBAGE_CHUNK, GARBAGE_CHUNK, CLEAN_CHUNK],
+            text_layer=layer, tl_usable=True,
+        )
+        monkeypatch.setattr("services.document_processor.settings.rag_ocr_auto_detect", False)
+        loop_thread = threading.get_ident()
+        threads: list[int] = []
+        real = DocumentProcessor._field_pages
+
+        def _spy(main_text, main_pages, text_layer):
+            threads.append(threading.get_ident())
+            return real(main_text, main_pages, text_layer)
+
+        monkeypatch.setattr(DocumentProcessor, "_field_pages", staticmethod(_spy))
+
+        result = await processor.process_document(str(f), force_ocr=False)
+
+        assert result["field_pages"] == layer.split("\f")[:2]
+        assert threads and all(t != loop_thread for t in threads)

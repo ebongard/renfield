@@ -549,13 +549,15 @@ class DocumentProcessor:
 
             # The same text page by page, for the Schicht-A extractor (one
             # window per page). field_text itself is unchanged; None when the
-            # pages cannot be told (the extractor then cuts field_text).
-            if ocr_engine == "vlm_fallback" and _vlm is not None:
-                main_pages = dict(_vlm.pages)
-            else:
-                main_pages = self._docling_pages(doc) if doc is not None else {}
-            field_pages = self._field_pages(
-                docling_text, main_pages, text_layer if (text_layer and tl_usable) else ""
+            # pages cannot be told (the extractor then cuts field_text). Walks
+            # every item of the document -- in the executor, like export_to_text.
+            field_pages = await loop.run_in_executor(
+                None,
+                self._page_texts,
+                doc,
+                dict(_vlm.pages) if (ocr_engine == "vlm_fallback" and _vlm is not None) else None,
+                docling_text,
+                text_layer if (text_layer and tl_usable) else "",
             )
 
             return {
@@ -578,6 +580,17 @@ class DocumentProcessor:
             }
 
     _IMAGE_EXTS = ("png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp")
+
+    @classmethod
+    def _page_texts(
+        cls, doc: Any, vlm_pages: dict[int, str] | None, main_text: str, text_layer: str
+    ) -> list[str] | None:
+        """The field text page by page (blocking: walks the whole document)."""
+        if vlm_pages is not None:
+            main_pages = vlm_pages
+        else:
+            main_pages = cls._docling_pages(doc) if doc is not None else {}
+        return cls._field_pages(main_text, main_pages, text_layer)
 
     @staticmethod
     def _docling_pages(doc: Any) -> dict[int, str]:

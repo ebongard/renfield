@@ -471,7 +471,8 @@ history, the tooling and the frontend wiring.
     text page by page as `field_pages` (`DocumentProcessor._field_pages`): Docling's items grouped by their
     provenance page (`_docling_pages`, as the chunks get `page_number`), the VLM transcription's pages, and the
     raw text layer split at pdftotext's form feeds (`\f`) — per page the Docling/OCR part and the text-layer part
-    joined like `field_text` (`TEXT_LAYER_MARKER`). `RAGService` passes them to `post_document_ingest`
+    joined like `field_text` (`TEXT_LAYER_MARKER`); built in the executor (`_page_texts`), like `export_to_text` —
+    the walk touches every item. `RAGService` passes them to `post_document_ingest`
     (`field_pages=`), the hook to `extract(pages=…)`; ingest and reindex are the same path. Each window opens with
     the last complete paragraph of the previous page (per part; its last line when that paragraph is longer than
     half a window), so a table split by a page break is read whole once. An empty page is skipped, short pages are
