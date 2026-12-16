@@ -15,9 +15,10 @@ mid-week pod restart never re-sends. Gated on ``obligation_digest_enabled`` AND
 ``proactive_enabled`` (delivery runs through the proactive subsystem).
 
 ONE entry per document (#1742, ``services/obligation_bundles``): a document
-with several open obligations is one line listing its deadlines by date, so an
-auto-ingested bill with 300 installments does not bury everything else. The
-counts in the summary stay per obligation.
+with several open obligations is one line naming its next three deadlines by
+date and counting the rest ("und N weitere in <document>"), so an auto-ingested
+bill with 300 installments does not bury everything else. The counts in the
+summary stay per obligation.
 
 Obligations a plugin contributes (#1748, ``services/obligation_plugin_sources``)
 are listed in the same ONE summary, by title. The handler is asked after the
@@ -41,7 +42,12 @@ from models.database import (
 )
 from services.kg_reconciler_service import _resolve_lock_engine
 from services.notification_service import NotificationService
-from services.obligation_bundles import group_by_document
+from services.obligation_bundles import (
+    DISPLAY_NAME_SQL,
+    NAMED_PER_DOCUMENT,
+    display_name,
+    group_by_document,
+)
 from services.obligation_plugin_sources import (
     PluginObligationCollector,
     askable_user_ids,
@@ -89,6 +95,7 @@ class _PluginEntry:
     obligation_date: date
     legal_gate: bool = False
     document_id: int | None = None
+    document_name: str | None = None
 
 
 def _build_digest(obligations: list[Any], today: date) -> tuple[str, str]:
@@ -124,7 +131,12 @@ def _build_digest(obligations: list[Any], today: date) -> tuple[str, str]:
         if len(group) == 1:
             parts.append(f"• {item(group[0])}")
         else:
-            parts.append(f"• {len(group)} Fristen aus einem Dokument: " + ", ".join(map(item, group)))
+            line = f"• {len(group)} Fristen aus einem Dokument: " + ", ".join(map(item, group[:NAMED_PER_DOCUMENT]))
+            rest = len(group) - NAMED_PER_DOCUMENT
+            if rest > 0:
+                name = display_name(getattr(group[0], "document_name", None))
+                line += f" und {rest} weitere in „{name}“"
+            parts.append(line)
     if len(entries) > _MAX_LISTED:
         rest = entries[_MAX_LISTED:]
         rest_count = sum(len(g) for g in rest)
@@ -235,8 +247,10 @@ class ObligationDigest:
 
         rows = (await self.db.execute(
             text(
-                "SELECT df.id, df.kind, df.obligation_date, df.legal_gate, df.document_id "
+                "SELECT df.id, df.kind, df.obligation_date, df.legal_gate, df.document_id, "
+                f"      {DISPLAY_NAME_SQL} AS document_name "
                 "FROM document_facts df JOIN atoms a ON a.atom_id = df.atom_id "
+                "JOIN documents d ON d.id = df.document_id "
                 f"WHERE a.owner_user_id = :uid AND {self._OPEN_WHERE} "
                 "ORDER BY df.obligation_date ASC, df.id"
             ),

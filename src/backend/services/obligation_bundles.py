@@ -12,7 +12,13 @@ owner acts on. So:
   the calendar with ONE event for the earliest open deadline instead of one per
   obligation. A self-uploaded document keeps one event per obligation.
 
-Pure helpers plus the one SQL fragment that tells an auto-ingested document.
+A bundle NAMES its next :data:`NAMED_PER_DOCUMENT` deadlines and counts the
+rest ("und N weitere Fristen in <document>"), pointing at the deadlines view --
+a display choice: every obligation stays stored, listed there and counted in
+the payload. Spoken, a bundle names only its next deadline and the count.
+
+Pure helpers plus the SQL fragments that tell an auto-ingested document and a
+document's display name.
 """
 from __future__ import annotations
 
@@ -22,6 +28,19 @@ from typing import Any, TypeVar
 from models.database import FOLDER_INGEST_SOURCE
 
 T = TypeVar("T")
+
+# How many deadlines of one document a reminder or digest entry names; the
+# rest is a count. Up to this many, a bundle reads as before (all named).
+NAMED_PER_DOCUMENT = 3
+
+# The document's display name (generated title -> title -> file name); ``d``
+# is the ``documents`` alias of the surrounding query.
+DISPLAY_NAME_SQL = "COALESCE(d.generated_title, d.title, d.filename)"
+
+
+def display_name(value: object) -> str:
+    """A display name on one line (a generated title may hold line breaks)."""
+    return " ".join(str(value or "").split()) or "Dokument"
 
 # A document came in unattended: from a watch folder (``documents.source``), or
 # from a mailbox (an ``email_ingest_log`` row -- email ingest records no source

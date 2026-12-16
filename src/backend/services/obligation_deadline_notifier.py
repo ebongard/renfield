@@ -28,10 +28,12 @@ overrides the earlier ``schicht-a-reminder-durability``):
     milestones for that obligation.
   * **One reminder per document** (#1742, ``services/obligation_bundles``): the
     obligations of one document that reach a new milestone in the same scan go
-    out as ONE reminder listing them by date -- an auto-ingested bill with 300
-    installments is one reminder, not 300. The ledger stays per obligation and
-    milestone; a document with one due obligation gets exactly the message it
-    always got.
+    out as ONE reminder -- an auto-ingested bill with 300 installments is one
+    reminder, not 300. It names the next three by date and counts the rest
+    ("und N weitere Fristen in <document>"; the bell links to the deadlines
+    view); spoken, only the next one and the count. The ledger stays per
+    obligation and milestone; up to three due obligations read as before, one
+    gets exactly the message it always got.
 
 **Plugin obligations (#1748).** A plugin contributes deadlines that have no
 ``document_facts`` row through the ``collect_obligations`` hook
@@ -65,7 +67,12 @@ from models.database import (
 )
 from services.kg_reconciler_service import _resolve_lock_engine
 from services.notification_service import NotificationService
-from services.obligation_bundles import group_by_document
+from services.obligation_bundles import (
+    DISPLAY_NAME_SQL,
+    NAMED_PER_DOCUMENT,
+    display_name,
+    group_by_document,
+)
 from services.obligation_plugin_sources import (
     PluginObligationCollector,
     askable_user_ids,
@@ -164,14 +171,19 @@ def _due_phrase(days_until: int, ob_date: date) -> str:
     return f"in {days_until} Tagen fällig ({date_str})"
 
 
-def _build_bundle_message(items: list[dict[str, Any]]) -> tuple[str, str, str]:
-    """(title, message, urgency) for SEVERAL due obligations of one document,
-    German. ``items`` sorted by date; each has kind, days_until, ob_date,
-    amount_value, amount_currency, legal_gate. Every item is listed."""
+def _build_bundle_message(
+    items: list[dict[str, Any]], document_name: str = "",
+) -> tuple[str, str, str, str | None]:
+    """(title, message, urgency, spoken) for SEVERAL due obligations of one
+    document, German. ``items`` sorted by date; each has kind, days_until,
+    ob_date, amount_value, amount_currency, legal_gate. The next
+    NAMED_PER_DOCUMENT are named, the rest counted with the document's name;
+    ``spoken`` (the TTS text) names only the next one and the count -- None
+    when nothing is counted (the message is spoken as before)."""
     n = len(items)
     title = f"Fristen: {n} aus einem Dokument"
     lines = [f"{n} Fristen aus einem Dokument:"]
-    for it in items:
+    for it in items[:NAMED_PER_DOCUMENT]:
         line = f"• „{it['kind']}“ {_due_phrase(it['days_until'], it['ob_date'])}"
         if it["amount_value"] is not None:
             cur = (it["amount_currency"] or "").strip()
@@ -179,11 +191,20 @@ def _build_bundle_message(items: list[dict[str, Any]]) -> tuple[str, str, str]:
         if it["legal_gate"]:
             line += " ⚑"
         lines.append(line)
+    rest = n - NAMED_PER_DOCUMENT
+    spoken = None
+    if rest > 0:
+        noun = "weitere Frist" if rest == 1 else "weitere Fristen"
+        lines.append(f"und {rest} {noun} in „{display_name(document_name)}“ — alle in der Fristen-Ansicht.")
+        first = items[0]
+        others = n - 1
+        spoken = (f"Nächste Frist: „{first['kind']}“ {_due_phrase(first['days_until'], first['ob_date'])}"
+                  f" … und {others} {'weitere Frist' if others == 1 else 'weitere Fristen'}.")
     legal = any(it["legal_gate"] for it in items)
     if legal:
         lines.append("⚑ Rechtliche Frist — bitte in /brain/review bestätigen.")
     urgency = "critical" if legal or min(it["days_until"] for it in items) <= 1 else "info"
-    return title, "\n".join(lines), urgency
+    return title, "\n".join(lines), urgency, spoken
 
 
 class ObligationDeadlineNotifier:
@@ -275,8 +296,9 @@ class ObligationDeadlineNotifier:
         rows = (await self.db.execute(
             text(
                 "SELECT df.id, df.kind, df.obligation_date, df.legal_gate, "
-                "       df.amount_value, df.amount_currency, df.document_id "
+                f"      df.amount_value, df.amount_currency, df.document_id, {DISPLAY_NAME_SQL} "
                 "FROM document_facts df JOIN atoms a ON a.atom_id = df.atom_id "
+                "JOIN documents d ON d.id = df.document_id "
                 "WHERE a.owner_user_id = :uid AND df.category = :ob "
                 "  AND df.obligation_date IS NOT NULL "
                 "  AND df.obligation_date >= :min_date AND df.obligation_date <= :max_date "
@@ -328,7 +350,8 @@ class ObligationDeadlineNotifier:
             if not due:
                 continue
             try:
-                await self._notify_document(notifier_svc, user_id, document_id, due, report)
+                await self._notify_document(
+                    notifier_svc, user_id, document_id, due, report, document_name=group[0][7])
                 await self._record_all(user_id, [(it["fact_id"], it["milestone"]) for it in due])
                 acks.update((it["fact_id"], it["milestone"]) for it in due)
             except Exception as e:  # one bad document must not abort the user
@@ -340,10 +363,11 @@ class ObligationDeadlineNotifier:
 
     async def _notify_document(
         self, notifier_svc: NotificationService, user_id: int, document_id: int,
-        due: list[dict[str, Any]], report: NotifyReport,
+        due: list[dict[str, Any]], report: NotifyReport, *, document_name: str = "",
     ) -> None:
         """ONE reminder for the due obligations of one document. A single one
         keeps the per-obligation message and payload it always had."""
+        spoken = None
         if len(due) == 1:
             it = due[0]
             title, body, urgency = _build_message(
@@ -359,7 +383,7 @@ class ObligationDeadlineNotifier:
                 "obligation_date": it["ob_date"].isoformat(),
             }
         else:
-            title, body, urgency = _build_bundle_message(due)
+            title, body, urgency, spoken = _build_bundle_message(due, document_name)
             # Content-free: ids, milestones and dates only.
             data = {
                 "document_id": document_id,
@@ -384,6 +408,8 @@ class ObligationDeadlineNotifier:
                 # lose those milestones for good (#1754).
                 dedup=False,
                 data=data,
+                # Spoken: the next deadline and the count, not a list.
+                tts_message=spoken,
             )
             report.notified += 1
         except ValueError as e:

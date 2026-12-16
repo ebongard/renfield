@@ -427,9 +427,10 @@ class TestOneReminderPerDocument:
             text("SELECT title, message, source_data FROM notifications WHERE target_user_id=:u"),
             {"u": owner.id})).first()
         assert title == "Fristen: 300 aus einem Dokument"
-        assert message.count("\n• ") == 300                       # every deadline listed
-        lines = message.split("\n")[1:]
-        assert lines[0].startswith("• „rate_000“ morgen fällig")    # by date
+        lines = message.split("\n")
+        assert lines[1].startswith("• „rate_000“ morgen fällig")    # by date
+        assert message.count("\n• ") == 3                         # the next three named ...
+        assert lines[4] == "und 297 weitere Fristen in „d.pdf“ — alle in der Fristen-Ansicht."
         # Content-free payload: ids, milestones, dates -- no kind, no text.
         assert data["document_id"] == doc_id and data["obligation_count"] == 300
         assert sorted(data["document_fact_ids"]) == sorted(fact_ids)
@@ -464,3 +465,55 @@ class TestOneReminderPerDocument:
             {"u": owner.id})).first()
         assert title == "Frist: rate_000"
         assert data["document_fact_id"] == near and data["milestone"] == "3d"
+
+
+class TestBundleLinkAndSpokenForm:
+    async def test_the_bell_links_a_bundle_to_the_deadlines_view(self, pg_db_session, monkeypatch):
+        from api.routes.notifications import _notification_link
+        from models.database import Notification
+
+        _commit_as_flush(pg_db_session, monkeypatch)
+        owner = await _make_user(pg_db_session, "ob_link")
+        _doc, ids = await _mk_document_obligations(
+            pg_db_session, owner, [TODAY + dt.timedelta(days=d) for d in (5, 2, 9, 11)])
+        await ObligationDeadlineNotifier(pg_db_session).run_for_user(owner.id, today=TODAY)
+        n = (await pg_db_session.execute(
+            Notification.__table__.select().where(Notification.target_user_id == owner.id))).first()
+        assert _notification_link(n) == f"/brain/fristen#frist-{ids[1]}"   # the next deadline
+
+    async def test_a_single_reminder_gets_no_link(self, pg_db_session, monkeypatch):
+        """Negative control: a single obligation's reminder is unchanged, bell included."""
+        from api.routes.notifications import _notification_link
+        from models.database import Notification
+
+        _commit_as_flush(pg_db_session, monkeypatch)
+        owner = await _make_user(pg_db_session, "ob_nolink")
+        await _mk_obligation(pg_db_session, owner, ob_date=TODAY + dt.timedelta(days=2))
+        await ObligationDeadlineNotifier(pg_db_session).run_for_user(owner.id, today=TODAY)
+        n = (await pg_db_session.execute(
+            Notification.__table__.select().where(Notification.target_user_id == owner.id))).first()
+        assert _notification_link(n) is None
+
+    async def test_tts_speaks_the_short_form_of_a_long_bundle(self, pg_db_session, monkeypatch):
+        """Spoken: the next deadline and the count; the stored message is the
+        written one. Three or fewer: no short form (spoken as before)."""
+        _commit_as_flush(pg_db_session, monkeypatch)
+        spoken: list[str | None] = []
+
+        async def _deliver(self, notification, tts=True):
+            spoken.append(getattr(notification, "tts_message", None))
+            return []
+
+        monkeypatch.setattr(NotificationService, "_deliver", _deliver)
+        owner = await _make_user(pg_db_session, "ob_tts")
+        await _mk_document_obligations(pg_db_session, owner, [TODAY + dt.timedelta(days=2)] * 13)
+        await _mk_document_obligations(pg_db_session, owner, [TODAY + dt.timedelta(days=3)] * 3, kind="kurz")
+        await ObligationDeadlineNotifier(pg_db_session).run_for_user(owner.id, today=TODAY)
+        assert spoken == [
+            "Nächste Frist: „rate_000“ in 2 Tagen fällig (08.06.2026) … und 12 weitere Fristen.",
+            None,
+        ]
+        stored = (await pg_db_session.execute(
+            text("SELECT message FROM notifications WHERE target_user_id=:u ORDER BY id"),
+            {"u": owner.id})).scalars().all()
+        assert "Nächste Frist" not in stored[0] and "weitere Fristen in" in stored[0]

@@ -39,9 +39,12 @@ Loaded only when an `obligation_*` service is read. Long form: `docs/OBLIGATION_
   row. The ISO week is in the title so the reader can tell two weeks' digests apart.
 
 ## Bundled per document — `services/obligation_bundles.py` (#1742)
-- Notifier: ONE reminder per document and scan for the obligations that reached a new milestone (by date, all
-  listed); the ledger stays per `(fact, user, milestone)`. One due obligation = the old message + payload. Bundle
-  payload content-free (ids, milestones, dates, count). Digest: ONE entry per document, `_MAX_LISTED` counts entries.
+- Notifier: ONE reminder per document and scan for the obligations that reached a new milestone; the ledger stays
+  per `(fact, user, milestone)`. It NAMES the next `NAMED_PER_DOCUMENT` (3) by date, then "und N weitere Fristen in
+  <display name>" — a display choice: the payload (content-free: ids, milestones, dates, count) carries ALL. ≤3 read
+  as before; one = the old message + payload byte-identical. TTS gets `tts_message` (transient, never stored): the
+  next one + count. Bell link `/brain/fristen#frist-<next id>` built in `_notification_link` from the payload ids.
+- Digest: ONE entry per document, same shape (next three + "N weitere in …"); `_MAX_LISTED` counts entries.
 - Calendar: an AUTO-INGESTED document (`AUTO_INGEST_SQL`: `source = folder_ingest` or an `email_ingest_log` row for it
   or its split parent — email ingest sets no source) gets ONE event, on its earliest open deadline's ledger row; the
   next takes over when that one is confirmed / out of window. Self-uploads: one event per obligation, unchanged.

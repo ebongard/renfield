@@ -324,7 +324,9 @@ class TestOneEntryPerDocument:
         msg = (await _digest_notifs(pg_db_session, owner.id))[0]
         bullets = [line for line in msg.split("\n") if line.startswith("• ")]
         assert len(bullets) == 4                                 # not buried: k0..k2 still named
-        assert bullets[0].startswith("• 300 Fristen aus einem Dokument:")
+        assert bullets[0].startswith("• 300 Fristen aus einem Dokument: „rate_0“ am ")
+        assert bullets[0].endswith(" und 297 weitere in „d.pdf“")         # next three + the count
+        assert bullets[0].count("„rate_") == 3
         assert [b[:8] for b in bullets[1:]] == ["• „k0“ a", "• „k1“ a", "• „k2“ a"]
 
     async def test_separate_documents_stay_separate_entries(self, pg_db_session, monkeypatch):
