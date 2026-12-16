@@ -343,7 +343,8 @@ history, the tooling and the frontend wiring.
   Before (#1742 review), the session sat idle in a transaction for the whole extraction.
 - Every fact is fitted to its `document_facts` row before it is written (`fit_fact_columns`, in `_store_fact`): an
   amount `Numeric(14,2)` cannot hold (an IBAN or reference read as a sum) is dropped and the fact kept
-  (`amount_out_of_range`), a string longer than its column is cut (`column_clipped`); both counted in
+  (`amount_out_of_range`), a string longer than its column is cut (`column_clipped`), a NUL character (Postgres
+  refuses it in text) is removed from every string field (`nul_stripped`); all counted in
   `HOOK_COUNTERS`, INFO line without content. Before, one such fact failed the flush and the document kept no facts.
 - A re-extraction whose LLM step failed (`SchichtAResult.error`: outage / timeout) holds only the deterministic
   subset. Since 2026-10-31 the hook then KEEPS the prior fact set, generated title and document date (WARNING

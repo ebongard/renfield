@@ -839,3 +839,31 @@ async def test_a_document_made_private_during_the_extraction_gets_private_facts(
         fact_tiers = (await conn.execute(text(
             "SELECT circle_tier FROM document_facts WHERE document_id = :d"), {"d": did})).scalars().all()
     assert len(fact_tiers) == 2 and set(fact_tiers) == {0}
+
+
+@pytest.mark.postgres
+@pytest.mark.asyncio
+async def test_a_nul_in_a_fact_keeps_every_fact(
+    pg_async_engine, _patch_extractor, _wire_session, monkeypatch
+):
+    """Postgres refuses NUL in text; before, that one fact failed the flush and
+    the document kept NO facts."""
+    from services import schicht_a_extractor as mod
+
+    result = _two_facts()
+    result.facts.append(ExtractedFact(
+        category="universal", kind="issuer", value="Stadt\x00werke", excerpt="Stadt\x00werke GmbH",
+        source="llm",
+    ))
+    monkeypatch.setattr(mod.SchichtAExtractor, "extract", AsyncMock(return_value=result))
+    before = mod.HOOK_COUNTERS["nul_stripped"]
+    uid, did = await _seed_user_and_doc(pg_async_engine)
+    await schicht_a_post_document_ingest_hook([], document_id=did, user_id=uid,
+                                              field_text="some field text")
+    assert await _count_facts(pg_async_engine, did) == 3
+    assert mod.HOOK_COUNTERS["nul_stripped"] == before + 1
+    async with pg_async_engine.connect() as conn:
+        row = (await conn.execute(text(
+            "SELECT value, excerpt FROM document_facts WHERE document_id = :d AND kind = 'issuer'"),
+            {"d": did})).one()
+    assert row.value == "Stadtwerke" and row.excerpt == "Stadtwerke GmbH"

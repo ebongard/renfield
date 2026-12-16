@@ -1489,6 +1489,9 @@ def _warn_no_facts(document_id: int, error: str | None, n_chars: int) -> None:
 _AMOUNT_LIMIT = Decimal(10) ** 12           # Numeric(14, 2): 12 digits before the point
 _AMOUNT_STEP = Decimal("0.01")
 _STRING_LIMITS = {"category": 16, "kind": 32, "amount_currency": 8, "payment_method": 16, "source": 16}
+# Every text column of the row: Postgres refuses NUL (\x00) in text.
+_STRING_FIELDS = ("category", "kind", "value", "normalized_value", "excerpt",
+                  "amount_currency", "payment_method", "source")
 
 
 def fit_fact_columns(fact: ExtractedFact) -> tuple[ExtractedFact, list[str]]:
@@ -1498,9 +1501,17 @@ def fit_fact_columns(fact: ExtractedFact) -> tuple[ExtractedFact, list[str]]:
     or not a finite number) is dropped -- the fact stays, without an amount
     (``amount_out_of_range``). A string longer than its column is cut to it
     (``column_clipped``; the extractor already clips, this is the backstop).
+    A NUL character (OCR debris; Postgres refuses it in text) is removed from
+    every string (``nul_stripped``, once per fact).
     Pure; the returned fact is a copy when anything changed."""
     update: dict[str, Any] = {}
     reasons: list[str] = []
+    for name in _STRING_FIELDS:
+        value = getattr(fact, name)
+        if isinstance(value, str) and "\x00" in value:
+            update[name] = value.replace("\x00", "")
+    if update:
+        reasons.append("nul_stripped")
     amount = fact.amount_value
     if amount is not None:
         try:
@@ -1511,7 +1522,7 @@ def fit_fact_columns(fact: ExtractedFact) -> tuple[ExtractedFact, list[str]]:
             update["amount_value"] = None
             reasons.append("amount_out_of_range")
     for name, limit in _STRING_LIMITS.items():
-        value = getattr(fact, name)
+        value = update.get(name, getattr(fact, name))
         if isinstance(value, str) and len(value) > limit:
             update[name] = value[:limit]
             reasons.append("column_clipped")

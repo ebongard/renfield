@@ -654,6 +654,33 @@ class TestFitFactColumns:
         assert (reasons == []) is fits
 
     @pytest.mark.unit
+    @pytest.mark.parametrize("field", ["value", "normalized_value", "excerpt", "kind", "category",
+                                       "amount_currency", "payment_method", "source"])
+    def test_a_nul_is_stripped_from_every_string(self, field):
+        """Postgres refuses NUL in text; one such fact failed the whole flush."""
+        from services.schicht_a_extractor import fit_fact_columns
+
+        clean = self._fact(**{field: "ab"})
+        fitted, reasons = fit_fact_columns(self._fact(**{field: "a\x00b"}))
+        assert getattr(fitted, field) == getattr(clean, field) == "ab"
+        assert reasons == ["nul_stripped"]
+
+    @pytest.mark.unit
+    def test_a_nul_is_stripped_before_the_column_clip(self):
+        from services.schicht_a_extractor import fit_fact_columns
+
+        fitted, reasons = fit_fact_columns(self._fact(kind="\x00" * 5 + "k" * 30))
+        assert fitted.kind == "k" * 30 and reasons == ["nul_stripped"]
+
+    @pytest.mark.unit
+    def test_a_clean_fact_is_returned_unchanged(self):
+        from services.schicht_a_extractor import fit_fact_columns
+
+        fact = self._fact(excerpt="Betrag 12,00 EUR")
+        fitted, reasons = fit_fact_columns(fact)
+        assert fitted is fact and reasons == []
+
+    @pytest.mark.unit
     def test_an_over_long_string_is_cut_to_its_column(self):
         from services.schicht_a_extractor import fit_fact_columns
 
