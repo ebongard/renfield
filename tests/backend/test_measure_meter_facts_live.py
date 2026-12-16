@@ -111,7 +111,7 @@ class TestOutputRule:
                        "2024", "2025", "31.12", "77123"):
             assert digits not in report, digits
         # ... and it is not empty-handed: the counts are there
-        assert "doc=1 rep=1 group=A len=0-12k prompt_lang=other lang=other windows=2 failed=0 sec=2" in report
+        assert "doc=1 rep=1 group=A len=0-12k prompt_lang=other lang=other windows=2 failed=0 window_size_fallback=0 sec=2" in report
         assert "| new error=KeyError new_facts=6 new_obligations=1" in report
         assert "| meters meters=1 readings=1 norm=1 no_norm=0 reading_ambiguous=1" in report
         assert "reading_other=2" in report
@@ -848,3 +848,17 @@ class TestGroundingReport:
         assert "ungrounded_value_no_excerpt=2" in report and "meter_ungrounded=2" in report
         assert "zaehlerstand=0/2" in report and "betrag=1/0" in report
         assert MARK not in report                            # the model's label is never printed
+
+
+class TestWindowSizeReport:
+    def test_a_fallback_window_size_is_counted_per_document(self):
+        async def extract(_body, _lang):
+            return _arm([_fact("gesamtbetrag", "1")], window_size_fallback=1)
+
+        report = _run([live.Doc(group="A", chars=8, text="Text")], extract)
+        assert "window_size_fallback=1" in report
+
+    def test_the_window_size_line_is_integers_only(self):
+        lines: list[str] = []
+        live.Out(lines.append).line("window-size", ("window_chars", 47_500), ("window_size_fallback", 0))
+        assert lines == ["window-size window_chars=47500 window_size_fallback=0\n"]

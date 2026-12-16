@@ -199,7 +199,7 @@ async def run_current(case: dict, text: str, recorder) -> dict:
     return {"facts": facts, "error": error, "calls": len(recorder.calls),
             "seconds": recorder.latency, "language": run.document_language,
             "failed_windows": run.failed_windows, "stalled_windows": run.stalled_windows,
-            "chars_read": run.chars_read,
+            "window_chars": run.window_chars, "window_size_fallback": run.window_size_fallback,
             "duplicates": run.duplicates, "kept": len(facts),
             "dropped_ungrounded": dict(run.dropped_ungrounded),
             "reading_parts_dropped": dict(run.reading_parts_dropped),
@@ -225,7 +225,7 @@ async def run_baseline(case: dict, text: str, recorder, baseline: dict) -> dict:
     model = settings.schicht_a_extraction_model or settings.ollama_chat_model or settings.ollama_model
     prompt_manager.get = old_prompt
     try:
-        payload = await extractor._call_llm(text[:S._MAX_DOC_CHARS], lang=case["prompt_lang"], model=model)
+        payload = await extractor._call_llm(text[:S._FALLBACK_WINDOW_CHARS], lang=case["prompt_lang"], model=model)
         facts, error = S._facts_from_payload(payload), None
     except Exception as exc:
         facts, error = [], f"{type(exc).__name__}: {exc}"
@@ -289,11 +289,10 @@ async def main() -> int:
     if args.dry_run:
         for index, case in enumerate(cases):
             text = build_text(case)
-            windows, read = split_windows(text, size=S._MAX_DOC_CHARS,
-                                          overlap=S._WINDOW_OVERLAP_CHARS, max_windows=S._MAX_WINDOWS)
+            windows = split_windows(text, size=S._FALLBACK_WINDOW_CHARS)
             run = await run_current(case, text, recorder)
             print(f"{case['id']}: {len(text)} chars, {len(windows)} window(s) "
-                  f"{[len(w) for w in windows]}, {read} read, {run['calls']} call(s) "
+                  f"{[len(w) for w in windows]} at the fallback size, {run['calls']} call(s) "
                   f"-- expects {len(case['expect']['meters'])} meter(s), "
                   f"{len(case['expect']['readings'])} reading(s), "
                   f"{len(case.get('keep', []))} non-meter famil(ies) to keep")
@@ -360,8 +359,9 @@ async def main() -> int:
                              f"{current['dropped_ungrounded']} entries, "
                              f"{current['reading_parts_dropped']} reading parts "
                              f"(kept {current['kept']})")
-            if current["chars_read"] < len(text):
-                notes.append(f"{case['id']} rep {rep}: only {current['chars_read']} of {len(text)} chars read")
+            if current["window_size_fallback"]:
+                notes.append(f"{case['id']} rep {rep}: the server stated no context; windows of "
+                             f"{current['window_chars']} chars (fallback)")
             jobs.append({
                 "case": case["id"], "rep": rep, "chars": len(text), "verdict": verdict,
                 "current": {**{k: v for k, v in current.items() if k != "facts"},

@@ -577,7 +577,7 @@ def _windowed_partial(*, with_identifier: bool = True) -> SchichtAResult:
     if with_identifier:
         facts.insert(0, _two_facts().facts[0])
     return SchichtAResult(facts=facts, error="llm_extraction_partial",
-                          windows=3, failed_windows=1, chars=30_000, chars_read=30_000)
+                          windows=3, failed_windows=1, chars=30_000)
 
 
 @pytest.mark.postgres
@@ -676,19 +676,18 @@ async def test_reindex_with_every_window_answering_replaces_the_facts(
 
 @pytest.mark.postgres
 @pytest.mark.asyncio
-async def test_hook_names_the_document_whose_text_exceeds_the_window_bound(
+async def test_a_long_text_has_no_window_bound_and_no_not_read_warning(
     pg_async_engine, _patch_extractor, _wire_session, monkeypatch
 ):
-    """No window failed, but the text is longer than the windows may read: the
-    facts are stored (the set is what the bound allows) and the document is
-    named with how much of it was read."""
+    """Every window is read (no bound on the number of windows): a text of
+    20 windows that all answered is stored and logs no 'NOT fully read'."""
     from unittest.mock import patch
 
     from services import schicht_a_extractor as mod
 
-    bounded = _two_facts()
-    bounded.windows, bounded.chars, bounded.chars_read = 8, 120_000, 85_500
-    monkeypatch.setattr(mod.SchichtAExtractor, "extract", AsyncMock(return_value=bounded))
+    long_read = _two_facts()
+    long_read.windows, long_read.chars = 20, 240_000
+    monkeypatch.setattr(mod.SchichtAExtractor, "extract", AsyncMock(return_value=long_read))
     uid, did = await _seed_user_and_doc(pg_async_engine)
 
     with patch("services.schicht_a_extractor.logger") as mock_logger:
@@ -696,6 +695,4 @@ async def test_hook_names_the_document_whose_text_exceeds_the_window_bound(
                                                   field_text="some field text")
 
     assert await _count_facts(pg_async_engine, did) == 2
-    msg = _warnings(mock_logger)
-    assert f"doc {did} NOT fully read: 85500 of 120000 characters in 8 windows" in msg
-    assert "some field text" not in msg
+    assert "NOT fully read" not in _warnings(mock_logger)

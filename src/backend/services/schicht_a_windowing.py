@@ -6,12 +6,14 @@ behind that. A long text is now read in overlapping windows, one model call
 each, strictly one after the other (the model server is shared — no fan-out).
 
 Pure on purpose (no database, no model, no settings): the extractor passes the
-sizes in, and the facts are duck-typed on the attributes of
+window size in (derived here from the model server's context, which the
+extractor asks for), and the facts are duck-typed on the attributes of
 ``ExtractedFact`` (``category``, ``kind``, ``value``, ``normalized_value``,
 ``obligation_date``, ``amount_value``, ``legal_gate``).
 """
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
@@ -24,66 +26,134 @@ _OBLIGATION = "obligation"
 
 
 # ---------------------------------------------------------------------------
+# Window size from the model's context
+# ---------------------------------------------------------------------------
+
+# Characters per token, on the LOW side (OCR text, numbers, tables tokenize
+# densely): a low value overestimates the prompt and underestimates the window,
+# so a window always fits the slot.
+CHARS_PER_TOKEN = 2.5
+# The answer gets half of what the prompt leaves, and never less than this: a
+# rich bill's answer (hundreds of entries) must fit without a length cap.
+MIN_ANSWER_TOKENS = 8_192
+# A context too small for even this much text still reads the whole document,
+# in windows of this size (and the operator sees the size in the log).
+MIN_WINDOW_CHARS = 2_000
+
+
+def window_chars_for_context(context_tokens: int, prompt_chars: int) -> int:
+    """Window size in characters for one model slot of ``context_tokens``,
+    after the prompt without the document (``prompt_chars``) and room for the
+    answer."""
+    available = context_tokens - math.ceil(prompt_chars / CHARS_PER_TOKEN)
+    answer = max(MIN_ANSWER_TOKENS, available // 2)
+    return max(MIN_WINDOW_CHARS, int((available - answer) * CHARS_PER_TOKEN))
+
+
+def _positive_int(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
+def slot_context_from_props(props: Any) -> int | None:
+    """The context of ONE slot from llama-server's ``/props``: the per-slot
+    ``default_generation_settings.n_ctx``, else the server's ``n_ctx`` divided
+    by ``total_slots``; None when it says neither."""
+    if not isinstance(props, dict):
+        return None
+    settings = props.get("default_generation_settings")
+    if isinstance(settings, dict):
+        per_slot = _positive_int(settings.get("n_ctx"))
+        if per_slot:
+            return per_slot
+    total = _positive_int(props.get("n_ctx"))
+    if total is None:
+        return None
+    return total // (_positive_int(props.get("total_slots")) or 1)
+
+
+def num_ctx_from_show(show: Any) -> int | None:
+    """The ``num_ctx`` an Ollama model runs with, from ``/api/show``'s
+    ``parameters`` (``num_ctx 32768`` on a line); None when it sets none."""
+    if not isinstance(show, dict) or not isinstance(show.get("parameters"), str):
+        return None
+    for line in show["parameters"].splitlines():
+        key, _, value = line.strip().partition(" ")
+        if key == "num_ctx":
+            return _positive_int(value.strip())
+    return None
+
+
+# ---------------------------------------------------------------------------
 # Splitting
 # ---------------------------------------------------------------------------
 
 
-def _cut_back(text: str, start: int, hard_end: int, slack: int) -> int:
-    """The end of a window: the last paragraph break, else line break, else
-    blank within ``slack`` characters before ``hard_end``; else ``hard_end``."""
-    floor = max(start + 1, hard_end - slack)
-    for mark in ("\n\n", "\n", " "):
-        found = text.rfind(mark, floor, hard_end)
-        if found >= 0:
-            return found + len(mark)
+def _window_end(text: str, start: int, size: int) -> int:
+    """Where a window starting at ``start`` ends: at the last paragraph break
+    in its second half, else at its last line break, else at the last blank
+    in its second half; only a single line longer than the window is cut
+    inside a word. A line is never split while a line break is in reach."""
+    hard_end = start + size
+    if hard_end >= len(text):
+        return len(text)
+    half = start + size // 2
+    found = text.rfind("\n\n", half, hard_end)
+    if found >= 0:
+        return found + 2
+    found = text.rfind("\n", start + 1, hard_end)
+    if found >= 0:
+        return found + 1
+    found = text.rfind(" ", half, hard_end)
+    if found >= 0:
+        return found + 1
     return hard_end
 
 
-def _line_start(text: str, lo: int, hi: int) -> int:
-    """The first line start in ``[lo, hi)``; ``lo`` when there is none."""
-    found = text.find("\n", lo, hi)
-    return found + 1 if found >= 0 and found + 1 < hi else lo
+def _next_start(text: str, start: int, end: int) -> int:
+    """Where the next window starts: at the beginning of the LAST complete
+    paragraph (a table block, a heading with its row) of this window, so it
+    is read again with what follows; a paragraph longer than half the window
+    gives way to the last line; a window without any line break overlaps
+    nothing. Always after ``start``, so the windows progress."""
+    floor = start + (end - start) // 2
+    found = text.rfind("\n\n", floor, end - 2)
+    if found >= 0:
+        return found + 2
+    found = text.rfind("\n", floor, end - 1)
+    if found >= 0:
+        return found + 1
+    return end
 
 
-def split_windows(
-    text: str, *, size: int, overlap: int, max_windows: int,
-) -> tuple[list[str], int]:
-    """``(windows, characters covered)``.
+def split_windows(text: str, *, size: int) -> list[str]:
+    """The windows of a text, which together cover ALL of it.
 
     A text of at most ``size`` characters is ONE window: the text itself. A
-    longer one is cut into windows of at most ``size`` characters; each ends at
-    a paragraph or line boundary where one lies in its last ``size // 8``
-    characters, and the next one starts about ``overlap`` characters before
-    that end, at a line start. Consecutive windows never leave a gap. At most
-    ``max_windows`` are returned; ``characters covered`` is then smaller than
-    ``len(text)`` and the caller says so — the rest is not read.
-
-    Guaranteed reach of ``n`` windows: the first ends no earlier than
-    ``size - size // 8``, every further one adds more than
-    ``size - size // 8 - overlap`` — see :func:`min_chars_covered`.
+    longer one is cut into windows of at most ``size`` characters, each ending
+    at a paragraph or line boundary (:func:`_window_end`); the next one starts
+    at the beginning of the last paragraph or line of the previous one
+    (:func:`_next_start`) — the overlap is that boundary context, not a fixed
+    number of characters. There is no bound on the number of windows: the whole
+    text is read, one window after the other.
     """
-    slack = size // 8
-    if size <= 0 or max_windows <= 0 or overlap < 0 or overlap + slack >= size:
-        raise ValueError("window size must exceed overlap plus the boundary slack")
+    if size <= 0:
+        raise ValueError("window size must be positive")
     if len(text) <= size:
-        return [text], len(text)
+        return [text]
     windows: list[str] = []
-    start = end = 0
-    while len(windows) < max_windows:
-        hard_end = min(start + size, len(text))
-        end = hard_end if hard_end == len(text) else _cut_back(text, start, hard_end, slack)
+    start = 0
+    while True:
+        end = _window_end(text, start, size)
         windows.append(text[start:end])
         if end >= len(text):
-            break
-        start = _line_start(text, end - overlap, end)
-    return windows, end
-
-
-def min_chars_covered(*, size: int, overlap: int, max_windows: int) -> int:
-    """What ``max_windows`` windows read at the very least — when every boundary
-    search gives up its whole slack and every overlap is the full one."""
-    slack = size // 8
-    return (size - slack + 1) + (max_windows - 1) * (size - slack - overlap + 1)
+            return windows
+        start = _next_start(text, start, end)
 
 
 # ---------------------------------------------------------------------------

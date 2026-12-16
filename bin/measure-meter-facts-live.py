@@ -191,7 +191,7 @@ STORED_LINE = (
     "new_ids", "new_ids_grounded", "new_ids_alnum_stored",
 )
 VERDICT_LINE = ("new_below_old", "new_below_stored", "new_empty_old_not", "new_under_half_old", "lang_mismatch")
-RUN_LINE = ("windows", "failed", "sec", "sec_max")
+RUN_LINE = ("windows", "failed", "window_size_fallback", "sec", "sec_max")
 # Grounding (services/fact_grounding.py): model entries of the new arm not kept
 # because the text does not hold them, by reason; meter-reading parts removed.
 DROP_REASONS = ("ungrounded_value_and_excerpt", "ungrounded_value_no_excerpt")
@@ -203,7 +203,7 @@ DECIDES = ("ungrounded_meters", "ungrounded_readings", "new_below_old", "new_emp
 KEYS = (
     "doc", "group", "len", "lang", "prompt_lang", "error", "documents", "selected", "candidates", "not_run",
     "windows_used", "budget", "limit", "seed", "rep", "reps", "runs", "requested", "matches", "pages",
-    "proc_sec", *SUMMED,
+    "proc_sec", "window_chars", *SUMMED,
 )
 WORDS = (
     "none", "other", "total", "overall", "dry-run", "families", "stored-old-new", "DECIDES", "empty-text",
@@ -211,7 +211,7 @@ WORDS = (
     "nothing-was-called", "done", "at-load", "at-selection", "at-run", "new", "old", "like-for-like",
     "stored-meters", "verdict", "per-rep", "reps-new-below-old", "reps-new-above-old",
     "file", "file-missing", "processor-ok", "processor-failed", "at-files", *PROCESSOR_ERRORS,
-    "grounding", "dropped-by-family", "value_and_excerpt-no_excerpt",
+    "grounding", "dropped-by-family", "value_and_excerpt-no_excerpt", "window-size",
 )
 FIXED = frozenset(HEADER + FILE_HEADER + KEYS + WORDS + FAMILIES + BUCKETS + GROUPS) | LANGUAGES
 
@@ -459,6 +459,7 @@ class Arm:
     language: Any = None
     reasons: dict = field(default_factory=dict)     # the extractor's `reading_*` / `read_with_*` counters
     stalled: int = 0                                # windows whose answer looped and was stopped
+    window_size_fallback: int = 0                   # 1 = the server stated no context
     dropped: list = field(default_factory=list)     # (reason, category, kind) not admitted by grounding
     parts_dropped: dict = field(default_factory=dict)   # meter_ungrounded / unit_ungrounded -> count
 
@@ -529,6 +530,7 @@ def measure(text: str, new: Arm, old: Arm, stored: list) -> dict[str, Any]:
 
     row: dict[str, Any] = {
         "windows": int(new.windows), "failed": int(new.failed_windows),
+        "window_size_fallback": int(new.window_size_fallback),
         "sec": round(sum(seconds)), "sec_max": round(max(seconds, default=0.0)),
         "meters": len(meter_ids),
         "readings": len(reading_facts),
@@ -908,6 +910,7 @@ async def _extract(text_: str, lang: str) -> Arm:
     return Arm(facts=facts, calls=client.calls, error=error, windows=last.windows,
                failed_windows=last.failed_windows, language=last.document_language,
                stalled=getattr(last, "stalled_windows", 0),
+               window_size_fallback=int(getattr(last, "window_size_fallback", 0)),
                dropped=list(getattr(last, "dropped_entries", []) or []),
                parts_dropped=dict(getattr(last, "reading_parts_dropped", {}) or {}),
                reasons={**(getattr(last, "unreadable_readings", {}) or {}),
@@ -934,7 +937,7 @@ def make_baseline(prompts: dict):
         facts, error = [], None
         prompt_manager.get = old_prompt
         try:
-            payload = await extractor._call_llm(text_[:S._MAX_DOC_CHARS], lang=lang, model=model)
+            payload = await extractor._call_llm(text_[:S._FALLBACK_WINDOW_CHARS], lang=lang, model=model)
             facts = S._facts_from_payload(payload)
         except Exception as exc:
             error = error_class(exc)
@@ -946,12 +949,25 @@ def make_baseline(prompts: dict):
     return baseline
 
 
-def _count_windows(text_: str) -> int:
+async def window_counter(out: Out, *, probe: bool):
+    """`count_windows(text)` for the script's own call budget, at the window
+    size the extractor will use (asked once; the extractor asks again per
+    document and counts a fallback itself). Prints the size: an integer."""
     from services import schicht_a_extractor as S
     from services.schicht_a_windowing import split_windows
 
-    return len(split_windows(text_, size=S._MAX_DOC_CHARS, overlap=S._WINDOW_OVERLAP_CHARS,
-                             max_windows=S._MAX_WINDOWS)[0])
+    size, fallback = S._FALLBACK_WINDOW_CHARS, True
+    if probe:
+        _S, _client, extractor = _counting_extractor()
+        size, fallback = await extractor._window_chars(_model_name(), lang="de")
+    out.line("window-size", ("window_chars", size), ("window_size_fallback", int(fallback)))
+    return lambda text_: len(split_windows(text_, size=size))
+
+
+def _model_name() -> str:
+    from utils.config import settings
+
+    return settings.schicht_a_extraction_model or settings.ollama_chat_model or settings.ollama_model
 
 
 async def main() -> int:
@@ -995,9 +1011,10 @@ async def main() -> int:
             forbid_sessions()
             process, detect = _processor_and_detect()
             drop_log_sinks()
+            count_windows = await window_counter(out, probe=not args.dry_run)
             await run_files(out, args.files_dir, names or [], process=process, detect=detect,
                             extract=_extract, baseline=make_baseline(prompts),
-                            max_windows_total=args.max_windows_total, count_windows=_count_windows,
+                            max_windows_total=args.max_windows_total, count_windows=count_windows,
                             reps=args.reps, dry_run=args.dry_run)
             return 0
         total, chosen, docs, matches = await load(limit=args.limit, seed=args.seed,
@@ -1014,8 +1031,9 @@ async def main() -> int:
             out.line("dry-run", "nothing-was-called")
             return 0
         stage = "at-run"
+        count_windows = await window_counter(out, probe=True)
         await run(docs, _extract, make_baseline(prompts), out,
-                  max_windows_total=args.max_windows_total, count_windows=_count_windows, reps=args.reps)
+                  max_windows_total=args.max_windows_total, count_windows=count_windows, reps=args.reps)
         return 0
     except BaseException as exc:
         out.line("run-failed", stage, ("error", error_class(exc)))

@@ -5,19 +5,29 @@ of ``ExtractedFact``. All values are synthetic.
 """
 from datetime import date
 from decimal import Decimal
+from itertools import pairwise
 from types import SimpleNamespace
 
 import pytest
 
-from services.schicht_a_windowing import merge_window_facts, min_chars_covered, split_windows
+from services.schicht_a_windowing import (
+    CHARS_PER_TOKEN,
+    MIN_ANSWER_TOKENS,
+    MIN_WINDOW_CHARS,
+    merge_window_facts,
+    num_ctx_from_show,
+    slot_context_from_props,
+    split_windows,
+    window_chars_for_context,
+)
 
 pytestmark = [pytest.mark.unit]
 
-SIZE, OVERLAP = 1000, 120
+SIZE = 1000
 
 
-def _split(text, max_windows=1000, size=SIZE, overlap=OVERLAP):
-    return split_windows(text, size=size, overlap=overlap, max_windows=max_windows)
+def _split(text, size=SIZE):
+    return split_windows(text, size=size)
 
 
 def _lines(n, width=39):
@@ -44,100 +54,102 @@ class TestSplitWindows:
     @pytest.mark.parametrize("length", [0, 1, SIZE - 1, SIZE])
     def test_text_within_one_window_is_one_window_unchanged(self, length):
         text = ("ab\n" * SIZE)[:length]
-        assert _split(text) == ([text], length)
+        assert _split(text) == [text]
 
     def test_one_character_more_is_two_windows(self):
         """Negative control for the boundary above."""
         text = _lines(40)[:SIZE + 1]
-        windows, covered = _split(text)
-        assert len(windows) == 2 and covered == len(text)
+        assert len(_split(text)) == 2
 
-    def test_windows_cover_the_text_without_a_gap_and_overlap(self):
-        text = _lines(200)
-        windows, covered = _split(text)
-        assert covered == len(text) and len(windows) > 3
+    def test_windows_cover_the_whole_text_without_a_gap(self):
+        text = _lines(2000)                                  # ~ 90 windows: no bound on their number
+        windows = _split(text)
+        assert len(windows) > 50
         offsets = _offsets(text, windows)
-        assert offsets[0] == 0
-        assert offsets[-1] + len(windows[-1]) == len(text)
+        assert offsets[0] == 0 and offsets[-1] + len(windows[-1]) == len(text)
         for i in range(1, len(windows)):
             previous_end = offsets[i - 1] + len(windows[i - 1])
             assert offsets[i] < previous_end                       # overlap, never a gap
-            assert previous_end - offsets[i] <= OVERLAP
             assert offsets[i] > offsets[i - 1]                     # progress
         assert all(len(w) <= SIZE for w in windows)
 
-    def test_windows_end_at_a_paragraph_and_start_at_a_line(self):
+    def test_the_overlap_is_the_last_paragraph_of_the_previous_window(self):
         text = _lines(200)
-        windows, _ = _split(text)
-        for w in windows[:-1]:
-            assert w.endswith("\n\n")
-        for w in windows[1:]:
-            assert w.lstrip("\n").startswith("Zeile ")   # a line start (possibly a blank line)
+        windows = _split(text)
+        for previous, current in pairwise(windows):
+            last_paragraph = previous.rstrip("\n").split("\n\n")[-1]
+            assert current.startswith(last_paragraph)
 
-    def test_line_boundary_when_there_is_no_paragraph(self):
-        text = "".join(f"Zeile {i:04d} ".ljust(39, "x") + "\n" for i in range(100))
-        windows, covered = _split(text)
-        assert covered == len(text)
-        assert all(w.endswith("\n") for w in windows[:-1])
+    def test_windows_end_at_a_paragraph_and_start_at_a_line(self):
+        windows = _split(_lines(200))
+        assert all(w.endswith("\n\n") for w in windows[:-1])
         assert all(w.startswith("Zeile ") for w in windows[1:])
+
+    def test_a_cut_never_splits_a_line(self):
+        text = "".join(f"Zeile {i:04d} ".ljust(39 + i % 23, "x") + "\n" for i in range(400))
+        lines = set(text.split("\n"))
+        windows = _split(text)
+        assert all(w.endswith("\n") for w in windows[:-1])
+        assert all(line in lines for w in windows for line in w.split("\n"))
+
+    def test_a_long_paragraph_gives_way_to_the_last_line(self):
+        text = "".join(f"Zeile {i:04d} ".ljust(39, "x") + "\n" for i in range(100))   # no paragraph
+        windows = _split(text)
+        for previous, current in pairwise(windows):
+            assert current.startswith(previous.rstrip("\n").split("\n")[-1] + "\n")
 
     def test_text_without_any_boundary_is_cut_hard_and_still_covered(self):
         text = "x" * (SIZE * 3 + 17)
-        windows, covered = _split(text)
-        assert covered == len(text)
-        assert len(windows[0]) == SIZE
-        offsets = _offsets_by_length(windows)
-        assert offsets[-1] + len(windows[-1]) == len(text)
+        windows = _split(text)
+        assert "".join(windows) == text and len(windows[0]) == SIZE   # no line, so no overlap
 
     def test_every_line_of_the_text_is_whole_in_some_window(self):
-        """What the overlap is for: no line exists only as two halves."""
         text = _lines(200)
-        windows, _ = _split(text)
+        windows = _split(text)
         for line in text.split("\n"):
             if line:
                 assert any(line in w for w in windows), line
 
-    def test_window_bound_stops_and_reports_what_was_not_read(self):
-        text = _lines(400)
-        windows, covered = _split(text, max_windows=3)
-        assert len(windows) == 3
-        assert covered < len(text)
-        assert text[:covered].endswith(windows[-1])
-
-    def test_enough_windows_read_everything(self):
-        """Negative control for the bound."""
-        text = _lines(400)
-        _windows, covered = _split(text, max_windows=1000)
-        assert covered == len(text)
-
-    def test_production_sizes_reach_the_longest_measured_text_in_the_worst_case(self):
-        """12,000 / 1,500 / 8 windows. Worst case: every boundary search finds
-        its only line break right at the floor of its slack, every overlap is
-        the full one — 10,501 + 7 x 9,001 = 73,508 characters, not the 75,000
-        once claimed. Still beyond the longest text measured (~68,000)."""
-        floor = min_chars_covered(size=12_000, overlap=1_500, max_windows=8)
-        assert floor == 73_508 > 68_000
-        chars = ["y"] * 120_000
-        for k in range(12):                        # the only line break of each window, at its floor
-            chars[10_500 + k * 9_001] = "\n"
-        _windows, covered = split_windows("".join(chars), size=12_000, overlap=1_500, max_windows=8)
-        assert covered == floor                    # the bound is reached, so it is the minimum
-        friendly = "x" * 200_000                   # control: no boundary, nothing given up
-        assert split_windows(friendly, size=12_000, overlap=1_500, max_windows=8)[1] == 85_500
-
-    @pytest.mark.parametrize("size,overlap", [(1000, 900), (1000, 875), (0, 0), (100, -1)])
-    def test_impossible_sizes_are_refused(self, size, overlap):
+    @pytest.mark.parametrize("size", [0, -1])
+    def test_impossible_sizes_are_refused(self, size):
         with pytest.raises(ValueError):
-            split_windows("x" * 5000, size=size, overlap=overlap, max_windows=4)
+            split_windows("x" * 5000, size=size)
 
 
-def _offsets_by_length(windows):
-    """Offsets for a text without boundaries: every window starts ``OVERLAP`` before the last end."""
-    offsets, end = [0], len(windows[0])
-    for w in windows[1:]:
-        offsets.append(end - OVERLAP)
-        end = offsets[-1] + len(w)
-    return offsets
+class TestWindowSize:
+    def test_window_from_context_prompt_and_answer_room(self):
+        prompt_chars = 5_000                                   # 2,000 tokens
+        size = window_chars_for_context(65_536, prompt_chars)
+        available = 65_536 - 2_000
+        assert size == int((available - available // 2) * CHARS_PER_TOKEN)
+
+    def test_the_answer_keeps_its_minimum_room_on_a_small_context(self):
+        size = window_chars_for_context(16_384, 5_000)
+        assert size == int((16_384 - 2_000 - MIN_ANSWER_TOKENS) * CHARS_PER_TOKEN)
+
+    def test_a_tiny_context_still_reads_in_minimal_windows(self):
+        assert window_chars_for_context(4_096, 5_000) == MIN_WINDOW_CHARS
+
+    def test_a_larger_context_is_a_larger_window(self):
+        assert window_chars_for_context(65_536, 5_000) > window_chars_for_context(32_768, 5_000)
+
+    @pytest.mark.parametrize("props, expected", [
+        ({"default_generation_settings": {"n_ctx": 65_536}, "total_slots": 4}, 65_536),   # per slot
+        ({"n_ctx": 262_144, "total_slots": 4}, 65_536),                                     # total / slots
+        ({"n_ctx": 32_768}, 32_768),
+        ({"default_generation_settings": {"n_ctx": 0}, "n_ctx": 8_192, "total_slots": 2}, 4_096),
+        ({}, None), ({"n_ctx": "viel"}, None), ([], None), (None, None), ({"n_ctx": True}, None),
+    ])
+    def test_slot_context_from_props(self, props, expected):
+        assert slot_context_from_props(props) == expected
+
+    @pytest.mark.parametrize("show, expected", [
+        ({"parameters": "stop \"<|im_end|>\"\nnum_ctx                        32768\ntemperature 0.7"}, 32_768),
+        ({"parameters": "temperature 0.7"}, None),
+        ({}, None), ({"parameters": 5}, None), (None, None),
+    ])
+    def test_num_ctx_from_show(self, show, expected):
+        assert num_ctx_from_show(show) == expected
 
 
 # --------------------------------------------------------------------------

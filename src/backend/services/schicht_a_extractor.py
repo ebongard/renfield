@@ -57,12 +57,19 @@ from services.meter_facts import (
 )
 from services.prompt_manager import prompt_manager
 from services.schicht_a_stream import AnswerWatch
-from services.schicht_a_windowing import merge_window_facts, split_windows
+from services.schicht_a_windowing import (
+    merge_window_facts,
+    num_ctx_from_show,
+    slot_context_from_props,
+    split_windows,
+    window_chars_for_context,
+)
 from utils.config import settings
 from utils.llm_client import (
     extract_response_content,
     get_classification_chat_kwargs,
     get_default_client,
+    use_openai_for_tier,
 )
 from utils.log_safety import error_text_without_content
 
@@ -82,18 +89,18 @@ _LEGAL_GATE_KEYWORDS = (
 # suffix/infix ("Anklage", "Beklagte", "Preisrevision", "Verklagen").
 _LEGAL_GATE_RE = re.compile(r"\b(?:" + "|".join(_LEGAL_GATE_KEYWORDS) + r")")
 
-_MAX_DOC_CHARS = 12_000  # prompt budget of ONE model call = the window size
-# A longer text is read in overlapping windows, one call each, one after the
-# other (services/schicht_a_windowing.py). The overlap is what keeps a table row
-# with its heading, or a deadline with its sentence, whole in at least one
-# window: 1,500 characters are about 20 printed lines.
-_WINDOW_OVERLAP_CHARS = 1_500
-# Hard bound on the calls one document may cost the shared model server. Eight
-# windows read at least 73,508 characters (10,501 + 7 x 9,001: every boundary
-# search giving up its whole 1,500-character slack, every overlap the full one
-# — schicht_a_windowing.min_chars_covered); the longest household text measured
-# 2026-12 is ~68,000. Beyond it the text is NOT read, and the run says so.
-_MAX_WINDOWS = 8
+# The window size is derived from the context ONE slot of the model server
+# offers (llama-server /props, Ollama /api/show), minus the prompt and room for
+# the answer (schicht_a_windowing.window_chars_for_context). Only when the server
+# cannot tell is this used -- the size one call was proven with -- and the run
+# counts it (window_size_fallback). Every window is read, one after the other:
+# a long document never holds more than one slot.
+_FALLBACK_WINDOW_CHARS = 12_000
+# How long the server's answer to "what is your context" may take; a slow or
+# absent answer costs the fallback size, never the extraction.
+_CONTEXT_PROBE_TIMEOUT_S = 5.0
+# A context the server stated, per (endpoint, model): asked once per process.
+_slot_context_cache: dict[tuple[str, str], int] = {}
 # No cap on how many facts or obligations a document keeps: a model entry is
 # admitted when the text holds it (services/fact_grounding.py). This bounds only
 # the INPUT of the title prompt (the first facts name issuer, type and date);
@@ -148,7 +155,6 @@ class SchichtAResult(BaseModel):
     windows: int = 0
     failed_windows: int = 0
     chars: int = 0
-    chars_read: int = 0
 
 
 # ``SchichtAResult.error`` values. PARTIAL: a long text was read in windows and
@@ -161,8 +167,11 @@ ERROR_LLM_PARTIAL = "llm_extraction_partial"
 class ExtractionRun:
     """What the last LLM pass of an extractor did — counts only, no content."""
     chars: int = 0
-    chars_read: int = 0
     windows: int = 0
+    window_chars: int = 0
+    # 1 when the server did not state its context and the window size fell
+    # back to _FALLBACK_WINDOW_CHARS.
+    window_size_fallback: int = 0
     failed_windows: int = 0
     # Windows whose answer fell into a loop and was stopped (services/
     # schicht_a_stream.py): everything up to the loop is kept, the window
@@ -319,8 +328,11 @@ def _window(text: str, start: int, end: int, pad: int = 40) -> str:
 class SchichtAExtractor:
     """Hybrid extractor. One per request; ``llm_client`` injectable for tests."""
 
-    def __init__(self, llm_client: Any = None):
+    def __init__(self, llm_client: Any = None, context_probe: Any = None):
         self._llm_client = llm_client
+        # async (model) -> context tokens of one server slot, or None. Default:
+        # ask the configured model server (_server_slot_context).
+        self._context_probe = context_probe or _server_slot_context
         self.last_run = ExtractionRun()
 
     async def extract(self, field_text: str, *, lang: str = "de") -> SchichtAResult:
@@ -360,15 +372,16 @@ class SchichtAExtractor:
         run = self.last_run
         return SchichtAResult(
             facts=facts, error=error, windows=run.windows,
-            failed_windows=run.failed_windows, chars=run.chars, chars_read=run.chars_read,
+            failed_windows=run.failed_windows, chars=run.chars,
         )
 
     async def _extract_llm(self, field_text: str, *, lang: str) -> list[ExtractedFact]:
         """The LLM facts of the whole text.
 
-        A text of at most ``_MAX_DOC_CHARS`` characters is ONE call. A longer
-        one is read in overlapping windows, sequentially, and the facts of the
-        windows are merged. A failing window does not cost the others (it is
+        A text that fits one window is ONE call. A longer one is read in
+        overlapping windows -- ALL of it, sequentially -- and the facts of the
+        windows are merged. The window size follows the model server's context
+        (:meth:`_window_chars`). A failing window does not cost the others (it is
         counted in ``last_run.failed_windows``); only when NO window answers
         does this raise, as the single call does.
         """
@@ -380,17 +393,16 @@ class SchichtAExtractor:
         if not model:
             raise RuntimeError("No extraction model configured")
 
-        windows, chars_read = split_windows(
-            field_text, size=_MAX_DOC_CHARS, overlap=_WINDOW_OVERLAP_CHARS,
-            max_windows=_MAX_WINDOWS,
-        )
+        size, fallback = await self._window_chars(model, lang=lang)
+        windows = split_windows(field_text, size=size)
         run = self.last_run = ExtractionRun(
-            chars=len(field_text), chars_read=chars_read, windows=len(windows),
+            chars=len(field_text), windows=len(windows), window_chars=size,
+            window_size_fallback=int(fallback),
         )
-        if chars_read < len(field_text):
+        if fallback:
             logger.warning(
-                f"Schicht A: text NOT fully read — {chars_read} of {len(field_text)} "
-                f"characters in {len(windows)} windows (the bound per document)"
+                f"Schicht A: the model server did not state its context; windows of "
+                f"{size} characters (the fallback size)"
             )
 
         payloads: list[dict] = []
@@ -493,6 +505,29 @@ class SchichtAExtractor:
             return normalized
         return ";".join(p for p in normalized.split(";") if p.partition("=")[0] not in drop)
 
+    async def _window_chars(self, model: str, *, lang: str) -> tuple[int, bool]:
+        """(window size in characters, whether it is the fallback size)."""
+        try:
+            context = await self._context_probe(model)
+        except Exception:
+            context = None
+        if not context:
+            return _FALLBACK_WINDOW_CHARS, True
+        return window_chars_for_context(context, self._prompt_chars(lang)), False
+
+    @staticmethod
+    def _prompt_chars(lang: str) -> int:
+        """The prompt of one call without the document text."""
+        system = prompt_manager.get(
+            "schicht_a_extraction", "system",
+            default="Extract obligations and facts as JSON.", lang=lang,
+        )
+        user = prompt_manager.get(
+            "schicht_a_extraction", "user", default="{document_text}", lang=lang,
+            document_text="",
+        )
+        return len(system or "") + len(user or "")
+
     async def _call_llm(self, text_: str, *, lang: str, model: str) -> dict:
         """One model call over one window; the parsed JSON object. Raises on a
         failed call and on an answer the parser cannot use."""
@@ -503,7 +538,7 @@ class SchichtAExtractor:
         user = prompt_manager.get(
             "schicht_a_extraction", "user",
             default="{document_text}", lang=lang,
-            document_text=text_[:_MAX_DOC_CHARS],
+            document_text=text_,
         )
 
         client = self._llm_client or get_default_client()
@@ -543,6 +578,46 @@ class SchichtAExtractor:
         if not isinstance(payload, dict):
             raise ValueError("unparseable LLM response")
         return payload
+
+
+async def _server_slot_context(model: str) -> int | None:
+    """The context of one slot of the server this extraction talks to, or None.
+
+    llama-server (the chat tier on the OpenAI-compatible endpoint): ``/props``.
+    With the Ollama fail-over on, the smaller of that and ``ollama_num_ctx`` --
+    a window must fit wherever the call lands. Ollama: the model's ``num_ctx``
+    from ``/api/show``. A stated context is cached per endpoint and model;
+    a failure is not (the next document asks again)."""
+    import httpx
+
+    if use_openai_for_tier("chat") and settings.llm_openai_base_url:
+        base = settings.llm_openai_base_url.rstrip("/")
+        base = base[:-3] if base.endswith("/v1") else base
+        key = (base, model)
+        if key not in _slot_context_cache:
+            async with httpx.AsyncClient(timeout=_CONTEXT_PROBE_TIMEOUT_S) as http:
+                response = await http.get(f"{base}/props")
+                response.raise_for_status()
+                context = slot_context_from_props(response.json())
+            if not context:
+                return None
+            _slot_context_cache[key] = context
+        context = _slot_context_cache[key]
+        if settings.llm_openai_fallback_enabled:
+            context = min(context, settings.ollama_num_ctx)
+        return context
+
+    base = settings.ollama_url.rstrip("/")
+    key = (base, model)
+    if key not in _slot_context_cache:
+        async with httpx.AsyncClient(timeout=_CONTEXT_PROBE_TIMEOUT_S) as http:
+            response = await http.post(f"{base}/api/show", json={"model": model})
+            response.raise_for_status()
+            context = num_ctx_from_show(response.json())
+        if not context:
+            return None
+        _slot_context_cache[key] = context
+    return _slot_context_cache[key]
 
 
 async def _read_stream(stream: Any) -> tuple[str, bool]:
@@ -1286,13 +1361,6 @@ async def schicht_a_post_document_ingest_hook(
                     f"Schicht A: extraction for doc {document_id} failed "
                     f"({result.error}); kept {len(result.facts)} deterministic "
                     f"fact(s)"
-                )
-            if result.chars_read < result.chars:
-                # The window bound: extract() says so too, but without the document.
-                logger.warning(
-                    f"Schicht A: doc {document_id} NOT fully read: "
-                    f"{result.chars_read} of {result.chars} characters in "
-                    f"{result.windows} windows (the bound per document)"
                 )
             # An LLM failure with no deterministic facts still has to reach the
             # lock below: on a REINDEX it retires the prior deterministic facts.

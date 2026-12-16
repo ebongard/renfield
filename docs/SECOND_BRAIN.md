@@ -428,21 +428,27 @@ history, the tooling and the frontend wiring.
   58 of 364 documents are longer, 26 longer than 24,000, the longest ~68,000 — the long supplier and metering
   statements, whose meter table sits at the end.
 - **Now** (`services/schicht_a_windowing.py`, pure; called from `SchichtAExtractor._extract_llm`):
-  - A text of at most 12,000 characters is ONE call, the text itself — nothing changes for it.
-  - A longer text is cut into windows of at most 12,000 characters with ~1,500 characters overlap. A window ends at
-    the last paragraph break (else line break, else blank) in its final 1,500 characters; the next one starts at a
-    line start inside the overlap. Windows never leave a gap.
-  - One model call per window, strictly one after the other — the model server is shared, there is no fan-out.
-  - At most 8 windows per document. They read at least 73,508 characters: the first window ends no earlier than
-    10,501 (12,000 minus the 1,500 it may give up to find a boundary), every further one adds at least 9,001 (minus
-    the overlap as well) — `min_chars_covered`; without any boundary to look for it is 85,500. Beyond that the text
-    is NOT read, and the log says so twice: `Schicht A: text NOT fully read — R of N characters in 8 windows` and,
-    naming the document, `Schicht A: doc D NOT fully read: R of N characters in 8 windows`.
+  - **Window size from the model, not a constant:** the extractor asks the server for the context of ONE slot —
+    llama-server `/props` (`default_generation_settings.n_ctx`, else `n_ctx / total_slots`; with the Ollama
+    fail-over on, at most `ollama_num_ctx`, since the window must fit wherever the call lands), Ollama the model's
+    `num_ctx` from `/api/show` — once per process, a failure is asked again next document. Window = what the
+    prompt without the document leaves, minus room for the answer (half of it, at least 8,192 tokens), at a low
+    2.5 characters per token so a window always fits (`window_chars_for_context`). A server that cannot tell →
+    12,000 characters (the size one call was proven with), counted as `window_size_fallback` on `ExtractionRun`,
+    logged, and in both measuring scripts. A larger context means fewer, longer windows.
+  - A text that fits one window is ONE call, the text itself.
+  - A longer text is cut at boundaries: a window ends at the last paragraph break in its second half, else at its
+    last line break (a line is never split while one is in reach), else at a blank; only a single line longer than
+    the window is cut inside a word. The next window starts at the beginning of the LAST complete paragraph of the
+    previous one (a table block, a heading with its row), or its last line when that paragraph is longer than half
+    the window — the overlap is that boundary context, not a character count. Windows never leave a gap.
+  - **Every window is read** — no bound on their number (it used to be 8, ~73,000 characters, the rest silently
+    unread). One model call per window, strictly one after the other, so a document never holds more than one of
+    the server's slots, however long it is.
   - The document language is decided once, by the first window that states it, and applies to every window.
-- **Why these numbers:** 12,000 is the size one call is proven with (prompt budget, answer length), and keeping it
-  is what makes the short path identical. 1,500 characters are about 20 printed lines: a table row keeps its
-  heading, a deadline its sentence, in at least one window. 8 windows cover the longest text measured and bound the
-  cost for the shared server at 8 sequential calls for one document.
+- **Measure before trusting the size:** a whole long bill in one window is untested for recall — a model may
+  extract fewer facts per character from a long input. The live run prints `window-size` and per document
+  `windows`; compare file-mode runs before relying on it.
 - **Merge** (`merge_window_facts`) removes only what the OVERLAP duplicated: a fact is a duplicate when an EARLIER
   window already yielded the same one. Two equal facts in ONE window's answer both stay, exactly as a single call
   keeps them, and one kept fact absorbs at most one fact per later window. First occurrence wins.
@@ -492,7 +498,8 @@ history, the tooling and the frontend wiring.
   (`12,50 EUR.`, `85,00 p.a.`) is not a decimal sign.
 - **Unchanged:** the deterministic identifiers always ran over the whole text; title, document date, contact points
   work on the merged list as they did on the single one; every admitted fact is stored.
-- **Cost:** a 68,000-character document is 7 calls instead of 1, in sequence, in the worker.
+- **Cost:** one call per window, in sequence, in the worker; how many follows from the server's context (at the
+  12,000-character fallback a 68,000-character document is 7 calls).
 
 ### Measuring the meter block against a real model
 
@@ -546,8 +553,9 @@ database and model settings), runs `SchichtAExtractor._extract_llm` per document
   Docling processes as at ingest — it may fill its model caches and the OCR engine uses temp files; it writes
   nothing next to the input.
 - **Selection** (`--limit`, default 24; `--seed`): A = documents with a stored meter-like fact (at most 12), B = the
-  longest texts over 12,000 characters (at most 6), C = random others. `--max-windows-total` (default 120) bounds the
-  model calls of BOTH arms; `--dry-run` prints group sizes and length buckets only. `--reps N` runs the selection N
+  longest texts over 12,000 characters (at most 6), C = random others. `--max-windows-total` (default 120) is the
+  SCRIPT's own budget of model calls of BOTH arms, counted at the window size the extractor will use (printed as
+  `window-size`); the extractor itself has no window bound; `--dry-run` prints group sizes and length buckets only. `--reps N` runs the selection N
   times (both arms each time) and prints per family in how many reps new < old — a loss in every rep is real, one in
   some is the noise of the model; `--group A|B|C` runs one group of the same selection. `--filenames-file <file>`
   replaces the selection by the documents the owner names (one filename per line, group `U`, `doc=1` is the first

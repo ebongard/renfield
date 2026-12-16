@@ -31,8 +31,7 @@ for _mod in _missing_stubs:
         sys.modules[_mod] = MagicMock()
 
 from services.schicht_a_extractor import (
-    _MAX_DOC_CHARS,
-    _MAX_WINDOWS,
+    _FALLBACK_WINDOW_CHARS,
     ERROR_LLM_FAILED,
     ERROR_LLM_PARTIAL,
     SchichtAExtractor,
@@ -78,6 +77,20 @@ class _Model:
             self.in_flight -= 1
 
 
+class _ReadsTheText(_Model):
+    """Answers from what it was SENT: the fact of a marker line when the window
+    holds it, nothing otherwise."""
+
+    def __init__(self, marker: str, fact: dict):
+        super().__init__([])
+        self.marker, self.fact = marker, fact
+
+    async def chat(self, *, model, messages, **kwargs):
+        content = messages[1]["content"]
+        self.replies.append({"facts": [self.fact] if self.marker in content else []})
+        return await super().chat(model=model, messages=messages, **kwargs)
+
+
 def _holding(chars: int, *values: str) -> str:
     """A text of `chars` characters that HOLDS these values (first line):
     model entries are admitted only when the text holds them."""
@@ -94,10 +107,15 @@ def _model_configured(monkeypatch):
     monkeypatch.setattr("services.schicht_a_extractor.settings.schicht_a_extraction_model", "x")
     monkeypatch.setattr("services.schicht_a_extractor.settings.schicht_a_extraction_num_predict", 0)
 
+    async def _silent_server(_model):
+        return None                         # the server states no context: the fallback size
+
+    monkeypatch.setattr("services.schicht_a_extractor._server_slot_context", _silent_server)
+
 
 @pytest.mark.asyncio
 class TestWindows:
-    @pytest.mark.parametrize("chars", [200, _MAX_DOC_CHARS])
+    @pytest.mark.parametrize("chars", [200, _FALLBACK_WINDOW_CHARS])
     async def test_text_within_one_window_is_exactly_one_call(self, chars):
         text = _holding(chars, "Beispiel GmbH")
         model = _Model([{"obligations": [], "facts": [_fact("aussteller", "Beispiel GmbH")]}])
@@ -106,12 +124,12 @@ class TestWindows:
         assert len(model.sent) == 1
         assert text in model.sent[0]                      # the whole text, uncut
         assert [f.kind for f in result.facts] == ["aussteller"] and result.error is None
-        assert (extractor.last_run.windows, extractor.last_run.chars_read) == (1, chars)
+        assert extractor.last_run.windows == 1
 
     async def test_one_character_more_is_a_second_call(self):
         """Negative control for the boundary above."""
         model = _Model([{"facts": []}, {"facts": []}])
-        await SchichtAExtractor(llm_client=model).extract(_text(_MAX_DOC_CHARS + 1), lang="de")
+        await SchichtAExtractor(llm_client=model).extract(_text(_FALLBACK_WINDOW_CHARS + 1), lang="de")
         assert len(model.sent) == 2
 
     async def test_long_text_is_read_to_its_end_one_call_after_the_other(self):
@@ -123,7 +141,6 @@ class TestWindows:
         assert model.max_in_flight == 1                   # sequential, no fan-out
         assert "Zeile 00000" in model.sent[0] and "SCHLUSSZEILE" not in model.sent[0]
         assert "SCHLUSSZEILE Zaehlertabelle" in model.sent[-1]   # main never saw this
-        assert extractor.last_run.chars_read == len(text)
         assert [f.kind for f in result.facts] == ["k0", "k1", "k2"] and result.error is None
 
     async def test_fact_seen_in_two_windows_is_stored_once(self):
@@ -157,14 +174,17 @@ class TestWindows:
             _text(500), lang="de")
         assert result.error == ERROR_LLM_FAILED and result.facts == []
 
-    async def test_window_bound_stops_the_calls_and_is_recorded(self):
-        text = _text(_MAX_DOC_CHARS * (_MAX_WINDOWS + 3))
-        model = _Model([{"facts": []}] * _MAX_WINDOWS)
+    async def test_a_text_longer_than_eight_windows_is_read_to_its_last_page(self):
+        """No bound on the windows (it used to be 8, ~73k characters): the fact
+        on the last page arrives."""
+        text = _text(_FALLBACK_WINDOW_CHARS * 11) + "LETZTE SEITE Zaehler Z-LAST\n"
+        model = _ReadsTheText("LETZTE SEITE", _fact("zaehlernummer", "Z-LAST", "identifier"))
         extractor = SchichtAExtractor(llm_client=model)
         result = await extractor.extract(text, lang="de")
-        assert len(model.sent) == _MAX_WINDOWS
-        assert extractor.last_run.chars_read < extractor.last_run.chars == len(text)
-        assert result.chars_read < result.chars == len(text) and result.error is None
+        assert extractor.last_run.windows > 8 and len(model.sent) == extractor.last_run.windows
+        assert model.max_in_flight == 1
+        assert "LETZTE SEITE" in model.sent[-1]
+        assert [f.value for f in result.facts] == ["Z-LAST"] and result.error is None
 
     async def test_no_count_cap_every_grounded_fact_of_every_window_is_kept(self):
         """Three windows of 40 distinct grounded facts each: all 120 stay (the
@@ -506,3 +526,53 @@ class TestGrounding:
         assert [f.normalized_value for f in result.facts] == [
             "meter=S-1;reading=4711;role=unknown", "meter=S-1;reading=4712;unit=m3;role=unknown"]
         assert extractor.last_run.reading_parts_dropped == {"unit_ungrounded": 1}
+
+
+# ---------------------------------------------------------------------------
+# The window size follows the model server's context
+# ---------------------------------------------------------------------------
+
+
+class TestWindowSize:
+    @staticmethod
+    def _probe(context):
+        async def probe(_model):
+            if isinstance(context, Exception):
+                raise context
+            return context
+        return probe
+
+    async def test_window_size_follows_the_stated_context(self):
+        from services.schicht_a_windowing import window_chars_for_context
+
+        text = _text(60_000)
+        model = _Model([{"facts": []}] * 20)
+        extractor = SchichtAExtractor(llm_client=model, context_probe=self._probe(40_000))
+        await extractor.extract(text, lang="de")
+        run = extractor.last_run
+        expected = window_chars_for_context(40_000, SchichtAExtractor._prompt_chars("de"))
+        assert run.window_chars == expected != _FALLBACK_WINDOW_CHARS and run.window_size_fallback == 0
+        assert all(len(sent) <= expected + SchichtAExtractor._prompt_chars("de") for sent in model.sent)
+
+    async def test_a_larger_context_means_fewer_windows(self):
+        small, large = _Model([{"facts": []}] * 40), _Model([{"facts": []}] * 40)
+        await SchichtAExtractor(llm_client=small, context_probe=self._probe(16_384)).extract(_text(80_000), lang="de")
+        await SchichtAExtractor(llm_client=large, context_probe=self._probe(65_536)).extract(_text(80_000), lang="de")
+        assert len(large.sent) < len(small.sent)
+
+    @pytest.mark.parametrize("silent", [None, 0, TimeoutError("probe")])
+    async def test_no_stated_context_falls_back_and_is_counted(self, silent):
+        model = _Model([{"facts": []}] * 5)
+        extractor = SchichtAExtractor(llm_client=model, context_probe=self._probe(silent))
+        result = await extractor.extract(_text(20_000), lang="de")
+        assert extractor.last_run.window_chars == _FALLBACK_WINDOW_CHARS
+        assert extractor.last_run.window_size_fallback == 1 and result.error is None
+
+    async def test_a_cut_never_splits_a_line(self):
+        text = _text(50_000)
+        model = _Model([{"facts": []}] * 20)
+        await SchichtAExtractor(llm_client=model, context_probe=self._probe(None)).extract(text, lang="de")
+        lines = set(text.split("\n"))
+        for sent in model.sent:
+            body = [line for line in sent.split("\n") if line.startswith("Zeile")]
+            assert body and all(line in lines for line in body)   # every line whole, none cut

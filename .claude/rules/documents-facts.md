@@ -72,12 +72,10 @@ gleichnamige Föderationsschalter: Peer-Begrenzung lebt allein in `circle_sql.Pe
   `0x5341`); the loser skips. Acquisition is bounded-timeout and degrades to UNLOCKED under pool pressure — a
   best-effort guard that never blocks ingest.
 
-## Meter facts + long texts (`services/meter_facts.py`, `schicht_a_windowing.py`) — detail: `docs/SECOND_BRAIN.md`
-- Two FIXED kinds, no column: `zaehlernummer` (`identifier`) and `zaehlerstand` (`universal`, `value` as printed,
-  `normalized_value` = `meter=…;reading=…;unit=…;date=…;role=…;medium=…`, built by `compose_reading`, never by the model).
-- 🛑 `parse_meter_facts` takes facts ALREADY fetched via `facts_for_document(..., asker_id=…)`; it never queries.
-- Nothing is guessed: `12.345` is read by the DOCUMENT's language the model states (`de` / `en`), else only by a
-  matching numeric `reading`; a contradiction or a reading without `meter` stays unnormalized / unattached.
-- Text > 12,000 chars = overlapping windows, SEQUENTIAL calls, max 8; ≤ 12,000 = one call. No count cap: a model
-  entry is kept when the text holds it (`fact_grounding.py`); drops are counted by reason. A looping answer is
-  stopped (`schicht_a_stream.py`), never cut by length. A failed window → `llm_extraction_partial`.
+## Meter facts + long texts (`meter_facts.py`, `schicht_a_windowing.py`, `fact_grounding.py`) — `docs/SECOND_BRAIN.md`
+- Fixed kinds `zaehlernummer` / `zaehlerstand`; `normalized_value` only via `compose_reading`, never by the model.
+  🛑 `parse_meter_facts` takes facts ALREADY fetched (`asker_id=…`); nothing is guessed (`12.345` by document language).
+- 🛑 NO fixed limits that cost content: every window is read (size from the server's slot context, fallback counted),
+  no fact/obligation count cap — a model entry is kept when the text holds it, drops counted by reason; a looping
+  answer is stopped by `schicht_a_stream.py`, never cut by length. Loosen the MATCHER, never reintroduce a cap.
+  A failed window → `llm_extraction_partial` (a re-extraction then keeps the prior model facts).

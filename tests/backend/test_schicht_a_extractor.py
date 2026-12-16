@@ -42,6 +42,15 @@ from services.schicht_a_extractor import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _no_context_probe(monkeypatch):
+    """No test asks a real model server for its context: the fallback size."""
+    async def _silent_server(_model):
+        return None
+
+    monkeypatch.setattr("services.schicht_a_extractor._server_slot_context", _silent_server)
+
+
 class TestCleanCurrency:
     """amount_currency is validated against ISO-4217, not just truncated."""
 
