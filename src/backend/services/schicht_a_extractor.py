@@ -49,6 +49,7 @@ from services.meter_facts import (
     compose_reading,
 )
 from services.prompt_manager import prompt_manager
+from services.schicht_a_stream import AnswerWatch
 from services.schicht_a_windowing import merge_window_facts, split_windows
 from utils.config import settings
 from utils.llm_client import (
@@ -156,6 +157,10 @@ class ExtractionRun:
     chars_read: int = 0
     windows: int = 0
     failed_windows: int = 0
+    # Windows whose answer fell into a loop and was stopped (services/
+    # schicht_a_stream.py): everything up to the loop is kept, the window
+    # counts as answered, not as failed.
+    stalled_windows: int = 0
     document_language: str | None = None
     duplicates: int = 0
     dropped_over_caps: int = 0
@@ -466,6 +471,9 @@ class SchichtAExtractor:
         options: dict[str, Any] = {"temperature": 0.1}
         if settings.schicht_a_extraction_num_predict > 0:
             options["num_predict"] = settings.schicht_a_extraction_num_predict
+        # Streamed, so a looping answer can be stopped while it loops instead
+        # of when the server's context is full (see services/schicht_a_stream).
+        # No length cap: a long answer of distinct facts always runs to its end.
         response = await client.chat(
             model=model,
             messages=[
@@ -473,13 +481,42 @@ class SchichtAExtractor:
                 {"role": "user", "content": user},
             ],
             options=options,
+            stream=True,
             **classification_kwargs,
         )
-        raw = extract_response_content(response) or ""
+        if hasattr(response, "message"):
+            # A client that answers whole despite stream=True (no stall stop possible).
+            raw = extract_response_content(response) or ""
+        else:
+            raw, stalled = await _read_stream(response)
+            if stalled:
+                self.last_run.stalled_windows += 1
+                logger.warning(
+                    "Schicht A: the answer repeated itself and was stopped; "
+                    "the entries before the repetition are kept"
+                )
         payload = _parse_llm_json(raw)
         if not isinstance(payload, dict):
             raise ValueError("unparseable LLM response")
         return payload
+
+
+async def _read_stream(stream: Any) -> tuple[str, bool]:
+    """The streamed answer and whether it was stopped as a loop. On a stop the
+    stream is closed (the server frees its slot) and the text ends after the
+    last entry that was new — the parser's salvage closes it."""
+    watch = AnswerWatch()
+    try:
+        async for chunk in stream:
+            message = getattr(chunk, "message", None)
+            piece = getattr(message, "content", None) if message is not None else None
+            if isinstance(piece, str) and watch.feed(piece):
+                break
+    finally:
+        aclose = getattr(stream, "aclose", None)
+        if aclose is not None:
+            await aclose()
+    return watch.kept_text(), watch.stalled
 
 
 def _document_language(payload: Any) -> str | None:

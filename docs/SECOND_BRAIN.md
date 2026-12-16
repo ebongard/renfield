@@ -469,6 +469,16 @@ history, the tooling and the frontend wiring.
   `Schicht A: doc D NOT fully read (llm_extraction_partial): F of W window(s) failed; N fact(s) from the windows
   that answered` — the line to search for after a model-server restart or a run of timeouts; such a document is
   completed by reindexing it.
+- **Stall stop, not a length cap** (`services/schicht_a_stream.py`): the answer is STREAMED and read entry by entry
+  (`AnswerWatch`). It is stopped only when the model demonstrably stopped producing new information: the last
+  entries are ALL repeats of entries this answer already emitted (same label + value, squished), and that run is at
+  least twice the number of distinct entries it cycles through and at least 20 long. One new entry resets the run,
+  so a long answer of distinct facts always runs to its end and a fact revisited now and then never stops it. On a
+  stop the stream is closed (the server frees its slot), the text up to the last NEW entry goes through the usual
+  salvage, and the window counts as answered: `ExtractionRun.stalled_windows`, logged as a count. Why: one window
+  answer of a real bill held ~1,100 entries of which 63 were distinct, another call ran 31 minutes and failed —
+  `schicht_a_extraction_num_predict` stays 0 (off), because every length cap cut real facts. A client that answers
+  whole despite `stream=True` is read as before (no stop possible); a stream gets no mid-stream fail-over.
 - **Amounts:** `_parse_amount` reads exactly one form differently than before — a number with comma groups and a
   decimal point (`1,234.56`, formerly 1.23456). Only the number token decides; a dot in what follows it
   (`12,50 EUR.`, `85,00 p.a.`) is not a decimal sign.
@@ -541,7 +551,8 @@ database and model settings), runs `SchichtAExtractor._extract_llm` per document
   one call over the first 12,000 characters. Families print as `stored/old/new`; the verdict compares new against old.
 - **What it counts:** per document windows, failed windows, the language the PROMPT was sent in
   (`detect_document_language`, as at ingest) next to the one the model stated (mismatches counted), seconds in total
-  and of the slowest call. Per arm: facts, obligations, and per model answer whether it was JSON as sent, salvaged
+  and of the slowest call. Per arm: facts, obligations, windows whose answer looped and was stopped (`stalled`;
+  the answer is streamed and counted when it ends, also when stopped), and per model answer whether it was JSON as sent, salvaged
   by the parser, empty or unusable, and how many entries it held. For the new arm: meters and readings, readings
   without normalized form BY REASON (the extractor's own counters from `ExtractionRun.unreadable_readings`, each
   `reading_malformed_<branch>` in its own column, plus the `read_with_*` notes); from the raw answer, readings sent

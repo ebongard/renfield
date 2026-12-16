@@ -236,10 +236,10 @@ class TestAnswers:
                 answer = self.answers.pop(0)
                 if isinstance(answer, Exception):
                     raise answer
-                return SimpleNamespace(content=answer)
+                return SimpleNamespace(message=SimpleNamespace(content=answer))   # a whole answer
 
         client = live.CountingClient(_Client([f'{{"facts": [{{"kind": "{MARK}"}}]}}', TimeoutError(MARK)]),
-                                     parse=_parse, content=lambda r: r.content)
+                                     parse=_parse, content=lambda r: r.message.content)
         asyncio.run(client.chat(model="m"))
         with pytest.raises(TimeoutError):
             asyncio.run(client.chat(model="m"))
@@ -775,3 +775,60 @@ class TestFileMode:
         proc = subprocess.run([sys.executable, str(_SCRIPT), "--files-dir", str(tmp_path)],
                               capture_output=True, text=True, timeout=60)
         assert proc.returncode == 2 and "--files-dir needs --filenames-file" in proc.stderr
+
+
+# ---------------------------------------------------------------------------
+# Streams: the extraction streams its answer and may stop a loop early
+# ---------------------------------------------------------------------------
+
+
+class _Streamer:
+    def __init__(self, text, piece=5):
+        self.text, self.piece = text, piece
+
+    async def chat(self, **_kwargs):
+        async def gen():
+            for i in range(0, len(self.text), self.piece):
+                yield SimpleNamespace(message=SimpleNamespace(content=self.text[i:i + self.piece]))
+        return gen()
+
+
+class TestStreams:
+    RAW = json.dumps({"facts": [{"kind": "zaehlerstand", "value": "1"}, {"kind": "aussteller", "value": "x"}]})
+
+    def _client(self, text):
+        return live.CountingClient(_Streamer(text), parse=_parse, content=lambda r: r.message.content)
+
+    def test_a_stream_read_to_its_end_is_classified_once(self):
+        client = self._client(self.RAW)
+
+        async def consume():
+            stream = await client.chat(model="m", messages=[])
+            return "".join([chunk.message.content async for chunk in stream])
+
+        assert asyncio.run(consume()) == self.RAW
+        assert len(client.calls) == 1
+        assert (client.calls[0]["answer_json"], client.calls[0]["raw_facts"], client.calls[0]["raw_readings"]) == (1, 2, 1)
+
+    def test_a_stream_stopped_early_is_classified_on_what_arrived(self):
+        client = self._client(self.RAW)
+
+        async def consume():
+            stream = await client.chat(model="m", messages=[])
+            async for _chunk in stream:
+                break
+            await stream.aclose()
+
+        asyncio.run(consume())
+        assert len(client.calls) == 1 and client.calls[0]["call_failed"] == 0
+        assert client.calls[0]["answer_salvaged"] + client.calls[0]["answer_unparsed"] == 1
+
+    def test_stalled_windows_are_reported_per_arm(self):
+        async def extract(_body, _lang):
+            return _arm([_fact("gesamtbetrag", "1")], stalled=1)
+
+        async def baseline(_body, _lang):
+            return _arm([], stalled=0)
+
+        report = _run([live.Doc(group="A", chars=8, text="Text")], extract, baseline)
+        assert "new_stalled=1" in report and "old_stalled=0" in report

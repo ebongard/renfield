@@ -293,6 +293,14 @@ class Recorder:
                         if reason:
                             call["done_reason"] = reason
                         yield chunk
+        except GeneratorExit:
+            # The caller stopped reading (the extraction's loop stop): what
+            # arrived is the answer, and it did come back.
+            call["raw"] = "".join(parts)
+            call["latency_s"] = round(time.perf_counter() - started, 3)
+            call["done_reason"] = call["done_reason"] or "stopped_by_caller"
+            call["answered"] = True
+            raise
         except Exception as exc:
             call["raw"] = "".join(parts)
             call["latency_s"] = round(time.perf_counter() - started, 3)

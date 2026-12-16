@@ -198,7 +198,8 @@ async def run_current(case: dict, text: str, recorder) -> dict:
     run = extractor.last_run
     return {"facts": facts, "error": error, "calls": len(recorder.calls),
             "seconds": recorder.latency, "language": run.document_language,
-            "failed_windows": run.failed_windows, "chars_read": run.chars_read,
+            "failed_windows": run.failed_windows, "stalled_windows": run.stalled_windows,
+            "chars_read": run.chars_read,
             "duplicates": run.duplicates, "dropped": run.dropped_over_caps,
             "raw": [c["raw"] for c in recorder.calls]}
 
@@ -349,6 +350,9 @@ async def main() -> int:
                 notes.append(f"{case['id']} rep {rep}: 🛑 run failed: {current['error']}")
             if current["failed_windows"]:
                 notes.append(f"{case['id']} rep {rep}: {current['failed_windows']} window(s) failed")
+            if current["stalled_windows"]:
+                notes.append(f"{case['id']} rep {rep}: {current['stalled_windows']} window answer(s) looped "
+                             f"and were stopped (entries before the loop kept)")
             if current["chars_read"] < len(text):
                 notes.append(f"{case['id']} rep {rep}: only {current['chars_read']} of {len(text)} chars read")
             jobs.append({

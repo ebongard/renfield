@@ -360,3 +360,83 @@ class TestAmountEnglishGrouping:
     def test_the_one_form_that_changed(self, raw, on_main, now):
         assert _parse_amount(raw) == Decimal(now)
         assert on_main is None or Decimal(on_main) != Decimal(now)
+
+
+class _StreamModel:
+    """A chat client that STREAMS: one reply per call, cut into small pieces.
+    Records how many pieces each stream handed out and whether it was closed
+    before its end (the server would free its slot)."""
+
+    def __init__(self, replies, piece=9):
+        self.replies = list(replies)
+        self.piece = piece
+        self.calls = 0
+        self.handed: list[int] = []
+        self.total: list[int] = []
+        self.closed_early: list[bool] = []
+
+    async def chat(self, *, model, messages, stream=False, **kwargs):
+        assert stream is True
+        reply = self.replies[self.calls]
+        self.calls += 1
+        text = reply if isinstance(reply, str) else json.dumps(reply)
+        pieces = [text[i:i + self.piece] for i in range(0, len(text), self.piece)]
+        index = len(self.handed)
+        self.handed.append(0)
+        self.total.append(len(pieces))
+        self.closed_early.append(False)
+
+        async def gen():
+            try:
+                for p in pieces:
+                    self.handed[index] += 1
+                    yield MagicMock(message=MagicMock(content=p))
+            except GeneratorExit:
+                self.closed_early[index] = self.handed[index] < len(pieces)
+                raise
+
+        return gen()
+
+
+@pytest.mark.asyncio
+class TestStallStop:
+    LOOP = [_fact(f"position_{i}", f"P-{i}") for i in range(12)]
+
+    async def test_a_looping_answer_is_stopped_and_keeps_every_distinct_fact(self):
+        model = _StreamModel([{"facts": self.LOOP * 60, "document_language": "de"}])
+        extractor = SchichtAExtractor(llm_client=model)
+        result = await extractor.extract(_text(3_000), lang="de")
+        assert [f.kind for f in result.facts] == [f["kind"] for f in self.LOOP]
+        assert model.closed_early == [True]
+        assert model.handed[0] < model.total[0] // 5           # stopped while looping
+        assert extractor.last_run.stalled_windows == 1
+        assert extractor.last_run.failed_windows == 0 and result.error is None
+
+    async def test_a_long_answer_of_distinct_facts_is_read_to_its_end(self):
+        """Negative control: 400 distinct facts, never cut."""
+        facts = [_fact(f"k{i}", f"V-{i}") for i in range(400)]
+        model = _StreamModel([{"facts": facts}])
+        extractor = SchichtAExtractor(llm_client=model)
+        result = await extractor.extract(_text(3_000), lang="de")
+        assert model.handed == model.total and model.closed_early == [False]
+        assert extractor.last_run.stalled_windows == 0 and result.error is None
+
+    async def test_revisiting_one_earlier_fact_once_is_not_cut(self):
+        facts = [_fact(f"k{i}", f"V-{i}") for i in range(30)]
+        model = _StreamModel([{"facts": [*facts, facts[2], _fact("schluss", "S")]}])
+        extractor = SchichtAExtractor(llm_client=model)
+        await extractor.extract(_text(3_000), lang="de")
+        assert model.closed_early == [False] and extractor.last_run.stalled_windows == 0
+
+    async def test_a_stall_in_one_window_does_not_fail_the_document(self):
+        model = _StreamModel([
+            {"facts": self.LOOP * 40},
+            {"facts": [_fact("kundennummer", "K-9")], "document_language": "de"},
+        ])
+        extractor = SchichtAExtractor(llm_client=model)
+        result = await extractor.extract(_text(20_000), lang="de")
+        assert model.calls == 2
+        assert [f.kind for f in result.facts][-1] == "kundennummer"
+        assert len(result.facts) == len(self.LOOP) + 1
+        assert (extractor.last_run.stalled_windows, extractor.last_run.failed_windows) == (1, 0)
+        assert result.error is None

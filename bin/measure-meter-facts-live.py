@@ -164,7 +164,7 @@ PROCESSOR_ERRORS = ("conversion_failed", "ocr_quality_low", "ocr_quality_low_aft
 
 ANSWER_KEYS = ("calls", "call_failed", "answer_json", "answer_salvaged", "answer_empty", "answer_unparsed",
                "raw_facts", "raw_obligations")
-ARM_KEYS = ("facts", "obligations", *ANSWER_KEYS)
+ARM_KEYS = ("facts", "obligations", "stalled", *ANSWER_KEYS)
 # The extractor's own `reading_<status>` counters (services/meter_facts.py).
 READING_REASONS = (
     "reading_ambiguous", "reading_contradiction", "reading_split_number", "reading_several_numbers",
@@ -405,12 +405,42 @@ class CountingClient:
         try:
             response = await self._client.chat(*args, **kwargs)
         except BaseException:
-            failed = dict.fromkeys(ANSWER_KEYS, 0) | {"calls": 1, "call_failed": 1}
-            self.calls.append(failed | {"sec": time.perf_counter() - started})
+            self._failed(started)
             raise
+        if not hasattr(response, "message"):          # a stream: counted when it ends
+            return self._watch(response, started)
         counts = classify_answer(self._content(response) or "", self._parse)
         self.calls.append(counts | {"sec": time.perf_counter() - started})
         return response
+
+    def _failed(self, started: float) -> None:
+        failed = dict.fromkeys(ANSWER_KEYS, 0) | {"calls": 1, "call_failed": 1}
+        self.calls.append(failed | {"sec": time.perf_counter() - started})
+
+    async def _watch(self, stream: Any, started: float):
+        """Passes the stream through; classifies what arrived when it ends --
+        also when the extractor stops it as a loop (GeneratorExit)."""
+        parts: list[str] = []
+        failed = False
+        try:
+            async for chunk in stream:
+                message = getattr(chunk, "message", None)
+                piece = getattr(message, "content", None) if message is not None else None
+                if isinstance(piece, str):
+                    parts.append(piece)
+                yield chunk
+        except Exception:
+            failed = True
+            raise
+        finally:
+            aclose = getattr(stream, "aclose", None)
+            if aclose is not None:
+                await aclose()
+            if failed:
+                self._failed(started)
+            else:
+                counts = classify_answer("".join(parts), self._parse)
+                self.calls.append(counts | {"sec": time.perf_counter() - started})
 
 
 @dataclass
@@ -423,11 +453,13 @@ class Arm:
     failed_windows: int = 0
     language: Any = None
     reasons: dict = field(default_factory=dict)     # the extractor's `reading_*` / `read_with_*` counters
+    stalled: int = 0                                # windows whose answer looped and was stopped
 
 
 def _arm_counts(prefix: str, arm: Arm) -> dict[str, int]:
     out = {f"{prefix}_error": int(arm.error is not None),
            f"{prefix}_facts": len(arm.facts),
+           f"{prefix}_stalled": int(arm.stalled),
            f"{prefix}_obligations": sum(1 for f in arm.facts if str(f.category).lower() == "obligation")}
     for key in ANSWER_KEYS:
         out[f"{prefix}_{key}"] = sum(int(call.get(key, 0)) for call in arm.calls)
@@ -852,6 +884,7 @@ async def _extract(text_: str, lang: str) -> Arm:
     last = extractor.last_run
     return Arm(facts=facts, calls=client.calls, error=error, windows=last.windows,
                failed_windows=last.failed_windows, language=last.document_language,
+               stalled=getattr(last, "stalled_windows", 0),
                reasons={**(getattr(last, "unreadable_readings", {}) or {}),
                         **(getattr(last, "reading_notes", {}) or {})})
 
@@ -882,7 +915,8 @@ def make_baseline(prompts: dict):
             error = error_class(exc)
         finally:
             prompt_manager.get = original
-        return Arm(facts=facts, calls=client.calls, error=error, windows=1)
+        return Arm(facts=facts, calls=client.calls, error=error, windows=1,
+                   stalled=getattr(extractor.last_run, "stalled_windows", 0))
 
     return baseline
 
