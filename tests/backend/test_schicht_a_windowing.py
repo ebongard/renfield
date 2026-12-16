@@ -135,6 +135,8 @@ class TestWindowSize:
 
     @pytest.mark.parametrize("props, expected", [
         ({"default_generation_settings": {"n_ctx": 65_536}, "total_slots": 4}, 65_536),   # per slot
+        # the production shape: unified KV cache, 4 slots, each slot may use 262,144
+        ({"default_generation_settings": {"n_ctx": 262_144}, "total_slots": 4, "n_ctx": 262_144}, 262_144),
         ({"n_ctx": 262_144, "total_slots": 4}, 65_536),                                     # total / slots
         ({"n_ctx": 32_768}, 32_768),
         ({"default_generation_settings": {"n_ctx": 0}, "n_ctx": 8_192, "total_slots": 2}, 4_096),

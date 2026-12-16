@@ -339,6 +339,19 @@ def log_llm_unreachable(exc: BaseException, *, where: str, configured_url: str) 
     )
 
 
+class FallbackContextTooSmall(Exception):
+    """The primary failed over, and the prompt does not fit the fallback's
+    context. Raised INSTEAD of sending it -- only for a caller that opted in with
+    ``fallback_answer_tokens`` (``_OpenAICompatFallbackClient.chat``), so it can
+    split its input to ``context_tokens`` itself rather than lose part of it to
+    the middle-cut. Carries numbers only."""
+
+    def __init__(self, context_tokens: int, prompt_tokens: int) -> None:
+        super().__init__(f"fallback context {context_tokens} tokens, prompt ~{prompt_tokens} tokens")
+        self.context_tokens = context_tokens
+        self.prompt_tokens = prompt_tokens
+
+
 class _OpenAICompatFallbackClient:
     """Wrap the OpenAI-compat chat/agent client with a transparent retry on the
     in-cluster Ollama when the primary (external llama-server, e.g. cuda.local)
@@ -370,7 +383,15 @@ class _OpenAICompatFallbackClient:
       masked ``list`` would make a dead cuda.local look healthy), and embeddings
       never route through this client anyway (see :func:`get_embed_client`).
     - Recovery is automatic: the primary is always tried first.
+    - Opt-in, lossless: a caller passing ``fallback_answer_tokens=N`` gets
+      :class:`FallbackContextTooSmall` instead of a middle-cut prompt when the
+      prompt plus ``N`` answer tokens does not fit the fallback's context
+      (the Schicht-A extractor then splits its window). Without it: unchanged.
     """
+
+    # Callers check this before passing fallback_answer_tokens (a plain client
+    # takes no such keyword).
+    supports_fallback_context_check = True
 
     def __init__(self, primary: LLMClient, fallback: LLMClient) -> None:
         self._primary = primary
@@ -471,6 +492,20 @@ class _OpenAICompatFallbackClient:
         )
         return out
 
+    @staticmethod
+    def _check_fits_fallback(
+        messages: list[dict[str, Any]] | None, kwargs: dict[str, Any], answer_tokens: int
+    ) -> None:
+        """Raise FallbackContextTooSmall when the prompt plus ``answer_tokens``
+        exceeds the context the fallback runs at (same estimate as the shrink)."""
+        from utils.token_counter import token_counter
+
+        options = kwargs.get("options") or {}
+        effective_ctx = int(options.get("num_ctx") or settings.ollama_num_ctx)
+        total = sum(token_counter.count(str(m.get("content") or "")) for m in messages or [])
+        if total + answer_tokens > effective_ctx:
+            raise FallbackContextTooSmall(effective_ctx, total)
+
     def _prepare_fallback(
         self,
         exc: Exception,
@@ -478,10 +513,14 @@ class _OpenAICompatFallbackClient:
         kwargs: dict[str, Any],
         *,
         stream: bool,
+        answer_tokens: int | None = None,
     ) -> tuple[str, dict[str, Any], list[dict[str, Any]] | None]:
         """Shared fail-over preamble for the streaming and non-streaming paths:
         resolve the in-cluster model, adjust kwargs, log the fail-over, and
-        shrink an oversized prompt into the fallback window."""
+        shrink an oversized prompt into the fallback window -- or, for a caller
+        that opted in (``answer_tokens``), refuse it with FallbackContextTooSmall."""
+        if answer_tokens is not None:
+            self._check_fits_fallback(messages, kwargs, answer_tokens)
         fb_model = self._fallback_model()
         fb_kwargs = self._fallback_kwargs(kwargs, fb_model)
         where = " on stream open" if stream else ""
@@ -498,20 +537,23 @@ class _OpenAICompatFallbackClient:
         messages: list[dict[str, Any]] | None = None,
         *,
         stream: bool = False,
+        fallback_answer_tokens: int | None = None,
         **kwargs: Any,
     ) -> Any:
         if stream:
-            return self._chat_stream(model, messages, kwargs)
+            return self._chat_stream(model, messages, kwargs, fallback_answer_tokens)
         try:
             return await self._primary.chat(model=model, messages=messages, stream=False, **kwargs)
         except Exception as exc:
             if not _should_fallback(exc):
                 raise
-            fb_model, fb_kwargs, fb_messages = self._prepare_fallback(exc, messages, kwargs, stream=False)
+            fb_model, fb_kwargs, fb_messages = self._prepare_fallback(
+                exc, messages, kwargs, stream=False, answer_tokens=fallback_answer_tokens)
             return await self._fallback.chat(model=fb_model, messages=fb_messages, stream=False, **fb_kwargs)
 
     async def _chat_stream(
-        self, model: str, messages: list[dict[str, Any]] | None, kwargs: dict[str, Any]
+        self, model: str, messages: list[dict[str, Any]] | None, kwargs: dict[str, Any],
+        answer_tokens: int | None = None,
     ) -> Any:
         try:
             primary_gen = await self._primary.chat(model=model, messages=messages, stream=True, **kwargs)
@@ -521,7 +563,8 @@ class _OpenAICompatFallbackClient:
         except Exception as exc:
             if not _should_fallback(exc):
                 raise
-            fb_model, fb_kwargs, fb_messages = self._prepare_fallback(exc, messages, kwargs, stream=True)
+            fb_model, fb_kwargs, fb_messages = self._prepare_fallback(
+                exc, messages, kwargs, stream=True, answer_tokens=answer_tokens)
             fb_gen = await self._fallback.chat(model=fb_model, messages=fb_messages, stream=True, **fb_kwargs)
             async for chunk in fb_gen:
                 yield chunk

@@ -429,9 +429,15 @@ history, the tooling and the frontend wiring.
   statements, whose meter table sits at the end.
 - **Now** (`services/schicht_a_windowing.py`, pure; called from `SchichtAExtractor._extract_llm`):
   - **Window size from the model, not a constant:** the extractor asks the server for the context of ONE slot —
-    llama-server `/props` (`default_generation_settings.n_ctx`, else `n_ctx / total_slots`; with the Ollama
-    fail-over on, at most `ollama_num_ctx`, since the window must fit wherever the call lands), Ollama the model's
-    `num_ctx` from `/api/show` — once per process, a failure is asked again next document. Window = what the
+    llama-server `/props` (`default_generation_settings.n_ctx`, else `n_ctx / total_slots`; in production a slot
+    may use 262,144 with a unified KV cache), Ollama the model's `num_ctx` from `/api/show` — once per process, a
+    failure is asked again next document. The PRIMARY alone decides: the Ollama fail-over is an emergency mode and
+    never shrinks the window. When a call fails over and the window does not fit the fallback's context
+    (`ollama_num_ctx` minus 8,192 answer tokens), the fail-over client raises `FallbackContextTooSmall` instead
+    of sending it middle-cut (opt-in `fallback_answer_tokens`, only the extractor passes it — every other caller
+    keeps the middle-cut), and the extractor splits THAT window at fallback size with the same boundary rules and
+    sends every piece (`_window_payloads`; counted `fallback_resplit_windows`). Nothing is lost while the primary
+    is down. Window = what the
     prompt without the document leaves, minus room for the answer (half of it, at least 8,192 tokens), at a low
     2.5 characters per token so a window always fits (`window_chars_for_context`). A server that cannot tell →
     12,000 characters (the size one call was proven with), counted as `window_size_fallback` on `ExtractionRun`,

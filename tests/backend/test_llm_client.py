@@ -1419,6 +1419,76 @@ class TestOpenAICompatFallbackClient:
 
     @pytest.mark.unit
     @pytest.mark.asyncio
+    async def test_opt_in_refuses_an_oversized_prompt_instead_of_cutting_it(self, monkeypatch):
+        """A caller that opted in (fallback_answer_tokens) gets
+        FallbackContextTooSmall with the fallback's context and splits its input
+        itself; nothing is sent to the fallback, nothing is middle-cut."""
+        import httpx
+
+        from utils.llm_client import FallbackContextTooSmall
+        primary = AsyncMock(); fallback = AsyncMock()
+        primary.chat.side_effect = httpx.ConnectError("refused")
+        w = self._wrapper(monkeypatch, primary, fallback)
+        monkeypatch.setattr("utils.llm_client.settings.ollama_num_ctx", 4_000)
+        with pytest.raises(FallbackContextTooSmall) as caught:
+            await w.chat(model="qwen3.6", messages=[{"role": "user", "content": "x" * 20_000}],
+                         fallback_answer_tokens=1_000)
+        assert caught.value.context_tokens == 4_000
+        fallback.chat.assert_not_called()
+        assert "fallback_answer_tokens" not in primary.chat.call_args.kwargs   # never forwarded
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_opt_in_refusal_on_a_stream_raises_on_the_first_chunk(self, monkeypatch):
+        import httpx
+
+        from utils.llm_client import FallbackContextTooSmall
+        primary = AsyncMock(); fallback = AsyncMock()
+        primary.chat.side_effect = httpx.ConnectError("refused")
+        w = self._wrapper(monkeypatch, primary, fallback)
+        monkeypatch.setattr("utils.llm_client.settings.ollama_num_ctx", 4_000)
+        stream = await w.chat(model="qwen3.6", messages=[{"role": "user", "content": "x" * 20_000}],
+                              stream=True, fallback_answer_tokens=1_000)
+        with pytest.raises(FallbackContextTooSmall):
+            await stream.__anext__()
+        fallback.chat.assert_not_called()
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_opt_in_with_a_fitting_prompt_is_sent_unchanged(self, monkeypatch):
+        import httpx
+        primary = AsyncMock(); fallback = AsyncMock()
+        primary.chat.side_effect = httpx.ConnectError("refused")
+        fallback.chat.return_value = "ok"
+        w = self._wrapper(monkeypatch, primary, fallback)
+        monkeypatch.setattr("utils.llm_client.settings.ollama_num_ctx", 32_768)
+        msgs = [{"role": "user", "content": "x" * 2_000}]
+        assert await w.chat(model="qwen3.6", messages=msgs, fallback_answer_tokens=1_000) == "ok"
+        assert fallback.chat.call_args.kwargs["messages"] is msgs
+        assert "fallback_answer_tokens" not in fallback.chat.call_args.kwargs
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_without_the_opt_in_an_oversized_prompt_is_still_middle_cut(self, monkeypatch):
+        """Negative control: every other caller behaves exactly as before."""
+        import httpx
+        primary = AsyncMock(); fallback = AsyncMock()
+        primary.chat.side_effect = httpx.ConnectError("refused")
+        fallback.chat.return_value = "ok"
+        w = self._wrapper(monkeypatch, primary, fallback)
+        monkeypatch.setattr("utils.llm_client.settings.ollama_num_ctx", 4_000)
+        with patch("utils.llm_client.logger"):
+            assert await w.chat(model="qwen3.6", messages=[{"role": "user", "content": "x" * 20_000}]) == "ok"
+        assert len(fallback.chat.call_args.kwargs["messages"][0]["content"]) < 20_000
+
+    @pytest.mark.unit
+    def test_only_the_failover_client_announces_the_opt_in(self):
+        from utils import llm_client
+        assert llm_client._OpenAICompatFallbackClient.supports_fallback_context_check is True
+        assert getattr(llm_client.OpenAICompatibleClient, "supports_fallback_context_check", False) is False
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
     async def test_empty_model_remapped_to_ollama_model(self, monkeypatch):
         import httpx
         primary = AsyncMock(); fallback = AsyncMock()

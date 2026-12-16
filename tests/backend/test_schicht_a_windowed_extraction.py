@@ -38,6 +38,7 @@ from services.schicht_a_extractor import (
     _facts_from_payload,
     _parse_amount,
 )
+from services.schicht_a_extractor import _server_slot_context as _real_slot_context
 
 pytestmark = [pytest.mark.unit]
 
@@ -576,3 +577,125 @@ class TestWindowSize:
         for sent in model.sent:
             body = [line for line in sent.split("\n") if line.startswith("Zeile")]
             assert body and all(line in lines for line in body)   # every line whole, none cut
+
+
+# ---------------------------------------------------------------------------
+# Emergency fail-over: never shrinks the primary path, splits what it cannot hold
+# ---------------------------------------------------------------------------
+
+
+class _FailoverModel:
+    """Stands in for the fail-over client while the primary is down: it opted
+    in (supports_fallback_context_check) and refuses a prompt longer than
+    `limit` characters with FallbackContextTooSmall, as the real wrapper does on
+    the first chunk of a stream. Answers the fact of a marker line."""
+
+    supports_fallback_context_check = True
+
+    def __init__(self, limit: int, context_tokens: int, marker: str, fact: dict):
+        self.limit, self.context_tokens = limit, context_tokens
+        self.marker, self.fact = marker, fact
+        self.sent: list[str] = []
+        self.refused = 0
+        self.answer_tokens: list = []
+
+    async def chat(self, *, model, messages, stream=False, fallback_answer_tokens=None, **kwargs):
+        from utils.llm_client import FallbackContextTooSmall
+
+        content = messages[1]["content"]
+        self.answer_tokens.append(fallback_answer_tokens)
+
+        async def gen():
+            if fallback_answer_tokens is not None and len(content) > self.limit:
+                self.refused += 1
+                raise FallbackContextTooSmall(self.context_tokens, len(content) // 3)
+            self.sent.append(content)
+            reply = {"facts": [self.fact] if self.marker in content else []}
+            yield MagicMock(message=MagicMock(content=json.dumps(reply)))
+
+        return gen()
+
+
+class TestEmergencyFailover:
+    @staticmethod
+    def _probe(context):
+        async def probe(_model):
+            return context
+        return probe
+
+    async def test_an_oversized_window_on_failover_is_split_and_the_last_piece_arrives(self):
+        text = _text(40_000) + "LETZTE ZEILE Zaehler Z-END\n"
+        model = _FailoverModel(limit=25_000, context_tokens=16_384,
+                               marker="LETZTE ZEILE", fact=_fact("zaehlernummer", "Z-END", "identifier"))
+        extractor = SchichtAExtractor(llm_client=model, context_probe=self._probe(65_536))
+        result = await extractor.extract(text, lang="de")
+        run = extractor.last_run
+        assert run.windows == 1 and run.window_size_fallback == 0      # the primary's size: one window
+        assert model.refused == run.fallback_resplit_windows >= 1
+        assert len(model.sent) > 1 and all(len(piece) <= 25_000 for piece in model.sent)
+        assert "LETZTE ZEILE" in model.sent[-1]
+        assert [f.value for f in result.facts] == ["Z-END"] and result.error is None
+        assert all(any(line in piece for piece in model.sent)                      # nothing cut away
+                   for line in text.split("\n") if line)
+
+    async def test_a_fitting_window_on_failover_is_sent_unchanged(self):
+        text = _holding(9_000, "Beispiel GmbH")
+        model = _FailoverModel(limit=50_000, context_tokens=32_768,
+                               marker="Beispiel GmbH", fact=_fact("aussteller", "Beispiel GmbH"))
+        extractor = SchichtAExtractor(llm_client=model, context_probe=self._probe(65_536))
+        result = await extractor.extract(text, lang="de")
+        assert model.refused == 0 and extractor.last_run.fallback_resplit_windows == 0
+        assert len(model.sent) == 1 and text in model.sent[0]
+        assert [f.kind for f in result.facts] == ["aussteller"]
+
+    async def test_the_opt_in_is_sent_only_to_a_client_that_supports_it(self):
+        """Negative control: a plain client never receives fallback_answer_tokens."""
+        seen: list[dict] = []
+
+        class _Plain(_Model):
+            async def chat(self, *, model, messages, **kwargs):
+                seen.append(kwargs)
+                return await super().chat(model=model, messages=messages, **kwargs)
+
+        await SchichtAExtractor(llm_client=_Plain([{"facts": []}])).extract(_text(500), lang="de")
+        assert seen and all("fallback_answer_tokens" not in kwargs for kwargs in seen)
+        failover = _FailoverModel(limit=10**9, context_tokens=32_768, marker="-", fact={})
+        await SchichtAExtractor(llm_client=failover).extract(_text(500), lang="de")
+        assert failover.answer_tokens == [8_192]
+
+    async def test_the_primary_context_is_used_even_with_the_failover_enabled(self, monkeypatch):
+        import httpx
+
+        from services import schicht_a_extractor as mod  # its _server_slot_context is faked here
+
+        class _Response:
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return {"default_generation_settings": {"n_ctx": 262_144}, "total_slots": 4}
+
+        class _Http:
+            def __init__(self, **_kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_exc):
+                return False
+
+            async def get(self, url):
+                assert url.endswith("/props")
+                return _Response()
+
+        monkeypatch.setattr(httpx, "AsyncClient", _Http)
+        monkeypatch.setattr(mod, "use_openai_for_tier", lambda _tier: True)
+        monkeypatch.setattr(mod.settings, "llm_openai_base_url", "http://primary.invalid:8081/v1", raising=False)
+        monkeypatch.setattr(mod.settings, "llm_openai_fallback_enabled", True, raising=False)
+        monkeypatch.setattr(mod.settings, "ollama_num_ctx", 32_768, raising=False)
+        mod._slot_context_cache.clear()
+        try:
+            assert await _real_slot_context("x") == 262_144
+        finally:
+            mod._slot_context_cache.clear()

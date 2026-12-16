@@ -58,6 +58,7 @@ from services.meter_facts import (
 from services.prompt_manager import prompt_manager
 from services.schicht_a_stream import AnswerWatch
 from services.schicht_a_windowing import (
+    MIN_ANSWER_TOKENS,
     merge_window_facts,
     num_ctx_from_show,
     slot_context_from_props,
@@ -66,6 +67,7 @@ from services.schicht_a_windowing import (
 )
 from utils.config import settings
 from utils.llm_client import (
+    FallbackContextTooSmall,
     extract_response_content,
     get_classification_chat_kwargs,
     get_default_client,
@@ -101,6 +103,9 @@ _FALLBACK_WINDOW_CHARS = 12_000
 _CONTEXT_PROBE_TIMEOUT_S = 5.0
 # A context the server stated, per (endpoint, model): asked once per process.
 _slot_context_cache: dict[tuple[str, str], int] = {}
+# Below this a window refused by the fail-over is not split further; it takes
+# the emergency path's own handling.
+_MIN_RESPLIT_CHARS = 500
 # No cap on how many facts or obligations a document keeps: a model entry is
 # admitted when the text holds it (services/fact_grounding.py). This bounds only
 # the INPUT of the title prompt (the first facts name issuer, type and date);
@@ -172,6 +177,9 @@ class ExtractionRun:
     # 1 when the server did not state its context and the window size fell
     # back to _FALLBACK_WINDOW_CHARS.
     window_size_fallback: int = 0
+    # Windows split again because the primary was down and the fail-over
+    # model's context could not hold them (nothing cut, every piece sent).
+    fallback_resplit_windows: int = 0
     failed_windows: int = 0
     # Windows whose answer fell into a loop and was stopped (services/
     # schicht_a_stream.py): everything up to the loop is kept, the window
@@ -409,7 +417,7 @@ class SchichtAExtractor:
         for number, window in enumerate(windows, start=1):
             # One after the other: the model server is shared.
             try:
-                payloads.append(await self._call_llm(window, lang=lang, model=model))
+                payloads.extend(await self._window_payloads(window, lang=lang, model=model))
             except Exception as e:
                 if len(windows) == 1:
                     raise
@@ -445,7 +453,7 @@ class SchichtAExtractor:
                 f"Schicht A: meter-reading parts not found in the text, dropped from the "
                 f"normalized form: {run.reading_parts_dropped}"
             )
-        if len(windows) == 1:
+        if len(per_window) == 1:
             facts = per_window[0]
         else:
             facts, merged = merge_window_facts(per_window)
@@ -505,6 +513,40 @@ class SchichtAExtractor:
             return normalized
         return ";".join(p for p in normalized.split(";") if p.partition("=")[0] not in drop)
 
+    async def _window_payloads(self, window: str, *, lang: str, model: str) -> list[dict]:
+        """The answer(s) for one window. Normally one call. When the primary is
+        down and the fail-over model's context is too small for this window
+        (FallbackContextTooSmall -- the emergency path refuses rather than cut
+        the input), the window is split again at fallback size, with the same
+        boundary rules, and every piece is sent: nothing is lost in the
+        emergency path. A failing piece is counted like a failing window."""
+        try:
+            return [await self._call_llm(window, lang=lang, model=model)]
+        except FallbackContextTooSmall as e:
+            size = min(window_chars_for_context(e.context_tokens, self._prompt_chars(lang)),
+                       len(window) // 2)
+            if size < _MIN_RESPLIT_CHARS:
+                # Nothing smaller to send: the emergency path's own handling.
+                return [await self._call_llm(window, lang=lang, model=model, context_check=False)]
+            self.last_run.fallback_resplit_windows += 1
+            logger.warning(
+                f"Schicht A: the fail-over model's context ({e.context_tokens} tokens) is too "
+                f"small for a window of {len(window)} characters; split into windows of {size}"
+            )
+        payloads: list[dict] = []
+        for piece in split_windows(window, size=size):
+            try:
+                payloads.extend(await self._window_payloads(piece, lang=lang, model=model))
+            except Exception as e:
+                self.last_run.failed_windows += 1
+                logger.warning(
+                    f"Schicht A: a fail-over piece failed ({error_text_without_content(e)}); "
+                    f"the other pieces are kept"
+                )
+        if not payloads:
+            raise ValueError("no fail-over piece produced a usable answer")
+        return payloads
+
     async def _window_chars(self, model: str, *, lang: str) -> tuple[int, bool]:
         """(window size in characters, whether it is the fallback size)."""
         try:
@@ -528,7 +570,7 @@ class SchichtAExtractor:
         )
         return len(system or "") + len(user or "")
 
-    async def _call_llm(self, text_: str, *, lang: str, model: str) -> dict:
+    async def _call_llm(self, text_: str, *, lang: str, model: str, context_check: bool = True) -> dict:
         """One model call over one window; the parsed JSON object. Raises on a
         failed call and on an answer the parser cannot use."""
         system = prompt_manager.get(
@@ -550,6 +592,11 @@ class SchichtAExtractor:
         options: dict[str, Any] = {"temperature": 0.1}
         if settings.schicht_a_extraction_num_predict > 0:
             options["num_predict"] = settings.schicht_a_extraction_num_predict
+        # The emergency fail-over (in-cluster Ollama, smaller context) must not
+        # cut this window: opted in, it refuses an oversized prompt and the
+        # caller splits the window (_window_payloads).
+        if context_check and getattr(client, "supports_fallback_context_check", False) is True:
+            classification_kwargs = {**classification_kwargs, "fallback_answer_tokens": MIN_ANSWER_TOKENS}
         # Streamed, so a looping answer can be stopped while it loops instead
         # of when the server's context is full (see services/schicht_a_stream).
         # No length cap: a long answer of distinct facts always runs to its end.
@@ -583,9 +630,9 @@ class SchichtAExtractor:
 async def _server_slot_context(model: str) -> int | None:
     """The context of one slot of the server this extraction talks to, or None.
 
-    llama-server (the chat tier on the OpenAI-compatible endpoint): ``/props``.
-    With the Ollama fail-over on, the smaller of that and ``ollama_num_ctx`` --
-    a window must fit wherever the call lands. Ollama: the model's ``num_ctx``
+    llama-server (the chat tier on the OpenAI-compatible endpoint): ``/props``
+    -- the PRIMARY alone; the emergency fail-over never shrinks it, it splits a
+    window it cannot hold itself (_window_payloads). Ollama: the model's ``num_ctx``
     from ``/api/show``. A stated context is cached per endpoint and model;
     a failure is not (the next document asks again)."""
     import httpx
@@ -602,10 +649,7 @@ async def _server_slot_context(model: str) -> int | None:
             if not context:
                 return None
             _slot_context_cache[key] = context
-        context = _slot_context_cache[key]
-        if settings.llm_openai_fallback_enabled:
-            context = min(context, settings.ollama_num_ctx)
-        return context
+        return _slot_context_cache[key]
 
     base = settings.ollama_url.rstrip("/")
     key = (base, model)
