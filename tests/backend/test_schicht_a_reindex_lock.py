@@ -696,3 +696,81 @@ async def test_a_long_text_has_no_window_bound_and_no_not_read_warning(
 
     assert await _count_facts(pg_async_engine, did) == 2
     assert "NOT fully read" not in _warnings(mock_logger)
+
+
+# ============================================================================
+# No session is held while the model reads the document (review #1, #1742)
+# ============================================================================
+# An extraction takes minutes; a session open across it is a connection idle in
+# a transaction for that long. The hook reads what it needs, gives the session
+# back, and opens a fresh one for the storage -- where the document may be gone.
+
+
+def _counting_sessions(engine):
+    """An AsyncSessionLocal stand-in that counts the sessions open right now."""
+    maker = async_sessionmaker(engine, expire_on_commit=False)
+    state = {"open": 0}
+
+    class _Counted:
+        async def __aenter__(self):
+            self._s = maker()
+            state["open"] += 1
+            return await self._s.__aenter__()
+
+        async def __aexit__(self, *exc):
+            state["open"] -= 1
+            return await self._s.__aexit__(*exc)
+
+    return (lambda: _Counted()), state
+
+
+@pytest.mark.postgres
+@pytest.mark.asyncio
+async def test_no_session_is_open_while_the_extraction_runs(
+    pg_async_engine, _patch_extractor, monkeypatch
+):
+    import services.database as db_mod
+    from services import schicht_a_extractor as mod
+
+    factory, state = _counting_sessions(pg_async_engine)
+    monkeypatch.setattr(db_mod, "AsyncSessionLocal", factory)
+    seen: list[int] = []
+
+    async def _extract(self, text, lang=None, pages=None):
+        seen.append(state["open"])
+        return _two_facts()
+
+    monkeypatch.setattr(mod.SchichtAExtractor, "extract", _extract)
+    uid, did = await _seed_user_and_doc(pg_async_engine)
+    await schicht_a_post_document_ingest_hook([], document_id=did, user_id=uid,
+                                              field_text="some field text")
+    assert seen == [0]
+    assert await _count_facts(pg_async_engine, did) == 2  # still stored
+    assert state["open"] == 0
+
+
+@pytest.mark.postgres
+@pytest.mark.asyncio
+async def test_document_deleted_during_the_extraction_stores_nothing(
+    pg_async_engine, _patch_extractor, _wire_session, monkeypatch
+):
+    from services import schicht_a_extractor as mod
+
+    uid, did = await _seed_user_and_doc(pg_async_engine)
+
+    async def _extract(self, text_, lang=None, pages=None):
+        async with pg_async_engine.begin() as conn:
+            await conn.execute(text("DELETE FROM documents WHERE id = :d"), {"d": did})
+        return _two_facts()
+
+    monkeypatch.setattr(mod.SchichtAExtractor, "extract", _extract)
+    before = mod.HOOK_COUNTERS["document_deleted_during_extraction"]
+    await schicht_a_post_document_ingest_hook([], document_id=did, user_id=uid,
+                                              field_text="some field text")
+    assert mod.HOOK_COUNTERS["document_deleted_during_extraction"] == before + 1
+    assert await _count_facts(pg_async_engine, did) == 0
+    async with pg_async_engine.connect() as conn:
+        orphans = (await conn.execute(text(
+            "SELECT count(*) FROM atoms WHERE atom_type = 'document_fact' "
+            "AND owner_user_id = :u"), {"u": uid})).scalar()
+    assert orphans == 0

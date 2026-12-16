@@ -27,6 +27,7 @@ import contextlib
 import re
 import secrets
 import time
+from collections import Counter
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import date
@@ -1616,6 +1617,10 @@ async def _refresh_deterministic_facts(
     return kept_llm, len(keep_atom_ids), len(to_add), removed
 
 
+# Content-free counts of the ingest hook since the process started.
+HOOK_COUNTERS: Counter[str] = Counter()
+
+
 async def schicht_a_post_document_ingest_hook(
     chunks: list[str],
     document_id: int | None = None,
@@ -1669,6 +1674,10 @@ async def schicht_a_post_document_ingest_hook(
     from services.database import AsyncSessionLocal
 
     try:
+        # Read what the extraction needs and give the connection back BEFORE the
+        # model runs: an extraction takes minutes (one call per page), and a
+        # session held across it is a connection idle in a transaction the
+        # whole time -- pool slots and snapshot held, vacuum blocked.
         async with AsyncSessionLocal() as db:
             doc = (await db.execute(
                 select(Document).where(Document.id == document_id)
@@ -1692,9 +1701,24 @@ async def schicht_a_post_document_ingest_hook(
                 return
 
             tier = int(doc.circle_tier or 0)
-            lang = lang or settings.default_language
+            await db.commit()
+        lang = lang or settings.default_language
 
-            result = await SchichtAExtractor().extract(field_text, lang=lang, pages=field_pages)
+        result = await SchichtAExtractor().extract(field_text, lang=lang, pages=field_pages)
+
+        # A fresh session for the storage; the document may have been deleted
+        # while the model read it (its facts would then reference nothing).
+        async with AsyncSessionLocal() as db:
+            doc = (await db.execute(
+                select(Document).where(Document.id == document_id)
+            )).scalar_one_or_none()
+            if doc is None:
+                HOOK_COUNTERS["document_deleted_during_extraction"] += 1
+                logger.info(
+                    f"Schicht A: doc {document_id} was deleted during the extraction; "
+                    f"nothing stored"
+                )
+                return
             if result.error == ERROR_LLM_PARTIAL:
                 # Some windows of a long text failed (a timeout, the model
                 # server restarting under a deploy); the facts of the others

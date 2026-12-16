@@ -325,6 +325,10 @@ history, the tooling and the frontend wiring.
   re-OCR silently reset a deliberate override to the document tier.
 - The per-document advisory lock (`_reindex_lock`, NS `0x5341`) exists so two overlapping re-extractions of one
   document cannot both leave their new set behind (duplicate facts).
+- The hook holds NO database session while the model reads the document (minutes, one call per page): it reads
+  document, owner and tier, commits and gives the connection back, and opens a fresh session for the storage. A
+  document deleted meanwhile stores nothing (INFO line, counter `HOOK_COUNTERS["document_deleted_during_extraction"]`).
+  Before (#1742 review), the session sat idle in a transaction for the whole extraction.
 - A re-extraction whose LLM step failed (`SchichtAResult.error`: outage / timeout) holds only the deterministic
   subset. Since 2026-10-31 the hook then KEEPS the prior fact set, generated title and document date (WARNING
   `Schicht A: doc N re-extraction incomplete; kept the existing K fact(s)…`, id and count only) instead of replacing
