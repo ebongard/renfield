@@ -575,7 +575,8 @@ class TestMeterFactsMapping:
         """Negative control for 'additive': a non-meter fact carrying the extra
         keys maps exactly as before."""
         facts = _facts_from_payload({"facts": [
-            {"category": "other", "kind": "zaehlerstand_neu", "value": "4567",
+            # not a folded variant (closed suffix list): stays an ordinary fact
+            {"category": "other", "kind": "zaehlerstand_vortag", "value": "4567",
              "meter": "M1", "role": "end", "reading": 4567},
             {"category": "amount", "kind": "verbrauch", "value": "1.345,6 kWh", "meter": "M1"},
         ]})

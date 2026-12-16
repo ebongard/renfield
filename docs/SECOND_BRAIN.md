@@ -399,6 +399,14 @@ history, the tooling and the frontend wiring.
   reading has none of its own; counted as `read_with_meter_is_unit`. The fixture eval had the model put `m3` into
   `meter`, which tied both readings to a phantom meter "m3". An id that merely starts like a unit (`M3-4471`)
   stays a meter.
+- **Drifted labels are folded back** (`fold_meter_kind`, in the mapping, so before grounding, the sole-meter rule
+  and the merge — a folded copy collapses with its fixed-label twin): only `^zaehler(nummer|stand)_(suffix)$` with
+  the closed suffixes `alt neu start anfang anfangsstand ende end endstand vorjahr aktuell` (the de and en prompts
+  use the same German keys; nothing else is folded — `zaehlerstandsdifferenz`, `zaehlernummer_xyz`, `verbrauch`
+  stay). The suffix sets the role only when unambiguous (`start`/`anfang`/`anfangsstand` → start,
+  `ende`/`end`/`endstand` → end) and only when the model gave none; `alt`/`neu`/`vorjahr`/`aktuell` decide no role —
+  on a meter exchange `zaehlerstand_alt` is usually the OLD meter's final reading, an end. Counted per suffix class
+  (`ExtractionRun.kind_folded`: `start` / `end` / `no_role`; `kind_folded_*` in the live run).
 - **A reading without a meter takes the document's ONLY meter** (`assign_sole_meter`, before the merge across
   windows): only when the document names exactly one distinct meter — its `zaehlernummer` facts plus every meter a
   reading names, all admitted by grounding — and the reading's medium and unit do not contradict that meter's

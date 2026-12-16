@@ -54,6 +54,7 @@ from services.meter_facts import (
     assign_sole_meter,
     clean_language,
     compose_reading,
+    fold_meter_kind,
     parse_normalized_reading,
 )
 from services.prompt_manager import prompt_manager
@@ -208,6 +209,9 @@ class ExtractionRun:
     # read_with_trailing_digits (text behind a read number that is no unit),
     # read_with_meter_is_unit (`meter` held only a unit, taken as no meter) -> count.
     reading_notes: dict[str, int] = field(default_factory=dict)
+    # Drifted meter labels folded to the fixed kinds, by suffix class
+    # (start / end / no_role) -> count (meter_facts.fold_meter_kind).
+    kind_folded: dict[str, int] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
@@ -487,6 +491,12 @@ class SchichtAExtractor:
         run.reading_notes = {
             note: n for note, n in stats.items() if note.startswith("read_with_")
         }
+        run.kind_folded = {
+            name.removeprefix("kind_folded_"): n for name, n in stats.items()
+            if name.startswith("kind_folded_")
+        }
+        if run.kind_folded:
+            logger.info(f"Schicht A: drifted meter labels folded to the fixed kinds: {run.kind_folded}")
         return facts
 
     def _admit(self, facts: list[ExtractedFact], grounding: GroundingText) -> list[ExtractedFact]:
@@ -904,6 +914,14 @@ def _facts_from_payload(
         value = _clean_str(f.get("value"), 500)
         if not kind or not value:
             continue
+        # A drifted meter label (`zaehlerstand_neu`) back to its fixed kind,
+        # before grounding, the sole-meter rule and the merge, so its copies
+        # collapse with the fixed-label ones. The suffix's role only where the
+        # model gave none (model wins).
+        kind, suffix_role, suffix_class = fold_meter_kind(kind)
+        model_role = f.get("role")
+        if suffix_class is not None:
+            _count(f"kind_folded_{suffix_class}")
         # _clean_str (not raw .strip()) so a non-str category from a hostile
         # payload can't raise AttributeError and discard the whole batch.
         is_ident = (_clean_str(f.get("category"), 16) or "").lower() in ("identifier", "reference")
@@ -926,7 +944,7 @@ def _facts_from_payload(
                 meter=f.get("meter"),
                 unit=f.get("unit"),
                 reading_date=_parse_date(f.get("reading_date")),
-                role=f.get("role"),
+                role=model_role if model_role not in (None, "") else suffix_role,
                 medium=f.get("medium"),
                 hint=f.get("reading"),
                 language=language,

@@ -769,3 +769,59 @@ class TestSoleMeter:
         result = await extractor.extract(self.TEXT, lang="de")
         assert result.facts[0].normalized_value == "reading=1204;unit=m3;role=unknown"
         assert extractor.last_run.reading_meter_inferred == 0
+
+
+# ---------------------------------------------------------------------------
+# Drifted meter labels folded to the fixed kinds
+# ---------------------------------------------------------------------------
+
+
+class TestKindFolding:
+    TEXT = _holding(3_000, "Zaehler alt Z-1 Zaehler neu Z-2", "Stand 1204", "Stand 1391", "Differenz 187",
+                    "Verbrauch 187 kWh", "Nummer XY-9")
+
+    async def _run(self, facts):
+        model = _Model([{"document_language": "de", "facts": facts}])
+        extractor = SchichtAExtractor(llm_client=model)
+        result = await extractor.extract(self.TEXT, lang="de")
+        return result, extractor.last_run
+
+    async def test_variants_fold_to_the_fixed_kinds_and_role_only_from_unambiguous_suffixes(self):
+        result, run = await self._run([
+            _fact("zaehlernummer_alt", "Z-1", "identifier"),
+            _fact("zaehlernummer_neu", "Z-2", "identifier"),
+            _fact("zaehlerstand_anfang", "1204", meter="Z-1"),
+            _fact("zaehlerstand_endstand", "1391", meter="Z-2"),
+        ])
+        assert [(f.kind, f.normalized_value) for f in result.facts] == [
+            ("zaehlernummer", "Z-1"), ("zaehlernummer", "Z-2"),
+            ("zaehlerstand", "meter=Z-1;reading=1204;role=start"),
+            ("zaehlerstand", "meter=Z-2;reading=1391;role=end")]
+        assert run.kind_folded == {"no_role": 2, "start": 1, "end": 1}
+
+    async def test_alt_keeps_the_role_unknown(self):
+        """On a meter exchange `zaehlerstand_alt` is usually the OLD meter's final
+        reading (an end) -- the suffix decides no role."""
+        result, run = await self._run([_fact("zaehlerstand_alt", "1204", meter="Z-1")])
+        assert result.facts[0].kind == "zaehlerstand"
+        assert result.facts[0].normalized_value == "meter=Z-1;reading=1204;role=unknown"
+        assert run.kind_folded == {"no_role": 1}
+
+    async def test_the_model_role_wins_over_the_suffix(self):
+        result, _run = await self._run([_fact("zaehlerstand_start", "1391", meter="Z-2", role="end")])
+        assert result.facts[0].normalized_value == "meter=Z-2;reading=1391;role=end"
+
+    async def test_a_folded_copy_collapses_with_the_fixed_label_across_windows(self):
+        text = _holding(20_000, "Zaehler Z-1", "Stand 1204")
+        model = _Model([{"facts": [_fact("zaehlerstand", "1204", meter="Z-1", role="start")]},
+                        {"facts": [_fact("zaehlerstand_anfangsstand", "1204", meter="Z-1")]}])
+        extractor = SchichtAExtractor(llm_client=model)
+        result = await extractor.extract(text, lang="de")
+        assert [f.kind for f in result.facts] == ["zaehlerstand"] and extractor.last_run.duplicates == 1
+
+    @pytest.mark.parametrize("kind", ["zaehlerstandsdifferenz", "zaehlernummer_xyz", "verbrauch",
+                                      "zaehlerstand_", "alt_zaehlerstand", "zaehlerstand_alt_neu"])
+    async def test_other_kinds_are_untouched(self, kind):
+        value = {"zaehlerstandsdifferenz": "187", "verbrauch": "187 kWh"}.get(kind, "XY-9")
+        result, run = await self._run([_fact(kind, value)])
+        assert [f.kind for f in result.facts] == [kind] and run.kind_folded == {}

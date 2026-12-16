@@ -432,6 +432,37 @@ _UNIT_MEDIA: dict[str, frozenset[str]] = {
 }
 
 
+# Label drift: a model sometimes answers `zaehlerstand_neu`, `zaehlernummer_alt`
+# although the prompt (de and en alike) names only the two fixed kinds. Folded
+# back, anchored, from a CLOSED suffix list -- `zaehlerstandsdifferenz`,
+# `zaehlernummer_xyz`, `verbrauch` are other things and stay as they are. The
+# suffix gives the role only where it is unambiguous: on a meter exchange
+# `zaehlerstand_alt` is usually the OLD meter's final reading, an END, so
+# alt/neu/vorjahr/aktuell decide no role.
+FOLD_START = "start"
+FOLD_END = "end"
+FOLD_NO_ROLE = "no_role"
+_FOLD_SUFFIXES: dict[str, str] = {
+    "start": FOLD_START, "anfang": FOLD_START, "anfangsstand": FOLD_START,
+    "ende": FOLD_END, "end": FOLD_END, "endstand": FOLD_END,
+    "alt": FOLD_NO_ROLE, "neu": FOLD_NO_ROLE, "vorjahr": FOLD_NO_ROLE, "aktuell": FOLD_NO_ROLE,
+}
+_FOLD_RE = re.compile(r"^(zaehlernummer|zaehlerstand)_(" + "|".join(_FOLD_SUFFIXES) + r")$")
+
+
+def fold_meter_kind(kind: str) -> tuple[str, str | None, str | None]:
+    """``(kind, role from the suffix or None, suffix class or None)``: a
+    variant of a fixed meter kind folded to it; anything else unchanged."""
+    match = _FOLD_RE.match(kind)
+    if match is None:
+        return kind, None, None
+    base, suffix = match.groups()
+    folded = METER_NUMBER_KIND if base == "zaehlernummer" else METER_READING_KIND
+    suffix_class = _FOLD_SUFFIXES[suffix]
+    role = {FOLD_START: ROLE_START, FOLD_END: ROLE_END}.get(suffix_class)
+    return folded, role, suffix_class
+
+
 def assign_sole_meter(facts: list[Any]) -> int:
     """Give readings WITHOUT a meter the document's only meter; how many.
 

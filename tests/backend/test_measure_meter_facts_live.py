@@ -862,3 +862,15 @@ class TestWindowSizeReport:
         lines: list[str] = []
         live.Out(lines.append).line("window-size", ("window_chars", 47_500), ("window_size_fallback", 0))
         assert lines == ["window-size window_chars=47500 window_size_fallback=0\n"]
+
+
+class TestFoldAndInferenceReport:
+    def test_folded_kinds_and_inferred_meters_are_reported_as_counts(self):
+        async def extract(_body, _lang):
+            return _arm([_fact("gesamtbetrag", "1")],
+                        reasons={"kind_folded_no_role": 2, "kind_folded_start": 1, "meter_inferred": 3})
+
+        report = _run([live.Doc(group="A", chars=8, text="Text")], extract)
+        assert "kind_folded_no_role=2" in report and "kind_folded_start=1" in report
+        assert "kind_folded_end=0" in report and "meter_inferred=3" in report
+        assert "reading_other=0" in report                  # not mistaken for a reading reason
