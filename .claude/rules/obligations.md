@@ -38,15 +38,13 @@ Loaded only when an `obligation_*` service is read. Long form: `docs/OBLIGATION_
 - Deduped by a `(user, period_key)` row in its own table `obligation_digest_log` — NOT the TTL-reaped `notifications`
   row. The ISO week is in the title so the reader can tell two weeks' digests apart.
 
-## Plugin obligations — `services/obligation_plugin_sources.py` (#1748; contract: `docs/PLUGIN_UI.md`)
-- Pull hook `collect_obligations(user_id, today)` → that user's complete open set. **Nothing is stored**, nothing goes
-  into `document_facts`; no handler = byte-identical (`plugin_obligations_registered()` gates everything new).
-- Registered ONLY via `register_obligation_source(source, handler)`: one async handler per source. **Ask only through
-  `PluginObligationCollector`**, never `run_hooks` (timeout, bench, malformed dropped). Owner-scoped: no circle filter.
-- Notifier: own pass AFTER all document passes, ledger `obligation_plugin_reminders`, `process_webhook(dedup=False)`
-  (the content dedup would eat a look-alike item for good). Rows of a vanished item are
-  deleted **only for a source in `Collected.answered_sources`** — failed or not loaded is not "gone".
-- Commit the session BEFORE asking a handler (digest, routes). Calendar auto-push does NOT take plugin items.
+## Bundled per document — `services/obligation_bundles.py` (#1742)
+- Notifier: ONE reminder per document and scan for the obligations that reached a new milestone (by date, all
+  listed); the ledger stays per `(fact, user, milestone)`. One due obligation = the old message + payload. Bundle
+  payload content-free (ids, milestones, dates, count). Digest: ONE entry per document, `_MAX_LISTED` counts entries.
+- Calendar: an AUTO-INGESTED document (`AUTO_INGEST_SQL`: `source = folder_ingest` or an `email_ingest_log` row for it
+  or its split parent — email ingest sets no source) gets ONE event, on its earliest open deadline's ledger row; the
+  next takes over when that one is confirmed / out of window. Self-uploads: one event per obligation, unchanged.
 
 ## Plugin obligations — `services/obligation_plugin_sources.py` (#1748; contract: `docs/PLUGIN_UI.md`)
 - Pull hook `collect_obligations(user_id, today)` → that user's complete open set. **Nothing is stored**, nothing goes

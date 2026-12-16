@@ -26,6 +26,12 @@ overrides the earlier ``schicht-a-reminder-durability``):
     at ``/brain/review`` and urgency is raised; the notifier never auto-acts.
   * A user ``"confirmed"`` ack (the agenda's Bestätigen) suppresses all further
     milestones for that obligation.
+  * **One reminder per document** (#1742, ``services/obligation_bundles``): the
+    obligations of one document that reach a new milestone in the same scan go
+    out as ONE reminder listing them by date -- an auto-ingested bill with 300
+    installments is one reminder, not 300. The ledger stays per obligation and
+    milestone; a document with one due obligation gets exactly the message it
+    always got.
 
 **Plugin obligations (#1748).** A plugin contributes deadlines that have no
 ``document_facts`` row through the ``collect_obligations`` hook
@@ -59,6 +65,7 @@ from models.database import (
 )
 from services.kg_reconciler_service import _resolve_lock_engine
 from services.notification_service import NotificationService
+from services.obligation_bundles import group_by_document
 from services.obligation_plugin_sources import (
     PluginObligationCollector,
     askable_user_ids,
@@ -144,6 +151,39 @@ def _build_message(*, kind: str, days_until: int, ob_date: date,
     else:
         urgency = "info"
     return title, body, urgency
+
+
+def _due_phrase(days_until: int, ob_date: date) -> str:
+    date_str = ob_date.strftime("%d.%m.%Y")
+    if days_until < 0:
+        return f"überfällig seit {date_str}"
+    if days_until == 0:
+        return f"heute fällig ({date_str})"
+    if days_until == 1:
+        return f"morgen fällig ({date_str})"
+    return f"in {days_until} Tagen fällig ({date_str})"
+
+
+def _build_bundle_message(items: list[dict[str, Any]]) -> tuple[str, str, str]:
+    """(title, message, urgency) for SEVERAL due obligations of one document,
+    German. ``items`` sorted by date; each has kind, days_until, ob_date,
+    amount_value, amount_currency, legal_gate. Every item is listed."""
+    n = len(items)
+    title = f"Fristen: {n} aus einem Dokument"
+    lines = [f"{n} Fristen aus einem Dokument:"]
+    for it in items:
+        line = f"• „{it['kind']}“ {_due_phrase(it['days_until'], it['ob_date'])}"
+        if it["amount_value"] is not None:
+            cur = (it["amount_currency"] or "").strip()
+            line += f", Betrag: {it['amount_value']}{(' ' + cur) if cur else ''}"
+        if it["legal_gate"]:
+            line += " ⚑"
+        lines.append(line)
+    legal = any(it["legal_gate"] for it in items)
+    if legal:
+        lines.append("⚑ Rechtliche Frist — bitte in /brain/review bestätigen.")
+    urgency = "critical" if legal or min(it["days_until"] for it in items) <= 1 else "info"
+    return title, "\n".join(lines), urgency
 
 
 class ObligationDeadlineNotifier:
@@ -261,10 +301,14 @@ class ObligationDeadlineNotifier:
         acks: set[tuple[int, str]] = {(int(fid), ms) for fid, ms in ack_rows}
 
         notifier_svc = NotificationService(self.db)
-        for r in rows:
-            report.scanned += 1
-            fact_id = int(r[0])
-            try:
+        # One reminder per document and scan (rows by date → the document with
+        # the earliest deadline first, each group by date).
+        for group in group_by_document(rows, lambda r: int(r[6])):
+            document_id = int(group[0][6])
+            due: list[dict[str, Any]] = []
+            for r in group:
+                report.scanned += 1
+                fact_id = int(r[0])
                 if (fact_id, OBLIGATION_MILESTONE_CONFIRMED) in acks:
                     report.skipped_confirmed += 1
                     continue
@@ -276,47 +320,90 @@ class ObligationDeadlineNotifier:
                 if (fact_id, ms) in acks:
                     report.skipped_ledger += 1
                     continue
-
-                legal = bool(r[3])
-                title, body, urgency = _build_message(
-                    kind=str(r[1]), days_until=days_until, ob_date=ob_date,
-                    amount_value=r[4], amount_currency=r[5], legal_gate=legal,
-                )
-                try:
-                    await notifier_svc.process_webhook(
-                        event_type=EVENT_TYPE,
-                        title=title,
-                        message=body,
-                        urgency=urgency,
-                        source=SOURCE,
-                        privacy="personal",
-                        target_user_id=user_id,
-                        # The ledger row and the per-user lock already make
-                        # this exactly-once. The content dedup would refuse
-                        # the second of two look-alike reminders and, with the
-                        # ledger row written, lose that milestone for good
-                        # (#1754).
-                        dedup=False,
-                        data={
-                            "document_fact_id": fact_id,
-                            "document_id": int(r[6]),
-                            "milestone": ms,
-                            "legal_gate": legal,
-                            "obligation_date": ob_date.isoformat(),
-                        },
-                    )
-                    report.notified += 1
-                except ValueError as e:
-                    # Only the user's own feedback suppression is left. It is
-                    # recorded like a sent reminder, or every scan would retry.
-                    report.notes.append(f"fact {fact_id} {ms}: suppressed ({e})")
-
-                await self._record(user_id, fact_id, ms)
-                acks.add((fact_id, ms))
-            except Exception as e:  # one bad obligation must not abort the user
+                due.append({
+                    "fact_id": fact_id, "milestone": ms, "kind": str(r[1]),
+                    "days_until": days_until, "ob_date": ob_date, "legal_gate": bool(r[3]),
+                    "amount_value": r[4], "amount_currency": r[5],
+                })
+            if not due:
+                continue
+            try:
+                await self._notify_document(notifier_svc, user_id, document_id, due, report)
+                await self._record_all(user_id, [(it["fact_id"], it["milestone"]) for it in due])
+                acks.update((it["fact_id"], it["milestone"]) for it in due)
+            except Exception as e:  # one bad document must not abort the user
                 report.errors += 1
-                logger.warning(f"Obligation notifier: fact {fact_id} failed: {error_text_without_content(e)}")
+                logger.warning(
+                    f"Obligation notifier: document {document_id} failed: {error_text_without_content(e)}"
+                )
         return report
+
+    async def _notify_document(
+        self, notifier_svc: NotificationService, user_id: int, document_id: int,
+        due: list[dict[str, Any]], report: NotifyReport,
+    ) -> None:
+        """ONE reminder for the due obligations of one document. A single one
+        keeps the per-obligation message and payload it always had."""
+        if len(due) == 1:
+            it = due[0]
+            title, body, urgency = _build_message(
+                kind=it["kind"], days_until=it["days_until"], ob_date=it["ob_date"],
+                amount_value=it["amount_value"], amount_currency=it["amount_currency"],
+                legal_gate=it["legal_gate"],
+            )
+            data: dict[str, Any] = {
+                "document_fact_id": it["fact_id"],
+                "document_id": document_id,
+                "milestone": it["milestone"],
+                "legal_gate": it["legal_gate"],
+                "obligation_date": it["ob_date"].isoformat(),
+            }
+        else:
+            title, body, urgency = _build_bundle_message(due)
+            # Content-free: ids, milestones and dates only.
+            data = {
+                "document_id": document_id,
+                "document_fact_ids": [it["fact_id"] for it in due],
+                "milestones": [it["milestone"] for it in due],
+                "legal_gate": any(it["legal_gate"] for it in due),
+                "obligation_date": due[0]["ob_date"].isoformat(),
+                "obligation_count": len(due),
+            }
+        try:
+            await notifier_svc.process_webhook(
+                event_type=EVENT_TYPE,
+                title=title,
+                message=body,
+                urgency=urgency,
+                source=SOURCE,
+                privacy="personal",
+                target_user_id=user_id,
+                # The ledger rows and the per-user lock already make this
+                # exactly-once. The content dedup would refuse the second of
+                # two look-alike reminders and, with the ledger rows written,
+                # lose those milestones for good (#1754).
+                dedup=False,
+                data=data,
+            )
+            report.notified += 1
+        except ValueError as e:
+            # Only the user's own feedback suppression is left. It is recorded
+            # like a sent reminder, or every scan would retry.
+            report.notes.append(f"document {document_id}: suppressed ({e})")
+
+    async def _record_all(self, user_id: int, rows: list[tuple[int, str]]) -> None:
+        """The ledger rows of one reminder, in one commit; on a unique race
+        (a concurrent run recorded some) row by row."""
+        for fact_id, milestone in rows:
+            self.db.add(ObligationAcknowledgement(
+                document_fact_id=fact_id, user_id=user_id, milestone=milestone,
+            ))
+        try:
+            await self.db.commit()
+        except Exception:
+            await self.db.rollback()
+            for fact_id, milestone in rows:
+                await self._record(user_id, fact_id, milestone)
 
     async def _record(self, user_id: int, fact_id: int, milestone: str) -> None:
         """Insert the (fact, user, milestone) ledger row, tolerant of a unique

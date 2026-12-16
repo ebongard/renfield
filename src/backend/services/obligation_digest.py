@@ -14,6 +14,11 @@ safe dedup — here a ``(user, ISO-week)`` row in ``obligation_digest_log`` so a
 mid-week pod restart never re-sends. Gated on ``obligation_digest_enabled`` AND
 ``proactive_enabled`` (delivery runs through the proactive subsystem).
 
+ONE entry per document (#1742, ``services/obligation_bundles``): a document
+with several open obligations is one line listing its deadlines by date, so an
+auto-ingested bill with 300 installments does not bury everything else. The
+counts in the summary stay per obligation.
+
 Obligations a plugin contributes (#1748, ``services/obligation_plugin_sources``)
 are listed in the same ONE summary, by title. The handler is asked after the
 document query and is bounded by the collector's timeout; if it fails the
@@ -36,6 +41,7 @@ from models.database import (
 )
 from services.kg_reconciler_service import _resolve_lock_engine
 from services.notification_service import NotificationService
+from services.obligation_bundles import group_by_document
 from services.obligation_plugin_sources import (
     PluginObligationCollector,
     askable_user_ids,
@@ -52,8 +58,9 @@ _DIGEST_LOCK_NS = 0x4F44  # "OD"
 EVENT_TYPE = "obligation.digest"
 SOURCE = "obligation_digest"
 
-# How many obligations to name explicitly in the digest body before summarizing
-# the rest as a count — keeps the message readable.
+# How many entries (documents; a plugin obligation is an entry of its own) to
+# name explicitly in the digest body before summarizing the rest as a count —
+# keeps the message readable. A named document lists all its deadlines.
 _MAX_LISTED = 5
 
 
@@ -81,6 +88,7 @@ class _PluginEntry:
     kind: str
     obligation_date: date
     legal_gate: bool = False
+    document_id: int | None = None
 
 
 def _build_digest(obligations: list[Any], today: date) -> tuple[str, str]:
@@ -106,12 +114,24 @@ def _build_digest(obligations: list[Any], today: date) -> tuple[str, str]:
     summary += "."
     parts.append(summary)
 
-    for r in obligations[:_MAX_LISTED]:
-        date_str = r.obligation_date.strftime("%d.%m.%Y")
+    def item(r: Any) -> str:
         flag = " ⚑ rechtlich" if bool(r.legal_gate) else ""
-        parts.append(f'• „{r.kind}“ am {date_str}{flag}')
-    if total > _MAX_LISTED:
-        parts.append(f"… und {total - _MAX_LISTED} weitere.")
+        return f'„{r.kind}“ am {r.obligation_date.strftime("%d.%m.%Y")}{flag}'
+
+    # ONE entry per document, its deadlines by date (#1742).
+    entries = group_by_document(obligations, lambda r: getattr(r, "document_id", None))
+    for group in entries[:_MAX_LISTED]:
+        if len(group) == 1:
+            parts.append(f"• {item(group[0])}")
+        else:
+            parts.append(f"• {len(group)} Fristen aus einem Dokument: " + ", ".join(map(item, group)))
+    if len(entries) > _MAX_LISTED:
+        rest = entries[_MAX_LISTED:]
+        rest_count = sum(len(g) for g in rest)
+        if rest_count == len(rest):
+            parts.append(f"… und {rest_count} weitere.")
+        else:
+            parts.append(f"… und {rest_count} weitere aus {len(rest)} Dokumenten.")
 
     if legal:
         parts.append("Rechtliche Fristen bitte in /brain/review bestätigen.")
@@ -215,7 +235,7 @@ class ObligationDigest:
 
         rows = (await self.db.execute(
             text(
-                "SELECT df.id, df.kind, df.obligation_date, df.legal_gate "
+                "SELECT df.id, df.kind, df.obligation_date, df.legal_gate, df.document_id "
                 "FROM document_facts df JOIN atoms a ON a.atom_id = df.atom_id "
                 f"WHERE a.owner_user_id = :uid AND {self._OPEN_WHERE} "
                 "ORDER BY df.obligation_date ASC, df.id"

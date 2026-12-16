@@ -709,6 +709,18 @@ kubectl exec -n <namespace> <backend-pod> -- sh -c \
   Known: two fact rows of ONE obligation (the same letter ingested twice, duplicate not yet resolved) yield one
   reminder each.
 - Calendar auto-push: see `docs/OBLIGATION_CALENDAR_SYNC.md`.
+- **Bundled per document** (#1742, owner decision "Je Dokument bündeln"; `services/obligation_bundles.py`): an
+  auto-ingested bill or contract can carry hundreds of obligations, and one reminder / event / digest line each
+  flooded the owner. The notifier sends ONE reminder per document and scan for the obligations that reached a new
+  milestone, listed by date (title `Fristen: N aus einem Dokument`; payload content-free: document id, fact ids,
+  milestones, earliest date, count); a document with one due obligation keeps the old message and payload. The
+  ledger stays per obligation and milestone. The digest shows ONE entry per document with its deadlines by date
+  (`_MAX_LISTED` now counts entries; the summary counts obligations). The calendar sync gives an AUTO-INGESTED
+  document — `documents.source = folder_ingest`, or an `email_ingest_log` row for it or its PDF-split parent (email
+  ingest records no source) — ONE event for its earliest open deadline in the window (summary `(+N weitere Fristen im
+  Dokument)`); it hangs on that obligation's ledger row, and when it is confirmed or leaves the window the next one
+  takes over (create + delete of the stale row, no schema change). Self-uploaded documents: one event per obligation,
+  unchanged. Every deadline of a bundle is listed (no cap); a long bundle is a long message.
 - Plugin obligations (#1748): a plugin contributes deadlines that belong to no document through the pull hook
   `collect_obligations`; notifier, digest, agenda and `.ics` export show them to their owner, the calendar auto-push
   does not. Contract: `docs/PLUGIN_UI.md` → "Obligations of a plugin".

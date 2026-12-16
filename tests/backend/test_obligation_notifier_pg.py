@@ -378,3 +378,89 @@ class TestConfirmEndpoints:
         owner_facts = await get_obligations(due_before=None, limit=50, offset=0,
                                             db=pg_db_session, current_user=owner)
         assert [f.confirmed for f in owner_facts if f.id == fid] == [False]  # owner's view untouched
+
+
+# ---------------------------------------------------------------------------
+# One reminder per document (#1742)
+# ---------------------------------------------------------------------------
+async def _mk_document_obligations(db: AsyncSession, owner: User, dates: list[dt.date],
+                                   *, kind: str = "rate") -> tuple[int, list[int]]:
+    """ONE document owned by ``owner`` carrying one obligation per date."""
+    global _seq
+    _seq += 1
+    doc_atom = f"00000000-0000-0000-0000-{_seq:012d}"
+    db.add(Atom(atom_id=doc_atom, atom_type="kb_document", source_table="documents",
+                source_id=f"doc-{_seq}", owner_user_id=owner.id, policy={"tier": 0}))
+    await db.flush()
+    doc = Document(filename="d.pdf", file_path="/x/d.pdf", status="completed",
+                   circle_tier=0, atom_id=doc_atom)
+    db.add(doc)
+    await db.flush()
+    fact_ids: list[int] = []
+    for i, d in enumerate(dates):
+        _seq += 1
+        fact_atom = f"00000000-0000-0000-0000-{_seq:012d}"
+        db.add(Atom(atom_id=fact_atom, atom_type="document_fact", source_table="document_facts",
+                    source_id=f"fact-{_seq}", owner_user_id=owner.id, policy={"tier": 0}))
+        await db.flush()
+        fact = DocumentFact(document_id=doc.id, category="obligation", kind=f"{kind}_{i:03d}",
+                            value=kind, obligation_date=d, source="llm",
+                            atom_id=fact_atom, circle_tier=0)
+        db.add(fact)
+        await db.flush()
+        fact_ids.append(fact.id)
+    return doc.id, fact_ids
+
+
+class TestOneReminderPerDocument:
+    async def test_one_document_with_300_obligations_is_one_reminder(self, pg_db_session, monkeypatch):
+        _commit_as_flush(pg_db_session, monkeypatch)
+        owner = await _make_user(pg_db_session, "ob_flood")
+        dates = [TODAY + dt.timedelta(days=1 + (i % 14)) for i in range(300)]
+        doc_id, fact_ids = await _mk_document_obligations(pg_db_session, owner, dates)
+        svc = ObligationDeadlineNotifier(pg_db_session)
+        rep = await svc.run_for_user(owner.id, today=TODAY)
+        assert rep.notified == 1 and rep.scanned == 300 and rep.errors == 0
+        assert await _notif_count(pg_db_session, owner.id) == 1
+        assert {f for f, _ in await _acked(pg_db_session, owner.id)} == set(fact_ids)
+        title, message, data = (await pg_db_session.execute(
+            text("SELECT title, message, source_data FROM notifications WHERE target_user_id=:u"),
+            {"u": owner.id})).first()
+        assert title == "Fristen: 300 aus einem Dokument"
+        assert message.count("\n• ") == 300                       # every deadline listed
+        lines = message.split("\n")[1:]
+        assert lines[0].startswith("• „rate_000“ morgen fällig")    # by date
+        # Content-free payload: ids, milestones, dates -- no kind, no text.
+        assert data["document_id"] == doc_id and data["obligation_count"] == 300
+        assert sorted(data["document_fact_ids"]) == sorted(fact_ids)
+        assert "rate" not in str(data)
+        # The same day again: nothing new.
+        again = await svc.run_for_user(owner.id, today=TODAY)
+        assert again.notified == 0 and again.skipped_ledger == 300
+
+    async def test_two_documents_are_two_reminders(self, pg_db_session, monkeypatch):
+        """Negative control: the bundle is per DOCUMENT, not per user."""
+        _commit_as_flush(pg_db_session, monkeypatch)
+        owner = await _make_user(pg_db_session, "ob_two_docs")
+        due = [TODAY + dt.timedelta(days=2), TODAY + dt.timedelta(days=3)]
+        await _mk_document_obligations(pg_db_session, owner, due, kind="a")
+        await _mk_document_obligations(pg_db_session, owner, due, kind="b")
+        rep = await ObligationDeadlineNotifier(pg_db_session).run_for_user(owner.id, today=TODAY)
+        assert rep.notified == 2
+        assert await _notif_count(pg_db_session, owner.id) == 2
+        assert len(await _acked(pg_db_session, owner.id)) == 4
+
+    async def test_a_document_with_one_due_obligation_keeps_its_message(self, pg_db_session, monkeypatch):
+        """One due obligation (the other is still far out): the per-obligation
+        message and payload, unchanged."""
+        _commit_as_flush(pg_db_session, monkeypatch)
+        owner = await _make_user(pg_db_session, "ob_one_due")
+        _doc, (near, _far) = await _mk_document_obligations(
+            pg_db_session, owner, [TODAY + dt.timedelta(days=2), TODAY + dt.timedelta(days=40)])
+        rep = await ObligationDeadlineNotifier(pg_db_session).run_for_user(owner.id, today=TODAY)
+        assert rep.notified == 1
+        title, data = (await pg_db_session.execute(
+            text("SELECT title, source_data FROM notifications WHERE target_user_id=:u"),
+            {"u": owner.id})).first()
+        assert title == "Frist: rate_000"
+        assert data["document_fact_id"] == near and data["milestone"] == "3d"
