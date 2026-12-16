@@ -179,7 +179,7 @@ METER_LINE = (
     "meters", "readings", "norm", "no_norm", "reading_ambiguous", "reading_contradiction",
     *READING_REASONS, "reading_other", *READING_NOTES,
     *RAW_READING_KEYS, "own_meter", "meter_inferred",
-    "kind_folded_start", "kind_folded_end", "kind_folded_no_role",
+    "kind_folded_start", "kind_folded_end", "kind_folded_no_role", "kind_folded_compound",
     "grounded_meters", "ungrounded_meters", "grounded_values", "ungrounded_readings",
     "dates_found", "dates_stated",
 )
@@ -546,7 +546,7 @@ def measure(text: str, new: Arm, old: Arm, stored: list) -> dict[str, Any]:
         **{key: sum(int(call.get(key, 0)) for call in new.calls) for key in RAW_READING_KEYS},
         "own_meter": sum(1 for r in parsed.readings if r.meter_id and _ws(r.meter_id) in meter_ids),
         "meter_inferred": int(new.reasons.get("meter_inferred", 0)),
-        **{f"kind_folded_{c}": int(new.reasons.get(f"kind_folded_{c}", 0)) for c in ("start", "end", "no_role")},
+        **{f"kind_folded_{c}": int(new.reasons.get(f"kind_folded_{c}", 0)) for c in ("start", "end", "no_role", "compound")},
         "grounded_meters": grounded_meters,
         "ungrounded_meters": len(meter_ids) - grounded_meters,
         "grounded_values": grounded_values,

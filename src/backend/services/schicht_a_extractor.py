@@ -215,7 +215,7 @@ class ExtractionRun:
     # read_with_meter_is_unit (`meter` held only a unit, taken as no meter) -> count.
     reading_notes: dict[str, int] = field(default_factory=dict)
     # Drifted meter labels folded to the fixed kinds, by suffix class
-    # (start / end / no_role) -> count (meter_facts.fold_meter_kind).
+    # (start / end / no_role / compound) -> count (meter_facts.fold_meter_kind).
     kind_folded: dict[str, int] = field(default_factory=dict)
 
 
@@ -932,7 +932,9 @@ def _facts_from_payload(
             continue
         # .lower() AFTER the 32-char truncation (kind column width — see the
         # obligation loop above for the StringDataRightTruncation rationale).
-        kind = (_clean_str(f.get("kind"), 32) or "").lower()
+        # Read longer than the stored 32 characters so a drifted meter label
+        # (`zaehlerstand_vorjahr_anfangsstand`, 33) is folded before the clip.
+        kind = (_clean_str(f.get("kind"), 64) or "").lower()
         value = _clean_str(f.get("value"), 500)
         if not kind or not value:
             continue
@@ -941,6 +943,7 @@ def _facts_from_payload(
         # collapse with the fixed-label ones. The suffix's role only where the
         # model gave none (model wins).
         kind, suffix_role, suffix_class = fold_meter_kind(kind)
+        kind = kind[:32]
         model_role = f.get("role")
         if suffix_class is not None:
             _count(f"kind_folded_{suffix_class}")

@@ -820,11 +820,46 @@ class TestKindFolding:
         assert [f.kind for f in result.facts] == ["zaehlerstand"] and extractor.last_run.duplicates == 1
 
     @pytest.mark.parametrize("kind", ["zaehlerstandsdifferenz", "zaehlernummer_xyz", "verbrauch",
-                                      "zaehlerstand_", "alt_zaehlerstand", "zaehlerstand_alt_neu"])
+                                      "zaehlerstand_", "alt_zaehlerstand", "zaehlerstand_alt_neu",
+                                      "zaehlerstand_alt_xyz", "zaehlerstand_ende_differenz",
+                                      "zaehlerstand_start_ende", "zaehlerstand_alt_ende_neu",
+                                      "zaehlerstand_alt__ende"])
     async def test_other_kinds_are_untouched(self, kind):
         value = {"zaehlerstandsdifferenz": "187", "verbrauch": "187 kWh"}.get(kind, "XY-9")
         result, run = await self._run([_fact(kind, value)])
         assert [f.kind for f in result.facts] == [kind] and run.kind_folded == {}
+
+
+    async def test_compound_variants_fold_with_the_role_of_their_boundary_part(self):
+        """Fixture eval, zaehlerwechsel rep 2: all four readings came as compound
+        labels and were lost; the boundary part gives the role, the era part
+        (alt/neu) is only counted."""
+        result, run = await self._run([
+            _fact("zaehlerstand_alt_start", "1204", meter="Z-1"),
+            _fact("zaehlerstand_alt_ende", "1391", meter="Z-1"),
+            _fact("zaehlerstand_neu_anfangsstand", "1204", meter="Z-2"),
+            _fact("zaehlerstand_ende_neu", "1391", meter="Z-2"),
+        ])
+        assert [(f.kind, f.normalized_value) for f in result.facts] == [
+            ("zaehlerstand", "meter=Z-1;reading=1204;role=start"),
+            ("zaehlerstand", "meter=Z-1;reading=1391;role=end"),
+            ("zaehlerstand", "meter=Z-2;reading=1204;role=start"),
+            ("zaehlerstand", "meter=Z-2;reading=1391;role=end")]
+        assert run.kind_folded == {"compound": 4}
+
+    async def test_the_model_role_wins_over_a_compound_part(self):
+        result, _run = await self._run([_fact("zaehlerstand_neu_start", "1391", meter="Z-2", role="end")])
+        assert result.facts[0].normalized_value == "meter=Z-2;reading=1391;role=end"
+
+    async def test_a_compound_longer_than_the_stored_kind_is_folded_before_the_clip(self):
+        result, run = await self._run([_fact("zaehlerstand_vorjahr_anfangsstand", "1204", meter="Z-1")])
+        assert result.facts[0].kind == "zaehlerstand" and run.kind_folded == {"compound": 1}
+        assert result.facts[0].normalized_value == "meter=Z-1;reading=1204;role=start"
+
+    async def test_an_unfolded_kind_is_still_clipped_to_32(self):
+        kind = "sonstige_angabe_mit_sehr_langem_namen_xyz"
+        result, _run = await self._run([_fact(kind, "XY-9")])
+        assert [f.kind for f in result.facts] == [kind[:32]]
 
 
 class TestPageWindowsInTheExtractor:

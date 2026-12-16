@@ -405,8 +405,14 @@ history, the tooling and the frontend wiring.
   use the same German keys; nothing else is folded — `zaehlerstandsdifferenz`, `zaehlernummer_xyz`, `verbrauch`
   stay). The suffix sets the role only when unambiguous (`start`/`anfang`/`anfangsstand` → start,
   `ende`/`end`/`endstand` → end) and only when the model gave none; `alt`/`neu`/`vorjahr`/`aktuell` decide no role —
-  on a meter exchange `zaehlerstand_alt` is usually the OLD meter's final reading, an end. Counted per suffix class
-  (`ExtractionRun.kind_folded`: `start` / `end` / `no_role`; `kind_folded_*` in the live run).
+  on a meter exchange `zaehlerstand_alt` is usually the OLD meter's final reading, an end. **Compound labels**
+  (fixture eval, meter exchange: all four readings came as `zaehlerstand_alt_start` … `zaehlerstand_neu_ende`)
+  fold too: exactly one era part (`alt neu vorjahr aktuell`) and one boundary part (the start/end suffixes), in
+  either order; the boundary part sets the role (model role still wins), the era part is only counted.
+  `zaehlerstand_alt_neu`, `zaehlerstand_alt_xyz`, `zaehlerstand_ende_differenz` stay. The kind is read up to 64
+  characters, folded, then clipped to the stored 32, so `zaehlerstand_vorjahr_anfangsstand` folds as well.
+  Counted per suffix class (`ExtractionRun.kind_folded`: `start` / `end` / `no_role` / `compound`;
+  `kind_folded_*` in the live run).
 - **A reading without a meter takes the document's ONLY meter** (`assign_sole_meter`, before the merge across
   windows): only when the document names exactly one distinct meter — its `zaehlernummer` facts plus every meter a
   reading names, all admitted by grounding — and the reading's medium and unit do not contradict that meter's
