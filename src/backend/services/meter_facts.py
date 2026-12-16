@@ -101,8 +101,8 @@ _DOT_DECIMAL_LANGUAGES = frozenset({"en"})     # 12,345.6
 _LANGUAGE_RE = re.compile(r"^([a-z]{2,3})(?:[-_][a-z0-9]{2,8})*$")
 
 _FIELD_ORDER = ("meter", "reading", "unit", "date", "role", "medium")
-_MAX_METER_ID_LEN = 64
-_MAX_UNIT_LEN = 12
+# No length rule for a meter id or a unit: the extractor keeps one only when the
+# document text holds it (services/fact_grounding.py), whatever its length.
 
 _LEADING_NUMBER_RE = re.compile(r"^\s*(\d+(?:[.,]\d+)*)\s*(.*)$", re.DOTALL)
 # A label in front of the number ("Stand: 4567", "Zählerstand neu 12.345,6"):
@@ -162,7 +162,7 @@ def clean_meter_id(raw: Any) -> str | None:
     if not isinstance(raw, str):
         return None
     collapsed = re.sub(r"\s+", "", raw)
-    if not collapsed or len(collapsed) > _MAX_METER_ID_LEN or re.search(r"[;=]", collapsed):
+    if not collapsed or re.search(r"[;=]", collapsed):
         return None
     return collapsed
 
@@ -171,7 +171,7 @@ def _clean_unit(raw: Any) -> str | None:
     if not isinstance(raw, str):
         return None
     unit = raw.strip()
-    if not unit or len(unit) > _MAX_UNIT_LEN or not _UNIT_RE.match(unit):
+    if not unit or not _UNIT_RE.match(unit):
         return None
     return unit
 

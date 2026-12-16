@@ -454,13 +454,21 @@ history, the tooling and the frontend wiring.
   - A meter reading = meter + value, unless the two state different dates, roles, units or media (what only ONE
     copy states does not separate them); the copy that states more is kept. Value is part of the key on purpose:
     two tariff registers of one meter have the same date and role.
-- **Caps hold across the windows:** 50 obligations and 60 open facts per DOCUMENT, as for a single call (so the
-  per-document total of 120 still fits). Over a cap the two meter kinds get a RESERVE of half the cap — not the
-  whole of it, or sixty readings leave no room for the issuer and the invoice date the title and document date are
-  derived from — and every remaining place is filled window by window in turn, each window in its own answer
-  order. So a cap never costs exactly the last pages and never a whole kind. What is dropped is logged as a count
-  (`dropped N obligation(s) … and M fact(s) … across the windows`); entries of a single answer beyond the
-  per-answer caps are counted and logged too (they used to be sliced silently).
+- **Grounding instead of counting** (`services/fact_grounding.py`): there is NO cap on how many facts or
+  obligations a document keeps (the former 60 open facts / 50 obligations per answer and per document, the 120 per
+  document and the meter reserve are gone — a long real bill yielded 251 entries of which the caps kept 76). A model
+  entry is admitted when the text the model read holds it: its value, or its excerpt (a summary value passes by its
+  excerpt), or its amount, obligation date or — a meter reading — the number of its normalized form. Generous so no
+  real fact is lost: case, NFKC, soft hyphens, non-breaking spaces, typographic quotes and dashes, hyphenation at a
+  line end, all blanks and punctuation are ignored; a number matches in either grouping/decimal convention with or
+  without currency, unit or sign; a date in the usual German, English or ISO spellings; an excerpt shortened with
+  an ellipsis by its parts, a long one at 75 % coverage. A meter id or unit the text does not hold is removed from
+  the reading's normalized form (the reading stays, never tied to a phantom meter); no length rule for either.
+  Every drop is counted content-free by reason (`ungrounded_value_and_excerpt`, `ungrounded_value_no_excerpt`;
+  `meter_ungrounded`, `unit_ungrounded` for reading parts) on `ExtractionRun` and in the live run per family. If a
+  measurement shows a real fact dropped, the MATCHER is loosened, not the rule. Applied per window answer against
+  the whole field_text, before the merge. The title prompt reads the first 120 facts (`_MAX_TITLE_FACTS`, a prompt
+  bound, nothing is dropped); the title itself is cut to 160 characters for display.
 - **A failing window** (call failed, answer unusable) is logged and skipped; the facts of the others stay. The result
   then carries `error='llm_extraction_partial'`: a FIRST extraction stores what there is, a RE-extraction keeps the
   prior model facts, title and date and refreshes only the deterministic ones — the same rule as for a failed
@@ -483,7 +491,7 @@ history, the tooling and the frontend wiring.
   decimal point (`1,234.56`, formerly 1.23456). Only the number token decides; a dot in what follows it
   (`12,50 EUR.`, `85,00 p.a.`) is not a decimal sign.
 - **Unchanged:** the deterministic identifiers always ran over the whole text; title, document date, contact points
-  and the per-document cap of 120 work on the merged list as they did on the single one.
+  work on the merged list as they did on the single one; every admitted fact is stored.
 - **Cost:** a 68,000-character document is 7 calls instead of 1, in sequence, in the worker.
 
 ### Measuring the meter block against a real model
@@ -552,7 +560,9 @@ database and model settings), runs `SchichtAExtractor._extract_llm` per document
 - **What it counts:** per document windows, failed windows, the language the PROMPT was sent in
   (`detect_document_language`, as at ingest) next to the one the model stated (mismatches counted), seconds in total
   and of the slowest call. Per arm: facts, obligations, windows whose answer looped and was stopped (`stalled`;
-  the answer is streamed and counted when it ends, also when stopped), and per model answer whether it was JSON as sent, salvaged
+  the answer is streamed and counted when it ends, also when stopped); a `grounding` line (kept facts, model
+  entries not admitted by reason, reading parts removed) and a `dropped-by-family` line (per family
+  `value_and_excerpt/no_excerpt`), so what grounding would lose is visible per family; and per model answer whether it was JSON as sent, salvaged
   by the parser, empty or unusable, and how many entries it held. For the new arm: meters and readings, readings
   without normalized form BY REASON (the extractor's own counters from `ExtractionRun.unreadable_readings`, each
   `reading_malformed_<branch>` in its own column, plus the `read_with_*` notes); from the raw answer, readings sent

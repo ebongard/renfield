@@ -832,3 +832,19 @@ class TestStreams:
 
         report = _run([live.Doc(group="A", chars=8, text="Text")], extract, baseline)
         assert "new_stalled=1" in report and "old_stalled=0" in report
+
+
+class TestGroundingReport:
+    def test_dropped_entries_are_reported_by_reason_and_family_content_free(self):
+        async def extract(_body, _lang):
+            return _arm([_fact("gesamtbetrag", "1")],
+                        dropped=[("ungrounded_value_and_excerpt", "other", f"{MARK}_betrag"),
+                                 ("ungrounded_value_no_excerpt", "universal", "zaehlerstand"),
+                                 ("ungrounded_value_no_excerpt", "universal", "zaehlerstand")],
+                        parts_dropped={"meter_ungrounded": 2})
+
+        report = _run([live.Doc(group="A", chars=8, text="Text")], extract)
+        assert "new_kept=1" in report and "ungrounded_value_and_excerpt=1" in report
+        assert "ungrounded_value_no_excerpt=2" in report and "meter_ungrounded=2" in report
+        assert "zaehlerstand=0/2" in report and "betrag=1/0" in report
+        assert MARK not in report                            # the model's label is never printed

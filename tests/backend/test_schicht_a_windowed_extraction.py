@@ -32,7 +32,6 @@ for _mod in _missing_stubs:
 
 from services.schicht_a_extractor import (
     _MAX_DOC_CHARS,
-    _MAX_OPEN_FACTS,
     _MAX_WINDOWS,
     ERROR_LLM_FAILED,
     ERROR_LLM_PARTIAL,
@@ -79,6 +78,13 @@ class _Model:
             self.in_flight -= 1
 
 
+def _holding(chars: int, *values: str) -> str:
+    """A text of `chars` characters that HOLDS these values (first line):
+    model entries are admitted only when the text holds them."""
+    line = " | ".join(values) + "\n"
+    return line + _text(chars - len(line))
+
+
 def _fact(kind, value, category="other", **extra):
     return {"category": category, "kind": kind, "value": value, "excerpt": value, **extra}
 
@@ -93,7 +99,7 @@ def _model_configured(monkeypatch):
 class TestWindows:
     @pytest.mark.parametrize("chars", [200, _MAX_DOC_CHARS])
     async def test_text_within_one_window_is_exactly_one_call(self, chars):
-        text = _text(chars)
+        text = _holding(chars, "Beispiel GmbH")
         model = _Model([{"obligations": [], "facts": [_fact("aussteller", "Beispiel GmbH")]}])
         extractor = SchichtAExtractor(llm_client=model)
         result = await extractor.extract(text, lang="de")
@@ -109,8 +115,8 @@ class TestWindows:
         assert len(model.sent) == 2
 
     async def test_long_text_is_read_to_its_end_one_call_after_the_other(self):
-        text = _text(30_000) + "SCHLUSSZEILE Zaehlertabelle\n"
-        model = _Model([{"facts": [_fact(f"k{i}", f"v{i}")]} for i in range(4)])
+        text = _holding(30_000, "Wert-A0", "Wert-A1", "Wert-A2") + "SCHLUSSZEILE Zaehlertabelle\n"
+        model = _Model([{"facts": [_fact(f"k{i}", f"Wert-A{i}")]} for i in range(4)])
         extractor = SchichtAExtractor(llm_client=model)
         result = await extractor.extract(text, lang="de")
         assert len(model.sent) == extractor.last_run.windows == 3
@@ -124,7 +130,7 @@ class TestWindows:
         same = _fact("aussteller", "Beispiel Energie GmbH")
         model = _Model([{"facts": [same]}, {"facts": [same, _fact("kundennummer", "K-1")]}])
         extractor = SchichtAExtractor(llm_client=model)
-        result = await extractor.extract(_text(20_000), lang="de")
+        result = await extractor.extract(_holding(20_000, "Beispiel Energie GmbH", "K-1"), lang="de")
         assert [f.kind for f in result.facts] == ["aussteller", "kundennummer"]
         assert extractor.last_run.duplicates == 1
 
@@ -160,13 +166,16 @@ class TestWindows:
         assert extractor.last_run.chars_read < extractor.last_run.chars == len(text)
         assert result.chars_read < result.chars == len(text) and result.error is None
 
-    async def test_caps_hold_across_windows_and_the_drop_is_counted(self):
-        model = _Model([{"facts": [_fact(f"k{w}_{i}", "v") for i in range(40)]} for w in range(3)])
+    async def test_no_count_cap_every_grounded_fact_of_every_window_is_kept(self):
+        """Three windows of 40 distinct grounded facts each: all 120 stay (the
+        old cap of 60 cut them)."""
+        values = [f"Posten-{w}-{i}" for w in range(3) for i in range(40)]
+        model = _Model([{"facts": [_fact(f"k{w}_{i}", f"Posten-{w}-{i}") for i in range(40)]}
+                        for w in range(3)])
         extractor = SchichtAExtractor(llm_client=model)
-        result = await extractor.extract(_text(30_000), lang="de")
-        assert len(result.facts) == _MAX_OPEN_FACTS
-        assert extractor.last_run.dropped_over_caps == 120 - _MAX_OPEN_FACTS
-        assert {f.kind[:2] for f in result.facts} == {"k0", "k1", "k2"}   # no window lost entirely
+        result = await extractor.extract(_holding(30_000, *values), lang="de")
+        assert len(result.facts) == 120
+        assert extractor.last_run.dropped_ungrounded == {}
 
     async def test_deterministic_identifier_beyond_the_first_window_is_not_duplicated(self):
         text = _text(15_000) + "IBAN DE89 3704 0044 0532 0130 00\n"
@@ -179,11 +188,12 @@ class TestWindows:
 @pytest.mark.asyncio
 class TestDocumentLanguage:
     READING = _fact("zaehlerstand", "12.345 kWh", meter="S-1", role="end")
+    HELD = ("Zaehler S-1", "Stand 12.345 kWh")
 
     async def test_language_of_the_first_window_applies_to_a_later_window(self):
         model = _Model([{"document_language": "de", "facts": []}, {"facts": [self.READING]}])
         extractor = SchichtAExtractor(llm_client=model)
-        result = await extractor.extract(_text(20_000), lang="en")   # prompt language is NOT it
+        result = await extractor.extract(_holding(20_000, *self.HELD), lang="en")   # prompt language is NOT it
         assert extractor.last_run.document_language == "de"
         assert result.facts[0].normalized_value == "meter=S-1;reading=12345;unit=kWh;role=end"
 
@@ -191,7 +201,7 @@ class TestDocumentLanguage:
         """Negative control: the prompt language (`lang`) decides nothing."""
         model = _Model([{"facts": []}, {"facts": [self.READING]}])
         extractor = SchichtAExtractor(llm_client=model)
-        result = await extractor.extract(_text(20_000), lang="de")
+        result = await extractor.extract(_holding(20_000, *self.HELD), lang="de")
         assert extractor.last_run.document_language is None
         assert result.facts[0].value == "12.345 kWh" and result.facts[0].normalized_value is None
         assert extractor.last_run.readings_without_normalized_form == 1
@@ -219,7 +229,7 @@ class TestDocumentLanguage:
             _fact("zaehlerstand", "4569", meter="M3-4471"),              # control: a real id
         ]}])
         extractor = SchichtAExtractor(llm_client=model)
-        result = await extractor.extract(_text(5_000), lang="de")
+        result = await extractor.extract(_holding(5_000, "Zaehler M3-4471 Stand 4569", "815,0 m3", "912,0 m3"), lang="de")
         assert [f.normalized_value for f in result.facts if f.kind == "zaehlerstand"] == [
             "reading=815.0;unit=m3;role=start", "reading=912.0;unit=m3;role=end",
             "meter=M3-4471;reading=4569;role=unknown"]
@@ -229,19 +239,19 @@ class TestDocumentLanguage:
     async def test_language_is_decided_once_by_the_first_window_stating_it(self):
         model = _Model([{"document_language": "en", "facts": []},
                         {"document_language": "de", "facts": [self.READING]}])
-        result = await SchichtAExtractor(llm_client=model).extract(_text(20_000), lang="de")
+        result = await SchichtAExtractor(llm_client=model).extract(_holding(20_000, *self.HELD), lang="de")
         assert result.facts[0].normalized_value == "meter=S-1;reading=12.345;unit=kWh;role=end"
 
     async def test_failed_first_window_leaves_the_decision_to_the_next(self):
         model = _Model([RuntimeError("down"),
                         {"document_language": "de", "facts": [self.READING]}])
-        result = await SchichtAExtractor(llm_client=model).extract(_text(20_000), lang="de")
+        result = await SchichtAExtractor(llm_client=model).extract(_holding(20_000, *self.HELD), lang="de")
         assert result.facts[0].normalized_value.startswith("meter=S-1;reading=12345;")
 
     async def test_single_call_uses_its_own_stated_language(self):
         model = _Model([{"document_language": "en", "facts": [
             _fact("zaehlerstand", "12,345 kWh", meter="E-9")]}])
-        result = await SchichtAExtractor(llm_client=model).extract("Meter reading 12,345 kWh", lang="de")
+        result = await SchichtAExtractor(llm_client=model).extract("Meter E-9 reading 12,345 kWh", lang="de")
         assert result.facts[0].normalized_value == "meter=E-9;reading=12345;unit=kWh;role=unknown"
 
 
@@ -297,11 +307,10 @@ class TestMappingLanguage:
         shape = lambda fs: [(f.category, f.kind, f.value, f.normalized_value) for f in fs]  # noqa: E731
         assert shape(with_language) == shape(without)
 
-    def test_entries_beyond_the_per_answer_cap_are_counted(self):
+    def test_every_entry_of_an_answer_is_mapped(self):
         stats: dict[str, int] = {}
-        facts = _facts_from_payload(
-            {"facts": [_fact(f"k{i}", "v") for i in range(_MAX_OPEN_FACTS + 7)]}, stats=stats)
-        assert len(facts) == _MAX_OPEN_FACTS and stats == {"facts_over_cap": 7}
+        facts = _facts_from_payload({"facts": [_fact(f"k{i}", "v") for i in range(300)]}, stats=stats)
+        assert len(facts) == 300 and stats == {}
 
     def test_nothing_to_count_leaves_stats_empty(self):
         stats: dict[str, int] = {}
@@ -434,9 +443,66 @@ class TestStallStop:
             {"facts": [_fact("kundennummer", "K-9")], "document_language": "de"},
         ])
         extractor = SchichtAExtractor(llm_client=model)
-        result = await extractor.extract(_text(20_000), lang="de")
+        result = await extractor.extract(_holding(20_000, "Kunde K-9", *[f"P-{i}" for i in range(12)]), lang="de")
         assert model.calls == 2
         assert [f.kind for f in result.facts][-1] == "kundennummer"
         assert len(result.facts) == len(self.LOOP) + 1
         assert (extractor.last_run.stalled_windows, extractor.last_run.failed_windows) == (1, 0)
         assert result.error is None
+
+
+# ---------------------------------------------------------------------------
+# Grounding instead of counting
+# ---------------------------------------------------------------------------
+
+
+class TestGrounding:
+    async def test_more_than_sixty_grounded_facts_in_one_document_are_all_kept(self):
+        values = [f"Artikel-{i:03d}" for i in range(150)]
+        model = _Model([{"facts": [_fact(f"position_{i}", v) for i, v in enumerate(values)]}])
+        extractor = SchichtAExtractor(llm_client=model)
+        result = await extractor.extract(_holding(9_000, *values), lang="de")
+        assert len(result.facts) == 150 and extractor.last_run.dropped_ungrounded == {}
+
+    async def test_hostile_garbage_is_all_dropped_and_counted_by_reason(self):
+        garbage = [_fact(f"k{i}", f"Phantom-{i}-xq") for i in range(3000)]
+        model = _Model([{"facts": [_fact("aussteller", "Beispiel GmbH"), *garbage]}])
+        extractor = SchichtAExtractor(llm_client=model)
+        result = await extractor.extract(_holding(3_000, "Beispiel GmbH"), lang="de")
+        assert [f.value for f in result.facts] == ["Beispiel GmbH"]
+        assert extractor.last_run.dropped_ungrounded == {"ungrounded_value_and_excerpt": 3000}   # _fact has an excerpt
+        assert len(extractor.last_run.dropped_entries) == 3000
+
+    async def test_a_fact_grounded_in_its_excerpt_only_is_kept(self):
+        fact = {**_fact("lastschrift", "monatliche Abbuchung"),
+                "excerpt": "wird jeweils zum 15. eines Monats abgebucht"}
+        model = _Model([{"facts": [fact]}])
+        extractor = SchichtAExtractor(llm_client=model)
+        text = _holding(3_000, "Der Abschlag wird jeweils zum 15. eines Monats abgebucht")
+        result = await extractor.extract(text, lang="de")
+        assert [f.kind for f in result.facts] == ["lastschrift"]
+
+    async def test_a_long_meter_id_in_the_text_is_kept_an_absent_one_is_dropped(self):
+        long_id = "DE0001234567890000000000000000000000000000000000000000000000000000012345678"   # > 64 chars
+        model = _Model([{"document_language": "de", "facts": [
+            _fact("zaehlerstand", "4711", meter=long_id),
+            _fact("zaehlerstand", "4712", meter="PHANTOM-99"),
+        ]}])
+        extractor = SchichtAExtractor(llm_client=model)
+        result = await extractor.extract(_holding(3_000, f"Zaehler {long_id}", "Stand 4711", "4712"), lang="de")
+        assert [f.normalized_value for f in result.facts] == [
+            f"meter={long_id};reading=4711;role=unknown",
+            "reading=4712;role=unknown",                    # the reading stays, the phantom meter does not
+        ]
+        assert extractor.last_run.reading_parts_dropped == {"meter_ungrounded": 1}
+
+    async def test_a_unit_absent_from_the_text_is_dropped_from_the_reading(self):
+        model = _Model([{"document_language": "de", "facts": [
+            _fact("zaehlerstand", "4711 kWh", meter="S-1"),
+            _fact("zaehlerstand", "4712 m3", meter="S-1"),           # control: the text states m3
+        ]}])
+        extractor = SchichtAExtractor(llm_client=model)
+        result = await extractor.extract(_holding(3_000, "Zaehler S-1 Stand 4711", "4712 m3"), lang="de")
+        assert [f.normalized_value for f in result.facts] == [
+            "meter=S-1;reading=4711;role=unknown", "meter=S-1;reading=4712;unit=m3;role=unknown"]
+        assert extractor.last_run.reading_parts_dropped == {"unit_ungrounded": 1}

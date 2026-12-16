@@ -155,9 +155,8 @@ def _reading(value, normalized):
     return _fact("zaehlerstand", value, normalized=normalized)
 
 
-def _merge(per_window, max_obligations=50, max_open_facts=60, priority_kinds=()):
-    return merge_window_facts(per_window, max_obligations=max_obligations,
-                              max_open_facts=max_open_facts, priority_kinds=priority_kinds)
+def _merge(per_window):
+    return merge_window_facts(per_window)
 
 
 class TestMerge:
@@ -297,65 +296,20 @@ class TestMerge:
                                [_reading("12.346", None)]])
         assert len(facts) == 2 and stats.duplicates == 1
 
-    def test_caps_hold_across_windows_and_the_drop_is_counted(self):
+    def test_no_cap_every_distinct_fact_of_every_window_stays(self):
+        """No count cap: the merge removes only overlap duplicates (the old cap
+        of 60 kept 60 of these 120)."""
         windows = [[_fact(f"k{w}_{i}", "v") for i in range(40)] for w in range(3)]
-        facts, stats = _merge(windows, max_open_facts=60)
-        assert len(facts) == 60 and stats.dropped_facts == 60
-        # window by window in turn: no window loses everything
-        per_window = [sum(1 for f in facts if f.kind.startswith(f"k{w}_")) for w in range(3)]
-        assert per_window == [20, 20, 20]
-        # ... and the order is still the order of the windows
-        assert [f.kind for f in facts][:2] == ["k0_0", "k0_1"]
-        assert facts[-1].kind == "k2_19"
+        facts, stats = _merge(windows)
+        assert len(facts) == 120 and stats.duplicates == 0
+        assert [f.kind for f in facts][:2] == ["k0_0", "k0_1"] and facts[-1].kind == "k2_39"
 
-    def test_under_the_cap_nothing_is_dropped(self):
-        windows = [[_fact(f"k{w}_{i}", "v") for i in range(20)] for w in range(3)]
-        facts, stats = _merge(windows, max_open_facts=60)
-        assert len(facts) == 60 and stats.dropped_facts == 0 and stats.dropped_obligations == 0
-
-    def test_priority_kinds_survive_a_cap_on_the_last_window(self):
-        windows = [[_fact(f"k{i}", "v") for i in range(60)],
-                   [_fact(f"m{i}", "v") for i in range(30)]
-                   + [_fact("zaehlernummer", "S-1", "identifier", "S-1"),
-                      _reading("500", "meter=S-1;reading=500;role=end")]]
-        facts, stats = _merge(windows, max_open_facts=10,
-                              priority_kinds=("zaehlernummer", "zaehlerstand"))
-        assert stats.dropped_facts == 82
-        assert {"zaehlernummer", "zaehlerstand"} <= {f.kind for f in facts}
-        without, _ = _merge(windows, max_open_facts=10)
-        assert "zaehlerstand" not in {f.kind for f in without}      # control: priority is what kept it
-
-    def test_priority_kinds_never_crowd_out_the_rest(self):
-        """Review finding: 60 readings over two windows plus the two facts a
-        document's title and date come from. Priority used to take the whole
-        cap; it is a reserve of half of it."""
-        readings = [_reading(str(i), f"meter=M{i};reading={i};role=unknown") for i in range(60)]
-        others = [_fact("rechnungsdatum", "01.02.2026"), _fact("aussteller", "Beispiel GmbH")]
-        facts, stats = _merge([others + readings[:30], readings[30:]], max_open_facts=60,
-                              priority_kinds=("zaehlernummer", "zaehlerstand"))
-        kinds = [f.kind for f in facts]
-        assert "rechnungsdatum" in kinds and "aussteller" in kinds
-        assert len(facts) == 60 and stats.dropped_facts == 2
-        assert kinds.count("zaehlerstand") == 58
-
-    def test_priority_reserve_is_half_the_cap_then_windows_take_turns(self):
-        readings = [_reading(str(i), f"meter=M{i};reading={i};role=unknown") for i in range(40)]
-        others = [_fact(f"k{i}", "v") for i in range(40)]
-        facts, _ = _merge([readings, others], max_open_facts=20,
-                          priority_kinds=("zaehlerstand",))
-        kinds = [f.kind for f in facts]
-        # 10 reserved readings, then 5 more readings (window 1) and 5 others (window 2) in turn
-        assert kinds.count("zaehlerstand") == 15 and len(facts) == 20
-        assert [k for k in kinds if k != "zaehlerstand"] == ["k0", "k1", "k2", "k3", "k4"]
-
-    def test_obligation_cap_is_separate_from_the_fact_cap(self):
-        obligations = [_fact("zahlung", f"o{i}", "obligation", due=date(2025, 1, 1 + i))
-                       for i in range(6)]
-        facts, stats = _merge([[*obligations[:3], _fact("a", "1")], [*obligations[3:], _fact("b", "2")]],
-                              max_obligations=4, max_open_facts=60)
-        assert stats.dropped_obligations == 2 and stats.dropped_facts == 0
-        assert sum(1 for f in facts if f.category == "obligation") == 4
-        assert {"a", "b"} <= {f.kind for f in facts}
+    def test_many_obligations_and_readings_all_stay(self):
+        obligations = [_fact("zahlung", f"o{i}", "obligation", due=date(2025, 1, 1 + i)) for i in range(28)]
+        readings = [_reading(str(i), f"meter=M{i};reading={i};role=unknown") for i in range(90)]
+        facts, _ = _merge([[*obligations[:14], *readings[:45]], [*obligations[14:], *readings[45:]]])
+        assert sum(1 for f in facts if f.category == "obligation") == 28
+        assert sum(1 for f in facts if f.kind == "zaehlerstand") == 90
 
     def test_empty_windows(self):
         assert _merge([[], []])[0] == []

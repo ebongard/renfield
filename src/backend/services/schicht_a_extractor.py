@@ -42,11 +42,18 @@ from models.database import (
     DOC_FACT_SOURCE_DETERMINISTIC,
     DOC_FACT_SOURCE_LLM,
 )
+from services.fact_grounding import (
+    PART_METER_UNGROUNDED,
+    PART_UNIT_UNGROUNDED,
+    GroundingText,
+    admit,
+)
 from services.meter_facts import (
     METER_NUMBER_KIND,
     METER_READING_KIND,
     clean_language,
     compose_reading,
+    parse_normalized_reading,
 )
 from services.prompt_manager import prompt_manager
 from services.schicht_a_stream import AnswerWatch
@@ -87,11 +94,11 @@ _WINDOW_OVERLAP_CHARS = 1_500
 # — schicht_a_windowing.min_chars_covered); the longest household text measured
 # 2026-12 is ~68,000. Beyond it the text is NOT read, and the run says so.
 _MAX_WINDOWS = 8
-_MAX_OBLIGATIONS = 50    # hard cap on LLM obligations (hostile/garbage JSON guard)
-_MAX_OPEN_FACTS = 60     # hard cap on open LLM key-facts per source (write-amplification guard)
-# Per-doc total cap. Keep >= _MAX_OBLIGATIONS + _MAX_OPEN_FACTS so the store-side
-# slice can't silently drop already-extracted facts from a legitimately rich doc.
-_MAX_FACTS_PER_DOC = 120
+# No cap on how many facts or obligations a document keeps: a model entry is
+# admitted when the text holds it (services/fact_grounding.py). This bounds only
+# the INPUT of the title prompt (the first facts name issuer, type and date);
+# every fact is stored either way.
+_MAX_TITLE_FACTS = 120
 
 
 def _as_list(value: object) -> list:
@@ -163,7 +170,15 @@ class ExtractionRun:
     stalled_windows: int = 0
     document_language: str | None = None
     duplicates: int = 0
-    dropped_over_caps: int = 0
+    # Model entries NOT admitted because the text does not hold them, by
+    # content-free reason (fact_grounding.REASON_*) -> count; and per entry
+    # (reason, category, kind) for a measuring script -- kept in memory only,
+    # never logged (a kind is a model label).
+    dropped_ungrounded: dict[str, int] = field(default_factory=dict)
+    dropped_entries: list[tuple[str, str, str]] = field(default_factory=list)
+    # Meter-reading parts removed from the normalized form because the text
+    # does not hold them (meter_ungrounded / unit_ungrounded) -> count.
+    reading_parts_dropped: dict[str, int] = field(default_factory=dict)
     readings_without_normalized_form: int = 0
     # The same number by reason: reading_ambiguous / reading_contradiction /
     # reading_split_number / reading_several_numbers / reading_malformed_<branch>
@@ -401,38 +416,31 @@ class SchichtAExtractor:
             (lang_ for lang_ in map(_document_language, payloads) if lang_), None
         )
         stats: dict[str, int] = {}
+        grounding = GroundingText(field_text)
         per_window = [
-            _facts_from_payload(p, document_language=run.document_language, stats=stats)
+            self._admit(
+                _facts_from_payload(p, document_language=run.document_language, stats=stats),
+                grounding,
+            )
             for p in payloads
         ]
+        if run.dropped_ungrounded:
+            logger.info(
+                f"Schicht A: model entries not found in the text and not kept: {run.dropped_ungrounded}"
+            )
+        if run.reading_parts_dropped:
+            logger.info(
+                f"Schicht A: meter-reading parts not found in the text, dropped from the "
+                f"normalized form: {run.reading_parts_dropped}"
+            )
         if len(windows) == 1:
             facts = per_window[0]
         else:
-            facts, merged = merge_window_facts(
-                per_window,
-                max_obligations=_MAX_OBLIGATIONS,
-                max_open_facts=_MAX_OPEN_FACTS,
-                priority_kinds=(METER_NUMBER_KIND, METER_READING_KIND),
-            )
+            facts, merged = merge_window_facts(per_window)
             run.duplicates = merged.duplicates
-            run.dropped_over_caps = merged.dropped_obligations + merged.dropped_facts
             logger.info(
                 f"Schicht A: {len(windows)} windows ({run.failed_windows} failed), "
                 f"{len(facts)} fact(s) after removing {merged.duplicates} duplicate(s)"
-            )
-            if run.dropped_over_caps:
-                logger.warning(
-                    f"Schicht A: dropped {merged.dropped_obligations} obligation(s) over "
-                    f"the cap of {_MAX_OBLIGATIONS} and {merged.dropped_facts} fact(s) over "
-                    f"the cap of {_MAX_OPEN_FACTS} across the windows"
-                )
-        over_cap = stats.get("obligations_over_cap", 0) + stats.get("facts_over_cap", 0)
-        if over_cap:
-            run.dropped_over_caps += over_cap
-            logger.warning(
-                f"Schicht A: {stats.get('obligations_over_cap', 0)} obligation(s) and "
-                f"{stats.get('facts_over_cap', 0)} fact(s) of a single answer were beyond "
-                f"the per-answer caps and dropped"
             )
         unreadable = {
             reason: n for reason, n in stats.items() if reason.startswith("reading_")
@@ -448,6 +456,42 @@ class SchichtAExtractor:
             note: n for note, n in stats.items() if note.startswith("read_with_")
         }
         return facts
+
+    def _admit(self, facts: list[ExtractedFact], grounding: GroundingText) -> list[ExtractedFact]:
+        """The facts the text holds (fact_grounding.admit); the rest is counted
+        by reason. A meter reading keeps its number but loses a meter or unit
+        the text does not hold, so it is never tied to a phantom meter."""
+        run = self.last_run
+        kept: list[ExtractedFact] = []
+        for f in facts:
+            reading = (parse_normalized_reading(f.normalized_value)
+                       if f.kind == METER_READING_KIND else None)
+            reason = admit(
+                f, grounding,
+                reading_value=reading["value"] if reading else None,
+                obligation_date=f.obligation_date,
+                amount=f.amount_value,
+            )
+            if reason is not None:
+                run.dropped_ungrounded[reason] = run.dropped_ungrounded.get(reason, 0) + 1
+                run.dropped_entries.append((reason, str(f.category), str(f.kind)))
+                continue
+            if reading is not None:
+                f.normalized_value = self._ground_reading_parts(f.normalized_value, reading, grounding)
+            kept.append(f)
+        return kept
+
+    def _ground_reading_parts(self, normalized: str, reading: dict, grounding: GroundingText) -> str:
+        drop: set[str] = set()
+        for key, part, label in (("meter_id", "meter", PART_METER_UNGROUNDED),
+                                 ("unit", "unit", PART_UNIT_UNGROUNDED)):
+            if reading.get(key) and not grounding.holds(reading[key]):
+                drop.add(part)
+                parts = self.last_run.reading_parts_dropped
+                parts[label] = parts.get(label, 0) + 1
+        if not drop:
+            return normalized
+        return ";".join(p for p in normalized.split(";") if p.partition("=")[0] not in drop)
 
     async def _call_llm(self, text_: str, *, lang: str, model: str) -> dict:
         """One model call over one window; the parsed JSON object. Raises on a
@@ -547,7 +591,7 @@ def _facts_to_block(facts: list[Any]) -> str:
     Accepts ExtractedFact or DocumentFact rows (duck-typed on the shared attrs),
     so the same synthesizer serves ingest and the backfill."""
     lines: list[str] = []
-    for f in (facts or [])[:_MAX_FACTS_PER_DOC]:
+    for f in (facts or [])[:_MAX_TITLE_FACTS]:
         kind = getattr(f, "kind", "") or ""
         value = (getattr(f, "value", "") or "")[:120]
         extra = ""
@@ -644,10 +688,10 @@ def _facts_from_payload(
 
     ``document_language`` decides how an ambiguous printed meter reading is
     read; when not given, the payload's own ``document_language`` is used.
-    ``stats`` (optional) collects counts the caller logs: entries beyond the
-    per-answer caps, and readings left without a normalized form by reason
-    (``reading_<status>``), and readings read with non-unit text behind the
-    number (``read_with_<note>``)."""
+    ``stats`` (optional) collects counts the caller logs: readings left
+    without a normalized form by reason (``reading_<status>``) and notes on
+    readings (``read_with_<note>``). Every entry is mapped -- the extractor
+    admits the result by grounding, not by a count."""
     facts: list[ExtractedFact] = []
     language = document_language or _document_language(payload)
     counts = stats if stats is not None else {}
@@ -656,10 +700,7 @@ def _facts_from_payload(
         if n > 0:
             counts[name] = counts.get(name, 0) + n
 
-    _count("obligations_over_cap", len(_as_list(payload.get("obligations"))) - _MAX_OBLIGATIONS)
-    _count("facts_over_cap", len(_as_list(payload.get("facts"))) - _MAX_OPEN_FACTS)
-
-    for ob in _as_list(payload.get("obligations"))[:_MAX_OBLIGATIONS]:
+    for ob in _as_list(payload.get("obligations")):
         if not isinstance(ob, dict):
             continue
         # Bound to the kind column width (String(32)). An unbounded value would
@@ -723,7 +764,7 @@ def _facts_from_payload(
     # whitespace-stripped normalized_value for matching), everything else ->
     # UNIVERSAL. `kind` is a free snake_case label; the deliberately open shape
     # lets each document surface its own Eckdaten instead of fixed slots.
-    for f in _as_list(payload.get("facts"))[:_MAX_OPEN_FACTS]:
+    for f in _as_list(payload.get("facts")):
         if not isinstance(f, dict):
             continue
         # .lower() AFTER the 32-char truncation (kind column width — see the
@@ -1259,12 +1300,9 @@ async def schicht_a_post_document_ingest_hook(
                 _warn_no_facts(document_id, result.error, len(field_text))
                 return
 
-            capped = result.facts[:_MAX_FACTS_PER_DOC]
-            if len(result.facts) > _MAX_FACTS_PER_DOC:
-                logger.warning(
-                    f"Schicht A: doc {document_id} produced {len(result.facts)} "
-                    f"facts; capping at {_MAX_FACTS_PER_DOC}"
-                )
+            # Every fact is stored: the model's entries were admitted by grounding
+            # in the extractor (no count cap -- a cap cost real facts).
+            facts_to_store = result.facts
 
             # Serialize concurrent re-extraction of THIS document. Two overlapping
             # passes each do write-new-then-purge-old and would leave BOTH new sets
@@ -1304,7 +1342,7 @@ async def schicht_a_post_document_ingest_hook(
                 # (early exit above), an empty result keeps everything. A FIRST
                 # extraction has nothing to keep and stores the subset.
                 if result.error and old_atom_ids and not any(
-                    f.source == DOC_FACT_SOURCE_DETERMINISTIC for f in capped
+                    f.source == DOC_FACT_SOURCE_DETERMINISTIC for f in facts_to_store
                 ):
                     logger.warning(
                         f"Schicht A: doc {document_id} re-extraction incomplete and "
@@ -1316,7 +1354,7 @@ async def schicht_a_post_document_ingest_hook(
                     kept_llm, kept_det, added_det, removed_det = (
                         await _refresh_deterministic_facts(
                             db, document_id=document_id, owner_id=int(owner_id),
-                            tier=tier, facts=capped,
+                            tier=tier, facts=facts_to_store,
                         )
                     )
                     logger.warning(
@@ -1326,7 +1364,7 @@ async def schicht_a_post_document_ingest_hook(
                         f"{removed_det} removed"
                     )
                     return
-                if not capped:
+                if not facts_to_store:
                     _warn_no_facts(document_id, result.error, len(field_text))
                     return
 
@@ -1358,7 +1396,7 @@ async def schicht_a_post_document_ingest_hook(
                 atom_svc = AtomService(db)
                 stored = 0
                 carried_over = 0
-                for f in capped:
+                for f in facts_to_store:
                     # If this fact matches a prior per-fact override, carry that tier
                     # + the sticky flag forward; otherwise it follows the doc tier.
                     # An override can never raise a fact ABOVE the document's own
@@ -1400,7 +1438,7 @@ async def schicht_a_post_document_ingest_hook(
             # effort; a miss leaves the metadata title / filename as-is). Outside the
             # re-extract lock — it touches only documents.generated_title, not facts.
             try:
-                title = await generate_document_title(capped, lang=lang)
+                title = await generate_document_title(facts_to_store, lang=lang)
                 if title:
                     doc.generated_title = title
                     await db.commit()
@@ -1440,7 +1478,7 @@ async def schicht_a_post_document_ingest_hook(
                         getattr(f, "normalized_value", None),
                         getattr(f, "value", None),
                     )
-                    for f in capped
+                    for f in facts_to_store
                 ]
                 created = getattr(doc, "created_at", None)
                 ddate = derive_document_date(

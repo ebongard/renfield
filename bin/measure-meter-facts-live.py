@@ -192,7 +192,11 @@ STORED_LINE = (
 )
 VERDICT_LINE = ("new_below_old", "new_below_stored", "new_empty_old_not", "new_under_half_old", "lang_mismatch")
 RUN_LINE = ("windows", "failed", "sec", "sec_max")
-SUMMED = RUN_LINE + NEW_LINE + OLD_LINE + METER_LINE + LIKE_LINE + STORED_LINE + VERDICT_LINE
+# Grounding (services/fact_grounding.py): model entries of the new arm not kept
+# because the text does not hold them, by reason; meter-reading parts removed.
+DROP_REASONS = ("ungrounded_value_and_excerpt", "ungrounded_value_no_excerpt")
+GROUND_LINE = ("new_kept", *DROP_REASONS, "meter_ungrounded", "unit_ungrounded")
+SUMMED = RUN_LINE + NEW_LINE + OLD_LINE + METER_LINE + LIKE_LINE + STORED_LINE + VERDICT_LINE + GROUND_LINE
 DECIDES = ("ungrounded_meters", "ungrounded_readings", "new_below_old", "new_empty_old_not",
            "old_like_meters_grounded", "new_like_meters_grounded")
 
@@ -207,6 +211,7 @@ WORDS = (
     "nothing-was-called", "done", "at-load", "at-selection", "at-run", "new", "old", "like-for-like",
     "stored-meters", "verdict", "per-rep", "reps-new-below-old", "reps-new-above-old",
     "file", "file-missing", "processor-ok", "processor-failed", "at-files", *PROCESSOR_ERRORS,
+    "grounding", "dropped-by-family", "value_and_excerpt-no_excerpt",
 )
 FIXED = frozenset(HEADER + FILE_HEADER + KEYS + WORDS + FAMILIES + BUCKETS + GROUPS) | LANGUAGES
 
@@ -454,6 +459,8 @@ class Arm:
     language: Any = None
     reasons: dict = field(default_factory=dict)     # the extractor's `reading_*` / `read_with_*` counters
     stalled: int = 0                                # windows whose answer looped and was stopped
+    dropped: list = field(default_factory=list)     # (reason, category, kind) not admitted by grounding
+    parts_dropped: dict = field(default_factory=dict)   # meter_ungrounded / unit_ungrounded -> count
 
 
 def _arm_counts(prefix: str, arm: Arm) -> dict[str, int]:
@@ -484,6 +491,15 @@ def _families(facts: list) -> dict[str, int]:
     for f in facts:
         counts[family(f.category, f.kind)] += 1
     return counts
+
+
+def _dropped_by_family(dropped: list) -> dict[str, tuple[int, int]]:
+    """family -> (value_and_excerpt, no_excerpt): what grounding did not keep."""
+    out = {}
+    for name in FAMILIES:
+        reasons = [r for r, category, kind in dropped if family(category, kind) == name]
+        out[name] = tuple(reasons.count(reason) for reason in DROP_REASONS)
+    return out
 
 
 def measure(text: str, new: Arm, old: Arm, stored: list) -> dict[str, Any]:
@@ -544,6 +560,10 @@ def measure(text: str, new: Arm, old: Arm, stored: list) -> dict[str, Any]:
         "new_under_half_old": int(len(facts) * 2 < len(old.facts)),
         **new_like, **old_like, **_arm_counts("new", new), **_arm_counts("old", old),
         "fam_new": fam_new, "fam_old": fam_old, "fam_stored": fam_stored,
+        "new_kept": len(facts),
+        **{reason: sum(1 for r, _c, _k in new.dropped if r == reason) for reason in DROP_REASONS},
+        **{key: int(new.parts_dropped.get(key, 0)) for key in ("meter_ungrounded", "unit_ungrounded")},
+        "fam_dropped": _dropped_by_family(new.dropped),
     }
     return row
 
@@ -626,7 +646,7 @@ def print_selection(out: Out, chosen: list[tuple[Any, str]], *, candidates: int,
 
 
 _SECTIONS = (("new", NEW_LINE), ("old", OLD_LINE), ("meters", METER_LINE), ("like-for-like", LIKE_LINE),
-             ("stored-meters", STORED_LINE), ("verdict", VERDICT_LINE))
+             ("stored-meters", STORED_LINE), ("verdict", VERDICT_LINE), ("grounding", GROUND_LINE))
 
 
 def _print_sections(out: Out, lead: tuple, rows: list[dict], *, errors: dict | None = None) -> None:
@@ -638,6 +658,9 @@ def _print_sections(out: Out, lead: tuple, rows: list[dict], *, errors: dict | N
     out.line(*lead, "families", "stored-old-new",
              *[(name, sum(row["fam_stored"][name] for row in rows), sum(row["fam_old"][name] for row in rows),
                 sum(row["fam_new"][name] for row in rows)) for name in FAMILIES])
+    out.line(*lead, "dropped-by-family", "value_and_excerpt-no_excerpt",
+             *[(name, *(sum(row["fam_dropped"][name][i] for row in rows) for i in range(len(DROP_REASONS))))
+               for name in FAMILIES])
 
 
 def _jobs(docs: list[Doc], reps: int) -> list[tuple[int, int, Doc]]:
@@ -885,6 +908,8 @@ async def _extract(text_: str, lang: str) -> Arm:
     return Arm(facts=facts, calls=client.calls, error=error, windows=last.windows,
                failed_windows=last.failed_windows, language=last.document_language,
                stalled=getattr(last, "stalled_windows", 0),
+               dropped=list(getattr(last, "dropped_entries", []) or []),
+               parts_dropped=dict(getattr(last, "reading_parts_dropped", {}) or {}),
                reasons={**(getattr(last, "unreadable_readings", {}) or {}),
                         **(getattr(last, "reading_notes", {}) or {})})
 

@@ -30,7 +30,6 @@ for _mod in _missing_stubs:
         sys.modules[_mod] = MagicMock()
 
 from services.schicht_a_extractor import (
-    _MAX_OPEN_FACTS,
     SchichtAExtractor,
     _clean_currency,
     _facts_from_payload,
@@ -294,13 +293,14 @@ class TestFactsFromPayload:
         assert _facts_from_payload({"obligations": {"k": "v"}, "facts": "nope"}) == []
         assert _facts_from_payload({"facts": 5, "obligations": True}) == []
 
-    def test_open_facts_cap_enforced(self):
-        """The per-source open-facts cap bounds write amplification."""
+    def test_no_count_cap_in_the_mapping(self):
+        """The mapping keeps every entry; admission is by grounding in the
+        extractor, not by a count (a cap cost real facts of rich documents)."""
         facts = _facts_from_payload({
-            "facts": [{"category": "other", "kind": f"k{i}", "value": f"v{i}"}
-                      for i in range(_MAX_OPEN_FACTS + 25)],
+            "facts": [{"category": "other", "kind": f"k{i}", "value": f"v{i}"} for i in range(500)],
+            "obligations": [{"kind": f"frist{i}", "excerpt": f"bis {i}"} for i in range(200)],
         })
-        assert len(facts) == _MAX_OPEN_FACTS
+        assert len(facts) == 700
 
     def test_legal_gate_substring_false_positive_not_gated(self):
         """Prefix-boundary match: a routine bill whose excerpt merely contains a

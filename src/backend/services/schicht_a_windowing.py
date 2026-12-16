@@ -6,14 +6,13 @@ behind that. A long text is now read in overlapping windows, one model call
 each, strictly one after the other (the model server is shared — no fan-out).
 
 Pure on purpose (no database, no model, no settings): the extractor passes the
-sizes and caps in, and the facts are duck-typed on the attributes of
+sizes in, and the facts are duck-typed on the attributes of
 ``ExtractedFact`` (``category``, ``kind``, ``value``, ``normalized_value``,
 ``obligation_date``, ``amount_value``, ``legal_gate``).
 """
 from __future__ import annotations
 
 import re
-from collections.abc import Collection
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from typing import Any
@@ -96,8 +95,6 @@ def min_chars_covered(*, size: int, overlap: int, max_windows: int) -> int:
 class MergeStats:
     """What the merge removed — every number is logged by the caller."""
     duplicates: int = 0             # the same fact seen again in a LATER window
-    dropped_obligations: int = 0    # over the obligation cap
-    dropped_facts: int = 0          # over the open-facts cap
 
 
 @dataclass
@@ -168,42 +165,7 @@ def _richness(reading: dict) -> int:
             + (reading["role"] != ROLE_UNKNOWN))
 
 
-def _take(entries: list[_Entry], cap: int, priority_kinds: Collection[str]) -> list[_Entry]:
-    """At most ``cap`` entries.
-
-    The priority kinds get a RESERVE of half the cap, not the whole of it: with
-    more of them than that, the rest compete like every other fact. The
-    remaining places are filled window by window in turn, each window in its
-    own answer order — so a cap never costs exactly the last pages, and the
-    priority kinds can never crowd out the facts a document's title and date
-    are derived from (60 readings used to leave no room for anything else).
-    """
-    if len(entries) <= cap:
-        return entries
-    reserved = [e for e in entries if e.fact.kind in priority_kinds][:cap // 2]
-    taken = {id(e) for e in reserved}
-    chosen = list(reserved)
-    queues: dict[int, list[_Entry]] = {}
-    for e in entries:
-        if id(e) not in taken:
-            queues.setdefault(e.window, []).append(e)
-    while len(chosen) < cap and queues:
-        for window in sorted(queues):
-            if len(chosen) >= cap:
-                break
-            chosen.append(queues[window].pop(0))
-            if not queues[window]:
-                del queues[window]
-    return chosen
-
-
-def merge_window_facts(
-    per_window: list[list[Any]],
-    *,
-    max_obligations: int,
-    max_open_facts: int,
-    priority_kinds: Collection[str] = (),
-) -> tuple[list[Any], MergeStats]:
+def merge_window_facts(per_window: list[list[Any]]) -> tuple[list[Any], MergeStats]:
     """One fact list from the lists of the windows, in window order.
 
     Only what the OVERLAP duplicated is removed: a fact is a duplicate when an
@@ -212,8 +174,8 @@ def merge_window_facts(
     kept fact absorbs at most one fact per later window. The first occurrence
     stays; for an obligation seen again ``legal_gate`` is kept if EITHER states
     it; for a meter reading seen again the one stating more (meter, date, role,
-    unit, medium) stays. Then the caps apply ACROSS the windows, see
-    :func:`_take`.
+    unit, medium) stays. Nothing else is removed: there is no cap on how
+    many facts a document keeps (the extractor admits facts by grounding).
     """
     stats = MergeStats()
     kept: list[_Entry] = []
@@ -264,11 +226,5 @@ def merge_window_facts(
             if _is_obligation(fact) and getattr(fact, "legal_gate", False):
                 seen.fact.legal_gate = True
 
-    obligations = [e for e in kept if _is_obligation(e.fact)]
-    others = [e for e in kept if not _is_obligation(e.fact)]
-    kept_obligations = _take(obligations, max_obligations, priority_kinds)
-    kept_others = _take(others, max_open_facts, priority_kinds)
-    stats.dropped_obligations = len(obligations) - len(kept_obligations)
-    stats.dropped_facts = len(others) - len(kept_others)
-    merged = sorted(kept_obligations + kept_others, key=lambda e: (e.window, e.index))
+    merged = sorted(kept, key=lambda e: (e.window, e.index))
     return [e.fact for e in merged], stats

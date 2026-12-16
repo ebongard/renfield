@@ -200,7 +200,9 @@ async def run_current(case: dict, text: str, recorder) -> dict:
             "seconds": recorder.latency, "language": run.document_language,
             "failed_windows": run.failed_windows, "stalled_windows": run.stalled_windows,
             "chars_read": run.chars_read,
-            "duplicates": run.duplicates, "dropped": run.dropped_over_caps,
+            "duplicates": run.duplicates, "kept": len(facts),
+            "dropped_ungrounded": dict(run.dropped_ungrounded),
+            "reading_parts_dropped": dict(run.reading_parts_dropped),
             "raw": [c["raw"] for c in recorder.calls]}
 
 
@@ -353,6 +355,11 @@ async def main() -> int:
             if current["stalled_windows"]:
                 notes.append(f"{case['id']} rep {rep}: {current['stalled_windows']} window answer(s) looped "
                              f"and were stopped (entries before the loop kept)")
+            if current["dropped_ungrounded"] or current["reading_parts_dropped"]:
+                notes.append(f"{case['id']} rep {rep}: not in the text, dropped: "
+                             f"{current['dropped_ungrounded']} entries, "
+                             f"{current['reading_parts_dropped']} reading parts "
+                             f"(kept {current['kept']})")
             if current["chars_read"] < len(text):
                 notes.append(f"{case['id']} rep {rep}: only {current['chars_read']} of {len(text)} chars read")
             jobs.append({

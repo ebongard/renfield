@@ -29,7 +29,9 @@ from services.meter_facts import (
     ROLE_END,
     ROLE_START,
     ROLE_UNKNOWN,
+    _clean_unit,
     clean_language,
+    clean_meter_id,
     compose_reading,
     parse_meter_facts,
     parse_printed_reading,
@@ -436,3 +438,18 @@ class TestParseMeterFacts:
         assert parse_meter_facts([]).meters == []
         out = parse_meter_facts(["garbage", None, 5])
         assert (out.meters, out.readings, out.skipped) == ([], [], 0)
+
+
+class TestNoLengthRule:
+    """A meter id or unit is kept by grounding in the extractor, not by a
+    length: a long id printed on the bill is a real id."""
+
+    def test_a_long_meter_id_is_accepted(self):
+        long_id = "DE" + "0" * 70 + "4711"
+        assert clean_meter_id(long_id) == long_id
+
+    def test_a_long_unit_is_accepted(self):
+        assert _clean_unit("Kilowattstunden") == "Kilowattstunden"
+
+    def test_the_format_separators_are_still_refused(self):
+        assert clean_meter_id("A;B") is None and clean_meter_id("A=B") is None

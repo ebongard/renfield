@@ -78,5 +78,6 @@ gleichnamige Föderationsschalter: Peer-Begrenzung lebt allein in `circle_sql.Pe
 - 🛑 `parse_meter_facts` takes facts ALREADY fetched via `facts_for_document(..., asker_id=…)`; it never queries.
 - Nothing is guessed: `12.345` is read by the DOCUMENT's language the model states (`de` / `en`), else only by a
   matching numeric `reading`; a contradiction or a reading without `meter` stays unnormalized / unattached.
-- Text > 12,000 chars = overlapping windows, SEQUENTIAL calls, max 8; ≤ 12,000 = one call. Caps apply across the
-  windows; every drop, failed window and unread rest is LOGGED as a count. A failed window → `llm_extraction_partial`.
+- Text > 12,000 chars = overlapping windows, SEQUENTIAL calls, max 8; ≤ 12,000 = one call. No count cap: a model
+  entry is kept when the text holds it (`fact_grounding.py`); drops are counted by reason. A looping answer is
+  stopped (`schicht_a_stream.py`), never cut by length. A failed window → `llm_extraction_partial`.
