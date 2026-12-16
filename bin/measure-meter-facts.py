@@ -200,6 +200,8 @@ async def run_current(case: dict, text: str, recorder) -> dict:
             "seconds": recorder.latency, "language": run.document_language,
             "failed_windows": run.failed_windows, "stalled_windows": run.stalled_windows,
             "window_chars": run.window_chars, "window_size_fallback": run.window_size_fallback,
+            "reading_meter_inferred": run.reading_meter_inferred,
+            "fallback_resplit_windows": run.fallback_resplit_windows,
             "duplicates": run.duplicates, "kept": len(facts),
             "dropped_ungrounded": dict(run.dropped_ungrounded),
             "reading_parts_dropped": dict(run.reading_parts_dropped),

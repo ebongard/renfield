@@ -51,6 +51,7 @@ from services.fact_grounding import (
 from services.meter_facts import (
     METER_NUMBER_KIND,
     METER_READING_KIND,
+    assign_sole_meter,
     clean_language,
     compose_reading,
     parse_normalized_reading,
@@ -180,6 +181,8 @@ class ExtractionRun:
     # Windows split again because the primary was down and the fail-over
     # model's context could not hold them (nothing cut, every piece sent).
     fallback_resplit_windows: int = 0
+    # Readings without a meter given the document's only meter (assign_sole_meter).
+    reading_meter_inferred: int = 0
     failed_windows: int = 0
     # Windows whose answer fell into a loop and was stopped (services/
     # schicht_a_stream.py): everything up to the loop is kept, the window
@@ -452,6 +455,15 @@ class SchichtAExtractor:
             logger.info(
                 f"Schicht A: meter-reading parts not found in the text, dropped from the "
                 f"normalized form: {run.reading_parts_dropped}"
+            )
+        # A reading the model gave no meter belongs to the document's only
+        # meter, if it has exactly one (never a guess between two). Before the
+        # merge, so a reading seen with and without its meter is one reading.
+        run.reading_meter_inferred = assign_sole_meter([f for window in per_window for f in window])
+        if run.reading_meter_inferred:
+            logger.info(
+                f"Schicht A: {run.reading_meter_inferred} reading(s) without a meter "
+                f"assigned to the document's only meter"
             )
         if len(per_window) == 1:
             facts = per_window[0]

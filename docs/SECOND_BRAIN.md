@@ -399,6 +399,13 @@ history, the tooling and the frontend wiring.
   reading has none of its own; counted as `read_with_meter_is_unit`. The fixture eval had the model put `m3` into
   `meter`, which tied both readings to a phantom meter "m3". An id that merely starts like a unit (`M3-4471`)
   stays a meter.
+- **A reading without a meter takes the document's ONLY meter** (`assign_sole_meter`, before the merge across
+  windows): only when the document names exactly one distinct meter — its `zaehlernummer` facts plus every meter a
+  reading names, all admitted by grounding — and the reading's medium and unit do not contradict that meter's
+  medium (known when the readings naming it agree on one; `kWh` measures no water, `m3` no electricity). With no
+  meter or two, nothing is assigned. Counted as `reading_meter_inferred` (`meter_inferred` in the live run). Why:
+  the fixture `geschaetzter-stand` lost both readings' meter in two of two reps once the unit was (correctly) no
+  longer taken as one.
 - **Which number is the reading.** The value starts with it, or carries a label in front of its ONLY number
   (`Stand: 4567`, `Zählerstand neu 12.345,6 kWh` — the model often sends the label along). A label with several
   numbers (`Stand 2024: 12.345`, a date in front) is `several_numbers`; a blank used as thousands mark

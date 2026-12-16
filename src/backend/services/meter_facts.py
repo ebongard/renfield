@@ -421,6 +421,64 @@ def parse_normalized_reading(normalized: Any) -> dict[str, Any] | None:
     return out
 
 
+# Which media a unit can measure: a reading's unit contradicts a meter whose
+# medium is known when that medium is not among them. Unknown units contradict
+# nothing.
+_UNIT_MEDIA: dict[str, frozenset[str]] = {
+    "m3": frozenset({"wasser", "gas"}), "cbm": frozenset({"wasser", "gas"}),
+    "l": frozenset({"wasser"}), "liter": frozenset({"wasser"}),
+    "kwh": frozenset({"strom", "gas", "waerme"}), "mwh": frozenset({"strom", "gas", "waerme"}),
+    "wh": frozenset({"strom"}), "gj": frozenset({"waerme"}),
+}
+
+
+def assign_sole_meter(facts: list[Any]) -> int:
+    """Give readings WITHOUT a meter the document's only meter; how many.
+
+    Only when the document names exactly ONE distinct meter -- over its
+    ``zaehlernummer`` facts and every meter a reading names -- and the reading's
+    medium and unit do not contradict that meter's medium (known when the
+    readings that name the meter agree on one). With no meter or with two
+    nothing is assigned: a guess between meters is worse than no meter.
+    Facts are duck-typed (``kind``, ``value``, ``normalized_value``); the
+    ``normalized_value`` of an assigned reading is rewritten in place. The
+    facts were admitted by grounding, so the meter occurs in the text."""
+    meters: dict[str, str] = {}
+    readings: list[tuple[Any, dict[str, Any]]] = []
+    for f in facts:
+        kind = getattr(f, "kind", None)
+        if kind == METER_NUMBER_KIND:
+            meter_id = clean_meter_id(getattr(f, "normalized_value", None)) or clean_meter_id(
+                getattr(f, "value", None))
+            if meter_id:
+                meters.setdefault(meter_id.casefold(), meter_id)
+        elif kind == METER_READING_KIND:
+            parsed = parse_normalized_reading(getattr(f, "normalized_value", None))
+            if parsed is not None:
+                readings.append((f, parsed))
+                if parsed.get("meter_id"):
+                    meters.setdefault(parsed["meter_id"].casefold(), parsed["meter_id"])
+    if len(meters) != 1:
+        return 0
+    key, meter_id = next(iter(meters.items()))
+    media = {p["medium"] for _f, p in readings
+             if (p.get("meter_id") or "").casefold() == key and p.get("medium")}
+    known = next(iter(media)) if len(media) == 1 else None
+    assigned = 0
+    for f, parsed in readings:
+        if parsed.get("meter_id"):
+            continue
+        if known is not None:
+            if parsed.get("medium") and parsed["medium"] != known:
+                continue
+            unit_media = _UNIT_MEDIA.get(str(parsed.get("unit") or "").casefold())
+            if unit_media is not None and known not in unit_media:
+                continue
+        f.normalized_value = f"meter={meter_id};{f.normalized_value}"
+        assigned += 1
+    return assigned
+
+
 def parse_meter_facts(facts: Iterable[Mapping[str, Any]]) -> MeterFacts:
     """Typed meter records from the facts of ONE document.
 

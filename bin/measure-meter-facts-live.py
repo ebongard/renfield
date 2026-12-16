@@ -178,7 +178,7 @@ OLD_LINE = tuple(f"old_{key}" for key in ("error", *ARM_KEYS))
 METER_LINE = (
     "meters", "readings", "norm", "no_norm", "reading_ambiguous", "reading_contradiction",
     *READING_REASONS, "reading_other", *READING_NOTES,
-    *RAW_READING_KEYS, "own_meter",
+    *RAW_READING_KEYS, "own_meter", "meter_inferred",
     "grounded_meters", "ungrounded_meters", "grounded_values", "ungrounded_readings",
     "dates_found", "dates_stated",
 )
@@ -541,6 +541,7 @@ def measure(text: str, new: Arm, old: Arm, stored: list) -> dict[str, Any]:
                              if key.startswith("reading_") and key not in READING_REASONS),
         **{key: sum(int(call.get(key, 0)) for call in new.calls) for key in RAW_READING_KEYS},
         "own_meter": sum(1 for r in parsed.readings if r.meter_id and _ws(r.meter_id) in meter_ids),
+        "meter_inferred": int(new.reasons.get("meter_inferred", 0)),
         "grounded_meters": grounded_meters,
         "ungrounded_meters": len(meter_ids) - grounded_meters,
         "grounded_values": grounded_values,
@@ -914,7 +915,8 @@ async def _extract(text_: str, lang: str) -> Arm:
                dropped=list(getattr(last, "dropped_entries", []) or []),
                parts_dropped=dict(getattr(last, "reading_parts_dropped", {}) or {}),
                reasons={**(getattr(last, "unreadable_readings", {}) or {}),
-                        **(getattr(last, "reading_notes", {}) or {})})
+                        **(getattr(last, "reading_notes", {}) or {}),
+                        "meter_inferred": int(getattr(last, "reading_meter_inferred", 0))})
 
 
 def make_baseline(prompts: dict):

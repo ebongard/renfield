@@ -252,9 +252,11 @@ class TestDocumentLanguage:
         extractor = SchichtAExtractor(llm_client=model)
         result = await extractor.extract(_holding(5_000, "Zaehler M3-4471 Stand 4569", "815,0 m3", "912,0 m3"), lang="de")
         assert [f.normalized_value for f in result.facts if f.kind == "zaehlerstand"] == [
-            "reading=815.0;unit=m3;role=start", "reading=912.0;unit=m3;role=end",
+            # the unit is no meter; the document's ONLY meter then takes the two readings
+            "meter=M3-4471;reading=815.0;unit=m3;role=start", "meter=M3-4471;reading=912.0;unit=m3;role=end",
             "meter=M3-4471;reading=4569;role=unknown"]
         assert extractor.last_run.reading_notes == {"read_with_meter_is_unit": 2}
+        assert extractor.last_run.reading_meter_inferred == 2
         assert extractor.last_run.readings_without_normalized_form == 0
 
     async def test_language_is_decided_once_by_the_first_window_stating_it(self):
@@ -508,10 +510,12 @@ class TestGrounding:
         model = _Model([{"document_language": "de", "facts": [
             _fact("zaehlerstand", "4711", meter=long_id),
             _fact("zaehlerstand", "4712", meter="PHANTOM-99"),
+            _fact("zaehlernummer", "Z-2", "identifier"),           # a second meter: nothing is inferred
         ]}])
         extractor = SchichtAExtractor(llm_client=model)
-        result = await extractor.extract(_holding(3_000, f"Zaehler {long_id}", "Stand 4711", "4712"), lang="de")
-        assert [f.normalized_value for f in result.facts] == [
+        result = await extractor.extract(_holding(3_000, f"Zaehler {long_id}", "Stand 4711", "4712", "Z-2"),
+                                         lang="de")
+        assert [f.normalized_value for f in result.facts if f.kind == "zaehlerstand"] == [
             f"meter={long_id};reading=4711;role=unknown",
             "reading=4712;role=unknown",                    # the reading stays, the phantom meter does not
         ]
@@ -699,3 +703,69 @@ class TestEmergencyFailover:
             assert await _real_slot_context("x") == 262_144
         finally:
             mod._slot_context_cache.clear()
+
+
+# ---------------------------------------------------------------------------
+# A reading without a meter and the document's only meter
+# ---------------------------------------------------------------------------
+
+
+class TestSoleMeter:
+    TEXT = _holding(3_000, "Zaehlernummer W-88120045", "Anfangsstand 1204 m3 geschaetzt", "Endstand 1391 m3",
+                    "Zaehler G-17", "Strom 5000 kWh")
+
+    async def test_readings_without_meter_take_the_only_meter(self):
+        model = _Model([{"document_language": "de", "facts": [
+            _fact("zaehlernummer", "W-88120045", "identifier"),
+            _fact("zaehlerstand", "1204", meter="m3", role="start"),      # the unit in `meter`
+            _fact("zaehlerstand", "1391", unit="m3", role="end"),
+        ]}])
+        extractor = SchichtAExtractor(llm_client=model)
+        result = await extractor.extract(self.TEXT, lang="de")
+        assert [f.normalized_value for f in result.facts if f.kind == "zaehlerstand"] == [
+            "meter=W-88120045;reading=1204;unit=m3;role=start", "meter=W-88120045;reading=1391;unit=m3;role=end"]
+        assert extractor.last_run.reading_meter_inferred == 2
+
+    async def test_two_meters_leave_the_reading_without_a_meter(self):
+        model = _Model([{"document_language": "de", "facts": [
+            _fact("zaehlernummer", "W-88120045", "identifier"), _fact("zaehlernummer", "G-17", "identifier"),
+            _fact("zaehlerstand", "1204", unit="m3", role="start"),
+        ]}])
+        extractor = SchichtAExtractor(llm_client=model)
+        result = await extractor.extract(self.TEXT, lang="de")
+        assert [f.normalized_value for f in result.facts if f.kind == "zaehlerstand"] == [
+            "reading=1204;unit=m3;role=start"]
+        assert extractor.last_run.reading_meter_inferred == 0
+
+    async def test_a_meter_named_only_by_a_reading_counts_as_a_second_meter(self):
+        model = _Model([{"document_language": "de", "facts": [
+            _fact("zaehlernummer", "W-88120045", "identifier"),
+            _fact("zaehlerstand", "5000", meter="G-17", unit="kWh"),
+            _fact("zaehlerstand", "1204", unit="m3", role="start"),
+        ]}])
+        extractor = SchichtAExtractor(llm_client=model)
+        await extractor.extract(self.TEXT, lang="de")
+        assert extractor.last_run.reading_meter_inferred == 0
+
+    async def test_a_medium_contradiction_leaves_the_reading_without_a_meter(self):
+        model = _Model([{"document_language": "de", "facts": [
+            _fact("zaehlerstand", "1391", meter="W-88120045", unit="m3", medium="wasser", role="end"),
+            _fact("zaehlerstand", "5000", unit="kWh", medium="strom"),     # medium says otherwise
+            _fact("zaehlerstand", "5000", unit="kWh"),                     # unit says otherwise (kWh: no water)
+            _fact("zaehlerstand", "1204", unit="m3", role="start"),        # control: fits, assigned
+        ]}])
+        extractor = SchichtAExtractor(llm_client=model)
+        result = await extractor.extract(self.TEXT, lang="de")
+        assert [f.normalized_value for f in result.facts if f.kind == "zaehlerstand"] == [
+            "meter=W-88120045;reading=1391;unit=m3;role=end;medium=wasser",
+            "reading=5000;unit=kWh;role=unknown;medium=strom",
+            "reading=5000;unit=kWh;role=unknown",
+            "meter=W-88120045;reading=1204;unit=m3;role=start"]
+        assert extractor.last_run.reading_meter_inferred == 1
+
+    async def test_no_meter_at_all_assigns_nothing(self):
+        model = _Model([{"document_language": "de", "facts": [_fact("zaehlerstand", "1204", unit="m3")]}])
+        extractor = SchichtAExtractor(llm_client=model)
+        result = await extractor.extract(self.TEXT, lang="de")
+        assert result.facts[0].normalized_value == "reading=1204;unit=m3;role=unknown"
+        assert extractor.last_run.reading_meter_inferred == 0
