@@ -27,6 +27,11 @@ from typing import Any, TypeVar
 
 from models.database import FOLDER_INGEST_SOURCE
 
+# services.folder_ingest.IngestStatus.INGESTED -- not imported: that module pulls
+# the whole ingest pipeline (RAG, Redis, task queue) into the obligation jobs.
+# tests/backend/test_obligation_bundles.py pins the two together.
+EMAIL_LEDGER_INGESTED = "ingested"
+
 T = TypeVar("T")
 
 # How many deadlines of one document a reminder or digest entry names; the
@@ -43,15 +48,17 @@ def display_name(value: object) -> str:
     return " ".join(str(value or "").split()) or "Dokument"
 
 # A document came in unattended: from a watch folder (``documents.source``), or
-# from a mailbox (an ``email_ingest_log`` row -- email ingest records no source
-# on the document). A PDF-split child counts like its parent. ``d`` is the
-# ``documents`` alias of the surrounding query; binds ``:folder_source``.
+# from a mailbox (an ``email_ingest_log`` row whose push CREATED it, status
+# ``ingested`` -- email ingest records no source on the document). A row with
+# status ``duplicate`` points at a document that was already there (uploaded by
+# hand, then mailed): that one did not come by mail. A PDF-split child counts
+# like its parent. ``d`` is the ``documents`` alias of the surrounding query.
 AUTO_INGEST_SQL = (
     "(d.source = :folder_source OR EXISTS ("
-    "SELECT 1 FROM email_ingest_log el "
-    "WHERE el.document_id = d.id OR el.document_id = d.split_from_document_id))"
+    "SELECT 1 FROM email_ingest_log el WHERE el.status = :email_ingested "
+    "AND (el.document_id = d.id OR el.document_id = d.split_from_document_id)))"
 )
-AUTO_INGEST_PARAMS = {"folder_source": FOLDER_INGEST_SOURCE}
+AUTO_INGEST_PARAMS = {"folder_source": FOLDER_INGEST_SOURCE, "email_ingested": EMAIL_LEDGER_INGESTED}
 
 
 def group_by_document(rows: Iterable[T], document_of: Callable[[T], Any]) -> list[list[T]]:

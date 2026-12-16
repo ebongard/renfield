@@ -32,7 +32,7 @@ pod today (see the checklist).
   30-min slot at `OBLIGATION_CALENDAR_EVENT_HOUR` (default 09:00, interpreted in
   the calendar backend's timezone — Europe/Berlin for the Google backend).
 - **One event per auto-ingested document** (#1742). A document from a watch folder
-  (`documents.source = folder_ingest`) or a mailbox (an `email_ingest_log` row for it
+  (`documents.source = folder_ingest`) or a mailbox (an `email_ingest_log` row with status `ingested` — not `duplicate` — for it
   or its PDF-split parent) gets ONE event, for its earliest open deadline in the
   window, titled `Frist: <kind> (+N weitere Fristen im Dokument)`. The event sits on
   that obligation's ledger row; once it is confirmed or leaves the window the next

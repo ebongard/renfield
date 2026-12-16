@@ -109,3 +109,13 @@ async def test_tts_speaks_the_short_form_when_one_is_given(monkeypatch, tts_mess
                         room_id=None, room_name=None)
     assert await _deliver_notification_tts(n) is False
     assert said == [expected]
+
+
+def test_the_email_ledger_status_is_the_ingest_contract_value():
+    """obligation_bundles keeps its own copy (no ingest-pipeline import); it must
+    equal IngestStatus.INGESTED."""
+    from services.folder_ingest import IngestStatus
+    from services.obligation_bundles import AUTO_INGEST_PARAMS, EMAIL_LEDGER_INGESTED
+
+    assert EMAIL_LEDGER_INGESTED == IngestStatus.INGESTED.value
+    assert AUTO_INGEST_PARAMS["email_ingested"] == IngestStatus.INGESTED.value

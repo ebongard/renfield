@@ -33,7 +33,7 @@ Long form + history: `docs/SECOND_BRAIN.md` (notifier, digest, bundling), `docs/
   "und N weitere Fristen in <name>" — display only, the content-free payload carries ALL ids. ≤3 read as before; one =
   old message + payload byte-identical. TTS: `tts_message` (transient, never stored). Bell link from payload ids only.
 - Digest: ONE entry per document, same shape; `_MAX_LISTED` counts entries.
-- Calendar: an AUTO-INGESTED document (`AUTO_INGEST_SQL`: `folder_ingest` source or an `email_ingest_log` row for it or
+- Calendar: an AUTO-INGESTED document (`AUTO_INGEST_SQL`: `folder_ingest` source or an `ingested` — never `duplicate` — `email_ingest_log` row for it or
   its split parent — email ingest sets no source) gets ONE event on its earliest open deadline's ledger row; the
   next takes over. Self-uploads: one event per obligation.
 

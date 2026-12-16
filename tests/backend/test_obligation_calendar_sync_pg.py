@@ -425,3 +425,33 @@ class TestOneEventPerAutoIngestedDocument:
         assert sorted(c["title"] for c in mcp.calls_for("create_event")) == [
             "Frist: rate_0", "Frist: rate_1", "Frist: rate_2"]
         assert sorted(r[0] for r in await _ledger(pg_db_session, owner.id)) == sorted(ids)
+
+
+class TestDuplicateMailIsNotAutoIngest:
+    """An email ledger row with status ``duplicate`` points at a document that
+    was already there -- uploaded by hand, then mailed. It did not come by mail,
+    so its calendar stays one event per obligation (#1742 review)."""
+
+    async def _run(self, pg_db_session, monkeypatch, name, status):
+        from models.database import EmailIngestLog
+
+        _commit_as_flush(pg_db_session, monkeypatch)
+        owner = await _make_user(pg_db_session, name)
+        await _set_pref(pg_db_session, owner.id, "family")
+        doc_id, _ids = await _mk_document_obligations(pg_db_session, owner, _THREE)
+        pg_db_session.add(EmailIngestLog(mailbox_id="box", message_id=f"<{name}@ex.test>",
+                                         attachment_sha256="1" * 64, document_id=doc_id, status=status))
+        await pg_db_session.flush()
+        mcp = FakeMcp()
+        return await ObligationCalendarSync(pg_db_session, mcp).run_for_user(owner.id, today=TODAY)
+
+    async def test_a_duplicate_mail_of_an_uploaded_document_keeps_one_event_per_obligation(
+        self, pg_db_session, monkeypatch,
+    ):
+        rep = await self._run(pg_db_session, monkeypatch, "cal_dup_mail", "duplicate")
+        assert rep.created == 3
+
+    async def test_an_ingested_mail_is_bundled(self, pg_db_session, monkeypatch):
+        """Control: the push that created the document → one event."""
+        rep = await self._run(pg_db_session, monkeypatch, "cal_ing_mail", "ingested")
+        assert rep.created == 1

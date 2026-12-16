@@ -142,6 +142,10 @@ See `docs/design/mcp-self-detection.md`.
   (e.g. after a transient `retry`) is safe — already-ingested attachments return
   `duplicate`. Two mailboxes routing to different KBs never cross-dedup or
   cross-record.
+- **Provenance.** A row's status `ingested` is the record that the document came by mail (the
+  obligation calendar bundles such documents, `obligation_bundles.AUTO_INGEST_SQL`); a re-push of the
+  same mail answered `duplicate` does NOT downgrade it. A `duplicate` row on its own means the
+  document was already there.
 - **Owner / tier.** Resolved server-side per mailbox (see above). With
   `AUTH_ENABLED=false` (single-user) the circle filter short-circuits, so tier/owner
   are inert — but are still recorded correctly for when auth is enabled.
