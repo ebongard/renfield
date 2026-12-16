@@ -23,17 +23,24 @@ run). So while the call is open, the caller asks the server itself, every
     n_decoded}]``; no ``n_past``;
   - prompt processing (nothing decoded, no chunk) on a server that shows no
     prompt counter cannot be judged and NEVER counts as no progress.
-  - not found while every slot is busy or requests are deferred → queued:
-    progress (a queue never counts) -- but only while our request was never
-    seen: once it was identified in a slot or delivered chunks, it is past the
-    queue, and a slot list without it means the server is no longer working on
-    it → no progress (otherwise a vanished request on a busy server would wait
-    forever).
+  - not found while every slot is busy or requests are deferred, before our
+    request ever showed (no slot match, no chunk) → queued: progress (a queue
+    never counts).
+  - identified earlier and now in no slot: no progress -- unless our stream
+    received new chunks since the last poll (the answer is still arriving,
+    whoever produces it); a vanished request on a busy server must not wait
+    forever.
+- Whenever our slot is NOT in view (never identified, ``/metrics`` alone, the
+  Ollama fail-over streaming while the primary's ``/slots`` answers), chunks
+  that grew since the last poll are progress -- a growing answer is never
+  stopped.
 - ``/metrics`` alone (no ``/slots``): no request processing and none deferred
-  while ours is open → no progress; any processing or queue → progress.
-- Neither answers, or our slot cannot be identified: UNKNOWN -- the caller
-  keeps today's behaviour (the 600 s silence of the HTTP read timeout it
-  replaces, :data:`LEGACY_SILENCE_S`) and counts it.
+  while ours is open, and no new chunk → no progress; any processing or queue →
+  progress.
+- Neither answers, or our slot cannot be identified (also: chunks arrived but
+  stand still, slot never seen): UNKNOWN -- the caller keeps today's behaviour
+  (the 600 s silence of the HTTP read timeout it replaces,
+  :data:`LEGACY_SILENCE_S`) and counts it.
 
 The verdict is NO PROGRESS only after :data:`NO_PROGRESS_POLLS` consecutive
 polls without progress, so a single slow answer of the server never decides.
@@ -153,6 +160,10 @@ class ProgressWatch:
 
     def _state(self, slots: Any, metrics: dict[str, float], chunks: int) -> tuple[str, Any]:
         deferred = metrics.get("llamacpp:requests_deferred", 0.0) > 0
+        previous_chunks = self._last.get("chunks")
+        self._last["chunks"] = chunks
+        # New chunks since the last poll: the answer is arriving.
+        grew = previous_chunks is not None and chunks > previous_chunks
         if isinstance(slots, list):
             ours = [s for s in slots if isinstance(s, dict) and slot_seed(s) == self.seed]
             if len(ours) == 1:
@@ -168,8 +179,15 @@ class ProgressWatch:
                 # ANY counter moving is progress; standstill = all stand still.
                 return STATE_PROGRESS, (decoded, prompt, chunks)
             if not ours and (self.identified or chunks > 0):
-                # Past the queue already: gone from every slot = not worked on.
-                return STATE_STALE, None
+                # Past the queue already. A growing answer is progress whoever
+                # streams it; otherwise: seen and gone = not worked on, never
+                # seen = cannot be told (the silence rule).
+                if grew:
+                    return STATE_PROGRESS, None
+                if self.identified:
+                    return STATE_STALE, None
+                self.unknown_polls += 1
+                return STATE_UNKNOWN, None
             busy = [s for s in slots if isinstance(s, dict)]
             if not ours and (deferred or (busy and all(_processing(s) for s in busy))):
                 return STATE_QUEUED, None
@@ -179,6 +197,8 @@ class ProgressWatch:
             processing = metrics.get("llamacpp:requests_processing", 0.0) > 0
             if processing or deferred:
                 return STATE_QUEUED, None
+            if grew:
+                return STATE_PROGRESS, None
             return STATE_STALE, None
         self.unavailable_polls += 1
         return STATE_UNKNOWN, None

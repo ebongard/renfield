@@ -11,6 +11,7 @@ from services.schicht_a_progress import (
     REASON_NO_PROGRESS_SERVER,
     REASON_SILENCE_UNKNOWN,
     STATE_QUEUED,
+    STATE_UNKNOWN,
     ProgressWatch,
     parse_metrics,
 )
@@ -182,12 +183,35 @@ class TestVanishedAfterIdentified:
         assert [v.abort for v in verdicts] == [False] * (NO_PROGRESS_POLLS - 1) + [True]
         assert verdicts[-1].reason == REASON_NO_PROGRESS_SERVER
 
-    def test_chunks_received_then_absent_from_busy_slots_aborts(self):
-        """Never matched by seed, but the stream delivered: also past the queue."""
+    def test_never_identified_with_growing_chunks_never_aborts(self):
+        """Seed not echoed, or the fail-over streams while the primary's /slots
+        answers: an answer still arriving is progress (#1742 review)."""
         watch = ProgressWatch(seed=SEED)
         others = [_slot(seed=1, decoded=5, slot_id=i) for i in range(4)]
-        verdicts = [_poll(watch, others, chunks=2) for _ in range(NO_PROGRESS_POLLS)]
-        assert verdicts[-1].abort
+        verdicts = [_poll(watch, others, chunks=n) for n in range(1, 60)]
+        assert not any(v.abort for v in verdicts)
+
+    def test_identified_then_vanished_with_growing_chunks_never_aborts(self):
+        watch = ProgressWatch(seed=SEED)
+        _poll(watch, [_slot(decoded=3)], chunks=1)
+        others = [_slot(seed=1, decoded=5, slot_id=i) for i in range(4)]
+        assert not any(_poll(watch, others, chunks=n).abort for n in range(2, 60))
+
+    def test_never_identified_with_standing_chunks_takes_the_silence_rule(self):
+        """Chunks arrived but stand still and our slot was never seen: cannot be
+        told -- UNKNOWN, the 600 s silence decides, never the poll count."""
+        watch = ProgressWatch(seed=SEED)
+        others = [_slot(seed=1, decoded=5, slot_id=i) for i in range(4)]
+        quiet = [_poll(watch, others, chunks=2, silent_s=30) for _ in range(NO_PROGRESS_POLLS * 3)]
+        assert not any(v.abort for v in quiet) and quiet[-1].state == STATE_UNKNOWN
+        late = _poll(watch, others, chunks=2, silent_s=LEGACY_SILENCE_S)
+        assert late.abort and late.reason == REASON_SILENCE_UNKNOWN
+
+    def test_metrics_alone_with_growing_chunks_never_aborts(self):
+        """The primary's /metrics says idle while the fail-over streams."""
+        watch = ProgressWatch(seed=SEED)
+        idle = "llamacpp:requests_processing 0\nllamacpp:requests_deferred 0\n"
+        assert not any(_poll(watch, None, idle, chunks=n).abort for n in range(1, 60))
 
     def test_never_identified_and_all_busy_keeps_waiting(self):
         """Negative control: a request still in the queue is never stopped."""

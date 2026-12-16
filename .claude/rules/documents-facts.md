@@ -54,7 +54,7 @@ Long form + history: `docs/SECOND_BRAIN.md`; access model: `circles.md` / `docs/
 - 🛑 One window PER PAGE (`field_pages` → hook → `extract(pages=)`); a new extractor caller passes pages (without:
   context-size cut, counted `page_info_missing`).
 - 🛑 NO fixed limits that cost content: every window read (size from the server's slot context, asked per document);
-  no wall-clock bound — stop only on no progress on OUR slot (queue/prefill never count; once seen, gone = no
-  progress), a loop or no completed entry. No fact count cap: loosen the MATCHER, never add a cap.
+  no wall-clock bound — stop only on no progress on OUR slot (queue/prefill/growing chunks never count; seen
+  then gone with no new chunk = no progress), a loop or no completed entry. No fact count cap: loosen the MATCHER, never add a cap.
 - CPU work (page texts, grounding) off the event loop; an early stop closes the stream down to the server.
 - A failed window → `llm_extraction_partial` (re-extraction keeps the prior model facts); fail-over pieces count apart.
