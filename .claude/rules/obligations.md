@@ -26,7 +26,8 @@ Long form + history: `docs/SECOND_BRAIN.md` (notifier, digest, bundling), `docs/
 
 ## Weekly digest — `obligation_digest.py` (the floor under the notifier)
 - Once per ISO week ONE summary per owner of every open obligation, NO lower date bound. Dedup: `(user,
-  period_key)` in `obligation_digest_log`, never the TTL-reaped `notifications` row.
+  period_key)` in `obligation_digest_log`, never the TTL-reaped `notifications` row. ISO week in the title (two
+  weeks' digests stay apart).
 
 ## Bundled per document — `obligation_bundles.py` (#1742)
 - ONE reminder per document and scan; ledger stays per obligation. Names the next `NAMED_PER_DOCUMENT` (3), then
@@ -49,4 +50,5 @@ Long form + history: `docs/SECOND_BRAIN.md` (notifier, digest, bundling), `docs/
 - Opt-in per user (`obligation_calendar_pref`); clearing tears the events down FIRST.
 - Stateless reconciler over `obligation_calendar_events` (fact → event_id), owner-scoped, op-capped. FK `ON DELETE
   SET NULL`: a purged fact's orphan row makes the next pass delete the event. Not-found-on-delete = done.
+- MCP failures retry next pass: a failed create writes NO ledger row, a failed delete KEEPS the row.
 - Known: at-least-once duplicate on a crash between create and ledger commit (no MCP idempotency key).

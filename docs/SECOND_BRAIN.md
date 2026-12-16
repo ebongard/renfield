@@ -717,7 +717,8 @@ kubectl exec -n <namespace> <backend-pod> -- sh -c \
   `[today − OBLIGATION_NOTIFIER_OVERDUE_GRACE_DAYS, today + 14d]`.
 - Digest (`OBLIGATION_DIGEST_ENABLED`, also needs `PROACTIVE_ENABLED`; `services/obligation_digest.py`, weekly,
   `run_at_boot`, per-user advisory lock ns `0x4F44`): deduped by a `(user, period_key)` row in
-  `obligation_digest_log`.
+  `obligation_digest_log`. The title carries the ISO week (`Wochenübersicht (KW nn): …`), so two weeks' digests in
+  the notification list stay apart.
 - Notifier and digest send with `process_webhook(dedup=False)` (#1754). Their own ledger (per fact and milestone, per
   user and week) plus the per-user lock already give exactly-once; the notification service's content dedup on top
   refused the second of two same-worded reminders, which was then recorded as sent and never came. A reminder the

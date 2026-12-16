@@ -28,6 +28,10 @@ pod today (see the checklist).
 - **Owner-scoped.** Events are written to the obligation OWNER's calendar via the
   Calendar MCP (`mcp.calendar.{create,update,delete}_event`); the MCP enforces
   per-calendar write access by `user_id`.
+- **MCP failures retry.** A failed MCP call is skipped and retried on the next
+  pass: a failed create writes NO ledger row (so the next pass creates again), a
+  failed delete KEEPS the row (so the next pass deletes again). A delete the MCP
+  answers with not-found counts as done (the user removed the event).
 - **Timed events.** All-day events are unsupported by the MCP, so each event is a
   30-min slot at `OBLIGATION_CALENDAR_EVENT_HOUR` (default 09:00, interpreted in
   the calendar backend's timezone — Europe/Berlin for the Google backend).
