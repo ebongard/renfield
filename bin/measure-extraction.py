@@ -181,7 +181,9 @@ class DocFacts:
 
         extractor = SchichtAExtractor(llm_client=recorder)
         try:
-            facts = await extractor._extract_llm(self.documents[case["doc"]]["text"], lang=self.lang(case))
+            # Fixtures carry no page info: the counted fallback cut (page_info_missing).
+            facts = await extractor._extract_llm(self.documents[case["doc"]]["text"], lang=self.lang(case),
+                                                 pages=None)
         except Exception:
             # A failed call (the recorder knows) or an answer the extractor
             # could not parse (it raises ValueError and the payload below is

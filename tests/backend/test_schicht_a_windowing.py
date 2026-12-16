@@ -3,9 +3,11 @@
 Pure: no model, no database. The facts are stand-ins carrying the attributes
 of ``ExtractedFact``. All values are synthetic.
 """
+import ast
 from datetime import date
 from decimal import Decimal
 from itertools import pairwise
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -14,8 +16,11 @@ from services.schicht_a_windowing import (
     CHARS_PER_TOKEN,
     MIN_ANSWER_TOKENS,
     MIN_WINDOW_CHARS,
+    TEXT_LAYER_MARKER,
+    compose_pages,
     merge_window_facts,
     num_ctx_from_show,
+    page_windows,
     slot_context_from_props,
     split_windows,
     window_chars_for_context,
@@ -328,3 +333,145 @@ class TestMerge:
     def test_empty_windows(self):
         assert _merge([[], []])[0] == []
         assert _merge([])[0] == []
+
+
+# ---------------------------------------------------------------------------
+# One window per page
+# ---------------------------------------------------------------------------
+
+
+class TestPageWindows:
+    def test_one_window_per_page_opening_with_the_last_paragraph_before(self):
+        pages = ["Kopf\n\nAbsatz eins A\nzweite Zeile A", "Seite zwei\n\nEnde B", "Seite drei"]
+        windows = page_windows(pages, size=SIZE)
+        assert len(windows) == 3
+        assert windows[0] == pages[0]
+        assert windows[1] == "Absatz eins A\nzweite Zeile A\n\n" + pages[1]
+        assert windows[2] == "Ende B\n\nSeite drei"
+        assert "Kopf" not in windows[1]                    # only the LAST paragraph carries over
+
+    def test_a_table_split_by_a_page_break_is_whole_in_exactly_one_window(self):
+        rows = [f"| Zaehler Z-{i} | {i}000,5 | kWh |" for i in range(4)]
+        page1 = "Rechnung\n\nVerbrauchstabelle\n" + "\n".join(rows[:2])
+        page2 = "\n".join(rows[2:]) + "\n\nSumme 99,00 EUR"
+        windows = page_windows([page1, page2], size=SIZE)
+        whole = [w for w in windows if all(r in w for r in rows)]
+        assert len(whole) == 1 and "Verbrauchstabelle" in whole[0]
+
+    def test_short_pages_are_not_merged_and_empty_pages_skipped(self):
+        pages = ["A eins", "  \n\n ", "", "B zwei", "C drei"]
+        windows = page_windows(pages, size=SIZE)
+        assert len(windows) == 3
+        assert windows[1] == "A eins\n\nB zwei"           # the overlap jumps the empty pages
+
+    def test_an_overlong_last_paragraph_carries_only_its_last_line(self):
+        long_para = "\n".join(f"Zeile {i:03d} " + "x" * 30 for i in range(40))
+        windows = page_windows([long_para, "Seite zwei"], size=SIZE)
+        assert windows[-1] == "Zeile 039 " + "x" * 30 + "\n\nSeite zwei"
+
+    def test_a_page_longer_than_the_window_is_cut_further(self):
+        giant = _lines(80) + "SEITENENDE"
+        windows = page_windows(["Seite eins", giant, "Seite drei"], size=SIZE)
+        assert len(windows) > 3
+        assert windows[0] == "Seite eins" and windows[-1].endswith("Seite drei")
+        assert any("SEITENENDE" in w for w in windows[1:-1])
+        assert all(len(w) <= SIZE for w in windows)
+
+    def test_text_layer_part_gets_its_own_overlap(self):
+        pages = compose_pages({1: "ocr eins\n\nOCR-ENDE", 2: "ocr zwei"},
+                              {1: "layer eins\n\nLAYER-ENDE", 2: "layer zwei"})
+        windows = page_windows(pages, size=SIZE)
+        assert windows[1] == ("OCR-ENDE\n\nocr zwei" + TEXT_LAYER_MARKER + "LAYER-ENDE\n\nlayer zwei")
+
+
+class TestComposePages:
+    def test_main_and_layer_side_by_side_per_page_number(self):
+        assert compose_pages({1: "a", 2: "b"}, {1: "x", 3: "z"}) == [
+            "a" + TEXT_LAYER_MARKER + "x", "b" + TEXT_LAYER_MARKER, TEXT_LAYER_MARKER + "z"]
+
+    def test_one_source_alone_has_no_marker(self):
+        assert compose_pages({2: "b", 1: "a"}, {}) == ["a", "b"]
+        assert compose_pages({}, {1: "x"}) == ["x"]
+
+
+# ---------------------------------------------------------------------------
+# Every caller passes the page info
+# ---------------------------------------------------------------------------
+
+_REPO = Path(__file__).resolve().parents[2]
+
+
+def _calls_without_pages(source: str) -> tuple[int, list[int]]:
+    """(calls found, line numbers lacking page info) for: the extractor entry
+    points (`.extract(` on a SchichtAExtractor, `._extract_llm(`) without a
+    `pages=` keyword; a hook dispatch or result dict carrying `field_text`
+    without `field_pages`."""
+    tree = ast.parse(source)
+    other = {name for node in ast.walk(tree) if isinstance(node, ast.Assign)
+             and isinstance(node.value, ast.Call)
+             and not ast.unparse(node.value.func).endswith("SchichtAExtractor")
+             for t in node.targets if isinstance(t, ast.Name) for name in [t.id]}
+    def entry_point(call: ast.Call) -> bool:
+        if not isinstance(call.func, ast.Attribute):
+            return False
+        receiver = call.func.value
+        return call.func.attr == "_extract_llm" or (call.func.attr == "extract" and (
+            (isinstance(receiver, ast.Call) and ast.unparse(receiver.func).endswith("SchichtAExtractor"))
+            or (isinstance(receiver, ast.Name) and receiver.id == "extractor" and receiver.id not in other)))
+
+    found, missing = 0, []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            keywords = {k.arg for k in node.keywords}
+            if entry_point(node):
+                wanted = "pages"
+            elif "field_text" in keywords:
+                wanted = "field_pages"
+            else:
+                continue
+            found += 1
+            if wanted not in keywords:
+                missing.append(node.lineno)
+        elif isinstance(node, ast.Dict):
+            keys = {k.value for k in node.keys if isinstance(k, ast.Constant)}
+            if "field_text" in keys:
+                found += 1
+                if "field_pages" not in keys:
+                    missing.append(node.lineno)
+    return found, sorted(missing)
+
+
+class TestEveryCallerPassesPages:
+    """The page is the extraction unit only if the page texts reach the
+    extractor on every path: processor result -> hook dispatch -> hook ->
+    extract -> _extract_llm, and every script that runs the extractor."""
+
+    def test_every_extractor_caller_passes_page_info(self):
+        files = [p for p in [*(_REPO / "src/backend").rglob("*.py"), *(_REPO / "bin").glob("*.py")]
+                 if "SchichtAExtractor" in (text := p.read_text(encoding="utf-8")) or "field_text" in text]
+        total, offenders = 0, []
+        for path in files:
+            found, missing = _calls_without_pages(path.read_text(encoding="utf-8"))
+            total += found
+            offenders += [f"{path.relative_to(_REPO)}:{line}" for line in missing]
+        assert offenders == []
+        # hook->extract, extract->_extract_llm, the processor dict, the
+        # rag_service dispatch, the live script and both fixture evals.
+        assert total >= 7
+
+    def test_negative_control_a_caller_without_pages_is_reported(self):
+        source = (
+            "async def f(field_text, other):\n"
+            "    await SchichtAExtractor().extract(field_text, lang='de')\n"
+            "    extractor = SchichtAExtractor()\n"
+            "    await extractor._extract_llm(field_text, lang='de')\n"
+            "    await run_hooks('post_document_ingest', field_text=field_text)\n"
+            "    x = {'field_text': field_text}\n"
+            "    extractor = Other()\n"
+            "    await extractor.extract(field_text)\n"
+        )
+        assert _calls_without_pages(source) == (4, [2, 4, 5, 6])
+        fixed = (source.replace("lang='de')", "lang='de', pages=None)")
+                 .replace("field_text=field_text)", "field_text=field_text, field_pages=None)")
+                 .replace("{'field_text': field_text}", "{'field_text': field_text, 'field_pages': None}"))
+        assert _calls_without_pages(fixed) == (4, [])

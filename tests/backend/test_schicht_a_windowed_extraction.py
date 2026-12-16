@@ -825,3 +825,57 @@ class TestKindFolding:
         value = {"zaehlerstandsdifferenz": "187", "verbrauch": "187 kWh"}.get(kind, "XY-9")
         result, run = await self._run([_fact(kind, value)])
         assert [f.kind for f in result.facts] == [kind] and run.kind_folded == {}
+
+
+class TestPageWindowsInTheExtractor:
+    """One model call per page (measured: a call yields a bounded number of
+    facts whatever its input, so context-sized windows lost facts)."""
+
+    async def test_one_call_per_page_each_opening_with_the_paragraph_before(self):
+        pages = ["Kopf\n\nTabelle\n| Z-1 | 100 |", "| Z-2 | 200 |\n\nSumme", "Seite drei"]
+        model = _Model([{"facts": []}] * 3)
+        extractor = SchichtAExtractor(llm_client=model)
+        await extractor.extract("\n\n".join(pages), lang="de", pages=pages)
+        assert len(model.sent) == extractor.last_run.windows == 3
+        assert extractor.last_run.pages == 3 and extractor.last_run.page_info_missing == 0
+        assert "Tabelle\n| Z-1 | 100 |\n\n| Z-2 | 200 |" in model.sent[1]   # the table whole once
+        assert "Kopf" not in model.sent[1]
+
+    async def test_short_text_with_pages_is_still_one_call_per_page(self):
+        """Negative control for the fallback: the same short text without pages
+        is ONE call; with two pages it is two."""
+        text = "Seite eins Beispiel GmbH\n\nSeite zwei K-1"
+        model = _Model([{"facts": []}] * 3)
+        await SchichtAExtractor(llm_client=model).extract(text, lang="de")
+        await SchichtAExtractor(llm_client=model).extract(
+            text, lang="de", pages=["Seite eins Beispiel GmbH", "Seite zwei K-1"])
+        assert len(model.sent) == 3
+
+    @pytest.mark.parametrize("pages", [None, [], ["", "  \n"]])
+    async def test_no_page_info_falls_back_to_the_cut_and_is_counted(self, pages):
+        model = _Model([{"facts": []}] * 3)
+        extractor = SchichtAExtractor(llm_client=model)
+        await extractor.extract(_text(_FALLBACK_WINDOW_CHARS + 1), lang="de", pages=pages)
+        assert extractor.last_run.page_info_missing == 1 and extractor.last_run.pages == 0
+        assert len(model.sent) == 2                       # the context-size cut
+
+    async def test_empty_pages_are_skipped(self):
+        model = _Model([{"facts": []}] * 2)
+        extractor = SchichtAExtractor(llm_client=model)
+        await extractor.extract("A\n\nB", lang="de", pages=["A", " ", "B"])
+        assert len(model.sent) == 2 and extractor.last_run.pages == 2
+
+    async def test_a_page_longer_than_the_window_is_cut_further(self):
+        giant = _text(2 * _FALLBACK_WINDOW_CHARS)
+        model = _Model([{"facts": []}] * 6)
+        extractor = SchichtAExtractor(llm_client=model)
+        await extractor.extract(giant + "\n\nkurz", lang="de", pages=[giant, "kurz"])
+        assert extractor.last_run.windows == len(model.sent) >= 4
+
+    async def test_facts_from_every_page_are_grounded_and_kept(self):
+        pages = ["Beispiel Energie GmbH", "Kundennummer K-4711"]
+        model = _Model([{"facts": [_fact("aussteller", "Beispiel Energie GmbH")]},
+                        {"facts": [_fact("kundennummer", "K-4711")]}])
+        result = await SchichtAExtractor(llm_client=model).extract(
+            "\n\n".join(pages), lang="de", pages=pages)
+        assert [f.kind for f in result.facts] == ["aussteller", "kundennummer"]

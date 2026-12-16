@@ -192,7 +192,7 @@ STORED_LINE = (
     "new_ids", "new_ids_grounded", "new_ids_alnum_stored",
 )
 VERDICT_LINE = ("new_below_old", "new_below_stored", "new_empty_old_not", "new_under_half_old", "lang_mismatch")
-RUN_LINE = ("windows", "failed", "window_size_fallback", "sec", "sec_max")
+RUN_LINE = ("windows", "pages", "page_info_missing", "failed", "window_size_fallback", "sec", "sec_max")
 # Grounding (services/fact_grounding.py): model entries of the new arm not kept
 # because the text does not hold them, by reason; meter-reading parts removed.
 DROP_REASONS = ("ungrounded_value_and_excerpt", "ungrounded_value_no_excerpt")
@@ -461,6 +461,8 @@ class Arm:
     reasons: dict = field(default_factory=dict)     # the extractor's `reading_*` / `read_with_*` counters
     stalled: int = 0                                # windows whose answer looped and was stopped
     window_size_fallback: int = 0                   # 1 = the server stated no context
+    pages: int = 0                                  # non-empty pages the extractor was given
+    page_info_missing: int = 0                      # 1 = no page info, field_text cut instead
     dropped: list = field(default_factory=list)     # (reason, category, kind) not admitted by grounding
     parts_dropped: dict = field(default_factory=dict)   # meter_ungrounded / unit_ungrounded -> count
 
@@ -532,6 +534,7 @@ def measure(text: str, new: Arm, old: Arm, stored: list) -> dict[str, Any]:
     row: dict[str, Any] = {
         "windows": int(new.windows), "failed": int(new.failed_windows),
         "window_size_fallback": int(new.window_size_fallback),
+        "pages": int(new.pages), "page_info_missing": int(new.page_info_missing),
         "sec": round(sum(seconds)), "sec_max": round(max(seconds, default=0.0)),
         "meters": len(meter_ids),
         "readings": len(reading_facts),
@@ -598,6 +601,9 @@ class Doc:
     error: Any = None         # an `error_class` or a word of PROCESSOR_ERRORS / "other"
     pages: int | None = None
     proc_sec: int = 0
+    # file mode: the processor's `field_pages` (field_text page by page), passed
+    # to the extractor exactly as the ingest hook does; None = no page info.
+    page_texts: list | None = None
 
 
 def select_named(rows: list[tuple[Candidate, str]], names: list[str]) -> tuple[list[tuple[Candidate, str]], list[int]]:
@@ -711,14 +717,14 @@ async def run(docs: list[Doc], extract, baseline, out: Out, *, max_windows_total
             if rep == 1:
                 out.line(("doc", number), ("group", doc.group), ("len", bucket(doc.chars)), "empty-text")
             continue
-        needed = count_windows(doc.text) + 1           # + the one call of the old arm
+        needed = count_windows(doc.text, doc.page_texts) + 1   # + the one call of the old arm
         if used + needed > max_windows_total:
             out.line("window-budget-reached", ("windows_used", used), ("budget", max_windows_total),
                      ("not_run", len(jobs) - index))
             break
         used += needed
         try:
-            new = await extract(doc.text, doc.lang)
+            new = await extract(doc.text, doc.lang, doc.page_texts)
             old = await baseline(doc.text, doc.lang)
             row = measure(doc.text, new, old, doc.stored)
         except Exception as exc:
@@ -853,8 +859,11 @@ async def load_files(files_dir: Path, names: list[str], process, detect) -> tupl
             continue
         body = result.get("field_text") or ""
         body = body if isinstance(body, str) else ""
+        page_texts = result.get("field_pages")
+        page_texts = (page_texts if isinstance(page_texts, list)
+                      and all(isinstance(t, str) for t in page_texts) else None)
         docs.append(Doc(group="F", chars=len(body), text=body, lang=detect(body), pages=pages,
-                        proc_sec=seconds))
+                        proc_sec=seconds, page_texts=page_texts))
     return docs, matches
 
 
@@ -901,12 +910,12 @@ def _counting_extractor():
     return S, client, S.SchichtAExtractor(llm_client=client)
 
 
-async def _extract(text_: str, lang: str) -> Arm:
-    """The new arm: the extractor as it is."""
+async def _extract(text_: str, lang: str, pages: list | None = None) -> Arm:
+    """The new arm: the extractor as it is, with the page texts as at ingest."""
     _S, client, extractor = _counting_extractor()
     facts, error = [], None
     try:
-        facts = await extractor._extract_llm(text_, lang=lang)
+        facts = await extractor._extract_llm(text_, lang=lang, pages=pages)
     except Exception as exc:
         error = error_class(exc)
     last = extractor.last_run
@@ -914,6 +923,8 @@ async def _extract(text_: str, lang: str) -> Arm:
                failed_windows=last.failed_windows, language=last.document_language,
                stalled=getattr(last, "stalled_windows", 0),
                window_size_fallback=int(getattr(last, "window_size_fallback", 0)),
+               pages=int(getattr(last, "pages", 0)),
+               page_info_missing=int(getattr(last, "page_info_missing", 0)),
                dropped=list(getattr(last, "dropped_entries", []) or []),
                parts_dropped=dict(getattr(last, "reading_parts_dropped", {}) or {}),
                reasons={**(getattr(last, "unreadable_readings", {}) or {}),
@@ -956,18 +967,24 @@ def make_baseline(prompts: dict):
 
 
 async def window_counter(out: Out, *, probe: bool):
-    """`count_windows(text)` for the script's own call budget, at the window
+    """`count_windows(text, pages)` for the script's own call budget, at the window
     size the extractor will use (asked once; the extractor asks again per
     document and counts a fallback itself). Prints the size: an integer."""
     from services import schicht_a_extractor as S
-    from services.schicht_a_windowing import split_windows
+    from services.schicht_a_windowing import page_windows, split_windows
 
     size, fallback = S._FALLBACK_WINDOW_CHARS, True
     if probe:
         _S, _client, extractor = _counting_extractor()
         size, fallback = await extractor._window_chars(_model_name(), lang="de")
     out.line("window-size", ("window_chars", size), ("window_size_fallback", int(fallback)))
-    return lambda text_: len(split_windows(text_, size=size))
+
+    def count(text_: str, pages: list | None = None) -> int:
+        if pages and any(p.strip() for p in pages):
+            return len(page_windows(pages, size=size))
+        return len(split_windows(text_, size=size))
+
+    return count
 
 
 def _model_name() -> str:

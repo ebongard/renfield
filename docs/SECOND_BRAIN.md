@@ -457,7 +457,22 @@ history, the tooling and the frontend wiring.
     2.5 characters per token so a window always fits (`window_chars_for_context`). A server that cannot tell →
     12,000 characters (the size one call was proven with), counted as `window_size_fallback` on `ExtractionRun`,
     logged, and in both measuring scripts. A larger context means fewer, longer windows.
-  - A text that fits one window is ONE call, the text itself.
+  - **One window per PAGE** (`page_windows`): the processor returns, next to `field_text` (unchanged), the same
+    text page by page as `field_pages` (`DocumentProcessor._field_pages`): Docling's items grouped by their
+    provenance page (`_docling_pages`, as the chunks get `page_number`), the VLM transcription's pages, and the
+    raw text layer split at pdftotext's form feeds (`\f`) — per page the Docling/OCR part and the text-layer part
+    joined like `field_text` (`TEXT_LAYER_MARKER`). `RAGService` passes them to `post_document_ingest`
+    (`field_pages=`), the hook to `extract(pages=…)`; ingest and reindex are the same path. Each window opens with
+    the last complete paragraph of the previous page (per part; its last line when that paragraph is longer than
+    half a window), so a table split by a page break is read whole once. An empty page is skipped, short pages are
+    NOT merged, a page longer than the window is cut further by the rules below. Why: measured on 7 real bills
+    with context-sized windows (every bill ONE call): 489 facts against 769 with 12,000-character windows
+    (`zaehlerstand` 26 vs 43, `frist` 19 vs 48) — a call yields a bounded number of facts whatever its input
+    length, so the page, not the context, is the unit.
+  - **No page info** (plain text, the pages do not cover the Docling text to 98 % of its letters and digits — an
+    item without a page would go unread —, a multi-page document whose text layer has no form feeds, a script
+    without pages): the text is cut at the context size as below, counted `page_info_missing` on
+    `ExtractionRun` and in the live run. A text that fits one window is then ONE call, the text itself.
   - A longer text is cut at boundaries: a window ends at the last paragraph break in its second half, else at its
     last line break (a line is never split while one is in reach), else at a blank; only a single line longer than
     the window is cut inside a word. The next window starts at the beginning of the LAST complete paragraph of the
@@ -467,9 +482,9 @@ history, the tooling and the frontend wiring.
     unread). One model call per window, strictly one after the other, so a document never holds more than one of
     the server's slots, however long it is.
   - The document language is decided once, by the first window that states it, and applies to every window.
-- **Measure before trusting the size:** a whole long bill in one window is untested for recall — a model may
-  extract fewer facts per character from a long input. The live run prints `window-size` and per document
-  `windows`; compare file-mode runs before relying on it.
+- **Measured, hence pages:** a whole long bill in one window lost facts (above). The live run prints
+  `window-size` and per document `windows`, `pages`, `page_info_missing`; file mode passes the processor's
+  `field_pages` exactly as the ingest hook does, the database mode has none (counted).
 - **Merge** (`merge_window_facts`) removes only what the OVERLAP duplicated: a fact is a duplicate when an EARLIER
   window already yielded the same one. Two equal facts in ONE window's answer both stay, exactly as a single call
   keeps them, and one kept fact absorbs at most one fact per later window. First occurrence wins.
@@ -519,8 +534,9 @@ history, the tooling and the frontend wiring.
   (`12,50 EUR.`, `85,00 p.a.`) is not a decimal sign.
 - **Unchanged:** the deterministic identifiers always ran over the whole text; title, document date, contact points
   work on the merged list as they did on the single one; every admitted fact is stored.
-- **Cost:** one call per window, in sequence, in the worker; how many follows from the server's context (at the
-  12,000-character fallback a 68,000-character document is 7 calls).
+- **Cost:** one call per window, in sequence, in the worker: one per non-empty page (more for a page longer than
+  the context); without page info as many as the context size gives (at the 12,000-character fallback a
+  68,000-character document is 7 calls).
 
 ### Measuring the meter block against a real model
 
@@ -586,7 +602,7 @@ database and model settings), runs `SchichtAExtractor._extract_llm` per document
   processor's text and the model of the ingest day. So each document runs twice, same client and options: `new` =
   the extractor as it is, `old` = the system prompt of `origin/main` (`bin/extraction-cases/meter-baseline-prompt.json`),
   one call over the first 12,000 characters. Families print as `stored/old/new`; the verdict compares new against old.
-- **What it counts:** per document windows, failed windows, the language the PROMPT was sent in
+- **What it counts:** per document windows, pages given, `page_info_missing`, failed windows, the language the PROMPT was sent in
   (`detect_document_language`, as at ingest) next to the one the model stated (mismatches counted), seconds in total
   and of the slowest call. Per arm: facts, obligations, windows whose answer looped and was stopped (`stalled`;
   the answer is streamed and counted when it ends, also when stopped); a `grounding` line (kept facts, model

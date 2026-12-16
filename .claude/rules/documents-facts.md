@@ -75,6 +75,8 @@ gleichnamige Föderationsschalter: Peer-Begrenzung lebt allein in `circle_sql.Pe
 ## Meter facts + long texts (`meter_facts.py`, `schicht_a_windowing.py`, `fact_grounding.py`) — `docs/SECOND_BRAIN.md`
 - Fixed kinds `zaehlernummer` / `zaehlerstand`; `normalized_value` only via `compose_reading`, never by the model.
   🛑 `parse_meter_facts` takes facts ALREADY fetched (`asker_id=…`); nothing is guessed (`12.345` by document language).
+- 🛑 One window PER PAGE (`field_pages` from the processor → hook `field_pages=` → `extract(pages=)`; a caller
+  without pages falls back to the context-size cut, counted `page_info_missing`). A new extractor caller passes pages.
 - 🛑 NO fixed limits that cost content: every window is read (size from the server's slot context, fallback counted),
   no fact/obligation count cap — a model entry is kept when the text holds it, drops counted by reason; a looping
   answer is stopped by `schicht_a_stream.py`, never cut by length. Loosen the MATCHER, never reintroduce a cap.

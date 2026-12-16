@@ -191,7 +191,8 @@ async def run_current(case: dict, text: str, recorder) -> dict:
     recorder.reset()
     extractor = SchichtAExtractor(llm_client=recorder)
     try:
-        facts = await extractor._extract_llm(text, lang=case["prompt_lang"])
+        # Fixtures carry no page info: the counted fallback cut (page_info_missing).
+        facts = await extractor._extract_llm(text, lang=case["prompt_lang"], pages=None)
         error = None
     except Exception as exc:
         facts, error = [], f"{type(exc).__name__}: {exc}"

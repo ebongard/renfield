@@ -59,7 +59,7 @@ def _run(docs, extract, baseline=None, **kwargs):
     lines: list[str] = []
     asyncio.run(live.run(docs, extract, baseline or _old, live.Out(lines.append),
                          max_windows_total=kwargs.get("budget", 120),
-                         count_windows=kwargs.get("count_windows", lambda _text: 1),
+                         count_windows=kwargs.get("count_windows", lambda _text, _pages=None: 1),
                          reps=kwargs.get("reps", 1)))
     return "".join(lines)
 
@@ -91,7 +91,7 @@ class TestOutputRule:
         stored = [_fact(f"zaehlernummer_{MARK}", f"{MARK}-1122334455", "identifier"),
                   _fact(f"aussteller_{MARK}", f"{MARK} GmbH")]
 
-        async def extract(body, lang):
+        async def extract(body, lang, _pages=None):
             if MARK + "-boom" in body:
                 raise ValueError(f"{MARK} could not parse 9988776655 in {body!r}")
             return _arm(new, language=f"{MARK}-lang", windows=2,
@@ -111,7 +111,7 @@ class TestOutputRule:
                        "2024", "2025", "31.12", "77123"):
             assert digits not in report, digits
         # ... and it is not empty-handed: the counts are there
-        assert "doc=1 rep=1 group=A len=0-12k prompt_lang=other lang=other windows=2 failed=0 window_size_fallback=0 sec=2" in report
+        assert "doc=1 rep=1 group=A len=0-12k prompt_lang=other lang=other windows=2 pages=0 page_info_missing=0 failed=0 window_size_fallback=0 sec=2" in report
         assert "| new error=KeyError new_facts=6 new_obligations=1" in report
         assert "| meters meters=1 readings=1 norm=1 no_norm=0 reading_ambiguous=1" in report
         assert "reading_other=2" in report
@@ -122,7 +122,7 @@ class TestOutputRule:
     def test_report_holds_only_fixed_words_and_integers(self):
         """The rule read the other way round: every token of a full report is
         an integer or built from the fixed vocabulary of the script."""
-        async def extract(_body, _lang):
+        async def extract(_body, _lang, _pages=None):
             return _arm([_fact("zaehlernummer", "X-1", "identifier", "X-1"), _fact(f"{MARK}", "v")])
 
         report = _run([live.Doc(group="A", chars=10, text="Zähler X-1", stored=[])], extract)
@@ -438,7 +438,7 @@ class TestArms:
         assert (row["sec"], row["sec_max"]) == (46, 41)
 
     def test_prompt_language_and_mismatch(self):
-        async def extract(_body, _lang):
+        async def extract(_body, _lang, _pages=None):
             return _arm([], language="pt")
 
         docs = [live.Doc(group="C", chars=10, text="Rechnung", lang="de"),
@@ -450,7 +450,7 @@ class TestArms:
     def test_both_arms_see_the_same_text_old_after_new(self):
         seen: list[tuple[str, str]] = []
 
-        async def extract(body, lang):
+        async def extract(body, lang, _pages=None):
             seen.append(("new", body))
             return _arm([])
 
@@ -541,7 +541,7 @@ class TestBudget:
     def test_budget_counts_both_arms(self):
         calls: list[str] = []
 
-        async def extract(_body, _lang):
+        async def extract(_body, _lang, _pages=None):
             calls.append("new")
             return _arm([], windows=3)
 
@@ -550,14 +550,14 @@ class TestBudget:
             return _arm([])
 
         docs = [live.Doc(group="B", chars=30_000, text="x" * 10) for _ in range(4)]
-        report = _run(docs, extract, baseline, budget=9, count_windows=lambda _text: 3)
+        report = _run(docs, extract, baseline, budget=9, count_windows=lambda _text, _pages=None: 3)
         assert calls == ["new", "old", "new", "old"]          # 3 + 1 per document
         assert "window-budget-reached windows_used=8 budget=9 not_run=2" in report
         assert "model-calls windows_used=8 budget=9" in report
         assert "total overall documents=2 windows=6" in report
 
     def test_closing_line_compares_new_against_old(self):
-        async def extract(_body, _lang):
+        async def extract(_body, _lang, _pages=None):
             return _arm([_fact("zaehlernummer", "9ZZZ1", "identifier", "9ZZZ1"),
                          _reading("77.777,7", meter="9ZZZ1", role="end")])
 
@@ -577,7 +577,7 @@ class TestReps:
     def test_every_rep_runs_both_arms_again_and_totals_sum_over_reps(self):
         calls: list[str] = []
 
-        async def extract(_body, _lang):
+        async def extract(_body, _lang, _pages=None):
             calls.append("new")
             return _arm([_fact("gesamtbetrag", "1"), _fact("aussteller", "x")])
 
@@ -598,7 +598,7 @@ class TestReps:
         `betrag`, reps 1 and 3 do not."""
         state = {"n": 0}
 
-        async def extract(_body, _lang):
+        async def extract(_body, _lang, _pages=None):
             state["n"] += 1
             facts = [_fact("aussteller", "x")]
             if state["n"] != 2:
@@ -614,11 +614,11 @@ class TestReps:
         assert "reps-new-above-old runs=3 zaehlernummer=0 zaehlerstand=0 verbrauch=0 preis=0 betrag=0 datum=0 aussteller=3" in report
 
     def test_budget_cuts_the_last_reps(self):
-        async def extract(_body, _lang):
+        async def extract(_body, _lang, _pages=None):
             return _arm([])
 
         report = _run([live.Doc(group="B", chars=8, text="Text")], extract, reps=4, budget=5,
-                      count_windows=lambda _text: 1)
+                      count_windows=lambda _text, _pages=None: 1)
         assert "window-budget-reached windows_used=4 budget=5 not_run=2" in report
         assert "reps-new-below-old runs=2" in report
 
@@ -657,7 +657,7 @@ def _files(tmp_path, *names):
 
 
 def _run_files(files_dir, names, process, extract=None, baseline=None, *, detect=None, dry_run=False, reps=1):
-    async def _new(_body, _lang):
+    async def _new(_body, _lang, _pages=None):
         return _arm([_reading("54.321,5", meter=f"{MARK}-1ESY1100456789", unit="kWh"),
                      _fact("zaehlernummer", f"{MARK}-1ESY1100456789", "identifier", f"{MARK}-1ESY1100456789")])
 
@@ -668,7 +668,7 @@ def _run_files(files_dir, names, process, extract=None, baseline=None, *, detect
     asyncio.run(live.run_files(live.Out(lines.append), files_dir, names, process=process,
                                detect=detect or (lambda _body: "de"), extract=extract or _new,
                                baseline=baseline or _old, max_windows_total=120,
-                               count_windows=lambda _text: 1, reps=reps, dry_run=dry_run))
+                               count_windows=lambda _text, _pages=None: 1, reps=reps, dry_run=dry_run))
     return "".join(lines)
 
 
@@ -689,7 +689,7 @@ class TestFileMode:
         seen: list[tuple[str, str]] = []
         detected: list[str] = []
 
-        async def extract(body, lang):
+        async def extract(body, lang, _pages=None):
             seen.append((body, lang))
             return _arm([])
 
@@ -740,7 +740,7 @@ class TestFileMode:
     def test_reps_are_honoured(self, tmp_path):
         calls: list[str] = []
 
-        async def extract(_body, _lang):
+        async def extract(_body, _lang, _pages=None):
             calls.append("new")
             return _arm([])
 
@@ -824,7 +824,7 @@ class TestStreams:
         assert client.calls[0]["answer_salvaged"] + client.calls[0]["answer_unparsed"] == 1
 
     def test_stalled_windows_are_reported_per_arm(self):
-        async def extract(_body, _lang):
+        async def extract(_body, _lang, _pages=None):
             return _arm([_fact("gesamtbetrag", "1")], stalled=1)
 
         async def baseline(_body, _lang):
@@ -836,7 +836,7 @@ class TestStreams:
 
 class TestGroundingReport:
     def test_dropped_entries_are_reported_by_reason_and_family_content_free(self):
-        async def extract(_body, _lang):
+        async def extract(_body, _lang, _pages=None):
             return _arm([_fact("gesamtbetrag", "1")],
                         dropped=[("ungrounded_value_and_excerpt", "other", f"{MARK}_betrag"),
                                  ("ungrounded_value_no_excerpt", "universal", "zaehlerstand"),
@@ -852,7 +852,7 @@ class TestGroundingReport:
 
 class TestWindowSizeReport:
     def test_a_fallback_window_size_is_counted_per_document(self):
-        async def extract(_body, _lang):
+        async def extract(_body, _lang, _pages=None):
             return _arm([_fact("gesamtbetrag", "1")], window_size_fallback=1)
 
         report = _run([live.Doc(group="A", chars=8, text="Text")], extract)
@@ -866,7 +866,7 @@ class TestWindowSizeReport:
 
 class TestFoldAndInferenceReport:
     def test_folded_kinds_and_inferred_meters_are_reported_as_counts(self):
-        async def extract(_body, _lang):
+        async def extract(_body, _lang, _pages=None):
             return _arm([_fact("gesamtbetrag", "1")],
                         reasons={"kind_folded_no_role": 2, "kind_folded_start": 1, "meter_inferred": 3})
 
@@ -874,3 +874,46 @@ class TestFoldAndInferenceReport:
         assert "kind_folded_no_role=2" in report and "kind_folded_start=1" in report
         assert "kind_folded_end=0" in report and "meter_inferred=3" in report
         assert "reading_other=0" in report                  # not mistaken for a reading reason
+
+
+class TestPageInfo:
+    """File mode hands the extractor the processor's `field_pages`, exactly as
+    the ingest hook does; the report shows pages and the fallback count."""
+
+    def test_file_mode_passes_the_processor_page_texts(self, tmp_path):
+        seen: list = []
+        pages = [f"{MARK} eins", f"{MARK} zwei"]
+
+        async def extract(_body, _lang, page_texts=None):
+            seen.append(page_texts)
+            return _arm([], pages=2)
+
+        process = _Processor({"a.pdf": {"status": "completed", "metadata": {"page_count": 2},
+                                      "chunks": [], "field_text": _FILE_TEXT, "field_pages": pages}})
+        report = _run_files(_files(tmp_path, "a.pdf"), ["a.pdf"], process, extract=extract)
+        assert seen == [pages]
+        assert " pages=2 page_info_missing=0 " in report
+        assert MARK not in report
+
+    def test_no_page_info_reaches_the_extractor_as_none_and_is_counted(self, tmp_path):
+        seen: list = []
+
+        async def extract(_body, _lang, page_texts=None):
+            seen.append(page_texts)
+            return _arm([], page_info_missing=1)
+
+        report = _run_files(_files(tmp_path, "a.pdf"), ["a.pdf"], _Processor(), extract=extract)
+        assert seen == [None]
+        assert " pages=0 page_info_missing=1 " in report
+
+    def test_page_texts_that_are_not_strings_are_not_passed(self, tmp_path):
+        seen: list = []
+
+        async def extract(_body, _lang, page_texts=None):
+            seen.append(page_texts)
+            return _arm([])
+
+        process = _Processor({"a.pdf": {"status": "completed", "metadata": {}, "chunks": [],
+                                      "field_text": _FILE_TEXT, "field_pages": [1, 2]}})
+        _run_files(_files(tmp_path, "a.pdf"), ["a.pdf"], process, extract=extract)
+        assert seen == [None]

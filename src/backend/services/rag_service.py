@@ -496,6 +496,9 @@ class RAGService(AtomOwnerResolverMixin):
                         await progress.set_stage("chunking")
                     chunks = result["chunks"]
                     field_text = result.get("field_text", "")
+                    # field_text page by page (None when the processor cannot
+                    # tell the pages): one extraction window per page.
+                    field_pages = result.get("field_pages")
                     doc_summary = f"{doc.title or doc.filename}"
                     if chunks:
                         doc_summary += (
@@ -625,6 +628,7 @@ class RAGService(AtomOwnerResolverMixin):
                                 # field extractors (Schicht A). KG hook ignores it via
                                 # **kwargs; it reads entity-rich chunks, not fields.
                                 field_text=field_text,
+                                field_pages=field_pages,
                                 lang=doc_lang,
                                 # Ingest provenance (§2 D14): lets the Schicht-A
                                 # hook skip meeting transcripts. KG hook ignores

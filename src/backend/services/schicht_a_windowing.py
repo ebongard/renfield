@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from typing import Any
@@ -154,6 +155,66 @@ def split_windows(text: str, *, size: int) -> list[str]:
         if end >= len(text):
             return windows
         start = _next_start(text, start, end)
+
+
+# ---------------------------------------------------------------------------
+# Pages
+# ---------------------------------------------------------------------------
+
+# How the processor joins the OCR/Docling text and the raw PDF text layer in
+# ``field_text`` (services/document_processor.py) -- and every page of
+# ``field_pages`` the same way, so a page has the same two parts.
+TEXT_LAYER_MARKER = "\n\n===TEXT-LAYER (raw)===\n"
+
+
+def compose_pages(main: Mapping[int, str], layer: Mapping[int, str]) -> list[str]:
+    """One string per page number, in page order: the main text of the page
+    and, when the document has a text layer, ``TEXT_LAYER_MARKER`` and the text
+    layer of that page -- the shape of ``field_text``, page by page."""
+    pages = []
+    for number in sorted(set(main) | set(layer)):
+        if main and layer:
+            pages.append(main.get(number, "") + TEXT_LAYER_MARKER + layer.get(number, ""))
+        else:
+            pages.append((main or layer).get(number, ""))
+    return pages
+
+
+def _last_block(part: str, *, size: int) -> str:
+    """The last complete paragraph (a table block, a heading with its rows) of
+    a page part -- the whole part when it is one paragraph. Longer than half a
+    window (as ``_next_start`` bounds its overlap): its last line; "" when even
+    that is longer."""
+    text = part.strip("\n")
+    block = text[text.rfind("\n\n") + 2:] if "\n\n" in text else text
+    if len(block) > size // 2:
+        block = block[block.rfind("\n") + 1:]
+    return block if len(block) <= size // 2 else ""
+
+
+def page_windows(pages: Sequence[str], *, size: int) -> list[str]:
+    """One window per page, in page order. Each window opens with the last
+    complete paragraph of the previous page (per part: Docling/OCR text and
+    text layer each get their own), so a table split by a page break is read
+    whole once. A whitespace-only page is skipped; a page longer than ``size``
+    is cut further by :func:`split_windows`. Short pages are NOT merged: the
+    page is the unit."""
+    windows: list[str] = []
+    previous: list[str] | None = None
+    for page in pages:
+        if not page.strip():
+            continue
+        parts = page.split(TEXT_LAYER_MARKER)
+        if previous is not None and len(previous) == len(parts):
+            opened = []
+            for before, part in zip(previous, parts, strict=True):
+                block = _last_block(before, size=size)
+                opened.append(f"{block}\n\n{part}" if block else part)
+        else:
+            opened = parts
+        windows.extend(split_windows(TEXT_LAYER_MARKER.join(opened), size=size))
+        previous = parts
+    return windows
 
 
 # ---------------------------------------------------------------------------

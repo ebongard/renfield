@@ -63,6 +63,7 @@ from services.schicht_a_windowing import (
     MIN_ANSWER_TOKENS,
     merge_window_facts,
     num_ctx_from_show,
+    page_windows,
     slot_context_from_props,
     split_windows,
     window_chars_for_context,
@@ -184,6 +185,10 @@ class ExtractionRun:
     fallback_resplit_windows: int = 0
     # Readings without a meter given the document's only meter (assign_sole_meter).
     reading_meter_inferred: int = 0
+    # 1 when the caller passed no page texts (plain text, an old path): windows
+    # were cut from field_text at the context size instead of one per page.
+    page_info_missing: int = 0
+    pages: int = 0
     failed_windows: int = 0
     # Windows whose answer fell into a loop and was stopped (services/
     # schicht_a_stream.py): everything up to the loop is kept, the window
@@ -350,10 +355,14 @@ class SchichtAExtractor:
         self._context_probe = context_probe or _server_slot_context
         self.last_run = ExtractionRun()
 
-    async def extract(self, field_text: str, *, lang: str = "de") -> SchichtAResult:
+    async def extract(
+        self, field_text: str, *, lang: str = "de", pages: list[str] | None = None,
+    ) -> SchichtAResult:
         """Deterministic identifiers + LLM obligations/universal facts, merged
         and de-duplicated. Never raises — extraction failure returns whatever the
-        deterministic layer found plus ``error`` set."""
+        deterministic layer found plus ``error`` set. ``pages``: ``field_text``
+        page by page (the processor's ``field_pages``) -- one window per page;
+        None = the caller has no page info (counted, ``page_info_missing``)."""
         if not field_text or not field_text.strip():
             return SchichtAResult(facts=[])
 
@@ -363,7 +372,7 @@ class SchichtAExtractor:
         error: str | None = None
         self.last_run = ExtractionRun()
         try:
-            llm_facts = await self._extract_llm(field_text, lang=lang)
+            llm_facts = await self._extract_llm(field_text, lang=lang, pages=pages)
             for f in llm_facts:
                 # Don't let the LLM duplicate an identifier the deterministic
                 # layer already nailed (its normalized form is authoritative).
@@ -390,7 +399,9 @@ class SchichtAExtractor:
             failed_windows=run.failed_windows, chars=run.chars,
         )
 
-    async def _extract_llm(self, field_text: str, *, lang: str) -> list[ExtractedFact]:
+    async def _extract_llm(
+        self, field_text: str, *, lang: str, pages: list[str] | None = None,
+    ) -> list[ExtractedFact]:
         """The LLM facts of the whole text.
 
         A text that fits one window is ONE call. A longer one is read in
@@ -409,10 +420,18 @@ class SchichtAExtractor:
             raise RuntimeError("No extraction model configured")
 
         size, fallback = await self._window_chars(model, lang=lang)
-        windows = split_windows(field_text, size=size)
+        # One window per PAGE: a model call yields a bounded number of facts
+        # whatever its input length (measured: context-sized windows, every
+        # bill one call, 489 facts against 769), so the page is the unit. A
+        # page longer than the context allows is cut further. Without page
+        # info: paragraph/line cutting at the context size, counted.
+        has_pages = bool(pages) and any(p.strip() for p in pages)
+        windows = (page_windows(pages, size=size) if has_pages
+                   else split_windows(field_text, size=size))
         run = self.last_run = ExtractionRun(
             chars=len(field_text), windows=len(windows), window_chars=size,
-            window_size_fallback=int(fallback),
+            window_size_fallback=int(fallback), page_info_missing=int(not has_pages),
+            pages=sum(1 for p in pages or [] if p.strip()),
         )
         if fallback:
             logger.warning(
@@ -443,7 +462,10 @@ class SchichtAExtractor:
             (lang_ for lang_ in map(_document_language, payloads) if lang_), None
         )
         stats: dict[str, int] = {}
-        grounding = GroundingText(field_text)
+        # The page texts are the same content as field_text, but Docling's
+        # per-page export may join items differently: ground against both.
+        grounding = GroundingText(
+            field_text + ("\n\n" + "\n\n".join(pages) if has_pages else ""))
         per_window = [
             self._admit(
                 _facts_from_payload(p, document_language=run.document_language, stats=stats),
@@ -1345,9 +1367,11 @@ async def schicht_a_post_document_ingest_hook(
     user_id: int | None = None,
     field_text: str = "",
     lang: str | None = None,
+    field_pages: list[str] | None = None,
     **kwargs: Any,
 ) -> None:
     """Extract Schicht A facts from ``field_text`` and store them as atoms.
+    ``field_pages`` (the processor's page texts) gives one window per page.
 
     Registered on ``post_document_ingest`` (api/lifecycle.py). Opt-in via
     ``settings.schicht_a_extraction_enabled``. Best-effort: any failure logs a
@@ -1415,7 +1439,7 @@ async def schicht_a_post_document_ingest_hook(
             tier = int(doc.circle_tier or 0)
             lang = lang or settings.default_language
 
-            result = await SchichtAExtractor().extract(field_text, lang=lang)
+            result = await SchichtAExtractor().extract(field_text, lang=lang, pages=field_pages)
             if result.error == ERROR_LLM_PARTIAL:
                 # Some windows of a long text failed (a timeout, the model
                 # server restarting under a deploy); the facts of the others
