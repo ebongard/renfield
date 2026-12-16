@@ -192,29 +192,65 @@ def _last_block(part: str, *, size: int) -> str:
     return block if len(block) <= size // 2 else ""
 
 
-def page_windows(pages: Sequence[str], *, size: int) -> list[str]:
+@dataclass(frozen=True)
+class PageWindow:
+    """One window of :func:`page_window_plan`: its text, the index of its page
+    in the page list, the index of the previous non-empty page (-1: none) and
+    the block(s) carried over from it ("" for none, and for every piece of a
+    cut page after the first)."""
+    text: str
+    page: int
+    previous: int
+    overlap: str
+
+
+_LAYOUT_GAP_RE = re.compile(r"\S(?= {3,}\S)")
+
+
+def looks_like_table(block: str) -> bool:
+    """At least two table rows: Markdown rows (two or more ``|``) or layout
+    columns (two or more gaps of three blanks between words, pdftotext
+    ``-layout``). A measuring signal, not a parser."""
+    lines = block.splitlines()
+    markdown = sum(1 for line in lines if line.count("|") >= 2)
+    layout = sum(1 for line in lines if len(_LAYOUT_GAP_RE.findall(line)) >= 2)
+    return markdown >= 2 or layout >= 2
+
+
+def page_window_plan(pages: Sequence[str], *, size: int) -> list[PageWindow]:
     """One window per page, in page order. Each window opens with the last
     complete paragraph of the previous page (per part: Docling/OCR text and
     text layer each get their own), so a table split by a page break is read
     whole once. A whitespace-only page is skipped; a page longer than ``size``
     is cut further by :func:`split_windows`. Short pages are NOT merged: the
     page is the unit."""
-    windows: list[str] = []
+    plan: list[PageWindow] = []
     previous: list[str] | None = None
-    for page in pages:
+    previous_index = -1
+    for index, page in enumerate(pages):
         if not page.strip():
             continue
         parts = page.split(TEXT_LAYER_MARKER)
+        blocks: list[str] = []
         if previous is not None and len(previous) == len(parts):
             opened = []
             for before, part in zip(previous, parts, strict=True):
                 block = _last_block(before, size=size)
                 opened.append(f"{block}\n\n{part}" if block else part)
+                if block:
+                    blocks.append(block)
         else:
             opened = parts
-        windows.extend(split_windows(TEXT_LAYER_MARKER.join(opened), size=size))
-        previous = parts
-    return windows
+        for number, text in enumerate(split_windows(TEXT_LAYER_MARKER.join(opened), size=size)):
+            plan.append(PageWindow(text=text, page=index, previous=previous_index,
+                                   overlap="\n\n".join(blocks) if number == 0 else ""))
+        previous, previous_index = parts, index
+    return plan
+
+
+def page_windows(pages: Sequence[str], *, size: int) -> list[str]:
+    """The texts of :func:`page_window_plan`."""
+    return [window.text for window in page_window_plan(pages, size=size)]
 
 
 # ---------------------------------------------------------------------------

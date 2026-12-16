@@ -914,3 +914,100 @@ class TestPageWindowsInTheExtractor:
         result = await SchichtAExtractor(llm_client=model).extract(
             "\n\n".join(pages), lang="de", pages=pages)
         assert [f.kind for f in result.facts] == ["aussteller", "kundennummer"]
+
+
+class _BreakingStream:
+    """Streams `pieces` chunks of 10 characters, then raises `error`; the clock
+    advances `step` seconds per chunk."""
+
+    def __init__(self, pieces, error, clock, step=5):
+        self.pieces, self.error, self.clock, self.step = pieces, error, clock, step
+
+    async def chat(self, *, model, messages, stream=False, **kwargs):
+        async def gen():
+            for _ in range(self.pieces):
+                self.clock[0] += self.step
+                yield MagicMock(message=MagicMock(content="x" * 10))
+            self.clock[0] += 100                      # silence before the break
+            raise self.error
+        return gen()
+
+
+class TestWindowFailureDetail:
+    """WHY a window failed, content-free: class, stage, seconds, chunks, chars."""
+
+    @pytest.fixture
+    def clock(self, monkeypatch):
+        now = [1000.0]
+        monkeypatch.setattr("services.schicht_a_extractor.time.monotonic", lambda: now[0])
+        return now
+
+    async def test_failure_before_the_first_chunk_is_stage_open(self, clock):
+        model = _Model([RuntimeError("timeout"), {"facts": []}])
+        extractor = SchichtAExtractor(llm_client=model)
+        await extractor.extract(_text(_FALLBACK_WINDOW_CHARS + 1), lang="de")
+        assert extractor.last_run.window_failures == [
+            {"error": "RuntimeError", "stage": "open", "sec": 0, "idle_sec": 0, "chunks": 0, "chars": 0}]
+
+    async def test_failure_mid_stream_counts_chunks_chars_and_the_silence(self, clock):
+        extractor = SchichtAExtractor(llm_client=_BreakingStream(3, TimeoutError(), clock))
+        result = await extractor.extract("kurzer Text", lang="de")
+        assert result.error is not None
+        assert extractor.last_run.window_failures == [
+            {"error": "TimeoutError", "stage": "stream", "sec": 115, "idle_sec": 100, "chunks": 3, "chars": 30}]
+
+    async def test_unparseable_answer_is_stage_parse(self, clock):
+        model = _Model(["kein json", {"facts": []}])
+        extractor = SchichtAExtractor(llm_client=model)
+        await extractor.extract(_text(_FALLBACK_WINDOW_CHARS + 1), lang="de")
+        [failure] = extractor.last_run.window_failures
+        assert (failure["error"], failure["stage"]) == ("ValueError", "parse")
+
+    async def test_a_window_that_answers_records_no_failure(self, clock):
+        """Negative control."""
+        extractor = SchichtAExtractor(llm_client=_Model([{"facts": []}]))
+        await extractor.extract("kurzer Text", lang="de")
+        assert extractor.last_run.window_failures == []
+
+
+class TestPageBreakMeterStats:
+    """Content-free per-window counters for the hypothesis that a meter table
+    cut by a page break loses readings (meter on page N, readings on N+1)."""
+
+    async def test_reading_whose_meter_stands_only_on_the_previous_page_is_counted(self):
+        pages = ["Kopf\n\nZaehler Z-123 Strom\n| Stand | Datum |", "| 1204 | 01.01. |\n| 1391 | 31.12. |"]
+        model = _Model([
+            {"facts": [_fact("zaehlernummer", "Z-123", "identifier")]},
+            {"facts": [_fact("zaehlerstand", "1391", meter="Z-123", role="end"),
+                       _fact("zaehlerstand", "1204")]},
+        ])
+        extractor = SchichtAExtractor(llm_client=model)
+        await extractor.extract("\n\n".join(pages), lang="de", pages=pages)
+        first, second = extractor.last_run.window_stats
+        assert (first["page"], first["meters"], first["readings"], first["overlap_chars"]) == (0, 1, 0, 0)
+        assert second["page"] == 1 and second["readings"] == 2 and second["readings_no_meter"] == 1
+        assert second["readings_meter_prev_page_only"] == 1
+        assert second["readings_meter_in_overlap"] == 1      # the carried block held the meter
+        assert second["overlap_table"] is False              # one table row only
+
+    async def test_meter_on_its_own_page_is_not_counted_as_previous_page(self):
+        """Negative control: the meter is on the reading's own page as well."""
+        pages = ["Zaehler Z-123", "Zaehler Z-123 Stand 1391"]
+        model = _Model([{"facts": []}, {"facts": [_fact("zaehlerstand", "1391", meter="Z-123")]}])
+        extractor = SchichtAExtractor(llm_client=model)
+        await extractor.extract("\n\n".join(pages), lang="de", pages=pages)
+        assert extractor.last_run.window_stats[1]["readings_meter_prev_page_only"] == 0
+
+    async def test_a_carried_table_block_is_flagged_and_a_failed_window_marked(self):
+        pages = ["Kopf\n\n| Zaehler | Stand |\n| Z-1 | 100 |", "Rest", "Ende"]
+        model = _Model([{"facts": []}, RuntimeError("x"), {"facts": []}])
+        extractor = SchichtAExtractor(llm_client=model)
+        await extractor.extract("\n\n".join(pages), lang="de", pages=pages)
+        stats = extractor.last_run.window_stats
+        assert [w["overlap_table"] for w in stats] == [False, True, False]
+        assert [w["failed"] for w in stats] == [0, 1, 0]
+
+    async def test_without_pages_every_window_has_page_minus_one(self):
+        extractor = SchichtAExtractor(llm_client=_Model([{"facts": []}]))
+        await extractor.extract("kurzer Text", lang="de")
+        assert [w["page"] for w in extractor.last_run.window_stats] == [-1]

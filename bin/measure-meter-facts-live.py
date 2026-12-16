@@ -197,14 +197,25 @@ RUN_LINE = ("windows", "pages", "page_info_missing", "failed", "window_size_fall
 # because the text does not hold them, by reason; meter-reading parts removed.
 DROP_REASONS = ("ungrounded_value_and_excerpt", "ungrounded_value_no_excerpt")
 GROUND_LINE = ("new_kept", *DROP_REASONS, "meter_ungrounded", "unit_ungrounded")
-SUMMED = RUN_LINE + NEW_LINE + OLD_LINE + METER_LINE + LIKE_LINE + STORED_LINE + VERDICT_LINE + GROUND_LINE
+# Page breaks (the extractor's ExtractionRun.window_stats, before the sole-meter
+# rule): carried blocks that looked like a table, readings without a meter,
+# readings whose meter stands only on the previous page, and of those with a
+# meter how many had it in the carried block.
+PAGE_LINE = ("overlap_tables", "win_readings_no_meter", "win_readings_meter_prev_page_only",
+             "win_readings_meter_in_overlap", "failure_open", "failure_stream", "failure_parse")
+WINDOW_KEYS = ("page", "overlap_chars", "overlap_table", "failed", "meters", "readings", "readings_no_meter",
+               "readings_meter_prev_page_only", "readings_meter_in_overlap")
+FAILURE_KEYS = ("sec", "idle_sec", "chunks", "chars")
+STAGES = ("before_call", "open", "stream", "parse")
+SUMMED = (RUN_LINE + NEW_LINE + OLD_LINE + METER_LINE + LIKE_LINE + STORED_LINE + VERDICT_LINE + GROUND_LINE
+          + PAGE_LINE)
 DECIDES = ("ungrounded_meters", "ungrounded_readings", "new_below_old", "new_empty_old_not",
            "old_like_meters_grounded", "new_like_meters_grounded")
 
 KEYS = (
     "doc", "group", "len", "lang", "prompt_lang", "error", "documents", "selected", "candidates", "not_run",
     "windows_used", "budget", "limit", "seed", "rep", "reps", "runs", "requested", "matches", "pages",
-    "proc_sec", "window_chars", *SUMMED,
+    "proc_sec", "window_chars", *SUMMED, *WINDOW_KEYS, *FAILURE_KEYS, "w", "stage",
 )
 WORDS = (
     "none", "other", "total", "overall", "dry-run", "families", "stored-old-new", "DECIDES", "empty-text",
@@ -213,6 +224,7 @@ WORDS = (
     "stored-meters", "verdict", "per-rep", "reps-new-below-old", "reps-new-above-old",
     "file", "file-missing", "processor-ok", "processor-failed", "at-files", *PROCESSOR_ERRORS,
     "grounding", "dropped-by-family", "value_and_excerpt-no_excerpt", "window-size",
+    "window", "window-failed", "page-breaks", *STAGES,
 )
 FIXED = frozenset(HEADER + FILE_HEADER + KEYS + WORDS + FAMILIES + BUCKETS + GROUPS) | LANGUAGES
 
@@ -233,8 +245,12 @@ class _ErrorName(str):
 
 
 def error_class(exc: BaseException) -> _ErrorName:
-    name = type(exc).__name__
-    return _ErrorName(name if _CLASS_NAME.match(name) else "Exception")
+    return error_name(type(exc).__name__)
+
+
+def error_name(name: Any) -> _ErrorName:
+    """An exception class name the extractor recorded as text (window_failures)."""
+    return _ErrorName(name if isinstance(name, str) and _CLASS_NAME.match(name) else "Exception")
 
 
 def _render(cell: Any) -> str:
@@ -463,6 +479,8 @@ class Arm:
     window_size_fallback: int = 0                   # 1 = the server stated no context
     pages: int = 0                                  # non-empty pages the extractor was given
     page_info_missing: int = 0                      # 1 = no page info, field_text cut instead
+    window_failures: list = field(default_factory=list)   # ExtractionRun.window_failures
+    window_stats: list = field(default_factory=list)      # ExtractionRun.window_stats
     dropped: list = field(default_factory=list)     # (reason, category, kind) not admitted by grounding
     parts_dropped: dict = field(default_factory=dict)   # meter_ungrounded / unit_ungrounded -> count
 
@@ -535,6 +553,11 @@ def measure(text: str, new: Arm, old: Arm, stored: list) -> dict[str, Any]:
         "windows": int(new.windows), "failed": int(new.failed_windows),
         "window_size_fallback": int(new.window_size_fallback),
         "pages": int(new.pages), "page_info_missing": int(new.page_info_missing),
+        "overlap_tables": sum(1 for w in new.window_stats if w.get("overlap_table") is True),
+        **{f"win_{key}": sum(_count(w.get(key)) for w in new.window_stats)
+           for key in ("readings_no_meter", "readings_meter_prev_page_only", "readings_meter_in_overlap")},
+        **{f"failure_{stage}": sum(1 for f in new.window_failures if f.get("stage") == stage)
+           for stage in ("open", "stream", "parse")},
         "sec": round(sum(seconds)), "sec_max": round(max(seconds, default=0.0)),
         "meters": len(meter_ids),
         "readings": len(reading_facts),
@@ -657,7 +680,27 @@ def print_selection(out: Out, chosen: list[tuple[Any, str]], *, candidates: int,
 
 
 _SECTIONS = (("new", NEW_LINE), ("old", OLD_LINE), ("meters", METER_LINE), ("like-for-like", LIKE_LINE),
-             ("stored-meters", STORED_LINE), ("verdict", VERDICT_LINE), ("grounding", GROUND_LINE))
+             ("stored-meters", STORED_LINE), ("verdict", VERDICT_LINE), ("grounding", GROUND_LINE),
+             ("page-breaks", PAGE_LINE))
+
+
+def _count(value: Any) -> int:
+    """A counter from the extractor's run: an int, else 0 (a bool is not one)."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def print_windows(out: Out, lead: tuple, arm: Arm) -> None:
+    """Per window of the new arm: its page and carried block, the meter facts
+    it yielded; per failed call WHY: class, stage, seconds, chunks, chars."""
+    for number, stats in enumerate(arm.window_stats, start=1):
+        out.line(*lead, "window", ("w", number),
+                 *[(key, stats.get(key) is True) if key == "overlap_table" else (key, _count(stats.get(key)))
+                   for key in WINDOW_KEYS])
+    for failure in arm.window_failures:
+        stage = failure.get("stage")
+        out.line(*lead, "window-failed", ("error", error_name(failure.get("error"))),
+                 ("stage", stage if stage in STAGES else "other"),
+                 *[(key, _count(failure.get(key))) for key in FAILURE_KEYS])
 
 
 def _print_sections(out: Out, lead: tuple, rows: list[dict], *, errors: dict | None = None) -> None:
@@ -737,6 +780,7 @@ async def run(docs: list[Doc], extract, baseline, out: Out, *, max_windows_total
         out.line(("doc", number), ("rep", rep), ("group", doc.group), ("len", bucket(len(doc.text))),
                  ("prompt_lang", sent), ("lang", stated), *[(key, row[key]) for key in RUN_LINE])
         _print_sections(out, ("|",), [row], errors={"new": new.error, "old": old.error})
+        print_windows(out, ("|",), new)
     out.line("per-group", ("reps", reps))
     for group in GROUPS:
         chosen = [row for g, _r, row in rows if g == group]
@@ -925,6 +969,8 @@ async def _extract(text_: str, lang: str, pages: list | None = None) -> Arm:
                window_size_fallback=int(getattr(last, "window_size_fallback", 0)),
                pages=int(getattr(last, "pages", 0)),
                page_info_missing=int(getattr(last, "page_info_missing", 0)),
+               window_failures=list(getattr(last, "window_failures", []) or []),
+               window_stats=list(getattr(last, "window_stats", []) or []),
                dropped=list(getattr(last, "dropped_entries", []) or []),
                parts_dropped=dict(getattr(last, "reading_parts_dropped", {}) or {}),
                reasons={**(getattr(last, "unreadable_readings", {}) or {}),

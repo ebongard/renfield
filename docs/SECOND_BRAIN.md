@@ -525,6 +525,13 @@ history, the tooling and the frontend wiring.
   `Schicht A: doc D NOT fully read (llm_extraction_partial): F of W window(s) failed; N fact(s) from the windows
   that answered` — the line to search for after a model-server restart or a run of timeouts; such a document is
   completed by reindexing it.
+- **Why a window failed** (`ExtractionRun.window_failures`, logged, content-free): the exception class, the stage —
+  `open` (no chunk yet: request, queue for a server slot, prompt processing), `stream` (after at least one chunk),
+  `parse` (the complete answer unusable) —, seconds since the call started and since the last chunk, chunks and
+  characters streamed. Chunks without characters would show a model streaming nothing visible. What bounds a call
+  today is no limit of ours: the OpenAI-compatible client is built without a timeout, so the openai SDK default
+  applies (600 s per read/write, 5 s connect, two retries on a timeout — retries only before the response
+  starts), and llama-server runs without `--timeout` (its default, 600 s). There is no bound on the whole call.
 - **Stall stop, not a length cap** (`services/schicht_a_stream.py`): the answer is STREAMED and read entry by entry
   (`AnswerWatch`). It is stopped only when the model demonstrably stopped producing new information: the last
   entries are ALL repeats of entries this answer already emitted (same label + value, squished), and that run is at
@@ -608,6 +615,12 @@ database and model settings), runs `SchichtAExtractor._extract_llm` per document
   processor's text and the model of the ingest day. So each document runs twice, same client and options: `new` =
   the extractor as it is, `old` = the system prompt of `origin/main` (`bin/extraction-cases/meter-baseline-prompt.json`),
   one call over the first 12,000 characters. Families print as `stored/old/new`; the verdict compares new against old.
+- **Per window** (`window` lines, from `ExtractionRun.window_stats`, before the sole-meter rule): page, characters
+  carried over from the previous page and whether that block looked like a table (`looks_like_table`: two Markdown
+  or layout rows), failed, meters, readings, readings without a meter, readings whose meter stands on the previous
+  page but not on their own (a meter table cut by a page break), and of those with a meter how many had it in the
+  carried block; summed per document in the `page-breaks` section. Per failed call a `window-failed` line (class,
+  stage, seconds, idle seconds, chunks, characters).
 - **What it counts:** per document windows, pages given, `page_info_missing`, failed windows, the language the PROMPT was sent in
   (`detect_document_language`, as at ingest) next to the one the model stated (mismatches counted), seconds in total
   and of the slowest call. Per arm: facts, obligations, windows whose answer looped and was stopped (`stalled`;

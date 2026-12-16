@@ -18,8 +18,10 @@ from services.schicht_a_windowing import (
     MIN_WINDOW_CHARS,
     TEXT_LAYER_MARKER,
     compose_pages,
+    looks_like_table,
     merge_window_facts,
     num_ctx_from_show,
+    page_window_plan,
     page_windows,
     slot_context_from_props,
     split_windows,
@@ -475,3 +477,25 @@ class TestEveryCallerPassesPages:
                  .replace("field_text=field_text)", "field_text=field_text, field_pages=None)")
                  .replace("{'field_text': field_text}", "{'field_text': field_text, 'field_pages': None}"))
         assert _calls_without_pages(fixed) == (4, [])
+
+
+class TestPageWindowPlan:
+    def test_plan_names_page_previous_page_and_carried_block(self):
+        plan = page_window_plan(["A eins\n\nENDE A", "", "B zwei"], size=SIZE)
+        assert [(w.page, w.previous, w.overlap) for w in plan] == [(0, -1, ""), (2, 0, "ENDE A")]
+        assert [w.text for w in plan] == page_windows(["A eins\n\nENDE A", "", "B zwei"], size=SIZE)
+
+    def test_only_the_first_piece_of_a_cut_page_carries_the_block(self):
+        plan = page_window_plan(["Kopf\n\nENDE", _lines(80)], size=SIZE)
+        assert plan[1].overlap == "ENDE" and len(plan) > 2
+        assert all(w.overlap == "" and w.page == 1 for w in plan[2:])
+
+
+class TestLooksLikeTable:
+    @pytest.mark.parametrize("block", ["| a | 1 |\n| b | 2 |", "Zaehler   Stand   Datum\nZ-1   100   01.01."])
+    def test_table_rows(self, block):
+        assert looks_like_table(block) is True
+
+    @pytest.mark.parametrize("block", ["", "| a | 1 |", "Ein Absatz\nmit zwei Zeilen", "a   b\nc   d"])
+    def test_not_a_table(self, block):
+        assert looks_like_table(block) is False

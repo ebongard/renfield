@@ -917,3 +917,37 @@ class TestPageInfo:
                                       "field_text": _FILE_TEXT, "field_pages": [1, 2]}})
         _run_files(_files(tmp_path, "a.pdf"), ["a.pdf"], process, extract=extract)
         assert seen == [None]
+
+
+class TestWindowLines:
+    """Per window and per failed call: integers, booleans and fixed words only."""
+
+    STATS = [
+        {"page": 0, "overlap_chars": 0, "overlap_table": False, "failed": 0, "meters": 1, "readings": 0,
+         "readings_no_meter": 0, "readings_meter_prev_page_only": 0, "readings_meter_in_overlap": 0},
+        {"page": 1, "overlap_chars": 42, "overlap_table": True, "failed": 1, "meters": 0, "readings": 3,
+         "readings_no_meter": 1, "readings_meter_prev_page_only": 2, "readings_meter_in_overlap": 1},
+    ]
+    FAILURES = [
+        {"error": "ReadTimeout", "stage": "stream", "sec": 1582, "idle_sec": 600, "chunks": 7, "chars": 120},
+        {"error": f"{MARK} not a class name", "stage": f"{MARK}", "sec": f"{MARK}", "chunks": True},
+    ]
+
+    def _report(self):
+        async def extract(_body, _lang, _pages=None):
+            return _arm([], window_stats=self.STATS, window_failures=self.FAILURES)
+
+        return _run([live.Doc(group="A", chars=100, text="Zaehler Z-1 Stand 1")], extract)
+
+    def test_every_window_and_failure_is_reported(self):
+        report = self._report()
+        assert ("| window w=2 page=1 overlap_chars=42 overlap_table=yes failed=1 meters=0 readings=3 "
+                "readings_no_meter=1 readings_meter_prev_page_only=2 readings_meter_in_overlap=1") in report
+        assert "| window-failed error=ReadTimeout stage=stream sec=1582 idle_sec=600 chunks=7 chars=120" in report
+        assert ("| page-breaks overlap_tables=1 win_readings_no_meter=1 win_readings_meter_prev_page_only=2 "
+                "win_readings_meter_in_overlap=1 failure_open=0 failure_stream=1 failure_parse=0") in report
+
+    def test_odd_values_become_fixed_words_or_zero(self):
+        report = self._report()
+        assert "| window-failed error=Exception stage=other sec=0 idle_sec=0 chunks=0 chars=0" in report
+        assert MARK not in report

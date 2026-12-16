@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import date
@@ -61,9 +62,11 @@ from services.prompt_manager import prompt_manager
 from services.schicht_a_stream import AnswerWatch
 from services.schicht_a_windowing import (
     MIN_ANSWER_TOKENS,
+    PageWindow,
+    looks_like_table,
     merge_window_facts,
     num_ctx_from_show,
-    page_windows,
+    page_window_plan,
     slot_context_from_props,
     split_windows,
     window_chars_for_context,
@@ -190,6 +193,13 @@ class ExtractionRun:
     page_info_missing: int = 0
     pages: int = 0
     failed_windows: int = 0
+    # Per failed call, content-free: exception class, where it failed
+    # (STAGE_*), seconds since the call started, seconds since the last
+    # streamed chunk, chunks and characters streamed until then.
+    window_failures: list[dict[str, Any]] = field(default_factory=list)
+    # Per window, content-free (window_meter_stats): page, overlap, meter facts
+    # and the readings whose meter stands only on the previous page.
+    window_stats: list[dict[str, Any]] = field(default_factory=list)
     # Windows whose answer fell into a loop and was stopped (services/
     # schicht_a_stream.py): everything up to the loop is kept, the window
     # counts as answered, not as failed.
@@ -354,6 +364,7 @@ class SchichtAExtractor:
         # ask the configured model server (_server_slot_context).
         self._context_probe = context_probe or _server_slot_context
         self.last_run = ExtractionRun()
+        self._progress: _CallProgress | None = None    # the current model call
 
     async def extract(
         self, field_text: str, *, lang: str = "de", pages: list[str] | None = None,
@@ -426,8 +437,10 @@ class SchichtAExtractor:
         # page longer than the context allows is cut further. Without page
         # info: paragraph/line cutting at the context size, counted.
         has_pages = bool(pages) and any(p.strip() for p in pages)
-        windows = (page_windows(pages, size=size) if has_pages
-                   else split_windows(field_text, size=size))
+        plan = (page_window_plan(pages, size=size) if has_pages
+                else [PageWindow(text=w, page=-1, previous=-1, overlap="")
+                      for w in split_windows(field_text, size=size)])
+        windows = [w.text for w in plan]
         run = self.last_run = ExtractionRun(
             chars=len(field_text), windows=len(windows), window_chars=size,
             window_size_fallback=int(fallback), page_info_missing=int(not has_pages),
@@ -440,18 +453,21 @@ class SchichtAExtractor:
             )
 
         payloads: list[dict] = []
+        payload_window: list[int] = []     # the window index of each payload
+        failed: set[int] = set()
         for number, window in enumerate(windows, start=1):
             # One after the other: the model server is shared.
+            self._progress = None
             try:
-                payloads.extend(await self._window_payloads(window, lang=lang, model=model))
+                got = await self._window_payloads(window, lang=lang, model=model)
+                payloads.extend(got)
+                payload_window.extend([number - 1] * len(got))
             except Exception as e:
+                self._record_failure(e, f"window {number}/{len(windows)}")
                 if len(windows) == 1:
                     raise
                 run.failed_windows += 1
-                logger.warning(
-                    f"Schicht A: window {number}/{len(windows)} failed "
-                    f"({error_text_without_content(e)}); the other windows are kept"
-                )
+                failed.add(number - 1)
         if not payloads:
             raise ValueError("no window produced a usable answer")
 
@@ -473,6 +489,8 @@ class SchichtAExtractor:
             )
             for p in payloads
         ]
+        run.window_stats = window_meter_stats(
+            plan, per_window, payload_window, pages if has_pages else None, failed)
         if run.dropped_ungrounded:
             logger.info(
                 f"Schicht A: model entries not found in the text and not kept: {run.dropped_ungrounded}"
@@ -583,13 +601,30 @@ class SchichtAExtractor:
                 payloads.extend(await self._window_payloads(piece, lang=lang, model=model))
             except Exception as e:
                 self.last_run.failed_windows += 1
-                logger.warning(
-                    f"Schicht A: a fail-over piece failed ({error_text_without_content(e)}); "
-                    f"the other pieces are kept"
-                )
+                self._record_failure(e, "a fail-over piece")
         if not payloads:
             raise ValueError("no fail-over piece produced a usable answer")
         return payloads
+
+    def _record_failure(self, exc: Exception, where: str) -> None:
+        """Note WHY a call failed, content-free, on ``last_run.window_failures``
+        and in the log: the exception class, the stage (no chunk yet / mid-
+        stream / parse), seconds since the call started and since the last
+        chunk, chunks and characters streamed."""
+        now = time.monotonic()
+        progress = getattr(self, "_progress", None)
+        failure: dict[str, Any] = {"error": type(exc).__name__, "stage": STAGE_BEFORE_CALL,
+                                   "sec": 0, "idle_sec": 0, "chunks": 0, "chars": 0}
+        if progress is not None:
+            failure.update(stage=progress.stage, sec=int(now - progress.started),
+                           idle_sec=int(now - progress.last), chunks=progress.chunks,
+                           chars=progress.chars)
+        self.last_run.window_failures.append(failure)
+        logger.warning(
+            f"Schicht A: {where} failed ({error_text_without_content(exc)}; stage "
+            f"{failure['stage']}, {failure['sec']} s, {failure['idle_sec']} s since the last "
+            f"chunk, {failure['chunks']} chunk(s), {failure['chars']} char(s))"
+        )
 
     async def _window_chars(self, model: str, *, lang: str) -> tuple[int, bool]:
         """(window size in characters, whether it is the fallback size)."""
@@ -627,6 +662,7 @@ class SchichtAExtractor:
             document_text=text_,
         )
 
+        progress = self._progress = _CallProgress()
         client = self._llm_client or get_default_client()
         classification_kwargs = get_classification_chat_kwargs(model)
         # No num_predict by default (settings value 0) → let the model generate
@@ -658,17 +694,83 @@ class SchichtAExtractor:
             # A client that answers whole despite stream=True (no stall stop possible).
             raw = extract_response_content(response) or ""
         else:
-            raw, stalled = await _read_stream(response)
+            raw, stalled = await _read_stream(response, progress)
             if stalled:
                 self.last_run.stalled_windows += 1
                 logger.warning(
                     "Schicht A: the answer repeated itself and was stopped; "
                     "the entries before the repetition are kept"
                 )
+        progress.stage = STAGE_PARSE
         payload = _parse_llm_json(raw)
         if not isinstance(payload, dict):
             raise ValueError("unparseable LLM response")
         return payload
+
+
+# Where a call failed (ExtractionRun.window_failures): before the call began,
+# before the first streamed chunk (request, queue, prompt processing), after
+# at least one chunk, or on the parse of the complete answer.
+STAGE_BEFORE_CALL = "before_call"
+STAGE_OPEN = "open"
+STAGE_STREAM = "stream"
+STAGE_PARSE = "parse"
+
+
+@dataclass
+class _CallProgress:
+    """How far one model call got -- counts and clocks only."""
+    stage: str = STAGE_OPEN
+    started: float = field(default_factory=lambda: time.monotonic())
+    last: float = field(default_factory=lambda: time.monotonic())
+    chunks: int = 0
+    chars: int = 0
+
+
+def window_meter_stats(
+    plan: list[PageWindow], per_window: list[list[ExtractedFact]], payload_window: list[int],
+    pages: list[str] | None, failed: set[int],
+) -> list[dict[str, Any]]:
+    """Per window, content-free, BEFORE the sole-meter rule: the meters and
+    readings it yielded, readings without a meter, and -- with pages -- readings
+    whose meter stands on the previous page but not on the window's own page
+    (a meter table cut by a page break), whether that meter was in the carried
+    block, and whether the carried block looked like a table."""
+    stats: list[dict[str, Any]] = []
+    grounded: dict[int, GroundingText] = {}
+
+    def text_of(index: int) -> GroundingText | None:
+        if pages is None or index < 0:
+            return None
+        if index not in grounded:
+            grounded[index] = GroundingText(pages[index])
+        return grounded[index]
+
+    for index, window in enumerate(plan):
+        facts = [f for owner, batch in zip(payload_window, per_window, strict=True)
+                 if owner == index for f in batch]
+        meters = {(f.normalized_value or f.value).casefold() for f in facts if f.kind == METER_NUMBER_KIND}
+        readings = [f for f in facts if f.kind == METER_READING_KIND]
+        own, before = text_of(window.page), text_of(window.previous)
+        carried = GroundingText(window.overlap) if window.overlap else None
+        no_meter = prev_only = in_overlap = 0
+        for reading in readings:
+            parsed = parse_normalized_reading(reading.normalized_value) or {}
+            meter = parsed.get("meter_id")
+            if not meter:
+                no_meter += 1
+                continue
+            if own is not None and before is not None and before.holds(meter) and not own.holds(meter):
+                prev_only += 1
+            if carried is not None and carried.holds(meter):
+                in_overlap += 1
+        stats.append({
+            "page": window.page, "overlap_chars": len(window.overlap),
+            "overlap_table": looks_like_table(window.overlap), "failed": int(index in failed),
+            "meters": len(meters), "readings": len(readings), "readings_no_meter": no_meter,
+            "readings_meter_prev_page_only": prev_only, "readings_meter_in_overlap": in_overlap,
+        })
+    return stats
 
 
 async def _server_slot_context(model: str) -> int | None:
@@ -708,15 +810,21 @@ async def _server_slot_context(model: str) -> int | None:
     return _slot_context_cache[key]
 
 
-async def _read_stream(stream: Any) -> tuple[str, bool]:
+async def _read_stream(stream: Any, progress: _CallProgress | None = None) -> tuple[str, bool]:
     """The streamed answer and whether it was stopped as a loop. On a stop the
     stream is closed (the server frees its slot) and the text ends after the
-    last entry that was new — the parser's salvage closes it."""
+    last entry that was new — the parser's salvage closes it. ``progress``
+    counts chunks and characters and notes when the last chunk came."""
     watch = AnswerWatch()
     try:
         async for chunk in stream:
             message = getattr(chunk, "message", None)
             piece = getattr(message, "content", None) if message is not None else None
+            if progress is not None:
+                progress.stage = STAGE_STREAM
+                progress.chunks += 1
+                progress.last = time.monotonic()
+                progress.chars += len(piece) if isinstance(piece, str) else 0
             if isinstance(piece, str) and watch.feed(piece):
                 break
     finally:
