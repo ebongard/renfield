@@ -1161,3 +1161,71 @@ class TestNoEntryStopInTheExtractor:
         assert [f.kind for f in result.facts] == ["aussteller"]
         assert extractor.last_run.stalled_no_entry == 1 and extractor.last_run.stalled_windows == 1
         assert model.closed_early == [True]
+
+
+class _PiecesFail(_FailoverModel):
+    """The fail-over model as above, but a piece it accepts fails when
+    ``fails(content)`` says so (the server dropping the call)."""
+
+    def __init__(self, *args, fails, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fails = fails
+
+    async def chat(self, *, model, messages, stream=False, fallback_answer_tokens=None, **kwargs):
+        content = messages[1]["content"]
+        inner = await super().chat(model=model, messages=messages, stream=stream,
+                                   fallback_answer_tokens=fallback_answer_tokens, **kwargs)
+        fits = fallback_answer_tokens is None or len(content) <= self.limit
+
+        async def gen():
+            if fits and self.fails(content):
+                raise RuntimeError("dropped")
+            async for chunk in inner:
+                yield chunk
+
+        return gen()
+
+
+class TestFailoverPieceCounting:
+    """A window split for the fail-over counts ONCE in failed_windows; its
+    failed pieces count apart (failed_failover_pieces) -- #1742 review."""
+
+    @staticmethod
+    def _probe(context):
+        async def probe(_model):
+            return context
+        return probe
+
+    async def test_a_window_whose_pieces_all_fail_counts_once(self):
+        big = _text(40_000)
+        small = _holding(2_000, "Beispiel GmbH")
+        model = _PiecesFail(limit=25_000, context_tokens=16_384, marker="Beispiel GmbH",
+                            fact=_fact("aussteller", "Beispiel GmbH"),
+                            fails=lambda content: "Beispiel GmbH" not in content)
+        extractor = SchichtAExtractor(llm_client=model, context_probe=self._probe(65_536))
+        result = await extractor.extract(big + small, lang="de", pages=[big, small])
+        run = extractor.last_run
+        assert run.windows == 2 and run.fallback_resplit_windows == 1
+        assert run.failed_failover_pieces >= 2
+        assert run.failed_windows == 1 and result.failed_windows == 1
+        assert result.error == ERROR_LLM_PARTIAL
+        assert [f.kind for f in result.facts] == ["aussteller"]
+
+    async def test_a_window_with_one_failed_piece_is_partial_not_failed(self):
+        text = _text(40_000) + "LETZTE ZEILE Zaehler Z-END\n"
+        calls = {"n": 0}
+
+        def fails(content):              # the first piece without the marker fails
+            if "LETZTE ZEILE" in content:
+                return False
+            calls["n"] += 1
+            return calls["n"] == 1
+
+        model = _PiecesFail(limit=25_000, context_tokens=16_384, marker="LETZTE ZEILE",
+                            fact=_fact("zaehlernummer", "Z-END", "identifier"), fails=fails)
+        extractor = SchichtAExtractor(llm_client=model, context_probe=self._probe(65_536))
+        result = await extractor.extract(text, lang="de")
+        run = extractor.last_run
+        assert (run.failed_windows, run.failed_failover_pieces) == (0, 1)
+        assert result.error == ERROR_LLM_PARTIAL       # a piece is missing: not fully read
+        assert [f.value for f in result.facts] == ["Z-END"]

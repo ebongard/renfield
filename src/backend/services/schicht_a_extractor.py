@@ -194,7 +194,12 @@ class ExtractionRun:
     # were cut from field_text at the context size instead of one per page.
     page_info_missing: int = 0
     pages: int = 0
+    # Windows that produced no answer at all -- once per window, however many
+    # fail-over pieces it was split into.
     failed_windows: int = 0
+    # Fail-over pieces (fallback_resplit_windows) that failed; their window
+    # counts in failed_windows only when none of its pieces answered.
+    failed_failover_pieces: int = 0
     # Per failed call, content-free: exception class, where it failed
     # (STAGE_*), seconds since the call started, seconds since the last
     # streamed chunk, chunks and characters streamed until then.
@@ -413,7 +418,7 @@ class SchichtAExtractor:
                 ) in seen_ident:
                     continue
                 facts.append(f)
-            if self.last_run.failed_windows:
+            if self.last_run.failed_windows or self.last_run.failed_failover_pieces:
                 # Not every window answered: the facts in hand are real, the
                 # set is incomplete. The hook stores them on a first extraction
                 # and keeps the prior LLM facts on a re-extraction.
@@ -599,7 +604,8 @@ class SchichtAExtractor:
         (FallbackContextTooSmall -- the emergency path refuses rather than cut
         the input), the window is split again at fallback size, with the same
         boundary rules, and every piece is sent: nothing is lost in the
-        emergency path. A failing piece is counted like a failing window."""
+        emergency path. A failing piece is counted (failed_failover_pieces); the
+        window fails -- and is counted by the caller -- only when no piece answers."""
         try:
             return [await self._call_once_more_on_no_progress(window, lang=lang, model=model)]
         except FallbackContextTooSmall as e:
@@ -619,7 +625,7 @@ class SchichtAExtractor:
             try:
                 payloads.extend(await self._window_payloads(piece, lang=lang, model=model))
             except Exception as e:
-                self.last_run.failed_windows += 1
+                self.last_run.failed_failover_pieces += 1
                 self._record_failure(e, "a fail-over piece")
         if not payloads:
             raise ValueError("no fail-over piece produced a usable answer")
