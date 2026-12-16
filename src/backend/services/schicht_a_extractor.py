@@ -31,7 +31,7 @@ from collections import Counter
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 from loguru import logger
@@ -1472,6 +1472,42 @@ def _warn_no_facts(document_id: int, error: str | None, n_chars: int) -> None:
     )
 
 
+# document_facts column limits (models.database.DocumentFact): a value beyond
+# one fails the INSERT, and the failed flush loses EVERY fact of the document.
+_AMOUNT_LIMIT = Decimal(10) ** 12           # Numeric(14, 2): 12 digits before the point
+_AMOUNT_STEP = Decimal("0.01")
+_STRING_LIMITS = {"category": 16, "kind": 32, "amount_currency": 8, "payment_method": 16, "source": 16}
+
+
+def fit_fact_columns(fact: ExtractedFact) -> tuple[ExtractedFact, list[str]]:
+    """The fact as its ``document_facts`` row can hold it, and what had to give.
+
+    An amount Numeric(14,2) cannot hold (an IBAN or a reference read as a sum,
+    or not a finite number) is dropped -- the fact stays, without an amount
+    (``amount_out_of_range``). A string longer than its column is cut to it
+    (``column_clipped``; the extractor already clips, this is the backstop).
+    Pure; the returned fact is a copy when anything changed."""
+    update: dict[str, Any] = {}
+    reasons: list[str] = []
+    amount = fact.amount_value
+    if amount is not None:
+        try:
+            fits = amount.is_finite() and abs(amount.quantize(_AMOUNT_STEP, rounding=ROUND_HALF_UP)) < _AMOUNT_LIMIT
+        except (InvalidOperation, AttributeError):
+            fits = False
+        if not fits:
+            update["amount_value"] = None
+            reasons.append("amount_out_of_range")
+    for name, limit in _STRING_LIMITS.items():
+        value = getattr(fact, name)
+        if isinstance(value, str) and len(value) > limit:
+            update[name] = value[:limit]
+            reasons.append("column_clipped")
+    if not update:
+        return fact, reasons
+    return fact.model_copy(update=update), reasons
+
+
 async def _store_fact(
     db: Any,
     atom_svc: Any,
@@ -1482,9 +1518,19 @@ async def _store_fact(
     tier: int,
     tier_overridden: bool,
 ) -> None:
-    """Write one fact row behind its atom (AtomService — never a direct INSERT)."""
+    """Write one fact row behind its atom (AtomService — never a direct INSERT).
+    The fact is fitted to its columns first, so no single fact can fail the
+    flush that carries the whole document's set."""
     from models.database import ATOM_TYPE_DOCUMENT_FACT, DocumentFact
 
+    fact, reasons = fit_fact_columns(fact)
+    for reason in reasons:
+        HOOK_COUNTERS[reason] += 1
+    if reasons:
+        logger.info(
+            f"Schicht A: doc {document_id}: a fact did not fit its columns "
+            f"({', '.join(sorted(set(reasons)))}); stored without that part"
+        )
     atom_id = await atom_svc.create_with_source(
         atom_type=ATOM_TYPE_DOCUMENT_FACT,
         owner_user_id=int(owner_id),

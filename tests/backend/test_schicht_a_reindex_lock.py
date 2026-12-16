@@ -774,3 +774,38 @@ async def test_document_deleted_during_the_extraction_stores_nothing(
             "SELECT count(*) FROM atoms WHERE atom_type = 'document_fact' "
             "AND owner_user_id = :u"), {"u": uid})).scalar()
     assert orphans == 0
+
+
+# ============================================================================
+# One unstorable fact no longer loses the document's whole set (#1742 review)
+# ============================================================================
+
+
+@pytest.mark.postgres
+@pytest.mark.asyncio
+async def test_an_iban_like_amount_keeps_every_fact(
+    pg_async_engine, _patch_extractor, _wire_session, monkeypatch
+):
+    """Numeric(14,2) on real Postgres refuses an IBAN read as an amount; before,
+    that one fact failed the flush and the document kept NO facts."""
+    from decimal import Decimal
+
+    from services import schicht_a_extractor as mod
+
+    result = _two_facts()
+    result.facts.append(ExtractedFact(
+        category="universal", kind="total", value="DE89 3704 0044 0532 0130 00",
+        amount_value=Decimal("89370400440532013000"), amount_currency="EUR", source="llm",
+    ))
+    monkeypatch.setattr(mod.SchichtAExtractor, "extract", AsyncMock(return_value=result))
+    before = mod.HOOK_COUNTERS["amount_out_of_range"]
+    uid, did = await _seed_user_and_doc(pg_async_engine)
+    await schicht_a_post_document_ingest_hook([], document_id=did, user_id=uid,
+                                              field_text="some field text")
+    assert await _count_facts(pg_async_engine, did) == 3
+    assert mod.HOOK_COUNTERS["amount_out_of_range"] == before + 1
+    async with pg_async_engine.connect() as conn:
+        row = (await conn.execute(text(
+            "SELECT amount_value, amount_currency FROM document_facts "
+            "WHERE document_id = :d AND kind = 'total'"), {"d": did})).one()
+    assert row.amount_value is None and row.amount_currency == "EUR"

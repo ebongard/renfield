@@ -605,3 +605,70 @@ class TestMeterFactsMapping:
             "W-2": (Decimal("80"), None),
         }
         assert out.skipped == 0
+
+
+# ---------------------------------------------------------------------------
+# Every fact fits its row before it is written (#1742 review)
+# ---------------------------------------------------------------------------
+
+
+class TestFitFactColumns:
+    """One fact that does not fit document_facts fails the flush that carries
+    the whole document's set. The fact is fitted first: an impossible amount is
+    dropped (the fact stays), an over-long string cut to its column."""
+
+    def _fact(self, **kw):
+        from services.schicht_a_extractor import ExtractedFact
+
+        base = {"category": "universal", "kind": "total", "value": "x", "source": "llm"}
+        return ExtractedFact(**{**base, **kw})
+
+    @pytest.mark.unit
+    def test_an_iban_read_as_an_amount_is_dropped_and_the_fact_kept(self):
+        from decimal import Decimal
+
+        from services.schicht_a_extractor import fit_fact_columns
+
+        fact = self._fact(value="DE89 3704 0044 0532 0130 00", amount_value=Decimal("89370400440532013000"),
+                          amount_currency="EUR")
+        fitted, reasons = fit_fact_columns(fact)
+        assert fitted.amount_value is None and fitted.value == fact.value
+        assert fitted.amount_currency == "EUR"
+        assert reasons == ["amount_out_of_range"]
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("amount,fits", [
+        ("999999999999.99", True),
+        ("-999999999999.99", True),
+        ("999999999999.995", False),   # Postgres rounds it to 10^12
+        ("1000000000000", False),
+        ("12.345", True),
+    ])
+    def test_the_numeric_14_2_boundary(self, amount, fits):
+        from decimal import Decimal
+
+        from services.schicht_a_extractor import fit_fact_columns
+
+        fitted, reasons = fit_fact_columns(self._fact(amount_value=Decimal(amount)))
+        assert (fitted.amount_value is not None) is fits
+        assert (reasons == []) is fits
+
+    @pytest.mark.unit
+    def test_an_over_long_string_is_cut_to_its_column(self):
+        from services.schicht_a_extractor import fit_fact_columns
+
+        fitted, reasons = fit_fact_columns(self._fact(kind="k" * 40, payment_method="p" * 20,
+                                                      amount_currency="EURO-CASH"))
+        assert (len(fitted.kind), len(fitted.payment_method), len(fitted.amount_currency)) == (32, 16, 8)
+        assert reasons == ["column_clipped"] * 3
+
+    @pytest.mark.unit
+    def test_a_fitting_fact_is_returned_unchanged(self):
+        """Negative control: nothing to fit -> the same object, no reason."""
+        from decimal import Decimal
+
+        from services.schicht_a_extractor import fit_fact_columns
+
+        fact = self._fact(amount_value=Decimal("107.10"), amount_currency="EUR", payment_method="manual")
+        fitted, reasons = fit_fact_columns(fact)
+        assert fitted is fact and reasons == []
