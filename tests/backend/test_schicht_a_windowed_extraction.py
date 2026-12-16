@@ -54,18 +54,26 @@ def _text(chars: int) -> str:
 
 class _Model:
     """A chat client answering from a list — one entry per call, in order. An
-    entry is a dict (sent as JSON), a str (sent as is) or an exception (raised).
-    Records what it was sent and how many calls were in flight at once."""
+    entry is a dict (sent as JSON), a str (sent as is) or an exception (raised
+    when the call opens). Asked to stream (the extractor always is), it STREAMS
+    the reply in pieces of ``piece`` characters, as the real server does -- so
+    every test using it runs the stream reader, the answer watch and the
+    progress path; ``whole=True`` answers whole despite stream=True (the
+    extractor's branch for such a client). Records what it was sent and how many
+    calls were in flight at once (a stream is in flight until it ends)."""
 
-    def __init__(self, replies):
+    def __init__(self, replies, *, whole=False, piece=64):
         self.replies = list(replies)
+        self.whole, self.piece = whole, piece
         self.sent: list[str] = []
+        self.streams = 0
         self.in_flight = 0
         self.max_in_flight = 0
 
-    async def chat(self, *, model, messages, **kwargs):
+    async def chat(self, *, model, messages, stream=False, **kwargs):
         self.in_flight += 1
         self.max_in_flight = max(self.max_in_flight, self.in_flight)
+        streaming = False
         try:
             await asyncio.sleep(0)
             self.sent.append(messages[1]["content"])
@@ -73,7 +81,20 @@ class _Model:
             if isinstance(reply, Exception):
                 raise reply
             content = reply if isinstance(reply, str) else json.dumps(reply)
-            return MagicMock(message=MagicMock(content=content))
+            if not stream or self.whole:
+                return MagicMock(message=MagicMock(content=content))
+            streaming = True
+            self.streams += 1
+            return self._pieces(content)
+        finally:
+            if not streaming:
+                self.in_flight -= 1
+
+    async def _pieces(self, content):
+        try:
+            for i in range(0, len(content), self.piece):
+                await asyncio.sleep(0)
+                yield MagicMock(message=MagicMock(content=content[i:i + self.piece]))
         finally:
             self.in_flight -= 1
 
@@ -1261,3 +1282,25 @@ class TestGroundingOffTheLoop:
         assert [f.kind for f in result.facts] == ["aussteller"]
         assert seen["admit"] and seen["grounding"]
         assert loop_thread not in seen["admit"] + seen["grounding"]
+
+
+class TestTheFakeModelStreams:
+    """The shared fake streams, so the merge/grounding/page tests above run the
+    real stream path; one client that answers whole keeps its own branch."""
+
+    async def test_every_call_of_the_default_fake_is_a_stream(self):
+        pages = ["Beispiel GmbH Seite eins", "Seite zwei K-1"]
+        model = _Model([{"facts": [_fact("aussteller", "Beispiel GmbH")]}, {"facts": []}], piece=7)
+        extractor = SchichtAExtractor(llm_client=model)
+        result = await extractor.extract("\n\n".join(pages), lang="de", pages=pages)
+        assert model.streams == len(model.sent) == 2
+        assert model.in_flight == 0 and model.max_in_flight == 1     # one stream at a time, each closed
+        assert [f.kind for f in result.facts] == ["aussteller"]
+
+    async def test_a_client_answering_whole_despite_stream_is_read(self):
+        """The non-streaming branch: no stream, the whole answer is parsed."""
+        model = _Model([{"facts": [_fact("aussteller", "Beispiel GmbH")]}], whole=True)
+        extractor = SchichtAExtractor(llm_client=model)
+        result = await extractor.extract(_holding(500, "Beispiel GmbH"), lang="de")
+        assert model.streams == 0 and len(model.sent) == 1
+        assert [f.kind for f in result.facts] == ["aussteller"]
