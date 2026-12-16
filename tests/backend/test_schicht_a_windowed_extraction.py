@@ -1229,3 +1229,35 @@ class TestFailoverPieceCounting:
         assert (run.failed_windows, run.failed_failover_pieces) == (0, 1)
         assert result.error == ERROR_LLM_PARTIAL       # a piece is missing: not fully read
         assert [f.value for f in result.facts] == ["Z-END"]
+
+
+class TestGroundingOffTheLoop:
+    """Grounding normalizes the whole document and searches it per entry --
+    seconds of CPU on a long one; it runs in a thread, not on the event loop
+    (#1742 review)."""
+
+    async def test_admit_and_the_grounding_text_run_in_a_worker_thread(self, monkeypatch):
+        import threading
+
+        from services import schicht_a_extractor as mod
+
+        loop_thread = threading.get_ident()
+        seen: dict[str, list[int]] = {"admit": [], "grounding": []}
+        real_admit, real_grounding = mod.admit, mod.GroundingText
+
+        def admit_spy(*args, **kwargs):
+            seen["admit"].append(threading.get_ident())
+            return real_admit(*args, **kwargs)
+
+        def grounding_spy(*args, **kwargs):
+            seen["grounding"].append(threading.get_ident())
+            return real_grounding(*args, **kwargs)
+
+        monkeypatch.setattr(mod, "admit", admit_spy)
+        monkeypatch.setattr(mod, "GroundingText", grounding_spy)
+        text = _holding(2_000, "Beispiel GmbH")
+        result = await SchichtAExtractor(llm_client=_Model([{"facts": [_fact("aussteller", "Beispiel GmbH")]}])
+                                         ).extract(text, lang="de")
+        assert [f.kind for f in result.facts] == ["aussteller"]
+        assert seen["admit"] and seen["grounding"]
+        assert loop_thread not in seen["admit"] + seen["grounding"]

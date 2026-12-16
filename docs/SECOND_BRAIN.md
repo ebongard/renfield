@@ -467,7 +467,7 @@ history, the tooling and the frontend wiring.
     of sending it middle-cut (opt-in `fallback_answer_tokens`, only the extractor passes it — every other caller
     keeps the middle-cut), and the extractor splits THAT window at fallback size with the same boundary rules and
     sends every piece (`_window_payloads`; counted `fallback_resplit_windows`). Nothing is lost while the primary
-    is down. A failed piece counts in `failed_failover_pieces` (and makes the result `llm_partial`); the window
+    is down. A failed piece counts in `failed_failover_pieces` (and makes the result `llm_extraction_partial`); the window
     counts in `failed_windows` once, and only when none of its pieces answered. Window = what the
     prompt without the document leaves, minus room for the answer (half of it, at least 8,192 tokens), at a low
     2.5 characters per token so a window always fits (`window_chars_for_context`). A server that cannot tell →
@@ -513,7 +513,8 @@ history, the tooling and the frontend wiring.
   - A meter reading = meter + value, unless the two state different dates, roles, units or media (what only ONE
     copy states does not separate them); the copy that states more is kept. Value is part of the key on purpose:
     two tariff registers of one meter have the same date and role.
-- **Grounding instead of counting** (`services/fact_grounding.py`): there is NO cap on how many facts or
+- **Grounding instead of counting** (`services/fact_grounding.py`; the `GroundingText` build and every `_admit` run
+  in a worker thread via `asyncio.to_thread` — seconds of CPU on a long document): there is NO cap on how many facts or
   obligations a document keeps (the former 60 open facts / 50 obligations per answer and per document, the 120 per
   document and the meter reserve are gone — a long real bill yielded 251 entries of which the caps kept 76). A model
   entry is admitted when the text the model read holds it: its value, or its excerpt (a summary value passes by its

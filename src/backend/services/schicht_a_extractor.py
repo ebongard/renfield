@@ -501,17 +501,23 @@ class SchichtAExtractor:
             (lang_ for lang_ in map(_document_language, payloads) if lang_), None
         )
         stats: dict[str, int] = {}
-        # The page texts are the same content as field_text, but Docling's
-        # per-page export may join items differently: ground against both.
-        grounding = GroundingText(
-            field_text + ("\n\n" + "\n\n".join(pages) if has_pages else ""))
-        per_window = [
-            self._admit(
-                _facts_from_payload(p, document_language=run.document_language, stats=stats),
-                grounding,
-            )
-            for p in payloads
-        ]
+
+        def ground() -> list[list[ExtractedFact]]:
+            # The page texts are the same content as field_text, but Docling's
+            # per-page export may join items differently: ground against both.
+            grounding = GroundingText(
+                field_text + ("\n\n" + "\n\n".join(pages) if has_pages else ""))
+            return [
+                self._admit(
+                    _facts_from_payload(p, document_language=run.document_language, stats=stats),
+                    grounding,
+                )
+                for p in payloads
+            ]
+
+        # Normalizing a long document and searching it for every entry is CPU
+        # work of seconds: in a thread, so the event loop serves other requests.
+        per_window = await asyncio.to_thread(ground)
         run.window_stats = window_meter_stats(
             plan, per_window, payload_window, pages if has_pages else None, failed)
         if run.dropped_ungrounded:
