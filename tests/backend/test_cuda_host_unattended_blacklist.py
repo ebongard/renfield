@@ -242,3 +242,72 @@ def test_readme_documents_install_and_manual_upgrade(patterns):
 def test_readme_check_catches_a_missing_glob(patterns):
     readme = _read(_README).replace(" 'libnvidia-*'", "")
     assert _missing_globs(readme, patterns) == ["'libnvidia-*'"]
+
+
+# --- edge cases: apt must read the file, entries must be plain prefixes ---------
+
+# apt.conf(5): apt.conf.d reads only names made of alphanumerics, '-', '_' and
+# '.', with no extension or the extension "conf"; anything else is skipped
+# (silently for e.g. "~" or ".dpkg-old"), and the blacklist would never load.
+_CONFD_NAME_RE = re.compile(r"[A-Za-z0-9_.-]+")
+
+
+def _apt_reads_confd_name(name: str) -> bool:
+    if not _CONFD_NAME_RE.fullmatch(name):
+        return False
+    return "." not in name or name.endswith(".conf")
+
+
+# A plain package-name prefix: no regex metacharacter that would widen the match.
+_LITERAL_PREFIX_RE = re.compile(r"[a-z0-9][a-z0-9+-]*")
+
+
+def test_snippet_filename_is_read_by_apt():
+    assert _apt_reads_confd_name(_SNIPPET.name)
+
+
+@pytest.mark.parametrize(
+    "name, read",
+    [
+        ("50unattended-upgrades", True),
+        ("52no-nvidia.conf", True),
+        ("52no-nvidia.txt", False),
+        ("52no-nvidia~", False),
+        ("52no-nvidia.dpkg-old", False),
+        ("52 no nvidia", False),
+    ],
+)
+def test_confd_name_rule_can_fail(name, read):
+    assert _apt_reads_confd_name(name) is read
+
+
+def test_entries_are_plain_literal_prefixes(patterns):
+    assert len(set(patterns)) == len(patterns), "duplicate entry"
+    bad = [p for p in patterns if not _LITERAL_PREFIX_RE.fullmatch(p)]
+    assert bad == [], f"entries with regex metacharacters or empty: {bad}"
+
+
+def test_empty_or_wildcard_entry_would_blacklist_everything():
+    # Negative control for the literal-prefix guard: an empty string parses as
+    # a valid apt value, and re.match("", name) matches every package - the
+    # host would stop receiving security updates altogether.
+    assert _parse_blacklist('Unattended-Upgrade::Package-Blacklist { ""; };\n') == [""]
+    assert _uncovered(_UNRELATED_PACKAGES, [""]) == []
+    for bad in ("", ".*", "nvidia.*", "lib.?nvidia-"):
+        assert not _LITERAL_PREFIX_RE.fullmatch(bad), bad
+
+
+def test_parser_rejects_a_clear_directive():
+    # "#clear" in a later file wipes the list; outside a comment it is text
+    # outside the block and must be refused.
+    text = (
+        "#clear Unattended-Upgrade::Package-Blacklist;\n"
+        'Unattended-Upgrade::Package-Blacklist { "a-"; };\n'
+    )
+    with pytest.raises(SnippetSyntaxError):
+        _parse_blacklist(text)
+
+
+def test_readme_file_table_lists_the_snippet():
+    rows = [ln for ln in _read(_README).splitlines() if ln.startswith("|")]
+    assert any(f"`{_SNIPPET.name}`" in ln for ln in rows)
