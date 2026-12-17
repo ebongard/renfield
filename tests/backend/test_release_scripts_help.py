@@ -136,6 +136,9 @@ def test_voice_release_without_registry_still_refuses():
 
 _AUDIT = _REPO / "bin" / "pip-audit.sh"
 _COMPOSE = _REPO / "bin" / "update-compose-instance.sh"
+# #1788: the suite in the built image, and the lock refresh.
+_IN_IMAGE = _REPO / "bin" / "test-in-image.sh"
+_REFRESH = _REPO / "bin" / "refresh-backend-lock.sh"
 _REG = {"RENFIELD_REGISTRY": "stub.example/renfield"}
 
 
@@ -144,6 +147,8 @@ _REG = {"RENFIELD_REGISTRY": "stub.example/renfield"}
     (_VOICE, ("v0.0.0", "--dry-run")),
     (_AUDIT, ()),
     (_COMPOSE, ("--target", "t", "--dir", "/d", "--backend-tag", "x", "--dry-run")),
+    (_IN_IMAGE, ("--image", "img:1", "--dry-run")),
+    (_REFRESH, ("--dry-run",)),
 ])
 def test_without_build_host_the_script_refuses_before_any_step(script, args):
     proc = _run(script, *args, **_REG)
@@ -152,14 +157,14 @@ def test_without_build_host_the_script_refuses_before_any_step(script, args):
     assert "=== " not in proc.stdout and "[dry-run]" not in proc.stdout
 
 
-@pytest.mark.parametrize("script", [_DEPLOY, _VOICE, _COMPOSE])
+@pytest.mark.parametrize("script", [_DEPLOY, _VOICE, _COMPOSE, _IN_IMAGE, _REFRESH])
 def test_help_needs_no_build_host(script):
     proc = _run(script, "--help")
     assert proc.returncode == 0, proc.stderr
     assert "RENFIELD_BUILD_HOST" not in proc.stderr
 
 
-@pytest.mark.parametrize("script", [_DEPLOY, _VOICE, _AUDIT, _COMPOSE])
+@pytest.mark.parametrize("script", [_DEPLOY, _VOICE, _AUDIT, _COMPOSE, _IN_IMAGE, _REFRESH])
 def test_no_script_carries_a_default_host(script):
     """A default would put the real login and address back into the repo."""
     text = script.read_text(encoding="utf-8")

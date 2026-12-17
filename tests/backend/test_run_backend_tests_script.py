@@ -591,6 +591,12 @@ case "$1" in
     db="${RENFIELD_TEST_PG_URL##*/}"
     echo "pytest db=$db scheme=${RENFIELD_TEST_PG_URL%%://*} stdin=[$stdin] args=$*" >> "$STUB_LOG"
     exit "${STUB_PYTEST_RC:-0}" ;;
+  */dependency_lock.py)
+    # The drift warning's lock check (#1788). Silent parity by default -- the
+    # tests here are about databases; the lock tests at the end of this file
+    # hand it to the real interpreter.
+    [[ -n "${STUB_LOCK_REAL:-}" ]] && exec "$STUB_REAL_PYTHON" "$@"
+    exit 0 ;;
   */throwaway_test_db.py)
     # As if the helper were called by hand, with a leftover variable around.
     [[ -n "${STUB_STALE_URL:-}" ]] && export RENFIELD_TEST_PG_URL="$STUB_STALE_URL"
@@ -1646,3 +1652,83 @@ def test_drop_all_reports_exactly_the_databases_left_behind(admin):
     conn.existing = {n: admin.MARK + token for n in names}
     assert asyncio.run(admin._drop_all(conn, names, token)) == ["renfield_test_a_gw1"]
     assert conn.existing == {"renfield_test_a_gw1": admin.MARK + token}
+
+
+# --------------------------------------------------------------------------
+# The drift warning (#1788): does this container run the set that ships?
+# --------------------------------------------------------------------------
+#
+# The real script, against a scratch root that carries the real
+# `dependency_lock.py` and a lock written from THIS interpreter's own
+# installed set -- so "matching" is true by construction and one changed
+# version is the only difference between the WARNING case and its control.
+
+_LOCK_WARNING = "WARNING: this container does not run the package set that ships"
+
+
+def _lock_root(tmp_path: Path, mutate: bool | None) -> Path:
+    """A scratch <root>: ``mutate=None`` -> no lock at all."""
+    from utils import dependency_lock as module
+
+    root = tmp_path / "lockroot"
+    utils = root / "src" / "backend" / "utils"
+    utils.mkdir(parents=True)
+    shutil.copy2(_REPO / "src" / "backend" / "utils" / "dependency_lock.py", utils / "dependency_lock.py")
+    if mutate is None:
+        return root
+    pkgs = module.installed()
+    assert pkgs, "this interpreter sees no distributions -- the test would prove nothing"
+    if mutate:
+        name = sorted(pkgs)[0]
+        pkgs[name] = pkgs[name] + ".post999"
+    (root / "src" / "backend" / "constraints.lock.txt").write_text(module.render(pkgs, "selftest"))
+    return root
+
+
+def _run_with_lock(tmp_path: Path, root: Path) -> tuple[subprocess.CompletedProcess, list[str]]:
+    stub_dir = tmp_path / "lockstub"
+    stub_dir.mkdir()
+    stub = stub_dir / "python"
+    stub.write_text(_PYTHON_STUB)
+    stub.chmod(0o755)
+    log = tmp_path / "lockcalls.log"
+    log.write_text("")
+    env = {k: v for k, v in os.environ.items() if k not in ("RENFIELD_TEST_DB_SUFFIX", *_OUTER_XDIST_VARS)}
+    env.update(
+        PATH=f"{stub_dir}{os.pathsep}{env.get('PATH', '')}",
+        DATABASE_URL=_APP_URL,
+        STUB_LOG=str(log),
+        STUB_PYTEST_PID=str(tmp_path / "pytest.pid"),
+        STUB_REAL_PYTHON=sys.executable,
+        STUB_LOCK_REAL="1",
+    )
+    proc = subprocess.run(
+        ["sh", str(_SCRIPT), str(root), "tests/x.py"],
+        capture_output=True, text=True, env=env, timeout=120, stdin=subprocess.DEVNULL,
+    )
+    return proc, _calls(log)
+
+
+def test_a_moved_package_warns_loudly_and_the_suite_still_runs(tmp_path):
+    proc, calls = _run_with_lock(tmp_path, _lock_root(tmp_path, mutate=True))
+    assert proc.returncode == 0, proc.stderr
+    assert _LOCK_WARNING in proc.stderr
+    assert "MOVED " in proc.stderr
+    assert any(c.startswith("pytest db=renfield_test ") for c in calls), calls
+
+
+def test_a_matching_lock_gives_no_warning(tmp_path):
+    """Negative control of the test above: the same lock, unchanged."""
+    proc, calls = _run_with_lock(tmp_path, _lock_root(tmp_path, mutate=False))
+    assert proc.returncode == 0, proc.stderr
+    assert _LOCK_WARNING not in proc.stderr
+    assert "RENFIELD_LOCK_CHECK result=parity" in proc.stderr
+    assert any(c.startswith("pytest db=renfield_test ") for c in calls), calls
+
+
+def test_without_a_lock_the_script_is_silent_about_it(tmp_path):
+    proc, calls = _run_with_lock(tmp_path, _lock_root(tmp_path, mutate=None))
+    assert proc.returncode == 0, proc.stderr
+    assert _LOCK_WARNING not in proc.stderr
+    assert "RENFIELD_LOCK_CHECK" not in proc.stderr
+    assert any(c.startswith("pytest db=renfield_test ") for c in calls), calls

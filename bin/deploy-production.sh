@@ -8,6 +8,10 @@
 # What it does (idempotent, re-runnable):
 #   1. rsync the build contexts to the .159 build box
 #   2. build + push the backend and/or frontend image to Harbor
+#   2a. LOCK PARITY (always, backend): the built image must run exactly the set
+#      of src/backend/constraints.lock.txt -- fail-closed, before the push
+#      (#1788). Opt-in --test-in-image runs the full suite IN the built image
+#      before the push (bin/test-in-image.sh, ~7-8 min).
 #   2b. PREFLIGHT GATE: alembic head IN THE BUILT IMAGE vs. the running DB —
 #      abort when they diverge and --migrate is not set (issue #1392). The
 #      same per migration chain of every plugin the instance loads (#1742).
@@ -31,6 +35,7 @@
 #   bin/deploy-production.sh --frontend-tag v2.15.30 --skip-backend                # frontend only
 #   bin/deploy-production.sh --backend-tag x --frontend-tag y --dry-run            # print, don't run
 #   bin/deploy-production.sh --backend-tag x --skip-frontend --skip-migration-gate # bypass the gate (last resort)
+#   bin/deploy-production.sh --backend-tag x --skip-frontend --test-in-image       # + full suite in the image
 #
 # Conventions (from the live cluster): backend tags are date-based
 # (YYYY-MM-DD-label), frontend tags are semver (vX.Y.Z). Both also get :latest.
@@ -47,6 +52,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # --- args -------------------------------------------------------------------
 BACKEND_TAG="" FRONTEND_TAG="" DO_MIGRATE=0 DRY_RUN=0 SKIP_BACKEND=0 SKIP_FRONTEND=0 SKIP_MIGRATION_GATE=0
+TEST_IN_IMAGE=0
 # An option's value must be present and must not be the next flag:
 # `--backend-tag --help` used to take "--help" as the tag and start a deploy.
 need_value() {
@@ -65,7 +71,9 @@ while [[ $# -gt 0 ]]; do
     # with no way forward — but it has to be typed, which is the whole point:
     # the failure mode of #1392 was a gate that nobody had to think about.
     --skip-migration-gate) SKIP_MIGRATION_GATE=1; shift ;;
-    -h|--help)       sed -n '2,36p' "$0"; exit 0 ;;
+    # Opt-in: the full backend suite inside the built image, before the push.
+    --test-in-image) TEST_IN_IMAGE=1; shift ;;
+    -h|--help)       sed -n '2,41p' "$0"; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
 done
@@ -170,6 +178,36 @@ if [[ $SKIP_BACKEND == 0 ]]; then
   on_build "set -e; cd $STAGING/src/backend && \
     docker build -q -t $REGISTRY/backend:latest -t $REGISTRY/backend:$BACKEND_TAG -f Dockerfile ."
 
+  # 2a. Lock parity, BEFORE the push (#1788). The Dockerfile installs with
+  # constraints.lock.txt as a second constraint, so the built set must equal the
+  # lock the image carries (/app/constraints.lock.txt). It does not when a
+  # requirement was added without a refresh (UNLOCKED) or a pin cannot hold
+  # (MOVED) -- then this deploy would ship a set no suite has seen.
+  # Judged by the probe's closing line, never by an exit code alone: no line
+  # (ssh dropped, docker error, an image without the lock) is a refusal, not a
+  # pass. No bypass flag: every cause is fixed by a commit.
+  log "lock parity: backend:$BACKEND_TAG against its constraints.lock.txt"
+  if [[ $DRY_RUN == 1 ]]; then
+    printf '  [dry-run] ssh %s: docker run --rm -i --entrypoint python %s - check /app/constraints.lock.txt < src/backend/utils/dependency_lock.py\n' \
+      "$BUILD_HOST" "$REGISTRY/backend:$BACKEND_TAG"
+  else
+    lock_rc=0
+    lock_out="$(ssh "$BUILD_HOST" "docker run --rm -i --entrypoint python $REGISTRY/backend:$BACKEND_TAG - check /app/constraints.lock.txt --max-lines 40" \
+      < "$REPO_ROOT/src/backend/utils/dependency_lock.py" 2>&1)" || lock_rc=$?
+    printf '%s\n' "$lock_out"
+    lock_result="$(sed -n 's/^RENFIELD_LOCK_CHECK result=\([a-z]*\) .*/\1/p' <<< "$lock_out" | tail -n 1)"
+    if [[ "$lock_result" == "parity" && $lock_rc == 0 ]]; then
+      echo "  OK: the image runs exactly the locked set."
+    elif [[ "$lock_result" == "drift" ]]; then
+      echo "ERROR: the build resolved packages outside constraints.lock.txt (see above) — NOT pushed." >&2
+      echo "       Run bin/refresh-backend-lock.sh (--keep after adding a requirement, --upgrade to move pins) and commit the lock." >&2
+      exit 1
+    else
+      echo "ERROR: the lock check gave no usable answer (rc=$lock_rc, no closing line) — NOT pushed. When in doubt, nothing ships." >&2
+      exit 1
+    fi
+  fi
+
   # Plugin guard, BEFORE the push: every package the target instance loads via
   # PLUGIN_MODULES (ConfigMap renfield-env + Secret renfield-env-private) must
   # be importable in the image just built. A missing package does not stop the
@@ -192,6 +230,19 @@ if [[ $SKIP_BACKEND == 0 ]]; then
         $plugin_pkgs" \
         || { echo "ERROR: $NS loads PLUGIN_MODULES packages the image lacks — NOT pushed. Stage them via RENFIELD_BACKEND_EXTRA_PACKAGES." >&2; exit 1; }
     fi
+  fi
+
+  # Opt-in: the full suite in the image that is about to ship. Off by default
+  # because it costs ~7-8 min; the package set only changes at a lock refresh,
+  # which always runs it, and 2a proves every deploy ships that tested set.
+  if [[ $TEST_IN_IMAGE == 1 ]]; then
+    log "full suite in backend:$BACKEND_TAG (--test-in-image)"
+    test_args=(--image "$REGISTRY/backend:$BACKEND_TAG" --workers 4)
+    if [[ $DRY_RUN == 1 ]]; then test_args+=(--dry-run); fi
+    "$REPO_ROOT/bin/test-in-image.sh" "${test_args[@]}" \
+      || { echo "ERROR: the suite is red in backend:$BACKEND_TAG — NOT pushed." >&2; exit 1; }
+  else
+    echo "  in-image suite: skipped (opt-in: --test-in-image)"
   fi
 
   log "push backend:$BACKEND_TAG"
