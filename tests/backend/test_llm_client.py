@@ -1419,6 +1419,76 @@ class TestOpenAICompatFallbackClient:
 
     @pytest.mark.unit
     @pytest.mark.asyncio
+    async def test_opt_in_refuses_an_oversized_prompt_instead_of_cutting_it(self, monkeypatch):
+        """A caller that opted in (fallback_answer_tokens) gets
+        FallbackContextTooSmall with the fallback's context and splits its input
+        itself; nothing is sent to the fallback, nothing is middle-cut."""
+        import httpx
+
+        from utils.llm_client import FallbackContextTooSmall
+        primary = AsyncMock(); fallback = AsyncMock()
+        primary.chat.side_effect = httpx.ConnectError("refused")
+        w = self._wrapper(monkeypatch, primary, fallback)
+        monkeypatch.setattr("utils.llm_client.settings.ollama_num_ctx", 4_000)
+        with pytest.raises(FallbackContextTooSmall) as caught:
+            await w.chat(model="qwen3.6", messages=[{"role": "user", "content": "x" * 20_000}],
+                         fallback_answer_tokens=1_000)
+        assert caught.value.context_tokens == 4_000
+        fallback.chat.assert_not_called()
+        assert "fallback_answer_tokens" not in primary.chat.call_args.kwargs   # never forwarded
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_opt_in_refusal_on_a_stream_raises_on_the_first_chunk(self, monkeypatch):
+        import httpx
+
+        from utils.llm_client import FallbackContextTooSmall
+        primary = AsyncMock(); fallback = AsyncMock()
+        primary.chat.side_effect = httpx.ConnectError("refused")
+        w = self._wrapper(monkeypatch, primary, fallback)
+        monkeypatch.setattr("utils.llm_client.settings.ollama_num_ctx", 4_000)
+        stream = await w.chat(model="qwen3.6", messages=[{"role": "user", "content": "x" * 20_000}],
+                              stream=True, fallback_answer_tokens=1_000)
+        with pytest.raises(FallbackContextTooSmall):
+            await stream.__anext__()
+        fallback.chat.assert_not_called()
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_opt_in_with_a_fitting_prompt_is_sent_unchanged(self, monkeypatch):
+        import httpx
+        primary = AsyncMock(); fallback = AsyncMock()
+        primary.chat.side_effect = httpx.ConnectError("refused")
+        fallback.chat.return_value = "ok"
+        w = self._wrapper(monkeypatch, primary, fallback)
+        monkeypatch.setattr("utils.llm_client.settings.ollama_num_ctx", 32_768)
+        msgs = [{"role": "user", "content": "x" * 2_000}]
+        assert await w.chat(model="qwen3.6", messages=msgs, fallback_answer_tokens=1_000) == "ok"
+        assert fallback.chat.call_args.kwargs["messages"] is msgs
+        assert "fallback_answer_tokens" not in fallback.chat.call_args.kwargs
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_without_the_opt_in_an_oversized_prompt_is_still_middle_cut(self, monkeypatch):
+        """Negative control: every other caller behaves exactly as before."""
+        import httpx
+        primary = AsyncMock(); fallback = AsyncMock()
+        primary.chat.side_effect = httpx.ConnectError("refused")
+        fallback.chat.return_value = "ok"
+        w = self._wrapper(monkeypatch, primary, fallback)
+        monkeypatch.setattr("utils.llm_client.settings.ollama_num_ctx", 4_000)
+        with patch("utils.llm_client.logger"):
+            assert await w.chat(model="qwen3.6", messages=[{"role": "user", "content": "x" * 20_000}]) == "ok"
+        assert len(fallback.chat.call_args.kwargs["messages"][0]["content"]) < 20_000
+
+    @pytest.mark.unit
+    def test_only_the_failover_client_announces_the_opt_in(self):
+        from utils import llm_client
+        assert llm_client._OpenAICompatFallbackClient.supports_fallback_context_check is True
+        assert getattr(llm_client.OpenAICompatibleClient, "supports_fallback_context_check", False) is False
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
     async def test_empty_model_remapped_to_ollama_model(self, monkeypatch):
         import httpx
         primary = AsyncMock(); fallback = AsyncMock()
@@ -1979,3 +2049,159 @@ class TestCountingEmbedClient:
         assert await client.list() == "l"
         assert await client.generate(model="m") == "g"
         assert client.inner is inner
+
+
+class TestRequestOptionsOptIn:
+    """Per-call request options (the Schicht-A progress watch: no read timeout,
+    no SDK retries) reach ONLY the call that passes them, and only the primary."""
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_without_request_options_the_shared_client_is_used(self, monkeypatch):
+        """Negative control: every other caller keeps the SDK defaults."""
+        adapter = _make_openai_compat(monkeypatch)
+        adapter._client.chat.completions.create.return_value = _stub_openai_response(content="ok")
+        await adapter.chat(model="qwen3.6", messages=[{"role": "user", "content": "hi"}])
+        adapter._client.with_options.assert_not_called()
+        adapter._client.chat.completions.create.assert_awaited_once()
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_request_options_apply_to_that_call_only(self, monkeypatch):
+        adapter = _make_openai_compat(monkeypatch)
+        scoped = MagicMock()
+        scoped.chat.completions.create = AsyncMock(return_value=_stub_openai_response(content="ok"))
+        adapter._client.with_options = MagicMock(return_value=scoped)
+        opts = {"timeout": object(), "max_retries": 0}
+        await adapter.chat(model="qwen3.6", messages=[{"role": "user", "content": "hi"}], request_options=opts)
+        adapter._client.with_options.assert_called_once_with(**opts)
+        scoped.chat.completions.create.assert_awaited_once()
+        adapter._client.chat.completions.create.assert_not_called()
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_request_options_apply_to_a_stream(self, monkeypatch):
+        adapter = _make_openai_compat(monkeypatch)
+        scoped = MagicMock()
+        scoped.chat.completions.create = AsyncMock(return_value=_async_iter([]))
+        adapter._client.with_options = MagicMock(return_value=scoped)
+        stream = await adapter.chat(model="qwen3.6", messages=[], stream=True, request_options={"max_retries": 0})
+        assert [chunk async for chunk in stream] == []
+        scoped.chat.completions.create.assert_awaited_once()
+
+    def _wrapper(self, monkeypatch, primary, fallback):
+        from utils import llm_client
+        monkeypatch.setattr(llm_client.settings, "llm_openai_model", "qwen3.6", raising=False)
+        monkeypatch.setattr(llm_client.settings, "ollama_model", "qwen3:14b", raising=False)
+        monkeypatch.setattr(llm_client.settings, "llm_openai_fallback_model", "", raising=False)
+        return llm_client._OpenAICompatFallbackClient(primary, fallback)
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_the_fallback_never_receives_request_options(self, monkeypatch):
+        import httpx
+        primary = AsyncMock(); fallback = AsyncMock()
+        primary.chat.side_effect = httpx.ConnectError("refused")
+        fallback.chat.return_value = "ok"
+        w = self._wrapper(monkeypatch, primary, fallback)
+        assert w.supports_request_options is True
+        assert await w.chat(model="qwen3.6", messages=[], request_options={"max_retries": 0}) == "ok"
+        assert primary.chat.call_args.kwargs["request_options"] == {"max_retries": 0}
+        assert "request_options" not in fallback.chat.call_args.kwargs
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_the_fallback_stream_never_receives_request_options(self, monkeypatch):
+        import httpx
+        primary = AsyncMock(); fallback = AsyncMock()
+        primary.chat.side_effect = httpx.ConnectError("refused")
+        fallback.chat.return_value = _async_iter(["a"])
+        w = self._wrapper(monkeypatch, primary, fallback)
+        stream = await w.chat(model="qwen3.6", messages=[], stream=True, request_options={"max_retries": 0})
+        assert [chunk async for chunk in stream] == ["a"]
+        assert primary.chat.call_args.kwargs["request_options"] == {"max_retries": 0}
+        assert "request_options" not in fallback.chat.call_args.kwargs
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_without_request_options_the_primary_gets_none(self, monkeypatch):
+        """Negative control: the wrapper adds nothing for other callers."""
+        primary = AsyncMock(); fallback = AsyncMock()
+        primary.chat.return_value = "primary"
+        w = self._wrapper(monkeypatch, primary, fallback)
+        await w.chat(model="qwen3.6", messages=[])
+        assert "request_options" not in primary.chat.call_args.kwargs
+
+
+class _FakeAsyncStream:
+    """Stands in for openai's AsyncStream: iterates chunks, has ``async close()``."""
+
+    def __init__(self, n: int):
+        from types import SimpleNamespace
+
+        self._chunks = [
+            SimpleNamespace(choices=[SimpleNamespace(
+                delta=SimpleNamespace(content=f"t{i}", tool_calls=None),
+                finish_reason=None,
+            )])
+            for i in range(n)
+        ]
+        self.closed = 0
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        if not self._chunks:
+            raise StopAsyncIteration
+        return self._chunks.pop(0)
+
+    async def close(self):
+        self.closed += 1
+
+
+class TestStreamCloseReachesTheServer:
+    """A caller that stops reading closes its generator; that close has to reach
+    the openai stream through the REAL wrapper chain (fail-over wrapper ->
+    OpenAICompatibleClient), or llama-server keeps generating for nobody (#1742)."""
+
+    def _chain(self, monkeypatch, fake_stream):
+        from utils import llm_client
+
+        adapter = _make_openai_compat(monkeypatch)
+        adapter._client.chat.completions.create.return_value = fake_stream
+        monkeypatch.setattr(llm_client.settings, "llm_openai_model", "qwen3.6", raising=False)
+        monkeypatch.setattr(llm_client.settings, "ollama_model", "qwen3:14b", raising=False)
+        monkeypatch.setattr(llm_client.settings, "llm_openai_fallback_model", "", raising=False)
+        return llm_client._OpenAICompatFallbackClient(adapter, AsyncMock())
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_early_exit_closes_the_openai_stream(self, monkeypatch):
+        fake = _FakeAsyncStream(5)
+        w = self._chain(monkeypatch, fake)
+        stream = await w.chat(model="qwen3.6", messages=[], stream=True)
+        first = await stream.__anext__()
+        assert first.message.content == "t0"
+        await stream.aclose()
+        assert fake.closed == 1
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_early_exit_on_the_adapter_alone_closes_the_stream(self, monkeypatch):
+        fake = _FakeAsyncStream(5)
+        adapter = _make_openai_compat(monkeypatch)
+        adapter._client.chat.completions.create.return_value = fake
+        stream = await adapter.chat(model="qwen3.6", messages=[], stream=True)
+        await stream.__anext__()
+        await stream.aclose()
+        assert fake.closed == 1
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_a_stream_read_to_its_end_yields_every_chunk(self, monkeypatch):
+        """Normal completion: the same chunks as before, in order."""
+        fake = _FakeAsyncStream(3)
+        w = self._chain(monkeypatch, fake)
+        stream = await w.chat(model="qwen3.6", messages=[], stream=True)
+        assert [c.message.content async for c in stream] == ["t0", "t1", "t2"]

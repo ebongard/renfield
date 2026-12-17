@@ -158,7 +158,9 @@ async def _deliver_notification_tts(notification: Any) -> bool:
         from services.piper_service import PiperService
 
         piper = PiperService()
-        tts_audio = await piper.synthesize_to_bytes(notification.message)
+        # A sender may give a short spoken form of a long message.
+        spoken = getattr(notification, "tts_message", None) or notification.message
+        tts_audio = await piper.synthesize_to_bytes(spoken)
 
         if not tts_audio:
             logger.warning(f"⚠️ TTS synthesis failed for notification #{notification.id}")

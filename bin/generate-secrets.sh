@@ -5,7 +5,7 @@
 #
 # Creates the secrets/ directory with these files:
 #   postgres_password, secret_key, default_admin_password (auto-generated)
-#   home_assistant_token, openweather_api_key, newsapi_key, jellyfin_api_key (interactive)
+#   home_assistant_token, newsapi_key, jellyfin_api_key (interactive)
 
 set -euo pipefail
 
@@ -95,11 +95,8 @@ echo "2. External API keys (interactive input):"
 echo "   (press Enter to skip)"
 
 prompt_secret "home_assistant_token" "Home Assistant Long-Lived Access Token:"
-prompt_secret "openweather_api_key" "OpenWeatherMap API Key (https://openweathermap.org/api):"
 prompt_secret "newsapi_key" "NewsAPI Key (https://newsapi.org/):"
 prompt_secret "jellyfin_api_key" "Jellyfin API Key:"
-prompt_secret "jellyfin_token" "Jellyfin Access Token (optional, empty = skip):"
-prompt_secret "jellyfin_base_url" "Jellyfin Base URL (e.g. http://jellyfin.local:8096):"
 prompt_secret "jellyfin_user_id" "Jellyfin User ID (GUID):"
 prompt_secret "n8n_api_key" "n8n API Key (Settings → API → Create API Key):"
 prompt_secret "paperless_api_token" "Paperless-NGX API Token:"

@@ -139,7 +139,12 @@ async def _record_ledger(
         ).scalar_one_or_none()
         if existing:
             existing.document_id = result.document_id or existing.document_id
-            existing.status = result.status.value
+            # A re-push of a mail that already CREATED its document answers
+            # duplicate; the row keeps "ingested" -- it is the record that the
+            # document came by mail (read by obligation_bundles.AUTO_INGEST_SQL).
+            if not (existing.status == IngestStatus.INGESTED.value
+                    and result.status is IngestStatus.DUPLICATE):
+                existing.status = result.status.value
         else:
             db.add(
                 EmailIngestLog(

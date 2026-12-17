@@ -10,8 +10,8 @@ Die Konversations-API bietet vollständige Persistenz für Chat-Verläufe mit Po
 
 | Kanal | Session-ID Format | Historie | Beschreibung |
 |-------|-------------------|----------|--------------|
-| REST API (`/api/chat/send`) | Client-provided | 20 Nachrichten | Klassischer HTTP-Request |
-| WebSocket (`/ws`) | Client via `session_id` Feld | 10 Nachrichten | Streaming-Chat mit Echtzeit-Persistenz |
+| REST API (`/api/chat/send`) | Client-provided | 10 Nachrichten | Klassischer HTTP-Request |
+| WebSocket (`/ws`) | Client via `session_id` Feld | 12 Nachrichten (`AGENT_CONV_CONTEXT_MESSAGES`) | Streaming-Chat mit Echtzeit-Persistenz |
 | Satellite (`/ws/satellite`) | `satellite-{id}-{YYYY-MM-DD}` | 5 Nachrichten | Tägliche Sessions für Voice-Commands |
 
 ### Follow-up Unterstützung
@@ -29,6 +29,14 @@ Nutzer: "Mach es wieder aus"
 ```
 
 ## Neue API-Endpoints
+
+> **Zugriff bei `AUTH_ENABLED=true` (Stand 2026-12-08, `api/routes/chat.py`):** `GET /conversations` liefert nur
+> eigene Konversationen; `history`, `summary` und `search` zeigen, was der Leser über die Kreise erreicht;
+> `DELETE /session/{session_id}` darf nur der Eigentümer oder `chat.all`; `GET /stats` und
+> `DELETE /conversations/cleanup` verlangen `admin`. Weitere Routen hier nicht beschrieben:
+> `GET /api/chat/messages/search`, `PUT /api/chat/{session_id}/active-leaf`,
+> `DELETE /api/chat/{session_id}/branch/{message_id}`. `POST /api/chat/send` führt ohne Agent-Schleife nur Intents
+> aus, die der Einstufung angeboten wurden (`intent_registry.is_offered`).
 
 ### 1. Liste aller Konversationen
 
@@ -109,12 +117,14 @@ curl http://localhost:8000/api/chat/history/session-1234567890-abc?limit=20
 {
   "messages": [
     {
+      "id": 101,
       "role": "user",
       "content": "Wie ist das Wetter?",
       "timestamp": "2024-01-15T10:30:00",
-      "metadata": {}
+      "metadata": null
     },
     {
+      "id": 102,
       "role": "assistant",
       "content": "Das aktuelle Wetter ist sonnig mit 20°C.",
       "timestamp": "2024-01-15T10:30:05",
@@ -123,6 +133,8 @@ curl http://localhost:8000/api/chat/history/session-1234567890-abc?limit=20
   ]
 }
 ```
+
+`id` ist die Nachrichten-Kennung (Verzweigung). Geliefert wird der AKTIVE Zweig; eine Nachricht mit Geschwister-Zweigen trägt zusätzlich `branch` (`index`, `count`, `sibling_ids`), eine Nutzernachricht mit Anhängen `attachments` (`id`, `filename`, `file_type`, `file_size`, `status`). Unbekannte oder nicht erreichbare `session_id` → `{"messages": []}`.
 
 `metadata` enthält nur die Schlüssel, die der Client liest: `agent_role`, `artifacts`, `attachments`,
 `wb_entities` und `sources` (letztere bei `AUTH_ENABLED=true` nach den Rechten des Lesers gefiltert). Alle übrigen
@@ -303,7 +315,7 @@ Um Konversationspersistenz über WebSocket zu aktivieren, sende die `session_id`
 ```
 
 **Verhalten:**
-1. **Erste Nachricht mit `session_id`**: Backend lädt History aus DB (max. 10 Nachrichten)
+1. **Erste Nachricht mit `session_id`**: Backend lädt History aus DB (max. `AGENT_CONV_CONTEXT_MESSAGES`, Standard 12)
 2. **Jede Nachricht**: User-Nachricht und Assistant-Antwort werden in DB gespeichert
 3. **LLM-Kontext**: Alle `chat_stream()` Aufrufe erhalten die Konversationshistorie
 
@@ -355,7 +367,7 @@ Satellites nutzen automatische tägliche Sessions:
 {
   "satellite_id": "sat-wohnzimmer",
   "room": "Wohnzimmer",
-  "speaker": "Erik"
+  "speaker": "Max"
 }
 ```
 
@@ -394,6 +406,7 @@ async def example():
 ---
 
 ### `save_message(session_id, role, content, db, metadata=None)`
+(Weitere Schlüsselwortparameter: `user_id`, `parent_message_id`, `enforce_ownership`, `circle_tier`, `allow_deleted_session`.)
 Speichert eine einzelne Nachricht in der Datenbank.
 
 **Parameter:**
@@ -436,6 +449,11 @@ Sucht in Konversationen nach Text.
 ---
 
 ## Datenbank-Schema
+
+> Stand 2026-12-08 (`models/database.py`): die Auszüge unten zeigen nur die Grundspalten. `conversations` trägt
+> zusätzlich `user_id`, `speaker_id`, `atom_id`, `circle_tier`, `project_id`, `context_vars`, `summary` und
+> `active_leaf_message_id`; `messages` zusätzlich `parent_message_id` (Verzweigung) und `search_vector` (Volltext),
+> der Fremdschlüssel auf `conversations.id` hat `ON DELETE CASCADE`.
 
 ### Conversation Model
 ```python
@@ -531,7 +549,7 @@ Die Datenbank nutzt folgende Indizes für schnelle Abfragen:
 - `timestamp` (für zeitbasierte Sortierung)
 
 ### Pagination
-Alle Listen-Endpoints unterstützen `limit` und `offset` Parameter für effiziente Pagination bei großen Datenmengen.
+`GET /conversations` unterstützt `limit` und `offset`; `search` und `history` nur `limit`.
 
 ### Kaskadierendes Löschen
 Beim Löschen einer Conversation werden automatisch alle zugehörigen Messages gelöscht (`cascade="all, delete-orphan"`).
@@ -545,7 +563,8 @@ Es wird empfohlen, den Cleanup-Endpoint regelmäßig (z.B. täglich via Cron) au
 
 ```bash
 # Täglich um 3 Uhr morgens
-0 3 * * * curl -X DELETE "http://localhost:8000/api/chat/conversations/cleanup?days=90"
+# bei AUTH_ENABLED=true mit einem Token, das `admin` trägt
+0 3 * * * curl -X DELETE -H "Authorization: Bearer $ADMIN_TOKEN" "http://localhost:8000/api/chat/conversations/cleanup?days=90"
 ```
 
 ### Backup

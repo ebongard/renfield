@@ -1661,7 +1661,7 @@ class TestRetrieveEssential:
         """retrieve_essential() returns memories with importance >= threshold."""
         # High importance fact (should be returned)
         m1 = ConversationMemory(
-            content="Ich wohne in Kleinenbroich",
+            content="Ich wohne in Lindenfeld",
             category="fact",
             user_id=test_user.id,
             importance=1.0,
@@ -1683,7 +1683,7 @@ class TestRetrieveEssential:
             results = await memory_service.retrieve_essential(user_id=test_user.id)
 
         assert len(results) == 1
-        assert results[0]["content"] == "Ich wohne in Kleinenbroich"
+        assert results[0]["content"] == "Ich wohne in Lindenfeld"
         assert results[0]["importance"] == 1.0
         assert results[0]["similarity"] == 1.0
 

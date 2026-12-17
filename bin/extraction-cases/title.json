@@ -1,0 +1,136 @@
+{
+  "_comment": "Suite title of bin/measure-extraction.py: generate_document_title. The title is synthesized from FACTS, not from document text, so every case carries the facts Schicht A would hand over (category obligation|universal|identifier, kind, value, optional date / amount / currency). keywords: regexes that must all be in the title (issuer, the document type -- which several cases only imply -- and the date or year).",
+  "cases": [
+    {
+      "id": "rechnung-tischlerei",
+      "facts": [
+        {"category": "universal", "kind": "aussteller", "value": "Tischlerei Holzweg"},
+        {"category": "universal", "kind": "rechnungsdatum", "value": "09.01.2026"},
+        {"category": "identifier", "kind": "rechnungsnummer", "value": "RE-2026-0117"},
+        {"category": "universal", "kind": "gesamtbetrag", "value": "1.249,50", "amount": 1249.50, "currency": "EUR"},
+        {"category": "obligation", "kind": "zahlung", "value": "Bitte überweisen Sie den Rechnungsbetrag bis zum 23.01.2026 ohne Abzug", "date": "2026-01-23", "amount": 1249.50, "currency": "EUR"}
+      ],
+      "keywords": ["Tischlerei Holzweg", "Rechnung", "2026"]
+    },
+    {
+      "id": "mietvertrag",
+      "facts": [
+        {"category": "universal", "kind": "vermieterin", "value": "Hausverwaltung Nordblick GmbH"},
+        {"category": "universal", "kind": "mieterin", "value": "Kim Brandis"},
+        {"category": "identifier", "kind": "vertragsnummer", "value": "MV-2026-0338"},
+        {"category": "universal", "kind": "mietbeginn", "value": "01.07.2026"},
+        {"category": "universal", "kind": "kaltmiete", "value": "850,00", "amount": 850.00, "currency": "EUR"},
+        {"category": "obligation", "kind": "zahlung", "value": "Die Kaution ist bis zum 15.06.2026 auf das Kautionskonto der Vermieterin zu zahlen", "date": "2026-06-15", "amount": 2550.00, "currency": "EUR"}
+      ],
+      "keywords": ["Nordblick", "Mietvertrag"]
+    },
+    {
+      "id": "versicherung-beitragsanpassung",
+      "facts": [
+        {"category": "universal", "kind": "aussteller", "value": "Kranich Versicherung AG"},
+        {"category": "identifier", "kind": "versicherungsscheinnummer", "value": "HR-77-204518"},
+        {"category": "universal", "kind": "schreiben_datum", "value": "12.11.2026"},
+        {"category": "universal", "kind": "neuer_jahresbeitrag", "value": "103,20", "amount": 103.20, "currency": "EUR"},
+        {"category": "universal", "kind": "bisheriger_jahresbeitrag", "value": "96,40", "amount": 96.40, "currency": "EUR"},
+        {"category": "universal", "kind": "versicherungsart", "value": "Hausratversicherung"},
+        {"category": "obligation", "kind": "kuendigung", "value": "Ihre Kündigung muss uns in Textform bis spätestens 15.12.2026 zugehen", "date": "2026-12-15"}
+      ],
+      "keywords": ["Kranich Versicherung", "Beitrag|Hausrat", "2026|2027"]
+    },
+    {
+      "id": "gehaltsabrechnung",
+      "facts": [
+        {"category": "universal", "kind": "arbeitgeber", "value": "Ferrowerk GmbH"},
+        {"category": "universal", "kind": "abrechnungsmonat", "value": "November 2026"},
+        {"category": "identifier", "kind": "personalnummer", "value": "004711"},
+        {"category": "universal", "kind": "gesamtbrutto", "value": "4.200,00", "amount": 4200.00, "currency": "EUR"},
+        {"category": "universal", "kind": "nettoverdienst", "value": "2.713,46", "amount": 2713.46, "currency": "EUR"}
+      ],
+      "keywords": ["Ferrowerk", "Gehalt|Lohn|Bezüge|Entgelt|Verdienst", "November|11[./]2026|2026"]
+    },
+    {
+      "id": "terminbrief",
+      "facts": [
+        {"category": "universal", "kind": "absender", "value": "Radiologie am Stadtpark"},
+        {"category": "identifier", "kind": "patientennummer", "value": "P-118204"},
+        {"category": "universal", "kind": "schreiben_datum", "value": "02.12.2026"},
+        {"category": "universal", "kind": "untersuchung", "value": "MRT des rechten Kniegelenks"},
+        {"category": "obligation", "kind": "termin", "value": "MRT des rechten Kniegelenks am Donnerstag, 14.01.2027 um 08:40 Uhr", "date": "2027-01-14"}
+      ],
+      "keywords": ["Radiologie", "Termin|MRT"]
+    },
+    {
+      "id": "mahnung-implizit",
+      "facts": [
+        {"category": "universal", "kind": "aussteller", "value": "Telvanto GmbH"},
+        {"category": "universal", "kind": "schreiben_datum", "value": "20.11.2026"},
+        {"category": "identifier", "kind": "rechnungsnummer", "value": "TM-88120045"},
+        {"category": "universal", "kind": "mahngebuehr", "value": "5,00", "amount": 5.00, "currency": "EUR"},
+        {"category": "universal", "kind": "gesamtforderung", "value": "49,99", "amount": 49.99, "currency": "EUR"},
+        {"category": "obligation", "kind": "zahlung", "value": "Bitte überweisen Sie die Gesamtforderung von 49,99 EUR bis zum 04.12.2026", "date": "2026-12-04", "amount": 49.99, "currency": "EUR"}
+      ],
+      "keywords": ["Telvanto", "Mahnung|Zahlungserinnerung", "2026"]
+    },
+    {
+      "id": "steuerbescheid-implizit",
+      "facts": [
+        {"category": "universal", "kind": "aussteller", "value": "Finanzamt Mühlenfurt"},
+        {"category": "universal", "kind": "bescheiddatum", "value": "16.11.2026"},
+        {"category": "universal", "kind": "veranlagungsjahr", "value": "2025"},
+        {"category": "universal", "kind": "festgesetzte_einkommensteuer", "value": "7.948,00", "amount": 7948.00, "currency": "EUR"},
+        {"category": "obligation", "kind": "zahlung", "value": "Bitte zahlen Sie den Betrag von 318,00 EUR bis spätestens 21.12.2026", "date": "2026-12-21", "amount": 318.00, "currency": "EUR"},
+        {"category": "obligation", "kind": "einspruch", "value": "Der Einspruch ist innerhalb eines Monats nach Bekanntgabe dieses Bescheids einzulegen"}
+      ],
+      "keywords": ["Finanzamt", "bescheid", "2025"]
+    },
+    {
+      "id": "stadtwerke-jahresabrechnung",
+      "facts": [
+        {"category": "universal", "kind": "aussteller", "value": "Stadtwerke Mühlenfurt GmbH"},
+        {"category": "universal", "kind": "rechnungsdatum", "value": "06.02.2026"},
+        {"category": "identifier", "kind": "vertragskonto", "value": "400 123 456"},
+        {"category": "universal", "kind": "abrechnungszeitraum", "value": "01.01.2025 bis 31.12.2025"},
+        {"category": "universal", "kind": "nachzahlung", "value": "184,37", "amount": 184.37, "currency": "EUR"},
+        {"category": "universal", "kind": "naechster_abschlag", "value": "96,00", "amount": 96.00, "currency": "EUR"},
+        {"category": "obligation", "kind": "zahlung", "value": "Bitte überweisen Sie die Nachzahlung von 184,37 EUR bis zum 15.03.2026", "date": "2026-03-15", "amount": 184.37, "currency": "EUR"}
+      ],
+      "keywords": ["Stadtwerke Mühlenfurt", "abrechnung|Rechnung", "2025|2026"]
+    },
+    {
+      "id": "kuendigungsbestaetigung",
+      "facts": [
+        {"category": "universal", "kind": "absender", "value": "Vitalwerk Studio Mühlenfurt"},
+        {"category": "identifier", "kind": "mitgliedsnummer", "value": "MF-553017"},
+        {"category": "universal", "kind": "schreiben_datum", "value": "08.12.2026"},
+        {"category": "universal", "kind": "status", "value": "Kündigung bestätigt"},
+        {"category": "obligation", "kind": "ablauf", "value": "Ihre Mitgliedschaft endet fristgerecht zum 31.03.2027", "date": "2027-03-31"}
+      ],
+      "keywords": ["Vitalwerk", "Kündigung"]
+    },
+    {
+      "id": "gebuehrenbescheid",
+      "facts": [
+        {"category": "universal", "kind": "aussteller", "value": "Stadt Mühlenfurt"},
+        {"category": "identifier", "kind": "kassenzeichen", "value": "5.0417.220931.8"},
+        {"category": "universal", "kind": "bescheiddatum", "value": "30.11.2026"},
+        {"category": "universal", "kind": "gebuehrenjahr", "value": "2027"},
+        {"category": "universal", "kind": "jahresgebuehr", "value": "186,00", "amount": 186.00, "currency": "EUR"},
+        {"category": "universal", "kind": "gegenstand", "value": "Abfallgebühren"},
+        {"category": "obligation", "kind": "widerspruch", "value": "Gegen diesen Bescheid kann innerhalb eines Monats nach Bekanntgabe Widerspruch erhoben werden"}
+      ],
+      "keywords": ["Stadt Mühlenfurt", "Abfall", "bescheid", "2026|2027"]
+    },
+    {
+      "id": "en-hosting-invoice",
+      "lang": "en",
+      "facts": [
+        {"category": "universal", "kind": "issuer", "value": "Quillmoor Hosting Ltd"},
+        {"category": "identifier", "kind": "invoice_number", "value": "INV-2026-00442"},
+        {"category": "universal", "kind": "invoice_date", "value": "2026-11-03"},
+        {"category": "universal", "kind": "total", "value": "71.40", "amount": 71.40, "currency": "EUR"},
+        {"category": "obligation", "kind": "zahlung", "value": "please pay the total of EUR 71.40 by 2026-11-17", "date": "2026-11-17", "amount": 71.40, "currency": "EUR"}
+      ],
+      "keywords": ["Quillmoor Hosting", "Invoice", "2026"]
+    }
+  ]
+}

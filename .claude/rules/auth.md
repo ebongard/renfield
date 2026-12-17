@@ -94,6 +94,10 @@ and to the provider. A provider never invents a `state`; it only builds the URL 
   (all five auth deps). Keep the dual read: the Bearer path and the voice-server (`internal_auth.verify`) rely on it.
 - Issuers: `_set_auth_cookies` on login/refresh/change-password/sso-exchange, `_clear_auth_cookies` on logout; the JSON
   body stays. Refresh dual-reads (cookie → body). Rotation/reuse-detection/blacklist/`token_epoch` key on the JWT.
+- 🛑 Revocation store down = **503, never 401** (#1797): `is_blacklisted` RAISES `RevocationCheckUnavailable` (never returns
+  True/False on an error); a new caller rejects (fail closed) via `revocation_status_or_503`. `get_optional_user`
+  passes the 503 through (never "anonymous"); only `/auth/status` reads it as anonymous (`_status_user`). The SPA drops a session only
+  on 401/403/other 4xx (`isTransientAuthFailure`) — a 401 on an outage logged every user out.
 - `CSRFMiddleware` (`main.py`, inner of CORS): `X-CSRF-Token` == the `renfield_csrf` cookie, constant-time, enforced
   **ONLY on cookie-authed mutating requests**. A Bearer request (no auth cookie) is structurally immune → exempt; that
   covers first login, the refresh bootstrap and `/api/internal/*` (exempt by prefix).
@@ -108,8 +112,25 @@ Was hier zählt: `/auth/login` gibt für ein Konto mit `users.voice_second_facto
 **keine Token**, sondern ein Einmalticket — die Vorbedingungen dafür stehen NUR in
 `services/voice_factor_preconditions`, nie daneben im Login.
 
+## Ein Zug auf einem WebSocket braucht die Rechte seines Nutzers
+- Die Anmeldung am Handshake ist nur die Tür. Jeder Zug reicht `user_permissions` + `user_id` an den
+  `ActionExecutor` — 🛑 `None` heißt an jedem MCP- und internen Tor „kein Rechtemodell“, also alles erlaubt.
+- `/ws/device` reichte `None`. Jetzt (`device_handler._turn_identity`): Nutzer des Tokens mit den Rechten seiner
+  Rolle; ohne aktiven Nutzer läuft unter Auth KEIN Werkzeug (nicht `[]` + `user_id=None`).
+- 🛑 `[]` verweigert am MCP-Tor, aber NICHT überall: manche `internal.*`-Werkzeuge prüfen keine Rechte, und
+  `user_id=None` heißt beim Besitzer-Rückfall „erster Nutzer“. Ein gesperrter Nutzer las damit MEHR als vorher.
+- 🛑 Der Intent-Name ist Modellausgabe. Die Einstufung prüft ihn nicht, der `ActionExecutor` führt jedes
+  `internal.*` aus. Ein Pfad ohne Agent führt nur aus, was der Einstufung ANGEBOTEN wurde
+  (`intent_registry.is_offered`: Registry oder `mcp.*`) — Gerät, Satellit, REST-Chat, Altpfad im Chat.
+- Eine `session_id` aus einem Frame gehört zum Gerät des Sockets (`_owns_session`), sonst läuft fremde Sprache
+  unter der eigenen Identität.
+- Ein neuer Handler, der Werkzeuge ausführt, löst die Identität je ZUG auf, nicht je Verbindung.
+
 ## Tokens never in logs
 Bearer mode carries the (~90 s, ws-scoped) JWT as `/ws?token=`; uvicorn logs that URL (access line AND `WebSocket … [accepted]`,
 which `--no-access-log` leaves on). `utils/log_safety.install_uvicorn_url_redaction()` (in `main.py`) redacts credential
 params (add new ones to `SECRET_QUERY_PARAMS` AND the voice-server's pinned copy) on `uvicorn.access` + `uvicorn.error`, names percent-decoded first (`%74oken` authenticates too). Every nginx (frontend,
 `config/nginx*.conf`) logs the path cut off `$request_uri`, never `$request`/`$uri`. Gaps + detail: `docs/SECURITY.md`.
+
+## Query cache follows the identity (#1744)
+`AuthContext.applyUser` calls `queryClient.clear()` BEFORE `setUser` when the id moves away from a signed-in user (`clear()` tells no observer; in an effect a mounted query kept the old account's data). Every session end or swap goes through `applyUser`, never `setUser` directly.

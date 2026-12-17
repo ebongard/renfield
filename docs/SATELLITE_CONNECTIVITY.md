@@ -1,6 +1,6 @@
 # Satellite Connectivity & Robustness
 
-How a voice satellite (Pi Zero 2 W + ReSpeaker) connects to Renfield, the failure
+How a voice satellite (Pi Zero 2 W or Orange Pi, bare-metal) connects to Renfield, the failure
 modes that make it flaky, and the robustness knobs that let a blip self-heal
 instead of wedging.
 
@@ -17,8 +17,13 @@ backend  ha_glue/api/websocket/satellite_handler.py  (/ws/satellite)
   • SatelliteManager tracks live connections IN MEMORY (lost on a backend restart)
 ```
 
-There is no pre-registration: any satellite may connect and is registered fresh
-each time; the room row is created on first connect (`ROOMS_AUTO_CREATE_FROM_SATELLITE`).
+Each connection registers fresh; the room row is created on first connect
+(`ROOMS_AUTO_CREATE_FROM_SATELLITE`). With `SATELLITE_ENROLLMENT_ENABLED` the
+satellite must prove its per-satellite enrollment PSK (`satellite_enrollment_token`,
+minted with `bin/enroll_satellite.py`) — as the handshake credential
+(`sat.<satellite_id>.<secret>`) or in the `register` frame; once the fleet is
+enrolled the gate latches to enforcing (`SATELLITE_ENROLLMENT_AUTOFLIP_ENABLED`)
+and a satellite without a valid PSK is rejected.
 
 ## Failure modes (why it gets flaky)
 
@@ -35,7 +40,7 @@ each time; the room row is created on first connect (`ROOMS_AUTO_CREATE_FROM_SAT
    not known` for ~2-3s until Avahi's multicast cache warms, then resolve fine.
    The reconnect loop recovers from this (≥ v1.4.1) — see *In-process wedges*
    below for the strand bug where it didn't.
-   **In a separate VLAN (IoT, VLAN 90) mDNS never resolves at all** — multicast
+   **In a separate VLAN (IoT) mDNS never resolves at all** — multicast
    does not cross the VLAN boundary — and a DNS override on the router does not
    help either: `nsswitch.conf` has `files mdns4_minimal [NOTFOUND=return] dns`, so
    `.local` never reaches DNS. Set `server_static_ip` in the satellite's
@@ -76,7 +81,7 @@ satellite logs `BLE/Classic BT scan loop started` and `… known devices receive
   every satellite seeing the phone reported a constant synthetic `-50` → two
   satellites tied → the room flip-flopped. The satellite now reads a real RSSI
   via a short-lived ACL connection (`hcitool cc/rssi/dc` through passwordless
-  `sudo`, since the service runs as unprivileged `evdb`), **throttled** to once
+  `sudo`, since the service runs as an unprivileged service user), **throttled** to once
   per `ble.classic_rssi_interval` (default 300 s) — connecting every scan makes
   the phone stop answering `name` (presence drops to "absent"). Failed reads
   fall back to synthetic `-50`. Toggle with `ble.classic_rssi`.
@@ -151,7 +156,8 @@ Disable with `net_watchdog_enabled: false`.
 kubectl -n renfield logs deploy/backend --since=24h | grep -i "sat-<room>\|📡\|👋"
 # 2. Is the device even on the network? (read-only, safe)
 ping <satellite-ip>;  arp -n <satellite-ip>
-# 3. The device's own view (read-only):
+# 3. The device's own view (read-only; NOT on a Pi Zero — log reads over SSH can
+#    make it reboot; follow a voice turn in the backend + voice-server logs instead):
 ssh <pi> journalctl -u renfield-satellite -n 200 --no-pager
 #    grep: "Connecting to", "Registered successfully", "Reconnecting in",
 #          "timed out during opening handshake", "register ack not received"

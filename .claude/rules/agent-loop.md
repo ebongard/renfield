@@ -68,6 +68,11 @@ Loaded only when `agent_service.py`, `prompts/agent.yaml` or the chat handler is
 - 🛑 `AGENT_PRESELECT_PROMPT_DUMP` (dunkel) gibt den VOLLEN Prompt aus — eigener Schalter, nicht `LOG_LEVEL=DEBUG`:
   die Senke ist global und einstufig, ein DEBUG-Lauf schriebe auch gespeicherte Nachrichten mit. Der Prompt trägt
   die Nachricht ungekürzt.
+- 🛑 `AGENT_PROMPT_DUMP_DIR` + `AGENT_PROMPT_DUMP_SESSION_PREFIX` (#1793, `services/agent_prompt_dump.py`) schreiben
+  die VOLLE Anfrage jedes Agenten-LLM-Aufrufs in eine Datei, nie ins Protokoll. Jede Aufrufstelle baut EIN
+  kwargs-Dict und gibt dasselbe Objekt an `maybe_dump` und an `client.chat(**…)` — ein neuer Aufruf in der
+  Schleife bekommt beides, sonst fehlt er im Mitschnitt (`test_agent_prompt_dump_loop.py` zählt Dateien gegen
+  Aufrufe). Leeres Präfix = nichts.
 - 🛑 Ein `hint` darf kein fremdes Gebiet beanspruchen. In der Rolle `general` (`mcp_servers: null`,
   `internal_tools: null`, zugleich Rückfall des Routers) liegen ALLE Werkzeuge in einer Liste; ein Rollenzaun aus
   `agent_roles.yaml` greift dort nicht. Ein unbedingtes „<Wort> heißt immer X" zieht die Geschwister mit herein.
@@ -165,3 +170,42 @@ nicht mehr aus: Ergebnis `success=True` mit `background_job_already_started` aus
   `chat.error_llm_unreachable`, which names NO host: under auth every household member reads it. Agent loop and every
   `OllamaService` chat path go through it (`llm_failure_text`); an open LLM breaker answers `error_service_unavailable`
   in the chat language instead of "Fehler: Circuit Breaker aktiv".
+
+## Formtreue einer Antwort ist modellabhängig — was ein neueres Modell aufdeckte
+- **`{"actions": [...]}` ohne `action` wird weiter NACHGEFRAGT, und das ist Absicht (#1722).** Die Prompts lehren
+  die Form, aber der Parallelzweig hat die Riegel des Einzelpfads nicht (Hintergrundauftrag nur einmal,
+  `$blob:`-Auflösung, Schleifenerkennung). Wer die Form durchlässt, schaltet den Zweig erstmals wirklich ein.
+- **„…" mit ASCII-Schlusszeichen beendet den JSON-String zu früh.** `_parse_agent_json` setzt das Schlusszeichen
+  auf dem ROHTEXT um (einzeilig, höchstens 300 Zeichen), nicht nach `_fix_json_control_chars`: der zählt
+  Anführungszeichen und maskiert sonst die Umbrüche um einen Codeblock. 🛑 Als LETZTE Methode: früher eingereiht
+  ersetzt sie ein richtiges Ergebnis der Klammerzählung durch ein anderes.
+- **Der typisierte Planer hat einen eigenen Prompt** (`orchestrator_detect_prompt_typed`): Regeln und Beispiele in
+  der Objektform des Schemas. Array- und `null`-Beispiele neben einem Objektschema ergaben bei jedem Auftrag einen
+  leeren Plan. 🛑 Beide Planer-Prompts von Hand im Gleichschritt halten; ein Test vergleicht die Regeln 3–5.
+- Vor einem Modellwechsel messen: `bin/measure-*.py` und `bin/run_*_eval.py` (Fälle synthetisch, unter `bin/`).
+
+## Der Parallelzweig trägt dieselben Riegel wie der Einzelpfad (#1722)
+- `{"actions": [...]}` hat absichtlich kein `action` auf oberster Ebene; `_is_parallel_shape` nimmt die Form vom
+  „missing action"-Retry aus. 🛑 Wer dort etwas öffnet, schaltet den Zweig ein — vorher lief er nur, wenn eine
+  Antwort `action` UND `actions` trug.
+- Ein neuer Riegel im Einzelpfad gehört auch in den Parallelzweig. Geteilt sind `_prepare_tool_call` (Anhänge,
+  `$blob:`), `_summarize_tool_result` (Dateien in den Blob-Speicher, je Aufruf ein eigener Schlüssel) und
+  `_tool_error_result`. Die Schleifenriegel zählen je SCHRITT (`count_tool_steps`); leer ist ein Werkzeug in
+  einem Schritt nur, wenn ALLE seine Aufrufe leer waren.
+- EIN Wiederholungsriegel für beide Pfade: `looping_tool` — derselbe Aufruf in JEDEM der letzten drei Schritte.
+  Ein Vergleich je Aufruf übersah `[A, B]` dreimal (endet auf `B, A, B`), einer je Schritt den Wechsel
+  `A`, `[A, B]`, `A`.
+- 🛑 Hintergrundjob: das Geschwister in derselben Liste läuft nicht, übernimmt aber den AUSGANG des ersten Starts.
+  Ein vorab gemeldetes „läuft bereits" nach gescheitertem Start sperrte den Scan für den ganzen Zug.
+- 🛑 `AGENT_MAX_PARALLEL_CALLS` (5): eine längere Liste führt NICHTS aus. Derselbe Aufruf zweimal in einer Liste
+  ist ein Aufruf. Ohne beides fächert EINE Antwort beliebig viele Mails oder Ansagen auf.
+- Schritte stehen in `context.steps` als Aufruf/Ergebnis-PAARE, auch wenn erst alle Aufrufe hinausgehen:
+  `ToolOutcomeService.record_from_steps` paart einen Aufruf mit dem Schritt danach.
+- Ein Eintrag läuft als Einzelaufruf; Unbekanntes wird beim Namen bzw. nach FORM gemeldet (nie der Inhalt eines
+  Eintrags); eine eingewickelte `final_answer` ist die Antwort; `action` auf oberster Ebene gilt, wenn in der
+  Liste nichts lauffähig ist. Parameter, die kein Objekt sind, führen das Werkzeug NICHT mit Vorgaben aus.
+- Vorschau (`action_required`) im Parallelschritt: JEDE Vorschau des Schritts wird wörtlich gezeigt (jede hat
+  eine offene Anfrage hinterlassen), eine Bestätigungskarte. Was die Geschwister ergaben, steht davor — in einer
+  Liste ist kein Eintrag Mittel für einen anderen, und der Zug endet hier. Die Vorschau selbst geht nie durchs Modell.
+- 🛑 `abort_reason` steht am `error`-Schritt des Abbruchs. `chat_handler._note_agent_step` liest ihn von JEDEM
+  Schritt; nur an `tool_result` gelesen, griff die Ausnahme aus #1426 nie.

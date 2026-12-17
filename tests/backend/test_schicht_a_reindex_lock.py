@@ -558,3 +558,312 @@ async def test_reindex_with_llm_error_heals_duplicates_left_by_a_crash_before_th
     rows = {r[3]: r for r in await _fact_rows(pg_async_engine, did)}
     assert sorted(rows) == ["114/5876/5298", "Rechnung"]
     assert rows["114/5876/5298"] == new_row   # the surviving row is kept, not rewritten
+
+
+# ============================================================================
+# A long text read in windows, of which some FAILED (llm_extraction_partial)
+# ============================================================================
+# The result then holds real LLM facts — those of the windows that answered —
+# but not all of them. A first extraction has nothing better and stores them; a
+# re-extraction must not replace a complete prior set by an incomplete one. And
+# the document that was not fully read is named in the log, counts only.
+
+
+def _windowed_partial(*, with_identifier: bool = True) -> SchichtAResult:
+    """extract() after 1 of 3 windows failed: the deterministic identifier (it
+    runs over the whole text) plus the LLM fact of a window that answered."""
+    facts = [ExtractedFact(category="identifier", kind="kundennummer", value="K-77",
+                           normalized_value="K-77", source="llm")]
+    if with_identifier:
+        facts.insert(0, _two_facts().facts[0])
+    return SchichtAResult(facts=facts, error="llm_extraction_partial",
+                          windows=3, failed_windows=1, chars=30_000)
+
+
+@pytest.mark.postgres
+@pytest.mark.asyncio
+async def test_first_extraction_with_a_failed_window_stores_the_facts_in_hand(
+    pg_async_engine, _patch_extractor, _wire_session, monkeypatch
+):
+    from unittest.mock import patch
+
+    from services import schicht_a_extractor as mod
+
+    monkeypatch.setattr(mod.SchichtAExtractor, "extract",
+                        AsyncMock(return_value=_windowed_partial()))
+    uid, did = await _seed_user_and_doc(pg_async_engine)
+
+    with patch("services.schicht_a_extractor.logger") as mock_logger:
+        await schicht_a_post_document_ingest_hook([], document_id=did, user_id=uid,
+                                                  field_text="some field text")
+
+    assert await _fact_values(pg_async_engine, did) == ["114/5876/5293", "K-77"]
+    msg = _warnings(mock_logger)
+    assert (
+        f"doc {did} NOT fully read (llm_extraction_partial): 1 of 3 window(s) failed; "
+        f"2 fact(s) from the windows that answered"
+    ) in msg
+    assert "K-77" not in msg and "some field text" not in msg   # counts only
+
+
+@pytest.mark.postgres
+@pytest.mark.asyncio
+async def test_reindex_with_a_failed_window_keeps_the_prior_llm_facts_title_and_date(
+    pg_async_engine, _patch_extractor, _wire_session, monkeypatch
+):
+    from unittest.mock import patch
+
+    uid, did = await _ingest_full_set(pg_async_engine, monkeypatch)
+    await _set_document_date(pg_async_engine, did, dt.date(2026, 2, 1))
+    before = await _doc_title_and_date(pg_async_engine, did)
+    rows_before = await _fact_rows(pg_async_engine, did)
+    assert before == ("Rechnung Stadtwerke", dt.date(2026, 2, 1))
+
+    with patch("services.schicht_a_extractor.logger") as mock_logger:
+        title = await _reindex_with(pg_async_engine, monkeypatch, uid, did, _windowed_partial())
+
+    # The incomplete LLM set (K-77) did NOT replace the prior one (Rechnung);
+    # the unchanged identifier kept its row.
+    assert await _fact_rows(pg_async_engine, did) == rows_before
+    assert await _doc_title_and_date(pg_async_engine, did) == before
+    title.assert_not_awaited()
+    msg = _warnings(mock_logger)
+    assert f"doc {did} NOT fully read (llm_extraction_partial): 1 of 3 window(s) failed" in msg
+    assert (
+        f"doc {did} re-extraction incomplete; kept 1 LLM fact(s), title and "
+        f"document date; deterministic facts: 1 kept, 0 added, 0 removed"
+    ) in msg
+    assert "K-77" not in msg and "some field text" not in msg
+
+
+@pytest.mark.postgres
+@pytest.mark.asyncio
+async def test_reindex_with_a_failed_window_and_no_identifier_keeps_everything(
+    pg_async_engine, _patch_extractor, _wire_session, monkeypatch
+):
+    uid, did = await _ingest_full_set(pg_async_engine, monkeypatch)
+    before = await _doc_title_and_date(pg_async_engine, did)
+    rows_before = await _fact_rows(pg_async_engine, did)
+
+    title = await _reindex_with(pg_async_engine, monkeypatch, uid, did,
+                                _windowed_partial(with_identifier=False))
+
+    assert await _fact_rows(pg_async_engine, did) == rows_before
+    assert await _doc_title_and_date(pg_async_engine, did) == before
+    title.assert_not_awaited()
+
+
+@pytest.mark.postgres
+@pytest.mark.asyncio
+async def test_reindex_with_every_window_answering_replaces_the_facts(
+    pg_async_engine, _patch_extractor, _wire_session, monkeypatch
+):
+    """Negative control for the two tests above: the same windowed result
+    WITHOUT a failed window is a complete set and replaces the prior one — and
+    logs no 'NOT fully read'."""
+    from unittest.mock import patch
+
+    uid, did = await _ingest_full_set(pg_async_engine, monkeypatch)
+    complete = _windowed_partial()
+    complete.error, complete.failed_windows = None, 0
+
+    with patch("services.schicht_a_extractor.logger") as mock_logger:
+        await _reindex_with(pg_async_engine, monkeypatch, uid, did, complete)
+
+    assert await _fact_values(pg_async_engine, did) == ["114/5876/5293", "K-77"]
+    assert "NOT fully read" not in _warnings(mock_logger)
+
+
+@pytest.mark.postgres
+@pytest.mark.asyncio
+async def test_a_long_text_has_no_window_bound_and_no_not_read_warning(
+    pg_async_engine, _patch_extractor, _wire_session, monkeypatch
+):
+    """Every window is read (no bound on the number of windows): a text of
+    20 windows that all answered is stored and logs no 'NOT fully read'."""
+    from unittest.mock import patch
+
+    from services import schicht_a_extractor as mod
+
+    long_read = _two_facts()
+    long_read.windows, long_read.chars = 20, 240_000
+    monkeypatch.setattr(mod.SchichtAExtractor, "extract", AsyncMock(return_value=long_read))
+    uid, did = await _seed_user_and_doc(pg_async_engine)
+
+    with patch("services.schicht_a_extractor.logger") as mock_logger:
+        await schicht_a_post_document_ingest_hook([], document_id=did, user_id=uid,
+                                                  field_text="some field text")
+
+    assert await _count_facts(pg_async_engine, did) == 2
+    assert "NOT fully read" not in _warnings(mock_logger)
+
+
+# ============================================================================
+# No session is held while the model reads the document (review #1, #1742)
+# ============================================================================
+# An extraction takes minutes; a session open across it is a connection idle in
+# a transaction for that long. The hook reads what it needs, gives the session
+# back, and opens a fresh one for the storage -- where the document may be gone.
+
+
+def _counting_sessions(engine):
+    """An AsyncSessionLocal stand-in that counts the sessions open right now."""
+    maker = async_sessionmaker(engine, expire_on_commit=False)
+    state = {"open": 0}
+
+    class _Counted:
+        async def __aenter__(self):
+            self._s = maker()
+            state["open"] += 1
+            return await self._s.__aenter__()
+
+        async def __aexit__(self, *exc):
+            state["open"] -= 1
+            return await self._s.__aexit__(*exc)
+
+    return (lambda: _Counted()), state
+
+
+@pytest.mark.postgres
+@pytest.mark.asyncio
+async def test_no_session_is_open_while_the_extraction_runs(
+    pg_async_engine, _patch_extractor, monkeypatch
+):
+    import services.database as db_mod
+    from services import schicht_a_extractor as mod
+
+    factory, state = _counting_sessions(pg_async_engine)
+    monkeypatch.setattr(db_mod, "AsyncSessionLocal", factory)
+    seen: list[int] = []
+
+    async def _extract(self, text, lang=None, pages=None):
+        seen.append(state["open"])
+        return _two_facts()
+
+    monkeypatch.setattr(mod.SchichtAExtractor, "extract", _extract)
+    uid, did = await _seed_user_and_doc(pg_async_engine)
+    await schicht_a_post_document_ingest_hook([], document_id=did, user_id=uid,
+                                              field_text="some field text")
+    assert seen == [0]
+    assert await _count_facts(pg_async_engine, did) == 2  # still stored
+    assert state["open"] == 0
+
+
+@pytest.mark.postgres
+@pytest.mark.asyncio
+async def test_document_deleted_during_the_extraction_stores_nothing(
+    pg_async_engine, _patch_extractor, _wire_session, monkeypatch
+):
+    from services import schicht_a_extractor as mod
+
+    uid, did = await _seed_user_and_doc(pg_async_engine)
+
+    async def _extract(self, text_, lang=None, pages=None):
+        async with pg_async_engine.begin() as conn:
+            await conn.execute(text("DELETE FROM documents WHERE id = :d"), {"d": did})
+        return _two_facts()
+
+    monkeypatch.setattr(mod.SchichtAExtractor, "extract", _extract)
+    before = mod.HOOK_COUNTERS["document_deleted_during_extraction"]
+    await schicht_a_post_document_ingest_hook([], document_id=did, user_id=uid,
+                                              field_text="some field text")
+    assert mod.HOOK_COUNTERS["document_deleted_during_extraction"] == before + 1
+    assert await _count_facts(pg_async_engine, did) == 0
+    async with pg_async_engine.connect() as conn:
+        orphans = (await conn.execute(text(
+            "SELECT count(*) FROM atoms WHERE atom_type = 'document_fact' "
+            "AND owner_user_id = :u"), {"u": uid})).scalar()
+    assert orphans == 0
+
+
+# ============================================================================
+# One unstorable fact no longer loses the document's whole set (#1742 review)
+# ============================================================================
+
+
+@pytest.mark.postgres
+@pytest.mark.asyncio
+async def test_an_iban_like_amount_keeps_every_fact(
+    pg_async_engine, _patch_extractor, _wire_session, monkeypatch
+):
+    """Numeric(14,2) on real Postgres refuses an IBAN read as an amount; before,
+    that one fact failed the flush and the document kept NO facts."""
+    from decimal import Decimal
+
+    from services import schicht_a_extractor as mod
+
+    result = _two_facts()
+    result.facts.append(ExtractedFact(
+        category="universal", kind="total", value="DE89 3704 0044 0532 0130 00",
+        amount_value=Decimal("89370400440532013000"), amount_currency="EUR", source="llm",
+    ))
+    monkeypatch.setattr(mod.SchichtAExtractor, "extract", AsyncMock(return_value=result))
+    before = mod.HOOK_COUNTERS["amount_out_of_range"]
+    uid, did = await _seed_user_and_doc(pg_async_engine)
+    await schicht_a_post_document_ingest_hook([], document_id=did, user_id=uid,
+                                              field_text="some field text")
+    assert await _count_facts(pg_async_engine, did) == 3
+    assert mod.HOOK_COUNTERS["amount_out_of_range"] == before + 1
+    async with pg_async_engine.connect() as conn:
+        row = (await conn.execute(text(
+            "SELECT amount_value, amount_currency FROM document_facts "
+            "WHERE document_id = :d AND kind = 'total'"), {"d": did})).one()
+    assert row.amount_value is None and row.amount_currency == "EUR"
+
+
+# ============================================================================
+# Tier comes from the document as it is when the facts are stored (#1742 review)
+# ============================================================================
+
+
+@pytest.mark.postgres
+@pytest.mark.asyncio
+async def test_a_document_made_private_during_the_extraction_gets_private_facts(
+    pg_async_engine, _patch_extractor, _wire_session, monkeypatch
+):
+    """The extraction runs minutes with no session open; the owner may narrow
+    the document meanwhile. Its facts must not be stored at the old, wider tier."""
+    from services import schicht_a_extractor as mod
+
+    uid, did = await _seed_user_and_doc(pg_async_engine, tier=3)
+
+    async def _extract(self, text_, lang=None, pages=None):
+        async with pg_async_engine.begin() as conn:
+            await conn.execute(text("UPDATE documents SET circle_tier = 0 WHERE id = :d"), {"d": did})
+        return _two_facts()
+
+    monkeypatch.setattr(mod.SchichtAExtractor, "extract", _extract)
+    await schicht_a_post_document_ingest_hook([], document_id=did, user_id=uid,
+                                              field_text="some field text")
+    async with pg_async_engine.connect() as conn:
+        fact_tiers = (await conn.execute(text(
+            "SELECT circle_tier FROM document_facts WHERE document_id = :d"), {"d": did})).scalars().all()
+    assert len(fact_tiers) == 2 and set(fact_tiers) == {0}
+
+
+@pytest.mark.postgres
+@pytest.mark.asyncio
+async def test_a_nul_in_a_fact_keeps_every_fact(
+    pg_async_engine, _patch_extractor, _wire_session, monkeypatch
+):
+    """Postgres refuses NUL in text; before, that one fact failed the flush and
+    the document kept NO facts."""
+    from services import schicht_a_extractor as mod
+
+    result = _two_facts()
+    result.facts.append(ExtractedFact(
+        category="universal", kind="issuer", value="Stadt\x00werke", excerpt="Stadt\x00werke GmbH",
+        source="llm",
+    ))
+    monkeypatch.setattr(mod.SchichtAExtractor, "extract", AsyncMock(return_value=result))
+    before = mod.HOOK_COUNTERS["nul_stripped"]
+    uid, did = await _seed_user_and_doc(pg_async_engine)
+    await schicht_a_post_document_ingest_hook([], document_id=did, user_id=uid,
+                                              field_text="some field text")
+    assert await _count_facts(pg_async_engine, did) == 3
+    assert mod.HOOK_COUNTERS["nul_stripped"] == before + 1
+    async with pg_async_engine.connect() as conn:
+        row = (await conn.execute(text(
+            "SELECT value, excerpt FROM document_facts WHERE document_id = :d AND kind = 'issuer'"),
+            {"d": did})).one()
+    assert row.value == "Stadtwerke" and row.excerpt == "Stadtwerke GmbH"

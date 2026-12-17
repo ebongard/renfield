@@ -18,6 +18,7 @@ from services.circle_sql import conversations_circles_filter
 from services.conversation_service import ConversationService, prompt_asker, record_asker
 from services.database import get_db
 from services.input_guard import detect_injection
+from services.intent_registry import intent_registry
 from services.ollama_service import OllamaService
 from utils.config import settings
 from utils.log_safety import error_text_without_content, frames_without_content, logged_content
@@ -339,6 +340,10 @@ async def send_message(
                 intent = intent_candidate
                 intent_used = intent_candidate
                 break
+
+            if not intent_registry.is_offered(intent_name):
+                logger.warning("🔒 Classified intent was not offered to the classifier — not executed")
+                continue
 
             executor = ActionExecutor(mcp_manager=mcp_mgr, session_id=session_id)
             candidate_result = await executor.execute(

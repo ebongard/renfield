@@ -1,5 +1,10 @@
 # Plan: MCP Permission System (Hybrid: Konvention + YAML)
 
+> **Stand 2026-12-08:** umgesetzt. Abweichend vom Plan prüft `execute_tool()` anhand von `user_permissions`
+> (`None` = kein Rechtemodell), nicht anhand von `user_id`; die Standardrollen tragen Admin `mcp.*`, Familie `mcp.*`,
+> Gast keine MCP-Permission (`models/permissions.py::DEFAULT_ROLES`). Aktuelle Beschreibung:
+> [ACCESS_CONTROL.md → MCP Tool Permissions](ACCESS_CONTROL.md#mcp-tool-permissions).
+
 ## Context
 
 Renfield hat aktuell **keine Permission-Kontrolle für MCP-Tools**. Jeder authentifizierte User kann jedes Tool jedes verbundenen MCP-Servers aufrufen. Die Core-Permissions (kb, ha, cam, etc.) sind als Python Enum hardcoded — das skaliert nicht für MCP-Integrationen, da jeder neue Server eine Code-Änderung + Deploy erfordert.

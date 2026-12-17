@@ -1,5 +1,8 @@
 # Voicemail transcript — the text of a message in the notification
 
+**Status (2026-12-08):** steps 1–3 built (§10a); the Renfield job (`services/voicemail_transcript.py`) is dark by default
+(`VOICEMAIL_TRANSCRIPT_ENABLED=false`) and on in the household (`k8s/configmap.yaml`).
+
 Status: DRAFT 2026-11-26, architect-reviewed the same day (§11). Issue #1669. Built: step 1 (voice-server `embed=false`, 0.3.13), step 2 (gateway `GET /v1/recordings`, live 2026-11-27), step 3 (Renfield job + loop, dark). Follows the telephony gateway (#1650) and the caller lookup (#1240, `caller-lookup.md`).
 Gateway side lives in the private `telefonie` repo (`docs/plan.md` Phase 2b: "Abruf der Audiodatei über den Kanal
 (Renfield holt, LAN → DMZ) folgt mit dem Transkript (Whisper) als eigener Schritt").

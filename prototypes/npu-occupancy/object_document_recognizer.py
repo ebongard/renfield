@@ -107,7 +107,7 @@ class ObjectDocumentRecognizer:
 # ── Present-to-camera → authoritative cluster ingest ──────────────────────────
 # The NPU triages; the CLUSTER extracts. When a document is presented and confirmed,
 # capture a HIGH-RES frame and push it through the EXISTING folder-ingest bridge — the
-# same path as `internal.ingest_file` / `POST /api/folder-ingest/document` — so Docling +
+# same path as `POST /api/folder-ingest/document` — so Docling +
 # Schicht-A do the real work (dedup / owner+tier / Paperless filing identical). No new
 # extraction stack; the camera just becomes another ingest source.
 async def route_document_to_cluster(jpeg: bytes, *, source_room: str, backend, doc_hint: str | None):

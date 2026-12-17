@@ -1,34 +1,52 @@
-"""Tests for the JWT revocation blacklist — fail-closed behavior (#698)."""
+"""Tests for the JWT revocation blacklist — fail-closed behavior (#698, #1797).
+
+An unreachable store must never let a token through (#698) and must never report
+it as revoked either (#1797): ``is_blacklisted`` raises ``RevocationCheckUnavailable``
+so callers reject with "cannot verify right now" instead of "session over".
+"""
 import pytest
 
-from services.token_blacklist import TokenBlacklist
+from services.token_blacklist import RevocationCheckUnavailable, TokenBlacklist
+
+
+class _Redis:
+    def __init__(self, exists_result=None, error=None):
+        self._exists_result = exists_result
+        self._error = error
+
+    async def exists(self, *_a, **_k):
+        if self._error:
+            raise self._error
+        return self._exists_result
 
 
 class TestTokenBlacklistFailClosed:
     """The revocation check must FAIL CLOSED when the store is unreachable."""
 
     @pytest.mark.unit
-    async def test_is_blacklisted_fails_closed_on_store_error(self, monkeypatch):
-        """#698: if Redis is unreachable we cannot prove the token is NOT
-        revoked, so treat it as revoked (deny) rather than honor an
-        unverifiable token."""
+    async def test_store_unreachable_raises_unavailable(self, monkeypatch):
+        """#698 + #1797: no client → neither "valid" (False) nor "revoked" (True)."""
         tb = TokenBlacklist()
 
         def _boom():
             raise ConnectionError("redis unreachable")
 
         monkeypatch.setattr(tb, "_get_redis", _boom)
-        assert await tb.is_blacklisted("any-jti") is True
+        with pytest.raises(RevocationCheckUnavailable):
+            await tb.is_blacklisted("any-jti")
 
     @pytest.mark.unit
-    async def test_is_blacklisted_error_on_exists_fails_closed(self, monkeypatch):
-        """Same fail-closed guarantee when the connection is created but the
-        query itself raises (e.g. mid-request Redis drop)."""
-
-        class _Redis:
-            async def exists(self, *_a, **_k):
-                raise ConnectionError("dropped mid-query")
-
+    async def test_error_on_exists_raises_unavailable(self, monkeypatch):
+        """Same when the query itself fails (mid-request Redis drop, timeout)."""
         tb = TokenBlacklist()
-        monkeypatch.setattr(tb, "_get_redis", lambda: _Redis())
-        assert await tb.is_blacklisted("any-jti") is True
+        monkeypatch.setattr(tb, "_get_redis", lambda: _Redis(error=TimeoutError("timed out")))
+        with pytest.raises(RevocationCheckUnavailable):
+            await tb.is_blacklisted("any-jti")
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize(("exists_result", "expected"), [(1, True), (0, False)])
+    async def test_reachable_store_answers_revoked_or_not(self, monkeypatch, exists_result, expected):
+        """Negative control: a reachable store still answers plainly."""
+        tb = TokenBlacklist()
+        monkeypatch.setattr(tb, "_get_redis", lambda: _Redis(exists_result=exists_result))
+        assert await tb.is_blacklisted("any-jti") is expected

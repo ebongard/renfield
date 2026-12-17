@@ -608,7 +608,9 @@ class TestWebSocketGauge:
         metrics_module.setup_metrics(app)
 
         assert app.user_middleware == []
-        assert all(getattr(route, "path", None) != "/metrics" for route in app.routes)
+        from utils.route_table import route_is_mounted
+
+        assert not route_is_mounted(app, "/metrics")
 
     def test_every_websocket_route_of_the_backend_has_a_type(self):
         """A route missing from WEBSOCKET_TYPES would be lumped into `other`."""

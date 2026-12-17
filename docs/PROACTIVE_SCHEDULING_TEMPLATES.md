@@ -29,10 +29,12 @@ curl -X POST http://localhost:8000/api/notifications/token \
 | `event_type` | string | yes | Event identifier (e.g. `scheduled.briefing`) |
 | `title` | string | yes | Notification title |
 | `message` | string | yes | Notification body |
-| `urgency` | string | no | `critical`, `info` (default), `low`, or `auto` (LLM classifies) |
+| `urgency` | string | no | `critical`, `info` (default), `low`; `auto` is accepted but becomes `info` for webhook notifications (LLM classification is reserved for server-vouched technical alerts, BL-0424) |
 | `room` | string | no | Target room name (e.g. `Wohnzimmer`) |
 | `tts` | bool | no | Override TTS setting (default from `PROACTIVE_TTS_DEFAULT`) |
 | `data` | object | no | Arbitrary metadata |
+| `privacy` | string | no | `public` (default), `personal`, `confidential` — visibility and spoken delivery |
+| `target_user_id` | int | no | Recipient (empty = addressed to nobody) |
 | `enrich` | bool | no | Accepted but **inert for webhook notifications** since BL-0424: LLM rephrasing runs only for server-vouched technical alerts (`ops_alert`), never for caller-supplied text. Compose the final wording in your workflow. |
 
 ---

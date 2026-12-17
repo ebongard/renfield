@@ -2,49 +2,53 @@
 paths:
   - "src/backend/services/obligation_*.py"
 ---
-# Obligations — deadline notifier, weekly digest, calendar sync
+# Obligations — deadline notifier, weekly digest, calendar sync (invariants and traps)
+Long form + history: `docs/SECOND_BRAIN.md` (notifier, digest, bundling), `docs/OBLIGATION_CALENDAR_SYNC.md`
+(calendar runbook), plugin contract `docs/PLUGIN_UI.md`, routes/pages `docs/CIRCLES.md`.
 
-Loaded only when an `obligation_*` service is read. Long form: `docs/OBLIGATION_CALENDAR_SYNC.md` (calendar runbook),
-`docs/SECOND_BRAIN.md` (notifier + digest background), routes/pages in `docs/CIRCLES.md`.
+## All three jobs
+- Obligations ARE the scheduling source of truth (`document_facts`, `category='obligation'`) — no `Reminder` rows,
+  no chat-reminder loop. The only other source is what plugins RETURN.
+- Per-user, idempotent, restart-safe, per-user advisory lock (notifier `0x4F42`, digest `0x4F44`, calendar
+  `0x4F43`); Scheduled-Task built-ins, `run_at_boot`, gate re-asserted IN the handler.
+- Dark flags: `OBLIGATION_NOTIFIER_ENABLED` / `OBLIGATION_DIGEST_ENABLED` each also need `PROACTIVE_ENABLED`;
+  `OBLIGATION_CALENDAR_SYNC_ENABLED` needs the Calendar MCP.
 
-## Invariants
-- **Obligations ARE the scheduling source of truth**: dated `document_facts` rows with `category='obligation'`. No
-  `Reminder` rows, no reuse of the chat-reminder loop.
-- All three jobs are per-user, idempotent, restart-safe and hold a per-user advisory lock: notifier `0x4F42`, digest
-  `0x4F44`, calendar `0x4F43`. They run as Scheduled-Task built-ins (`obligation_deadline_notifier`,
-  `obligation_digest`, `obligation_calendar_sync`), `run_at_boot`, and **re-assert their gate in-handler**.
-- Flags — all dark: `OBLIGATION_NOTIFIER_ENABLED` and `OBLIGATION_DIGEST_ENABLED` each ALSO need
-  `PROACTIVE_ENABLED`; `OBLIGATION_CALENDAR_SYNC_ENABLED` needs the Calendar MCP.
+## Deadline notifier — `obligation_deadline_notifier.py`
+- `current_milestone` returns the SINGLE current bucket (`14d`/`7d`/`3d`/`1d`/`due`/`overdue`) — no back-fire on
+  first enable. Each fires once, ledger `obligation_acknowledgements` `(fact, user, milestone)` UNIQUE.
+- The ledger's `"confirmed"` milestone IS the Bestätigt store and stops further milestones.
+- Legal-gate kinds: notified, flagged human-gated (`/brain/review`), NEVER auto-acted.
+- Window `[today − OBLIGATION_NOTIFIER_OVERDUE_GRACE_DAYS, today + 14d]`; `process_webhook(target_user_id,
+  privacy="personal")` — delivery presence-gates WS push AND TTS, fail-closed.
+- 🛑 Notifier (both passes) AND digest send `dedup=False`: ledger / week marker + lock are the dedup. The remaining
+  `ValueError` (user's feedback suppression) is recorded as handled, not retried.
 
-## Deadline notifier — `services/obligation_deadline_notifier.py`
-- `current_milestone(days_until)` returns the **SINGLE current** lead-time bucket
-  (`14d`/`7d`/`3d`/`1d`/`due`/`overdue`), so first-enable cannot back-fire every milestone already crossed.
-- Each milestone fires once and is recorded in the `obligation_acknowledgements` ledger —
-  `(document_fact_id, user_id, milestone)` UNIQUE — so a pod restart never re-fires (the missed-deadline safety
-  property).
-- The ledger's `"confirmed"` milestone IS the per-user Bestätigt store; a confirmed ack also suppresses that owner's
-  further milestones.
-- Legal-gate kinds are notified but flagged human-gated (message → `/brain/review`) — **never auto-acted**.
-- Scan window `[today − OBLIGATION_NOTIFIER_OVERDUE_GRACE_DAYS, today + 14d]`; owner-targeted.
-- Delivery: `NotificationService.process_webhook(target_user_id, privacy="personal")`. `ha_deliver_notification`
-  presence-gates **BOTH the WS push and TTS** for non-public notifications, fail-closed — a personal reminder never
-  fans out to all household devices.
-- `NotificationService._compute_dedup_key` includes `target_user_id`, so two members' identical per-user
-  notifications are not cross-deduped.
+## Weekly digest — `obligation_digest.py` (the floor under the notifier)
+- Once per ISO week ONE summary per owner of every open obligation, NO lower date bound. Dedup: `(user,
+  period_key)` in `obligation_digest_log`, never the TTL-reaped `notifications` row. ISO week in the title (two
+  weeks' digests stay apart).
 
-## Weekly digest — `services/obligation_digest.py` (the safety floor UNDER the notifier)
-- Once per ISO week ONE summary per owner of every OPEN obligation with **no lower date bound** — it catches a
-  late-extracted / very-overdue deadline the notifier's grace window missed. It cannot catch *never-extracted*.
-- Deduped by a `(user, period_key)` row in its own table `obligation_digest_log` — NOT the TTL-reaped `notifications`
-  row. The ISO week is in the title so two weeks' digests stay content-distinct.
+## Bundled per document — `obligation_bundles.py` (#1742)
+- ONE reminder per document and scan; ledger stays per obligation. Names the next `NAMED_PER_DOCUMENT` (3), then
+  "und N weitere Fristen in <name>" — display only, the content-free payload carries ALL ids. ≤3 read as before; one =
+  old message + payload byte-identical. TTS: `tts_message` (transient, never stored). Bell link from payload ids only.
+- Digest: ONE entry per document, same shape; `_MAX_LISTED` counts entries.
+- Calendar: an AUTO-INGESTED document (`AUTO_INGEST_SQL`: `folder_ingest` source or an `ingested` — never `duplicate` — `email_ingest_log` row for it or
+  its split parent — email ingest sets no source) gets ONE event on its earliest open deadline's ledger row; the
+  next takes over. Self-uploads: one event per obligation.
 
-## Calendar auto-push — `services/obligation_calendar_sync.py`
-- Per-user opt-in via `obligation_calendar_pref` (no pref → no sync; `GET/PUT /api/atoms/obligations/calendar-pref`;
-  clearing tears the user's events down FIRST).
-- Stateless reconciler: diffs open obligations against the `obligation_calendar_events` ledger (fact→event_id) and
-  create/update/deletes via `mcp.calendar.{create,update,delete}_event`, owner-scoped, op-capped.
-- Ledger FK is `ON DELETE SET NULL`: a purged fact orphans the row (event_id kept) so the next pass deletes the event.
-- Not-found-on-delete counts as done; MCP failures retry. Events are timed at `obligation_calendar_event_hour`
-  (the MCP has no all-day events; the `.ics` export is all-day — a different path).
-- Known: an **at-least-once duplicate window** on a crash between create and ledger-commit (no MCP idempotency key;
-  P2 in `TODOS.md`).
+## Plugin obligations — `obligation_plugin_sources.py` (#1748)
+- `collect_obligations(user_id, today)` → the complete open set; NOTHING stored; no handler = byte-identical
+  (`plugin_obligations_registered()` gates everything new). Owner-scoped, no circle filter.
+- Register ONLY via `register_obligation_source`; ask ONLY through `PluginObligationCollector`, never `run_hooks`.
+- Notifier: own pass AFTER all document passes, ledger `obligation_plugin_reminders`, `dedup=False`. Delete a
+  vanished item's rows ONLY for a source in `Collected.answered_sources`.
+- Commit the session BEFORE asking a handler. Calendar auto-push does NOT take plugin items.
+
+## Calendar auto-push — `obligation_calendar_sync.py`
+- Opt-in per user (`obligation_calendar_pref`); clearing tears the events down FIRST.
+- Stateless reconciler over `obligation_calendar_events` (fact → event_id), owner-scoped, op-capped. FK `ON DELETE
+  SET NULL`: a purged fact's orphan row makes the next pass delete the event. Not-found-on-delete = done.
+- MCP failures retry next pass: a failed create writes NO ledger row, a failed delete KEEPS the row.
+- Known: at-least-once duplicate on a crash between create and ledger commit (no MCP idempotency key).

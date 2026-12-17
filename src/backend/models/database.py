@@ -2748,6 +2748,70 @@ class KgMergeProposal(Base):
     winner = relationship("KGEntity", foreign_keys=[winner_entity_id])
 
 
+# kg_description_proposals.status. A closed row (anything but pending) never
+# carries the proposed text any more.
+KG_DESCRIPTION_PROPOSAL_PENDING = "pending"
+KG_DESCRIPTION_PROPOSAL_APPROVED = "approved"
+KG_DESCRIPTION_PROPOSAL_REJECTED = "rejected"
+KG_DESCRIPTION_PROPOSAL_SUPERSEDED = "superseded"
+KG_DESCRIPTION_SOURCE_TURN = "turn"
+KG_DESCRIPTION_SOURCE_DOCUMENT = "document"
+
+
+class KgDescriptionProposal(Base):
+    """A description / extra types a private source suggested for a shared entity (#1753).
+
+    ``resolve_entity`` does not put content from a source onto an entity that is
+    readable more widely than the source (#1747). The candidate lands here
+    instead, visible to the OWNER OF THE SOURCE only, who approves (optionally
+    edited) or rejects it on /brain/review.
+
+    Deliberately NOT an atom: no ``circle_tier``, no embedding, no ``atom_id``.
+    That keeps the row out of ``circle_sql``, the polymorphic store, graph
+    expansion, federation and the reconciler by construction. Every source
+    reference is a real FK with ON DELETE CASCADE: deleting the conversation or
+    the document deletes the text drawn from it.
+    """
+    __tablename__ = "kg_description_proposals"
+
+    id = Column(Integer, primary_key=True)
+    # Owner of the SOURCE (not of the entity, which may be ownerless).
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    entity_id = Column(Integer, ForeignKey("kg_entities.id", ondelete="CASCADE"), nullable=False)
+    status = Column(String(20), nullable=False, default=KG_DESCRIPTION_PROPOSAL_PENDING,
+                    server_default=KG_DESCRIPTION_PROPOSAL_PENDING)
+    # NULL on every closing transition.
+    proposed_description = Column(Text, nullable=True)
+    # Only types the entity did not carry at capture time.
+    proposed_types = Column(JSON().with_variant(JSONB(), "postgresql"), nullable=False,
+                            default=list, server_default="[]")
+    source_kind = Column(String(16), nullable=False)
+    document_id = Column(Integer, ForeignKey("documents.id", ondelete="CASCADE"), nullable=True)
+    conversation_id = Column(Integer, ForeignKey("conversations.id", ondelete="CASCADE"), nullable=True)
+    # Keyed digests of what the owner rejected for this entity (never the text).
+    rejected_digests = Column(JSON().with_variant(JSONB(), "postgresql"), nullable=False,
+                              default=list, server_default="[]")
+    source_tier = Column(Integer, nullable=False, default=0, server_default="0")
+    entity_tier_at_capture = Column(Integer, nullable=False, default=0, server_default="0")
+    created_at = Column(DateTime, nullable=False, default=_utcnow, server_default=sa_text("now()"))
+    updated_at = Column(DateTime, nullable=False, default=_utcnow, server_default=sa_text("now()"))
+    resolved_at = Column(DateTime, nullable=True)
+    resolved_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+
+    __table_args__ = (
+        Index("ix_kg_description_proposals_user_status", "user_id", "status"),
+        # The FK columns are indexed: each is the lookup side of an ON DELETE CASCADE.
+        Index("ix_kg_description_proposals_entity_id", "entity_id"),
+        Index("ix_kg_description_proposals_document_id", "document_id"),
+        Index("ix_kg_description_proposals_conversation_id", "conversation_id"),
+        # One open proposal per (source owner, entity).
+        Index(
+            "uq_kg_description_proposals_pending", "user_id", "entity_id",
+            unique=True, postgresql_where=sa_text("status = 'pending'"),
+        ),
+    )
+
+
 class PdfSplitProposal(Base):
     """A detector-proposed multi-document PDF split awaiting owner review.
 
@@ -3413,6 +3477,39 @@ class ObligationAcknowledgement(Base):
         UniqueConstraint("document_fact_id", "user_id", "milestone", name="uq_obligation_ack_fact_user_milestone"),
         # Hot path: "which of these facts has user U confirmed / been notified about".
         Index("idx_obligation_ack_user_fact", "user_id", "document_fact_id"),
+    )
+
+
+class ObligationPluginReminder(Base):
+    """Notified-ledger for obligations a PLUGIN contributes (#1748).
+
+    A plugin obligation has no ``document_facts`` row, so it cannot use
+    ``obligation_acknowledgements`` (keyed on the fact id, NOT NULL, FK). Its
+    identity is ``(source, item_key)`` as the plugin states it; the deadline
+    notifier writes one row per ``(user, source, item_key, milestone)`` so a
+    lead-time bucket fires once, restart-safe.
+
+    There is no ``confirmed`` row shape here: a plugin obligation ends when
+    the plugin stops returning it, and the notifier then removes its rows
+    (only for a source whose handler answered completely) — the core keeps no
+    record of an obligation that no longer exists.
+    """
+    __tablename__ = "obligation_plugin_reminders"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    source = Column(String(32), nullable=False)
+    item_key = Column(String(128), nullable=False)
+    milestone = Column(String(16), nullable=False)  # 14d|7d|3d|1d|due|overdue
+    created_at = Column(DateTime, default=_utcnow)
+
+    __table_args__ = (
+        # Leads with user_id: the idempotency key AND the per-user read of the
+        # notifier AND the index the users-FK cascade needs.
+        UniqueConstraint(
+            "user_id", "source", "item_key", "milestone",
+            name="uq_obligation_plugin_reminder",
+        ),
     )
 
 

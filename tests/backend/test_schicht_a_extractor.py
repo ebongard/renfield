@@ -30,7 +30,6 @@ for _mod in _missing_stubs:
         sys.modules[_mod] = MagicMock()
 
 from services.schicht_a_extractor import (
-    _MAX_OPEN_FACTS,
     SchichtAExtractor,
     _clean_currency,
     _facts_from_payload,
@@ -41,6 +40,17 @@ from services.schicht_a_extractor import (
     extract_identifiers,
     normalize_field_text,
 )
+
+
+@pytest.fixture(autouse=True)
+def _no_context_probe(monkeypatch):
+    """No test asks a real model server for its context: the fallback size."""
+    async def _silent_server(_model):
+        return None
+
+    monkeypatch.setattr("services.schicht_a_extractor._server_slot_context", _silent_server)
+    # No test asks a real model server for its progress (tests that do inject a source).
+    monkeypatch.setattr("services.schicht_a_extractor._default_progress_source", lambda: None)
 
 
 class TestCleanCurrency:
@@ -294,13 +304,14 @@ class TestFactsFromPayload:
         assert _facts_from_payload({"obligations": {"k": "v"}, "facts": "nope"}) == []
         assert _facts_from_payload({"facts": 5, "obligations": True}) == []
 
-    def test_open_facts_cap_enforced(self):
-        """The per-source open-facts cap bounds write amplification."""
+    def test_no_count_cap_in_the_mapping(self):
+        """The mapping keeps every entry; admission is by grounding in the
+        extractor, not by a count (a cap cost real facts of rich documents)."""
         facts = _facts_from_payload({
-            "facts": [{"category": "other", "kind": f"k{i}", "value": f"v{i}"}
-                      for i in range(_MAX_OPEN_FACTS + 25)],
+            "facts": [{"category": "other", "kind": f"k{i}", "value": f"v{i}"} for i in range(500)],
+            "obligations": [{"kind": f"frist{i}", "excerpt": f"bis {i}"} for i in range(200)],
         })
-        assert len(facts) == _MAX_OPEN_FACTS
+        assert len(facts) == 700
 
     def test_legal_gate_substring_false_positive_not_gated(self):
         """Prefix-boundary match: a routine bill whose excerpt merely contains a
@@ -499,3 +510,192 @@ class TestSalvageTruncatedJson:
         assert out is None or isinstance(out, dict)
         if isinstance(out, dict):
             _facts_from_payload(out)  # must not raise
+
+
+class TestMeterFactsMapping:
+    """The two fixed meter kinds get their bucket and their normalized form
+    from the mapping, not from the category the model picked. Every other kind
+    keeps the mapping it had (services/meter_facts.py holds the convention)."""
+
+    def test_reading_gets_the_linkable_normalized_form(self):
+        facts = _facts_from_payload({"facts": [{
+            "category": "other", "kind": "zaehlerstand", "value": "12.345,6 kWh",
+            "meter": "1 EMH 00 1234", "reading_date": "2024-12-31", "unit": "kWh",
+            "role": "end", "medium": "strom", "reading": 12345.6,
+            "excerpt": "Zaehlerstand neu 12.345,6 kWh",
+        }]})
+        assert len(facts) == 1
+        f = facts[0]
+        assert f.category == "universal"
+        assert f.value == "12.345,6 kWh"          # exactly as printed
+        assert f.normalized_value == (
+            "meter=1EMH001234;reading=12345.6;unit=kWh;date=2024-12-31;role=end;medium=strom"
+        )
+        assert f.excerpt == "Zaehlerstand neu 12.345,6 kWh"
+
+    def test_reading_bucket_does_not_follow_the_model_category(self):
+        facts = _facts_from_payload({"facts": [{
+            "category": "identifier", "kind": "zaehlerstand", "value": "4567",
+        }]})
+        assert facts[0].category == "universal"
+        assert facts[0].normalized_value == "reading=4567;role=unknown"
+
+    def test_uncertain_reading_is_kept_verbatim_without_normalized_form(self):
+        """Negative control: no certain number -> no linkable form, but the
+        fact itself is not lost."""
+        facts = _facts_from_payload({"facts": [
+            {"category": "other", "kind": "zaehlerstand", "value": "12.345", "meter": "M1"},
+            {"category": "other", "kind": "zaehlerstand", "value": "siehe Anlage"},
+        ]})
+        assert [(f.value, f.normalized_value) for f in facts] == [
+            ("12.345", None), ("siehe Anlage", None)]
+
+    def test_ambiguous_reading_resolved_by_the_numeric_field(self):
+        facts = _facts_from_payload({"facts": [{
+            "category": "other", "kind": "zaehlerstand", "value": "12.345",
+            "meter": "M1", "reading": 12345,
+        }]})
+        assert facts[0].normalized_value == "meter=M1;reading=12345;role=unknown"
+
+    def test_hostile_extra_fields_are_not_fatal(self):
+        facts = _facts_from_payload({"facts": [{
+            "category": "other", "kind": "zaehlerstand", "value": "4567",
+            "meter": ["M1"], "reading_date": 20241231, "unit": {"u": 1},
+            "role": 7, "medium": None, "reading": {"v": 1},
+        }]})
+        assert facts[0].normalized_value == "reading=4567;role=unknown"
+
+    def test_meter_number_always_lands_in_the_identifier_bucket(self):
+        facts = _facts_from_payload({"facts": [
+            {"category": "other", "kind": "zaehlernummer", "value": "1 EMH 00 1234"},
+        ]})
+        assert facts[0].category == "identifier"
+        assert facts[0].value == "1 EMH 00 1234"
+        assert facts[0].normalized_value == "1EMH001234"
+
+    def test_other_kinds_ignore_the_meter_fields(self):
+        """Negative control for 'additive': a non-meter fact carrying the extra
+        keys maps exactly as before."""
+        facts = _facts_from_payload({"facts": [
+            # not a folded variant (closed suffix list): stays an ordinary fact
+            {"category": "other", "kind": "zaehlerstand_vortag", "value": "4567",
+             "meter": "M1", "role": "end", "reading": 4567},
+            {"category": "amount", "kind": "verbrauch", "value": "1.345,6 kWh", "meter": "M1"},
+        ]})
+        assert [(f.category, f.normalized_value) for f in facts] == [
+            ("universal", None), ("universal", None)]
+
+    def test_mapped_facts_parse_back_into_two_separate_meters(self):
+        from services.meter_facts import parse_meter_facts
+
+        facts = _facts_from_payload({"facts": [
+            {"category": "identifier", "kind": "zaehlernummer", "value": "S-1"},
+            {"category": "identifier", "kind": "zaehlernummer", "value": "W-2"},
+            {"category": "other", "kind": "zaehlerstand", "value": "500,5", "meter": "S-1",
+             "unit": "kWh", "role": "end", "reading_date": "31.12.2024", "medium": "strom"},
+            {"category": "other", "kind": "zaehlerstand", "value": "80", "meter": "W-2",
+             "unit": "m3", "role": "end", "medium": "wasser"},
+        ]})
+        rows = [{"id": i, "document_id": 1, "kind": f.kind, "value": f.value,
+                 "normalized_value": f.normalized_value} for i, f in enumerate(facts)]
+        out = parse_meter_facts(rows)
+        assert {m.meter_id: m.medium for m in out.meters} == {"S-1": "strom", "W-2": "wasser"}
+        assert {r.meter_id: (r.value, r.reading_date) for r in out.readings} == {
+            "S-1": (Decimal("500.5"), date(2024, 12, 31)),
+            "W-2": (Decimal("80"), None),
+        }
+        assert out.skipped == 0
+
+
+# ---------------------------------------------------------------------------
+# Every fact fits its row before it is written (#1742 review)
+# ---------------------------------------------------------------------------
+
+
+class TestFitFactColumns:
+    """One fact that does not fit document_facts fails the flush that carries
+    the whole document's set. The fact is fitted first: an impossible amount is
+    dropped (the fact stays), an over-long string cut to its column."""
+
+    def _fact(self, **kw):
+        from services.schicht_a_extractor import ExtractedFact
+
+        base = {"category": "universal", "kind": "total", "value": "x", "source": "llm"}
+        return ExtractedFact(**{**base, **kw})
+
+    @pytest.mark.unit
+    def test_an_iban_read_as_an_amount_is_dropped_and_the_fact_kept(self):
+        from decimal import Decimal
+
+        from services.schicht_a_extractor import fit_fact_columns
+
+        fact = self._fact(value="DE89 3704 0044 0532 0130 00", amount_value=Decimal("89370400440532013000"),
+                          amount_currency="EUR")
+        fitted, reasons = fit_fact_columns(fact)
+        assert fitted.amount_value is None and fitted.value == fact.value
+        assert fitted.amount_currency == "EUR"
+        assert reasons == ["amount_out_of_range"]
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("amount,fits", [
+        ("999999999999.99", True),
+        ("-999999999999.99", True),
+        ("999999999999.995", False),   # Postgres rounds it to 10^12
+        ("1000000000000", False),
+        ("12.345", True),
+    ])
+    def test_the_numeric_14_2_boundary(self, amount, fits):
+        from decimal import Decimal
+
+        from services.schicht_a_extractor import fit_fact_columns
+
+        fitted, reasons = fit_fact_columns(self._fact(amount_value=Decimal(amount)))
+        assert (fitted.amount_value is not None) is fits
+        assert (reasons == []) is fits
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("field", ["value", "normalized_value", "excerpt", "kind", "category",
+                                       "amount_currency", "payment_method", "source"])
+    def test_a_nul_is_stripped_from_every_string(self, field):
+        """Postgres refuses NUL in text; one such fact failed the whole flush."""
+        from services.schicht_a_extractor import fit_fact_columns
+
+        clean = self._fact(**{field: "ab"})
+        fitted, reasons = fit_fact_columns(self._fact(**{field: "a\x00b"}))
+        assert getattr(fitted, field) == getattr(clean, field) == "ab"
+        assert reasons == ["nul_stripped"]
+
+    @pytest.mark.unit
+    def test_a_nul_is_stripped_before_the_column_clip(self):
+        from services.schicht_a_extractor import fit_fact_columns
+
+        fitted, reasons = fit_fact_columns(self._fact(kind="\x00" * 5 + "k" * 30))
+        assert fitted.kind == "k" * 30 and reasons == ["nul_stripped"]
+
+    @pytest.mark.unit
+    def test_a_clean_fact_is_returned_unchanged(self):
+        from services.schicht_a_extractor import fit_fact_columns
+
+        fact = self._fact(excerpt="Betrag 12,00 EUR")
+        fitted, reasons = fit_fact_columns(fact)
+        assert fitted is fact and reasons == []
+
+    @pytest.mark.unit
+    def test_an_over_long_string_is_cut_to_its_column(self):
+        from services.schicht_a_extractor import fit_fact_columns
+
+        fitted, reasons = fit_fact_columns(self._fact(kind="k" * 40, payment_method="p" * 20,
+                                                      amount_currency="EURO-CASH"))
+        assert (len(fitted.kind), len(fitted.payment_method), len(fitted.amount_currency)) == (32, 16, 8)
+        assert reasons == ["column_clipped"] * 3
+
+    @pytest.mark.unit
+    def test_a_fitting_fact_is_returned_unchanged(self):
+        """Negative control: nothing to fit -> the same object, no reason."""
+        from decimal import Decimal
+
+        from services.schicht_a_extractor import fit_fact_columns
+
+        fact = self._fact(amount_value=Decimal("107.10"), amount_currency="EUR", payment_method="manual")
+        fitted, reasons = fit_fact_columns(fact)
+        assert fitted is fact and reasons == []

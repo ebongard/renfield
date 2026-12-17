@@ -59,6 +59,7 @@ import { useWissensbasisAvailable } from '../api/resources/wissensbasis';
 import { useDraftCountQuery } from '../api/resources/skills';
 import { useFeatureFlags } from '../api/resources/brain';
 import { useAuth } from '../context/AuthContext';
+import { usePluginUi } from '../plugins/usePluginUi';
 
 // The six corpus nav entries the Wissen workspace collapses into one (D10).
 // Skills + Federation Audit are NOT corpus and stay standalone.
@@ -79,8 +80,14 @@ interface NavItemConfig {
   feature?: string;
 }
 
-interface NavItem extends NavItemConfig {
+interface NavItem {
   name: string;
+  href: string;
+  icon: LucideIcon;
+  permission?: string[];
+  feature?: string;
+  /** Active for every path below `href`, not only for `href` itself (plugin pages). */
+  matchPrefix?: boolean;
 }
 
 const mainNavigationConfig: NavItemConfig[] = [
@@ -131,6 +138,14 @@ const adminNavigationConfig: NavItemConfig[] = [
   { nameKey: 'nav.adminCurator', href: '/admin/curator', icon: Hammer, permission: ['admin'] },
 ];
 
+/** Whether a navigation entry is the current page. */
+function isNavItemActive(item: NavItem, pathname: string): boolean {
+  if (item.href === '/wissen' || item.matchPrefix) {
+    return pathname === item.href || pathname.startsWith(`${item.href}/`);
+  }
+  return pathname === item.href;
+}
+
 interface LayoutProps {
   children: ReactNode;
 }
@@ -143,7 +158,7 @@ interface LayoutProps {
 const IS_PRO_EDITION = import.meta.env.VITE_APP_EDITION === 'pro';
 
 export default function Layout({ children }: LayoutProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [adminExpanded, setAdminExpanded] = useState(() => {
     if (typeof window !== 'undefined') {
@@ -247,10 +262,14 @@ export default function Layout({ children }: LayoutProps) {
     ...(callsEnabled ? [{ nameKey: 'nav.calls', href: '/calls', icon: Phone }] : []),
   ];
 
-  const mainNavigation: NavItem[] = mainNavSource.map((item) => ({
-    ...item,
-    name: t(item.nameKey),
-  }));
+  // Pages contributed by backend plugins at runtime (#1742); empty without them.
+  // Their labels come from the manifest, not from the shell's translations.
+  const pluginUi = usePluginUi();
+
+  const mainNavigation: NavItem[] = [
+    ...mainNavSource.map((item) => ({ ...item, name: t(item.nameKey) })),
+    ...(pluginUi.wiring?.pluginNavItems(pluginUi.entries, 'main', i18n.language) ?? []),
+  ];
 
   const adminNavSource: NavItemConfig[] = [
     ...adminNavigationConfig,
@@ -259,10 +278,10 @@ export default function Layout({ children }: LayoutProps) {
       : []),
   ];
 
-  const adminNavigation: NavItem[] = adminNavSource.map((item) => ({
-    ...item,
-    name: t(item.nameKey),
-  }));
+  const adminNavigation: NavItem[] = [
+    ...adminNavSource.map((item) => ({ ...item, name: t(item.nameKey) })),
+    ...(pluginUi.wiring?.pluginNavItems(pluginUi.entries, 'admin', i18n.language) ?? []),
+  ];
 
   const filterNavItems = (items: NavItem[]): NavItem[] => {
     return items.filter((item) => {
@@ -319,7 +338,7 @@ export default function Layout({ children }: LayoutProps) {
   };
 
   // Is the current route inside the admin area?
-  const isAdminRoute = visibleAdminNav.some(item => item.href === location.pathname);
+  const isAdminRoute = visibleAdminNav.some(item => isNavItemActive(item, location.pathname));
 
   useEffect(() => {
     if (isAdminRoute && !adminExpanded) {
@@ -379,10 +398,7 @@ export default function Layout({ children }: LayoutProps) {
     const Icon = item.icon;
     // The Wissen entry lights for any lens path (/wissen/dokumente, …), so a
     // deep lens link still shows the section as active (D8 risk #6).
-    const isActive =
-      item.href === '/wissen'
-        ? location.pathname === '/wissen' || location.pathname.startsWith('/wissen/')
-        : location.pathname === item.href;
+    const isActive = isNavItemActive(item, location.pathname);
     // Sidebar Skills Inbox draft count. Only fetched when the user can
     // see the entry (the badge component itself hides at 0, so even on
     // non-admin views nothing visible escapes — but we gate the query

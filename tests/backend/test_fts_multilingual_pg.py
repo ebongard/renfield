@@ -182,7 +182,7 @@ class TestChunkSideGeneratedColumn:
 
         chunk = DocumentChunk(
             document_id=doc.id,
-            content="Jutta mag Maracujas und Ananas",
+            content="Greta mag Maracujas und Ananas",
             chunk_index=0,
         )
         pg_db_session.add(chunk)
@@ -230,7 +230,7 @@ class TestChunkSideGeneratedColumn:
         pg_db_session.add(doc)
         await pg_db_session.flush()
         for i, content in enumerate([
-            "Jutta mag Maracujas",        # DE
+            "Greta mag Maracujas",        # DE
             "The user likes football",     # EN
             "Pierre aime le café",         # FR
         ]):
@@ -274,11 +274,11 @@ class TestMemorySideGeneratedColumn:
         fts_columns_installed,
         seeded_user: int,
     ):
-        """The PR #625 regression case: 'Was mag Jutta gerne essen?' must
-        surface the Jutta memory even though most query tokens don't
+        """The PR #625 regression case: 'Was mag Greta gerne essen?' must
+        surface the Greta memory even though most query tokens don't
         match it. ts_rank ordering ensures the rare-token match wins."""
         for content, importance in [
-            ("Jutta mag Maracujas und Ananas", 0.8),
+            ("Greta mag Maracujas und Ananas", 0.8),
             ("Anna kocht gerne Pasta", 0.5),
             ("Der Geburtstag des Kindes ist morgen", 0.4),
         ]:
@@ -295,16 +295,16 @@ class TestMemorySideGeneratedColumn:
 
         retr = LexicalRetrieval(pg_db_session)
         hits = await retr.search_memories_lexical(
-            "Was mag Jutta gerne essen", asker_id=seeded_user, top_k=10,
+            "Was mag Greta gerne essen", asker_id=seeded_user, top_k=10,
         )
-        # At minimum the Jutta memory surfaces.
-        assert any("Jutta mag Maracujas" in h["content"] for h in hits), (
-            "Natural-language query with the discriminator 'Jutta' must "
-            "find the Jutta memory; FTS union failed."
+        # At minimum the Greta memory surfaces.
+        assert any("Greta mag Maracujas" in h["content"] for h in hits), (
+            "Natural-language query with the discriminator 'Greta' must "
+            "find the Greta memory; FTS union failed."
         )
         # And it must rank first (or above the gerne-only competitor).
-        jutta_pos = next(
-            (i for i, h in enumerate(hits) if "Jutta mag Maracujas" in h["content"]),
+        greta_pos = next(
+            (i for i, h in enumerate(hits) if "Greta mag Maracujas" in h["content"]),
             -1,
         )
         anna_pos = next(
@@ -312,8 +312,8 @@ class TestMemorySideGeneratedColumn:
             -1,
         )
         if anna_pos >= 0:
-            assert jutta_pos < anna_pos, (
-                f"Expected Jutta-rank ({jutta_pos}) < Anna-rank ({anna_pos}) — "
+            assert greta_pos < anna_pos, (
+                f"Expected Greta-rank ({greta_pos}) < Anna-rank ({anna_pos}) — "
                 f"the discriminator token should outrank the function-word match."
             )
 

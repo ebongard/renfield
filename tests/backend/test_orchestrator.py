@@ -2539,3 +2539,111 @@ class TestSubAgentHasDataCapture:
     async def test_null_payload_has_data_false(self):
         result = await self._run_with_payload(None)
         assert result["has_data"] is False
+
+
+class TestTypedPlannerPrompt:
+    """The typed planner is sent a prompt in the shape its schema enforces.
+
+    The free-text prompt teaches a bare array and the answer `null`. Sent next
+    to an object schema it made a newer model return an empty plan for every
+    request, so the typed path has its own prompt."""
+
+    MESSAGE = "Mach Licht an und spiel Musik"
+
+    def _orchestrator(self):
+        roles = [
+            _make_role("smart_home", servers=["homeassistant"]),
+            _make_role("media", servers=["jellyfin"]),
+        ]
+        return QueryOrchestrator(_make_router(roles), MagicMock())
+
+    def _role_descriptions(self, lang: str) -> str:
+        word = "Beschreibung" if lang == "de" else "description"
+        return f"- media: media {word}\n- smart_home: smart_home {word}"
+
+    async def _sent(self, monkeypatch, *, typed: bool, lang: str = "de"):
+        """(prompt, format) of the planner call."""
+        from utils.config import settings
+
+        monkeypatch.setattr(settings, "orchestrator_typed_planner", True)
+        monkeypatch.setattr(settings, "agent_ollama_url", None)
+        monkeypatch.setattr(settings, "agent_model", "test-model")
+        monkeypatch.setattr(settings, "ollama_model", "test-model")
+        ollama = _make_ollama('{"sub_queries": []}')
+        with patch("services.orchestrator.use_openai_for_tier", return_value=typed), \
+             patch("services.orchestrator.get_classification_chat_kwargs", return_value={}):
+            await self._orchestrator().detect_multi_domain(self.MESSAGE, ollama, lang=lang)
+        kwargs = ollama.client.chat.call_args.kwargs
+        return kwargs["messages"][0]["content"], kwargs["format"]
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("lang", ["de", "en"])
+    async def test_typed_planner_gets_the_typed_prompt(self, monkeypatch, lang):
+        from services.prompt_manager import prompt_manager
+
+        prompt, plan_format = await self._sent(monkeypatch, typed=True, lang=lang)
+
+        assert prompt == prompt_manager.get(
+            "agent", "orchestrator_detect_prompt_typed", lang=lang,
+            message=self.MESSAGE, role_descriptions=self._role_descriptions(lang),
+        )
+        assert plan_format is not None
+        # Every answer the prompt shows is the object the schema enforces.
+        assert '{"sub_queries": []}' in prompt
+        assert "null" not in prompt
+        assert "\n[{" not in prompt
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("lang", ["de", "en"])
+    async def test_untyped_planner_keeps_the_free_text_prompt(self, monkeypatch, lang):
+        """Negative control: off the typed path nothing changes."""
+        from services.prompt_manager import prompt_manager
+
+        prompt, plan_format = await self._sent(monkeypatch, typed=False, lang=lang)
+
+        assert prompt == prompt_manager.get(
+            "agent", "orchestrator_detect_prompt", lang=lang,
+            message=self.MESSAGE, role_descriptions=self._role_descriptions(lang),
+        )
+        assert plan_format is None
+        assert "null" in prompt
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_prompt_set_without_the_typed_key_keeps_the_suffix(self, monkeypatch):
+        """A plugin's own agent.yaml may not carry the typed key."""
+        from services.prompt_manager import prompt_manager
+
+        real_get = prompt_manager.get
+
+        def without_typed(file, key, *args, **kwargs):
+            if key == "orchestrator_detect_prompt_typed":
+                return ""
+            return real_get(file, key, *args, **kwargs)
+
+        monkeypatch.setattr(prompt_manager, "get", without_typed)
+        prompt, plan_format = await self._sent(monkeypatch, typed=True)
+
+        free_text = real_get(
+            "agent", "orchestrator_detect_prompt", lang="de",
+            message=self.MESSAGE, role_descriptions=self._role_descriptions("de"),
+        )
+        assert prompt.startswith(free_text)
+        assert prompt.endswith('return {"sub_queries": []}.')
+        assert plan_format is not None
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("lang", ["de", "en"])
+    def test_typed_prompt_carries_the_same_rules_as_the_free_text_one(self, lang):
+        """The two prompts are kept in step by hand; the identifier rule and the
+        role rule must not drift apart."""
+        from services.prompt_manager import prompt_manager
+
+        def rules(key):
+            text = prompt_manager.get("agent", key, lang=lang, message="m", role_descriptions="r")
+            # Rules 3..5 up to the examples: role names, query, verbatim identifiers.
+            return text[text.index("\n3. "):].split("\n\n")[0]
+
+        assert rules("orchestrator_detect_prompt_typed") == rules("orchestrator_detect_prompt")

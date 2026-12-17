@@ -38,6 +38,7 @@ for _mod in _missing_stubs:
 
 
 from services.document_processor import DocumentProcessor
+from services.schicht_a_windowing import TEXT_LAYER_MARKER
 
 # ---- shared fixtures ------------------------------------------------------
 
@@ -62,7 +63,7 @@ def processor():
 # Real garbage from the production document_chunks table (v2.10.3 sample).
 GARBAGE_CHUNK = "- r . : ■ { - n ; ; : t » - , : :' r ' ● r : ; '\nydl .'-Ti'"
 CLEAN_CHUNK = (
-    "Jutta mag Maracujas und Ananas. Sie isst diese Fruechte fast jeden "
+    "Greta mag Maracujas und Ananas. Sie isst diese Fruechte fast jeden "
     "Morgen zum Fruehstueck mit Joghurt."
 )
 
@@ -1002,3 +1003,109 @@ class TestVlmFallbackPages:
         assert result["ocr_engine"] != "vlm_fallback"
         assert [c["text"] for c in result["chunks"]] == [CLEAN_CHUNK, CLEAN_CHUNK]
         assert processor._ollama_service.extract_calls == 0
+
+
+# ============================== field_pages: field_text page by page (Schicht A)
+class _Item:
+    def __init__(self, page, text=None, table=None):
+        self.prov = [MagicMock(page_no=page)] if page is not None else []
+        self.text = text
+        self._table = table
+
+    def export_to_markdown(self, doc=None):
+        return self._table
+
+
+class _Doc:
+    def __init__(self, *items):
+        self.items = items
+
+    def iterate_items(self):
+        return iter([(item, 0) for item in self.items])
+
+
+class TestFieldPages:
+    """The processor hands the extractor the text page by page (one window per
+    page); ``field_text`` itself stays as it is."""
+
+    def test_docling_items_grouped_by_their_page(self):
+        doc = _Doc(_Item(1, "Kopf"), _Item(1, table="| a | 1 |"), _Item(2, "Seite zwei"),
+                   _Item(None, "ohne Seite"), _Item(2, "  "))
+        assert DocumentProcessor._docling_pages(doc) == {1: "Kopf\n\n| a | 1 |", 2: "Seite zwei"}
+
+    def test_docling_without_items_api_is_no_page_info(self):
+        assert DocumentProcessor._docling_pages(object()) == {}
+
+    def test_main_pages_and_text_layer_form_feeds_side_by_side(self):
+        pages = DocumentProcessor._field_pages(
+            "Kopf\n\nSeite zwei", {1: "Kopf", 2: "Seite zwei"}, "layer eins\flayer zwei\f")
+        assert pages == ["Kopf" + TEXT_LAYER_MARKER + "layer eins",
+                         "Seite zwei" + TEXT_LAYER_MARKER + "layer zwei"]
+
+    def test_text_layer_alone_is_split_at_its_form_feeds(self):
+        assert DocumentProcessor._field_pages("", {}, "eins\f\fdrei\f") == ["eins", "drei"]
+
+    def test_main_text_not_covered_by_its_pages_is_no_page_info(self):
+        """An item without a page would go unread: rather the counted fallback."""
+        assert DocumentProcessor._field_pages("Kopf\n\nohne Seite viel Text", {1: "Kopf"}, "") is None
+
+    def test_multi_page_document_whose_layer_has_no_page_breaks_is_no_page_info(self):
+        assert DocumentProcessor._field_pages("a\n\nb", {1: "a", 2: "b"}, "ganzer layer") is None
+
+    def test_nothing_at_all_is_no_page_info(self):
+        assert DocumentProcessor._field_pages("", {}, "") is None
+
+
+@pytest.mark.asyncio
+class TestFieldPagesEndToEnd:
+    async def test_text_layer_path_returns_its_pages_and_field_text_unchanged(
+        self, processor, tmp_path, monkeypatch
+    ):
+        f = tmp_path / "hybrid.pdf"
+        f.write_bytes(b"%PDF-1.4")
+        layer = ("Rechnung Seite eins " * 6) + "\f" + ("Zaehlerstand Seite zwei " * 6) + "\f"
+        TestProcessDocumentTextLayerChunkPath._wire(
+            None, processor,
+            first_chunks=[GARBAGE_CHUNK, GARBAGE_CHUNK, GARBAGE_CHUNK, CLEAN_CHUNK],
+            text_layer=layer, tl_usable=True,
+        )
+        monkeypatch.setattr("services.document_processor.settings.rag_ocr_auto_detect", False)
+
+        result = await processor.process_document(str(f), force_ocr=False)
+
+        assert result["status"] == "completed" and result["ocr_engine"] == "poppler_text_layer"
+        assert result["field_text"] == layer
+        assert result["field_pages"] == layer.split("\f")[:2]
+
+    async def test_page_texts_are_built_off_the_event_loop(
+        self, processor, tmp_path, monkeypatch
+    ):
+        """The page walk touches every item of the document; on the event loop it
+        blocks every other request for that long (#1742 review)."""
+        import threading
+
+        from services.document_processor import DocumentProcessor
+
+        f = tmp_path / "hybrid.pdf"
+        f.write_bytes(b"%PDF-1.4")
+        layer = ("Rechnung Seite eins " * 6) + "\f" + ("Zaehlerstand Seite zwei " * 6) + "\f"
+        TestProcessDocumentTextLayerChunkPath._wire(
+            None, processor,
+            first_chunks=[GARBAGE_CHUNK, GARBAGE_CHUNK, GARBAGE_CHUNK, CLEAN_CHUNK],
+            text_layer=layer, tl_usable=True,
+        )
+        monkeypatch.setattr("services.document_processor.settings.rag_ocr_auto_detect", False)
+        loop_thread = threading.get_ident()
+        threads: list[int] = []
+        real = DocumentProcessor._field_pages
+
+        def _spy(main_text, main_pages, text_layer):
+            threads.append(threading.get_ident())
+            return real(main_text, main_pages, text_layer)
+
+        monkeypatch.setattr(DocumentProcessor, "_field_pages", staticmethod(_spy))
+
+        result = await processor.process_document(str(f), force_ocr=False)
+
+        assert result["field_pages"] == layer.split("\f")[:2]
+        assert threads and all(t != loop_thread for t in threads)

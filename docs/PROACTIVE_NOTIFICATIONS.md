@@ -12,11 +12,12 @@ Renfield empfängt Webhook-Benachrichtigungen von Home Assistant Automationen un
 HA Automation fires
   → POST /api/notifications/webhook (Bearer Token)
   → NotificationService.process_webhook()
-      → Hash-basierte Deduplizierung
+      → Hash-basierte Deduplizierung (+ Feedback-Unterdrückung, opt. semantisch)
       → DB: Notification erstellen (status=pending)
-      → Deliver:
-          → Web-Clients: DeviceManager broadcast mit WS-Message
+      → Deliver (Hook `deliver_notification`, ha_glue):
+          → Web-Clients: DeviceManager broadcast mit WS-Message (Privacy-Gate)
           → TTS: PiperService → OutputRoutingService → AudioOutputService
+      → Web Push: schedule_push() (nur mit PUSH_NOTIFICATIONS_ENABLED)
       → DB: status=delivered
 ```
 
@@ -117,8 +118,10 @@ Empfängt Benachrichtigungen von HA-Automationen.
 | `tts` | boolean | Nein | TTS-Ausgabe (default: `PROACTIVE_TTS_DEFAULT`) |
 | `enrich` | boolean | Nein | Wird angenommen, ist für Webhook-Meldungen aber **wirkungslos**: die LLM-Aufbereitung läuft nur für serverseitig verbürgte technische Meldungen (siehe „LLM-Gate je Meldungsart") |
 | `data` | object | Nein | Zusätzliche Metadaten |
+| `privacy` | string | Nein | `public` (default), `personal`, `confidential` — steuert Sichtbarkeit und Vorlesen |
+| `target_user_id` | int | Nein | Empfänger (leer = an niemanden adressiert) |
 
-**Response:** `201 Created`
+**Response:** `200 OK`
 ```json
 {
   "notification_id": 42,
@@ -128,7 +131,8 @@ Empfängt Benachrichtigungen von HA-Automationen.
 ```
 
 **Fehler:**
-- `401` — Ungültiger Token
+- `401` — Fehlender oder ungültiger `Authorization`-Header
+- `403` — Ungültiger Webhook-Token
 - `429` — Duplikat innerhalb des Suppressions-Fensters
 - `503` — Proaktive Benachrichtigungen deaktiviert
 
@@ -172,7 +176,7 @@ Gleiche Schalter- und Auth-Regel wie oben.
 
 Bestätigt eine Benachrichtigung (nur eine sichtbare, sonst `404`).
 
-**Query-Parameter:** `acknowledged_by` (optional)
+`acknowledged_by` setzt der Server aus dem angemeldeten Nutzer (kein Parameter).
 
 ### DELETE /api/notifications/{id}
 
@@ -264,7 +268,7 @@ Die Toast-Komponente (`NotificationToast`) erscheint oben rechts im Browser:
 - **Auto-Dismiss:** 10 Sekunden für info/low, persistent für critical
 - **Max 3 sichtbar:** Restliche werden gequeued
 - **Dark Mode:** Volle Unterstützung
-- **i18n:** Deutsch + Englisch
+- **i18n:** alle Oberflächensprachen (de, en, fr, it)
 
 **Glocke im Header (#1653, `NOTIFICATION_BELL_ENABLED`, dark):** `components/NotificationBell.tsx` zeigt die
 Zahl der ungelesenen eigenen Meldungen und öffnet die letzten 20 (`mine=true`). Einzelne oder alle lassen sich
@@ -302,9 +306,11 @@ Ein neuer Verweis auf `notifications.id` braucht dieselbe Regel.
 
 ## Deduplizierung
 
-Hash-basiert (SHA256 von `event_type + title + message + room + target_user_id`). Innerhalb des konfigurierbaren Suppressions-Fensters (default: 60s) werden identische Benachrichtigungen unterdrückt. HTTP 429 wird zurückgegeben. Mit `PROACTIVE_SEMANTIC_DEDUP_ENABLED` kommt eine Ähnlichkeitsprüfung über Embeddings hinzu. Sie ist **nicht** auf den Empfänger bezogen.
+Hash-basiert (SHA256 von `event_type + title + message + room + target_user_id`). Innerhalb des konfigurierbaren Suppressions-Fensters (default: 60s) werden identische Benachrichtigungen unterdrückt. HTTP 429 wird zurückgegeben. Mit `PROACTIVE_SEMANTIC_DEDUP_ENABLED` kommt eine Ähnlichkeitsprüfung über Embeddings hinzu. Beide Prüfungen vergleichen nur innerhalb eines Empfängers: eine persönliche Benachrichtigung mit den früheren desselben Nutzers, eine Rundmeldung (ohne `target_user_id`) mit Rundmeldungen (#1754; zuvor verglich die Ähnlichkeitsprüfung über alle Empfänger, und von mehreren Nutzern mit ähnlichem Text erreichte die Meldung nur den ersten).
 
-**`process_webhook(dedup=False)`** schaltet beide Prüfungen ab (die Feedback-Unterdrückung des Nutzers bleibt). Das ist nur für serverseitige Sender gedacht, die Wiederholungen je Ereignis selbst verhindern. Bisher ist das nur die Telefonie (#1650): Ein zweiter Anruf derselben Nummer ist ein neuer Anruf, und die Verteilung an jeden Nutzer würde sonst an der Ähnlichkeitsprüfung scheitern. Die Webhook-Route setzt den Parameter nie.
+**`process_webhook(dedup=False)`** schaltet beide Prüfungen ab (die Feedback-Unterdrückung des Nutzers bleibt). Das ist nur für serverseitige Sender gedacht, die Wiederholungen je Ereignis selbst verhindern: die Telefonie (#1650 — ein zweiter Anruf derselben Nummer ist ein neuer Anruf) sowie die Fristen-Benachrichtigung und die Wochenübersicht (#1754 — ihr eigenes Register je Frist bzw. je Woche ist die Duplikatprüfung; eine als Duplikat abgewiesene Erinnerung würde trotzdem als gesendet vermerkt und käme nie). Die Webhook-Route setzt den Parameter nie.
+
+Ein Sender, der eine abgewiesene Meldung (`ValueError`) als erledigt vermerkt, darf die Inhaltsprüfung nicht eingeschaltet lassen: Zwei gleich lautende Meldungen für einen Nutzer im selben Fenster sind sonst eine.
 
 ---
 

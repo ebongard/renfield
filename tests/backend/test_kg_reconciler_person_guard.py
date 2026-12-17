@@ -67,7 +67,7 @@ class TestNamesNearTypo:
         assert _names_related("Testkonto Alpha 01", "Testkonto Alpha 02") is False
 
     def test_distinct_people_are_not_typos(self):
-        assert _names_near_typo("Jutta", "Anna") is False
+        assert _names_near_typo("Greta", "Anna") is False
         assert _names_near_typo("Anna Schmidt", "Anna Müller") is False
         assert _names_near_typo("Anna Schmidt", "Anna Maria Schmidt") is False  # token count
         assert _names_near_typo("Anna Schmidt", "Schmidt Anna") is False        # order

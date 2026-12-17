@@ -35,6 +35,48 @@ exact name → surface-form (jsonb `@>`) → embedding (**SAME-TIER only** + hig
   `prompts/knowledge_graph.yaml` must ask for an entity-specific description or empty. Repair: `services/kg_demagnetize.py`.
 - Bridge params `create_tier` (tier for create + same-tier search) and `match_entity_type` are additive; notes resolve
   with `match_entity_type=True`, `use_embedding=False`.
+- 🛑 **`source_tier` (#1747):** an EXISTING entity with `circle_tier > source_tier` gets no description and no extra
+  types from the mention (count + `last_seen_at` still move). Document = `tier_cap`, turn = `TURN_EDGE_CAP`, bridge =
+  memory tier, note = note tier; omitted = 0 (fail closed). A new caller or a new content write in `_bump` goes
+  through the same gate. Create follows the same rule: a row minted at a `create_tier` wider than the source gets no
+  description, no extra types, and an embedding from the name only. Bridge, backfill and notes pass neither description
+  nor types today — the gate is future-proofing there.
+- 🛑 **The source OWNER owns the graph (#1752).** Tier numbers compare only within one owner's circles. The ingest
+  hook's `user_id` is the ACTOR (uploader, an admin reindexing); with auth on it extracts as the document's owner,
+  read by itself (`_source_owner`: KB owner, atom owner only where the KB names none — the `circle_sql` order). No
+  owner / document gone / upload without identity = SKIP (logged), never the actor. A document in an OWNERLESS KB
+  resolves through its atom, whose owner has been the fallback account (first user) since creation — that is its
+  owner, not a fallback of the hook. A legacy KB-less document without an atom is skipped. The owner is read ONCE at
+  the start: a move during extraction keeps the old owner for that run. Auth off = unchanged.
+  `extract_from_*`'s `user_id` therefore means the source owner. Second bar in `resolve_entity` (`source_owner_id`):
+  an entity of another owner, or of nobody, takes no content, and a row created under another account carries none.
+  A gated create (either bar) keeps a secondary `person` type: a safety marker for the person guard, not content.
+- NOT checked: an explicit grant on the entity's atom (a self-tier entity granted to one person still takes content
+  from a self-tier source). Unreachable today — no code INSERTs `atom_explicit_grants` at all (only two migrations,
+  for document atoms). Whoever adds a grant writer for `kg_node` atoms adds `NOT EXISTS (grant on ent.atom_id)` to
+  `_bump` in `resolve_entity` in the same change.
+
+## Description proposals (`kg_description_proposals`, #1753, `KG_DESCRIPTION_PROPOSALS_ENABLED` dark)
+Design: `docs/design/kg-description-proposals.md`. What `_bump` refuses (ONE predicate, `_content_refused`) is kept
+for the owner of the SOURCE to approve or reject on `/brain/review`.
+- 🛑 **Not an atom**: no tier, no embedding. `services/kg_description_proposals.py` is the ONLY reader/writer
+  (`test_kg_description_proposals_boundary.py` greps). No count, notification, user-event, kiosk tile, admin route.
+- Only the two extraction callers pass `proposal_source` (turn, document). The entity must be the source owner's or
+  ownerless; another user's entity never gets one. No resolvable source row (no `conversations` row OF THE SPEAKER,
+  no document; auth on: no identity) = no proposal — every source reference is an FK with ON DELETE CASCADE.
+- One pending row per (owner, entity) (partial UNIQUE, `ON CONFLICT`): a candidate WITH a description replaces it,
+  types alone join it ONLY from the same source (one row = one delete anchor), capped. 🛑 Never auto-applied, whatever the tiers become.
+- Every closing transition sets text and types empty. A rejection keeps a keyed digest (HMAC, key derived from
+  `SECRET_KEY` with its own purpose label — a bare hash is a confirmation oracle); the digest is bound to the owner,
+  not the entity, because `merge_entities` re-points ALL rows of the loser (older of two pending = `superseded`).
+- Dead / tombstoned / foreign-owned entity, or a description that arrived elsewhere: lazily `superseded` on list,
+  approve and in the sweep — no hook in the delete paths.
+- Approve: embedding BEFORE the lock, entity FOR UPDATE, description still empty else 409 `description_present`,
+  generic person text refused, types a subset of the proposed ones. 🛑 The locked SELECTs need
+  `populate_existing` — without it the re-check tests the pre-embedding snapshot. 🛑 EDITED text onto an entity
+  that is not the caller's own needs `KG_MANAGE` (403 `edit_not_allowed`); as proposed it needs none. Refusals are CODES. Log lines carry ids only.
+- Retention is code constants (90 / 365 / 30 days), task `kg_description_proposal_retention`, NOT flag-gated; the
+  merge re-point is not flag-gated either. Routes `KG_VIEW`, flag off = 404, foreign id = the same 404.
 
 ## `merge_entities(loser, winner)`
 - **A merge never raises visibility: survivor tier = MIN.** Relations recompute `circle_tier=LEAST(subject,object,tier_cap)`;
@@ -53,7 +95,7 @@ exact name → surface-form (jsonb `@>`) → embedding (**SAME-TIER only** + hig
   each repetition would empty the shared graph. Documents keep `tier_cap` (lowers). Never pass both. A turn edge is
   shared by an explicit grant on its atom (a tier lift is clamped); a merge onto an identical shared edge keeps the
   lowest cap (over-restricted on purpose). Pre-#1688 turn edges stay uncapped.
-- Entity tier is NOT capped by a document — the private part is the edge. Pre-cutover document edges stay uncapped (D-2a).
+- Entity tier is NOT capped by a document — the private part is the edge (and no content: `source_tier` above). Pre-cutover document edges stay uncapped (D-2a).
 - FOR UPDATE + `services/merge_guard.is_already_merged`; reparent `kg_relations`, re-dedup, follow
   `conversation_memories.subject_entity_id`, tombstone the loser. Cross-user pairs are refused.
 

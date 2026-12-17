@@ -9,9 +9,11 @@
 #   1. rsync the build contexts to the .159 build box
 #   2. build + push the backend and/or frontend image to Harbor
 #   2b. PREFLIGHT GATE: alembic head IN THE BUILT IMAGE vs. the running DB —
-#      abort when they diverge and --migrate is not set (issue #1392)
+#      abort when they diverge and --migrate is not set (issue #1392). The
+#      same per migration chain of every plugin the instance loads (#1742).
 #   3. (optional, --migrate) run the alembic-upgrade Job with the NEW image,
-#      BEFORE the rollout, and verify it completed
+#      BEFORE the rollout, and verify it completed (core chain, then the
+#      plugin chains)
 #   4. `set image` + `rollout status` for the changed deployments
 #   5. smoke test (/health, alembic current, live image tags)
 #   6. clean the staging dir + prune old images on .159
@@ -35,12 +37,13 @@
 set -euo pipefail
 
 # --- config -----------------------------------------------------------------
-BUILD_HOST="${RENFIELD_BUILD_HOST:-evdb@192.168.1.159}"
 KCTX="${RENFIELD_KCTX:-renfield-private}"
 NS="${RENFIELD_NS:-renfield}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=lib/backend-build-extras.sh
 . "$REPO_ROOT/bin/lib/backend-build-extras.sh"
+# shellcheck source=lib/plugin-migration-gate.sh
+. "$REPO_ROOT/bin/lib/plugin-migration-gate.sh"
 
 # --- args -------------------------------------------------------------------
 BACKEND_TAG="" FRONTEND_TAG="" DO_MIGRATE=0 DRY_RUN=0 SKIP_BACKEND=0 SKIP_FRONTEND=0 SKIP_MIGRATION_GATE=0
@@ -62,7 +65,7 @@ while [[ $# -gt 0 ]]; do
     # with no way forward — but it has to be typed, which is the whole point:
     # the failure mode of #1392 was a gate that nobody had to think about.
     --skip-migration-gate) SKIP_MIGRATION_GATE=1; shift ;;
-    -h|--help)       sed -n '2,34p' "$0"; exit 0 ;;
+    -h|--help)       sed -n '2,36p' "$0"; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
 done
@@ -70,6 +73,8 @@ done
 # Required, but only once the arguments are parsed: `--help` must be readable
 # without first setting the variable the help is meant to explain (#1399).
 REGISTRY="${RENFIELD_REGISTRY:?set RENFIELD_REGISTRY, e.g. export RENFIELD_REGISTRY=your-registry.example/renfield}"
+# The build box (ssh target). Required like the registry: the real host stays out of the repo.
+BUILD_HOST="${RENFIELD_BUILD_HOST:?set RENFIELD_BUILD_HOST, e.g. export RENFIELD_BUILD_HOST=user@build-box.example}"
 
 [[ $SKIP_BACKEND == 0 && -z "$BACKEND_TAG" ]] && { echo "ERROR: --backend-tag required (or --skip-backend)"; exit 2; }
 [[ $SKIP_FRONTEND == 0 && -z "$FRONTEND_TAG" ]] && { echo "ERROR: --frontend-tag required (or --skip-frontend)"; exit 2; }
@@ -88,6 +93,28 @@ run() { if [[ $DRY_RUN == 1 ]]; then printf '  [dry-run] %s\n' "$*"; else eval "
 on_build() {
   if [[ $DRY_RUN == 1 ]]; then printf '  [dry-run] ssh %s: %s\n' "$BUILD_HOST" "$*"
   else ssh "$BUILD_HOST" "$*"; fi
+}
+
+# The startup plugins the target instance names, as one comma-separated list
+# of "module[:callable]" specs: PLUGIN_MODULE and PLUGIN_MODULES from the
+# ConfigMap renfield-env and from the optional Secret renfield-env-private.
+# Read-only. Fails when the ConfigMap cannot be read -- "no plugins" and "could
+# not ask" must stay distinguishable for the migration gate. A Secret that
+# does not exist is fine (--ignore-not-found); one that cannot be read is not.
+instance_plugin_specs() {
+  local secret key value all=""
+  for key in PLUGIN_MODULE PLUGIN_MODULES; do
+    value="$("${KUBECTL[@]}" get cm renfield-env -o "jsonpath={.data.$key}" 2>/dev/null)" || return 1
+    all="$all,$value"
+    secret="$("${KUBECTL[@]}" get secret renfield-env-private --ignore-not-found -o "jsonpath={.data.$key}" 2>/dev/null)" || return 1
+    if [[ -n "$secret" ]]; then
+      value="$(printf '%s' "$secret" | base64 -d 2>/dev/null)" || return 1
+      all="$all,$value"
+    fi
+  done
+  # One spec per line, trimmed, deduplicated in order, joined by commas.
+  printf '%s' "$all" | tr ',' '\n' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' \
+    | awk 'NF && !seen[$0]++' | paste -sd, -
 }
 
 # --- preflight --------------------------------------------------------------
@@ -151,9 +178,13 @@ if [[ $SKIP_BACKEND == 0 ]]; then
   if [[ $DRY_RUN == 1 ]]; then
     printf '  [dry-run] verify PLUGIN_MODULES of %s importable in backend:%s\n' "$NS" "$BACKEND_TAG"
   else
-    plugin_pkgs="$( { "${KUBECTL[@]}" get cm renfield-env -o jsonpath='{.data.PLUGIN_MODULES}' 2>/dev/null; echo; \
-      "${KUBECTL[@]}" get secret renfield-env-private -o jsonpath='{.data.PLUGIN_MODULES}' 2>/dev/null | base64 -d 2>/dev/null; echo; } \
-      | tr ',' '\n' | sed -E 's/[:.].*$//; s/^[[:space:]]+//; s/[[:space:]]+$//' | grep -v '^$' | sort -u | tr '\n' ' ')"
+    # The top-level package of every spec. Built with `awk`, not `grep -v`:
+    # for an instance that names NO plugin `grep` finds nothing, exits 1, and
+    # under `pipefail` + `set -e` that ended the deploy right here, silently,
+    # between build and push (found while adding the plugin gate, #1742).
+    guard_specs="$(instance_plugin_specs)" \
+      || { echo "ERROR: PLUGIN_MODULES of $NS cannot be read (ConfigMap renfield-env / Secret renfield-env-private) — NOT pushed." >&2; exit 1; }
+    plugin_pkgs="$(printf '%s' "$guard_specs" | tr ',' '\n' | sed -E 's/[:.].*$//' | awk 'NF && !seen[$0]++' | tr '\n' ' ')"
     if [[ -n "${plugin_pkgs// /}" ]]; then
       log "verify plugin packages importable: $plugin_pkgs"
       on_build "docker run --rm $REGISTRY/backend:$BACKEND_TAG python3 -c \
@@ -363,10 +394,47 @@ else
       fi
     fi
   fi
+
+  # --- the same question per PLUGIN chain (#1742) ----------------------------
+  # A plugin with tables has its own Alembic chain and its own version table;
+  # the core head says nothing about it. Which plugins: the ones the INSTANCE
+  # names (ConfigMap + private Secret), loaded in the new image without a
+  # database. Their revisions in the live database are read through the old
+  # pod -- with a probe piped in from this checkout, because that pod may
+  # predate plugin chains or not carry the plugin at all. The judgement itself
+  # is bin/lib/plugin-migration-gate.sh, shared with the compose updater.
+  # An instance that loads no plugin is done after the first query.
+  if [[ $GATE_PROBED == 1 ]]; then
+    plugin_specs=""
+    if ! plugin_specs="$(instance_plugin_specs)"; then
+      gate_abort "PLUGIN_MODULES of $NS cannot be read (ConfigMap renfield-env / Secret renfield-env-private) — which plugin chains to check is therefore UNKNOWN. Nothing is rolled out."
+    elif [[ -z "$plugin_specs" ]]; then
+      echo "  Plugins: $NS loads none — no plugin chain to check."
+    elif ! [[ "$plugin_specs" =~ ^[A-Za-z0-9_.:,]+$ ]]; then
+      gate_abort "PLUGIN_MODULES of $NS holds characters no module path has — not passing it to a shell."
+    else
+      echo "  Plugins of $NS: $plugin_specs"
+      plugin_img_out="$(ssh "$BUILD_HOST" "docker run --rm -e PLUGIN_MODULES=$plugin_specs $IMAGE_REF sh -c 'cd /app && python -m utils.plugin_migrations describe' 2>&1")" || true
+      if ! plugin_gate_read_image "$plugin_img_out"; then
+        gate_abort "$PLUGIN_GATE_REASON"
+      elif [[ -n "$PLUGIN_GATE_TABLES" ]]; then
+        # $PLUGIN_GATE_TABLES is a checked, space-separated list of plain
+        # identifiers; unquoted on purpose (one argument per table).
+        # shellcheck disable=SC2086
+        plugin_db_out="$("${KUBECTL[@]}" exec -i deploy/backend -c backend -- sh -c 'cd /app && python - "$@"' sh $PLUGIN_GATE_TABLES \
+          < "$REPO_ROOT/src/backend/utils/plugin_db_revisions.py" 2>&1)" || true
+        if ! plugin_gate_compare "$plugin_db_out" "$DO_MIGRATE"; then
+          gate_abort "$PLUGIN_GATE_REASON"
+        fi
+      fi
+    fi
+  fi
 fi
 
 # --- 3. migrate (BEFORE rollout, with the new image) ------------------------
 if [[ $DO_MIGRATE == 1 ]]; then
+  # The Job runs the core chain and then the chain of every plugin the instance
+  # loads (`python -m utils.plugin_migrations upgrade`); it fails when either does.
   log "alembic migration (new image, before rollout)"
   run "${KUBECTL[*]} delete job alembic-upgrade --ignore-not-found"
   # The public manifest carries the registry placeholder — substitute the real
@@ -380,7 +448,7 @@ if [[ $DO_MIGRATE == 1 ]]; then
       echo "(left the job in place; 'Multiple head revisions' = forked chain, fix-forward needed)" >&2
       exit 1
     fi
-    "${KUBECTL[@]}" logs job/alembic-upgrade | grep -iE "running upgrade|no upgrade|error" || true
+    "${KUBECTL[@]}" logs job/alembic-upgrade | grep -iE "running upgrade|no upgrade|error|RENFIELD_PLUGIN_" || true
     "${KUBECTL[@]}" delete job alembic-upgrade
   fi
 fi

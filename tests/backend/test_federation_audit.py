@@ -636,7 +636,7 @@ class TestTheRouteCarriesTheIdentityBasis:
             identity_basis="mapped",
             peer_user_id=3,
             peer_pubkey_snapshot="aa" * 32,
-            peer_display_name_snapshot="evdb",
+            peer_display_name_snapshot="kvdm",
             peer_instance_name_snapshot=None,
             query_text="was liegt in x-idra?",
             initiated_at=datetime(2026, 10, 29, 14, 43, tzinfo=UTC),
@@ -739,11 +739,11 @@ class TestTheRouteCarriesTheIdentityBasis:
         named = await self._call(
             self._row(peer_instance_name_snapshot="Instance B"), monkeypatch)
         assert named.peer_instance_name == "Instance B"
-        assert named.peer_display_name == "evdb"
+        assert named.peer_display_name == "kvdm"
 
         legacy = await self._call(self._row(), monkeypatch)
         assert legacy.peer_instance_name is None
-        assert legacy.peer_display_name == "evdb"
+        assert legacy.peer_display_name == "kvdm"
 
 
 class TestTheOutcomeIsACodeNotASentence:

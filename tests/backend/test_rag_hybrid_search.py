@@ -390,11 +390,11 @@ class TestBM25OrQuery:
         with patch("services.rag_retrieval.settings") as mock_settings:
             mock_settings.rag_hybrid_fts_config = "german"
 
-            await rag_retrieval._search_bm25("Rechnungen 2022 Stirkenbend", top_k=5)
+            await rag_retrieval._search_bm25("Rechnungen 2022 Birkenhain", top_k=5)
 
         call_args = rag_retrieval.db.execute.call_args
         params = call_args[0][1]
-        assert params["or_query"] == "Rechnungen OR 2022 OR Stirkenbend"
+        assert params["or_query"] == "Rechnungen OR 2022 OR Birkenhain"
         # NOTE: `fts_config` is no longer a bound param — search now runs against
         # the GENERATED STORED `search_vector` column (fixed config baked in at
         # the column definition), so the query doesn't parameterize the config.
@@ -409,11 +409,11 @@ class TestBM25OrQuery:
         with patch("services.rag_retrieval.settings") as mock_settings:
             mock_settings.rag_hybrid_fts_config = "german"
 
-            await rag_retrieval._search_bm25("Stirkenbend", top_k=5)
+            await rag_retrieval._search_bm25("Birkenhain", top_k=5)
 
         call_args = rag_retrieval.db.execute.call_args
         params = call_args[0][1]
-        assert params["or_query"] == "Stirkenbend"
+        assert params["or_query"] == "Birkenhain"
 
     @pytest.mark.unit
     async def test_bm25_sql_uses_websearch_to_tsquery(self, rag_retrieval):

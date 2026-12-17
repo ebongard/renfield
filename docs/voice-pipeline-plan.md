@@ -1,6 +1,6 @@
 # Voice Pipeline Plan — Renfield
 
-> **Status:** Living plan. **Phase A landed in v2.3.0** (#509). **Phase B-1, B-2, B-3 landed across v2.4.0 / v2.4.1 / v2.4.2** (#513, #514, #515). Phase B-4 (audio-preprocessing offload) and Phase C/D remain signal-gated. See the per-phase status notes in §6.
+> **Status:** Living plan. **Phase A landed in v2.3.0** (#509). **Phase B-1, B-2, B-3 landed across v2.4.0 / v2.4.1 / v2.4.2** (#513, #514, #515). Phase B-4 (audio-preprocessing offload) and Phase C/D remain signal-gated. See the per-phase status notes in §4.
 > **Audience:** Future maintainers reading the codebase cold; the founder coming back after a Reva-focused stretch; a Reva-side developer figuring out which voice work belongs upstream in Renfield vs. local in Reva.
 > **Companion doc:** [`../../reva/docs/architecture/voice-pipeline-enhancements.md`](../../reva/docs/architecture/voice-pipeline-enhancements.md) — same engineering scope from Reva's angle.
 

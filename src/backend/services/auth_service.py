@@ -368,6 +368,29 @@ async def get_user_by_username(db: AsyncSession, username: str) -> User | None:
 # FastAPI Dependencies
 # =============================================================================
 
+# Seconds a client is told to wait when the revocation store is unreachable.
+REVOCATION_UNAVAILABLE_RETRY_AFTER = 5
+
+
+async def revocation_status_or_503(blacklist, jti: str) -> bool:
+    """Ask the revocation store; an unreachable store answers 503, never 401.
+
+    Fail closed either way — the request is rejected. A 401 would tell the client
+    its session is over and the frontend would drop it; the session is fine, only
+    the check could not run (#1797).
+    """
+    from services.token_blacklist import RevocationCheckUnavailable
+
+    try:
+        return await blacklist.is_blacklisted(jti)
+    except RevocationCheckUnavailable:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication temporarily unavailable",
+            headers={"Retry-After": str(REVOCATION_UNAVAILABLE_RETRY_AFTER)},
+        ) from None
+
+
 async def get_current_user(
     token: str = Depends(oauth2_scheme),
     db: AsyncSession = Depends(get_db),
@@ -425,7 +448,7 @@ async def get_current_user(
     jti = payload.get("jti")
     if jti:
         from services.token_blacklist import token_blacklist
-        if await token_blacklist.is_blacklisted(jti):
+        if await revocation_status_or_503(token_blacklist, jti):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Token has been revoked",
@@ -517,6 +540,12 @@ async def get_optional_user(
         # the forced-rotation 403 so the gate holds consistently across required
         # and optional auth.
         if exc.status_code == status.HTTP_403_FORBIDDEN and exc.detail == "password_change_required":
+            raise
+        # The revocation store is down (#1797): the token is neither valid nor
+        # invalid. Downgrading to anonymous would answer 401 "authentication
+        # required" on optional-auth routes — the outage would read as "logged
+        # out" again. Pass the 503 through.
+        if exc.status_code == status.HTTP_503_SERVICE_UNAVAILABLE:
             raise
         return None
 

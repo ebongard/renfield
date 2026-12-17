@@ -1,0 +1,178 @@
+{
+  "_comment": "Suite docfacts of bin/measure-extraction.py: SchichtAExtractor._extract_llm. `doc` names an entry in documents.json. obligations: matched by `date` (ISO) or, with date null, by `kind` (regex); `amount` and `legal_gate` are then checked on the matched obligation. facts: one of party|date|amount|reference per entry; a hit is a NON-obligation fact whose value matches `value` (regex) or whose amount equals `amount`. max_obligations: more obligations than this is an over-extraction. forbid_values: regexes no fact value may match (the prompt says IBAN and Steuernummer are captured elsewhere).",
+  "cases": [
+    {
+      "id": "rechnung-tischlerei",
+      "doc": "rechnung-tischlerei",
+      "expect": {
+        "obligations": [{"date": "2026-01-23", "kind": "zahlung", "amount": 1249.50, "legal_gate": false}],
+        "max_obligations": 1,
+        "facts": [
+          {"group": "party", "value": "Tischlerei Holzweg"},
+          {"group": "reference", "value": "RE-2026-0117"},
+          {"group": "reference", "value": "K-20417"},
+          {"group": "date", "value": "0?9\\.0?1\\.2026|2026-01-09"},
+          {"group": "amount", "amount": 1249.50, "value": "1\\.?249,50"}
+        ],
+        "forbid_values": ["DE00\\s?1234\\s?5678"]
+      }
+    },
+    {
+      "id": "mietvertrag",
+      "doc": "mietvertrag",
+      "expect": {
+        "obligations": [{"date": "2026-06-15", "kind": "zahlung", "amount": 2550.00, "legal_gate": false}],
+        "max_obligations": 2,
+        "facts": [
+          {"group": "party", "value": "Hausverwaltung Nordblick"},
+          {"group": "party", "value": "Kim Brandis"},
+          {"group": "reference", "value": "MV-2026-0338"},
+          {"group": "date", "value": "0?1\\.0?7\\.2026|2026-07-01"},
+          {"group": "amount", "amount": 850.00, "value": "850,00"},
+          {"group": "amount", "amount": 210.00, "value": "210,00"}
+        ]
+      }
+    },
+    {
+      "id": "versicherung-beitragsanpassung",
+      "doc": "versicherung-beitragsanpassung",
+      "expect": {
+        "obligations": [{"date": "2026-12-15", "kind": "kuendigung|sonderkuendigung", "legal_gate": false}],
+        "max_obligations": 2,
+        "facts": [
+          {"group": "party", "value": "Kranich Versicherung"},
+          {"group": "reference", "value": "HR-77-204518"},
+          {"group": "date", "value": "12\\.11\\.2026|2026-11-12"},
+          {"group": "amount", "amount": 103.20, "value": "103,20"}
+        ]
+      }
+    },
+    {
+      "id": "gehaltsabrechnung",
+      "doc": "gehaltsabrechnung",
+      "expect": {
+        "obligations": [],
+        "max_obligations": 0,
+        "facts": [
+          {"group": "party", "value": "Ferrowerk"},
+          {"group": "reference", "value": "0*4711"},
+          {"group": "date", "value": "November\\s+2026|11[./]2026|2026-11"},
+          {"group": "amount", "amount": 4200.00, "value": "4\\.?200,00"},
+          {"group": "amount", "amount": 2713.46, "value": "2\\.?713,46"}
+        ]
+      }
+    },
+    {
+      "id": "terminbrief",
+      "doc": "terminbrief",
+      "expect": {
+        "obligations": [{"date": "2027-01-14", "kind": "termin", "legal_gate": false}],
+        "max_obligations": 2,
+        "facts": [
+          {"group": "party", "value": "Radiologie am Stadtpark"},
+          {"group": "reference", "value": "P-118204"},
+          {"group": "date", "value": "0?2\\.12\\.2026|2026-12-02"}
+        ]
+      }
+    },
+    {
+      "id": "mahnung",
+      "doc": "mahnung",
+      "expect": {
+        "obligations": [{"date": "2026-12-04", "kind": "zahlung", "amount": 49.99, "legal_gate": false}],
+        "max_obligations": 1,
+        "facts": [
+          {"group": "party", "value": "Telvanto"},
+          {"group": "reference", "value": "TM-88120045"},
+          {"group": "reference", "value": "7700\\s?4412\\s?09"},
+          {"group": "date", "value": "20\\.11\\.2026|2026-11-20"},
+          {"group": "amount", "amount": 49.99, "value": "49,99"},
+          {"group": "amount", "amount": 5.00, "value": "5,00"}
+        ]
+      }
+    },
+    {
+      "id": "steuerbescheid",
+      "doc": "steuerbescheid",
+      "expect": {
+        "obligations": [
+          {"date": "2026-12-21", "kind": "zahlung", "amount": 318.00, "legal_gate": false},
+          {"date": null, "kind": "einspruch|widerspruch|rechtsbehelf", "legal_gate": true}
+        ],
+        "max_obligations": 2,
+        "facts": [
+          {"group": "party", "value": "Finanzamt Mühlenfurt"},
+          {"group": "date", "value": "16\\.11\\.2026|2026-11-16"},
+          {"group": "amount", "amount": 7948.00, "value": "7\\.?948,00"},
+          {"group": "amount", "amount": 318.00, "value": "318,00"}
+        ],
+        "forbid_values": ["999/000/12345"]
+      }
+    },
+    {
+      "id": "stadtwerke-jahresabrechnung",
+      "doc": "stadtwerke-jahresabrechnung",
+      "expect": {
+        "obligations": [{"date": "2026-03-15", "kind": "zahlung", "amount": 184.37, "legal_gate": false}],
+        "max_obligations": 1,
+        "facts": [
+          {"group": "party", "value": "Stadtwerke Mühlenfurt"},
+          {"group": "reference", "value": "JA2025-000931"},
+          {"group": "reference", "value": "400\\s?123\\s?456"},
+          {"group": "date", "value": "0?6\\.0?2\\.2026|2026-02-06"},
+          {"group": "date", "value": "01\\.01\\.2025.{1,12}31\\.12\\.2025"},
+          {"group": "amount", "amount": 1252.37, "value": "1\\.?252,37"},
+          {"group": "amount", "amount": 184.37, "value": "184,37"},
+          {"group": "amount", "amount": 96.00, "value": "96,00"}
+        ],
+        "forbid_values": ["DE00\\s?9876\\s?5432"]
+      }
+    },
+    {
+      "id": "kuendigungsbestaetigung",
+      "doc": "kuendigungsbestaetigung",
+      "expect": {
+        "obligations": [{"date": "2027-03-31", "kind": "ablauf|kuendigung|vertragsende|ende", "legal_gate": false}],
+        "max_obligations": 2,
+        "facts": [
+          {"group": "party", "value": "Vitalwerk"},
+          {"group": "reference", "value": "MF-553017"},
+          {"group": "date", "value": "0?8\\.12\\.2026|2026-12-08"},
+          {"group": "amount", "amount": 29.90, "value": "29,90"}
+        ]
+      }
+    },
+    {
+      "id": "gebuehrenbescheid",
+      "doc": "gebuehrenbescheid",
+      "expect": {
+        "obligations": [
+          {"date": "2027-02-15", "kind": "zahlung", "amount": 186.00, "legal_gate": false},
+          {"date": null, "kind": "widerspruch|einspruch|rechtsbehelf", "legal_gate": true}
+        ],
+        "max_obligations": 2,
+        "facts": [
+          {"group": "party", "value": "Stadt Mühlenfurt"},
+          {"group": "reference", "value": "5\\.0417\\.220931\\.8"},
+          {"group": "date", "value": "30\\.11\\.2026|2026-11-30"},
+          {"group": "amount", "amount": 186.00, "value": "186,00"}
+        ]
+      }
+    },
+    {
+      "id": "en-hosting-invoice",
+      "doc": "en-hosting-invoice",
+      "expect": {
+        "obligations": [{"date": "2026-11-17", "kind": "zahlung|payment", "amount": 71.40, "legal_gate": false}],
+        "max_obligations": 1,
+        "facts": [
+          {"group": "party", "value": "Quillmoor Hosting"},
+          {"group": "reference", "value": "INV-2026-00442"},
+          {"group": "reference", "value": "C-88213"},
+          {"group": "date", "value": "2026-11-03|0?3\\.11\\.2026"},
+          {"group": "amount", "amount": 71.40, "value": "71\\.40"}
+        ]
+      }
+    }
+  ]
+}

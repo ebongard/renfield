@@ -14,6 +14,16 @@
 # Storage collapses each fact's open `category` into 2 stored buckets
 # (identifier/reference → identifier, everything else → universal); obligations
 # are stored separately from the obligations[] array. The `kind` is a free label.
+# Exception: meter data uses the two FIXED kinds `zaehlernummer` / `zaehlerstand`
+# plus extra keys on the reading (meter, reading_date, unit, role, medium,
+# reading) — the mapping folds them into `normalized_value`, see
+# services/meter_facts.py. The block is conditional on the document stating a
+# meter. The answer also states `document_language` (the language of the
+# DOCUMENT, not of this prompt): it decides how an ambiguous printed number
+# such as 12.345 is read.
+#
+# A text longer than one window (12,000 characters) is sent in several
+# overlapping windows, one call each — the prompt is the same for every window.
 # Deterministic identifiers (Steuernummer, IBAN) are extracted in code BEFORE
 # this call — the prompt is told NOT to repeat them.
 #
@@ -64,6 +74,25 @@ de:
     - "excerpt": woertliche Belegstelle.
     Lieber zu viele Eckdaten als zu wenige.
 
+    Zaehler (Strom, Gas, Wasser, Waerme) — NUR wenn das Dokument einen Zaehler
+    ausdruecklich nennt, ZUSAETZLICH; Verbrauch, Preise und Betraege bleiben
+    gewoehnliche Fakten mit eigenem Label (z. B. "kind": "verbrauch_strom"):
+    - {"category": "identifier", "kind": "zaehlernummer", "value": "<Nummer woertlich>", "excerpt": "..."} je Zaehler
+    - {"category": "other", "kind": "zaehlerstand", "value": "<nur der Stand, woertlich>", "meter": "...",
+      "reading_date": "yyyy-mm-dd", "unit": "...", "role": "start|end", "medium": "strom|gas|wasser|waerme",
+      "reading": 0, "excerpt": "..."} je Stand; Zusatzfelder nur, wenn gedruckt. Keinen Stand berechnen.
+    - Genau diese Labels: "zaehlerstand" fuer JEDEN Stand, auch Anfangs- und Endstand — KEINE
+      Varianten wie zaehlerstand_neu, zaehlerstand_start; "zaehlernummer" auch bei altem/neuem
+      Zaehler und jedem Medium. Ein Fakt je Zaehler, ein Fakt je Stand.
+
+    Sprache des Dokuments:
+    - Gib im JSON-Objekt zusaetzlich "document_language" an: die Sprache des
+      DOKUMENTTEXTES als ISO-639-1-Code (z. B. "de", "en"). Bestimme sie aus
+      dem Dokumenttext selbst, nicht aus der Sprache dieser Anweisung.
+    - Lies jede Zahl, jedes Datum und jedes Dezimalzeichen nach den
+      Gepflogenheiten DIESER Sprache: in einem deutschen Dokument ist 12.345
+      zwoelftausend und 12,345 eine Dezimalzahl, in einem englischen umgekehrt.
+
     JSON-Schema:
     {
       "obligations": [
@@ -76,7 +105,8 @@ de:
         {"category": "identifier", "kind": "vertragskonto", "value": "...", "excerpt": "..."},
         {"category": "amount", "kind": "gesamtbetrag", "value": "33,82",
          "amount": {"value": 33.82, "currency": "EUR"}, "excerpt": "..."}
-      ]
+      ],
+      "document_language": ".."
     }
   user: |
     Dokumenttext:
@@ -123,6 +153,25 @@ en:
     - "excerpt": verbatim source span.
     Prefer too many key facts over too few.
 
+    Meters (electricity, gas, water, heat) — ONLY if the document explicitly
+    states a meter, IN ADDITION; consumption, prices and amounts stay ordinary
+    facts with their own label (e.g. "kind": "verbrauch_strom"):
+    - {"category": "identifier", "kind": "zaehlernummer", "value": "<number verbatim>", "excerpt": "..."} per meter
+    - {"category": "other", "kind": "zaehlerstand", "value": "<only the reading, verbatim>", "meter": "...",
+      "reading_date": "yyyy-mm-dd", "unit": "...", "role": "start|end", "medium": "strom|gas|wasser|waerme",
+      "reading": 0, "excerpt": "..."} per reading; extra fields only if printed. Compute no reading.
+    - Exactly these labels: "zaehlerstand" for EVERY reading, also the start and the end reading —
+      NO variants such as zaehlerstand_neu, zaehlerstand_start; "zaehlernummer" also for an old/new
+      meter and every medium. One fact per meter, one fact per reading.
+
+    Language of the document:
+    - Also state "document_language" in the JSON object: the language of the
+      DOCUMENT TEXT as an ISO 639-1 code (e.g. "de", "en"). Determine it from
+      the document text itself, not from the language of these instructions.
+    - Read every number, date and decimal sign by the conventions of THAT
+      language: in a German document 12.345 is twelve thousand and 12,345 a
+      decimal number, in an English one the reverse.
+
     JSON schema:
     {
       "obligations": [
@@ -135,7 +184,8 @@ en:
         {"category": "identifier", "kind": "contract_account", "value": "...", "excerpt": "..."},
         {"category": "amount", "kind": "total", "value": "33.82",
          "amount": {"value": 33.82, "currency": "EUR"}, "excerpt": "..."}
-      ]
+      ],
+      "document_language": ".."
     }
   user: |
     Document text:

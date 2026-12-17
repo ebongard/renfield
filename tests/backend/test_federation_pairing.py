@@ -61,7 +61,7 @@ def tmp_identity(tmp_path):
 def mock_user():
     user = MagicMock()
     user.id = 42
-    user.username = "evdb"
+    user.username = "kvdm"
     return user
 
 

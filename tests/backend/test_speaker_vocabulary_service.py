@@ -186,7 +186,7 @@ class TestVocabInitialPromptHandler:
         terms_result = MagicMock()
         terms_result.all.return_value = [("frigate",), ("paperless",), ("wohnzimmer",)]
         user_result = MagicMock()
-        user_result.first.return_value = ("Eduard", "evdb")
+        user_result.first.return_value = ("Konrad", "kvdm")
         session.execute = AsyncMock(side_effect=[terms_result, user_result])
 
         ctx = MagicMock()
@@ -197,7 +197,7 @@ class TestVocabInitialPromptHandler:
                 user_id=1, room_id=None, language="de"
             )
         assert result is not None
-        assert "Sprecher: Eduard" in result
+        assert "Sprecher: Konrad" in result
         assert "Häufige Begriffe: frigate, paperless, wohnzimmer" in result
 
     @pytest.mark.asyncio
@@ -206,7 +206,7 @@ class TestVocabInitialPromptHandler:
         terms_result = MagicMock()
         terms_result.all.return_value = [("docker",), ("cluster",)]
         user_result = MagicMock()
-        user_result.first.return_value = ("Eduard", "evdb")
+        user_result.first.return_value = ("Konrad", "kvdm")
         session.execute = AsyncMock(side_effect=[terms_result, user_result])
 
         ctx = MagicMock()
@@ -217,7 +217,7 @@ class TestVocabInitialPromptHandler:
                 user_id=1, room_id=None, language="en"
             )
         assert result is not None
-        assert "Speaker: Eduard" in result
+        assert "Speaker: Konrad" in result
         assert "Frequent terms: docker, cluster" in result
 
     @pytest.mark.asyncio
@@ -228,7 +228,7 @@ class TestVocabInitialPromptHandler:
         long_terms = [(f"langeswort{i}",) for i in range(30)]
         terms_result.all.return_value = long_terms
         user_result = MagicMock()
-        user_result.first.return_value = ("Eduard", "evdb")
+        user_result.first.return_value = ("Konrad", "kvdm")
         session.execute = AsyncMock(side_effect=[terms_result, user_result])
 
         ctx = MagicMock()

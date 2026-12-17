@@ -10,6 +10,16 @@ from loguru import logger
 BLACKLIST_PREFIX = "blacklist:"
 
 
+class RevocationCheckUnavailable(Exception):
+    """The revocation store could not be asked, so a token's status is UNKNOWN.
+
+    Not "revoked" and not "valid": callers must reject the request (fail closed)
+    but must not tell the client its session is over. REST answers 503, so the
+    frontend keeps the session and the next request after the outage succeeds
+    (#1797). Before, a Redis blip answered 401 and logged every user out.
+    """
+
+
 class TokenBlacklist:
     """Redis-backed JWT token blacklist."""
 
@@ -56,18 +66,20 @@ class TokenBlacklist:
             jti: The JWT ID to check
 
         Returns:
-            True if the token has been revoked
+            True if the token has been revoked, False if it has not.
+
+        Raises:
+            RevocationCheckUnavailable: the store could not be asked. Fail CLOSED
+            (#698): an unverifiable token is never honoured, but it is not
+            reported as revoked either (#1797) — the caller rejects the request
+            as "cannot verify right now".
         """
         try:
             redis = self._get_redis()
             return await redis.exists(f"{BLACKLIST_PREFIX}{jti}") > 0
         except Exception as e:
-            logger.error(f"Token blacklist check failed — failing CLOSED: {e}")
-            # Fail CLOSED: if the revocation store is unreachable we cannot prove
-            # the token is NOT revoked, so treat it as revoked rather than honor
-            # an unverifiable token. A Redis outage then rejects requests (loud,
-            # operator-visible) instead of silently accepting revoked JWTs. (#698)
-            return True
+            logger.error(f"Token blacklist check failed — rejecting as unverifiable: {e}")
+            raise RevocationCheckUnavailable(str(e)) from e
 
 
 # Singleton instance

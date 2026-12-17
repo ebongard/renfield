@@ -594,30 +594,27 @@ def failed_plugins() -> list[str]:
     return [spec for spec, st in _plugin_status.items() if not st.get("ok")]
 
 
+class PluginLoadError(RuntimeError):
+    """A configured startup plugin failed to load while ``PLUGIN_REQUIRED`` is on."""
+
+
 async def _load_one_plugin(spec: str):
     """Load and invoke a single plugin spec.
 
     Format: "package.module:callable" — the callable receives no args
     and is expected to call register_hook() for the events it cares about.
-    A failing plugin is logged and swallowed so it cannot crash startup, but the
-    outcome is recorded in _plugin_status so health surfaces can flag it.
+    A failing plugin is logged and swallowed here, and the outcome is recorded
+    in _plugin_status so health surfaces can flag it. Whether a failure stops
+    startup is decided by the caller (_load_plugin_module, PLUGIN_REQUIRED).
     """
     try:
-        import importlib
+        # One implementation for the API startup and the migration CLI. It also
+        # rolls back what the plugin registered (permissions, page, migration
+        # chain) when its callable raises: a plugin that failed to load
+        # contributes nothing.
+        from utils.plugin_registry import load_plugin_spec
 
-        if ":" in spec:
-            module_path, attr_name = spec.rsplit(":", 1)
-        else:
-            module_path, attr_name = spec, None
-
-        mod = importlib.import_module(module_path)
-
-        if attr_name:
-            fn = getattr(mod, attr_name)
-            result = fn()
-            # Support async register functions
-            if asyncio.iscoroutine(result):
-                await result
+        await load_plugin_spec(spec)
 
         _plugin_status[spec] = {"ok": True, "error": None}
         logger.info(f"Plugin module loaded: {spec}")
@@ -637,18 +634,39 @@ async def _load_plugin_module():
     settings.plugin_modules (a comma-separated list of "module:callable"
     entries). Entries are deduped so the same spec is invoked only once even if
     it appears in both. Each is loaded independently — one failing plugin is
-    logged and skipped, never crashing startup.
+    logged and skipped.
+
+    With ``settings.plugin_required`` on, every spec is still attempted (so the
+    log names all failures, not just the first), and then a PluginLoadError
+    naming the failed specs is raised: lifespan aborts and the process never
+    becomes ready. Off (default), a failure never crashes startup.
+
+    The flag judges the load step of the specs that ARE configured. No spec
+    configured means nothing to require, so nothing fails. A spec without a
+    callable ("package.module") counts as loaded once the import succeeds.
     """
-    specs: list[str] = []
-    seen: set[str] = set()
-    for raw in [settings.plugin_module, *settings.plugin_modules.split(",")]:
-        spec = raw.strip()
-        if spec and spec not in seen:
-            seen.add(spec)
-            specs.append(spec)
+    from utils.plugin_registry import configured_plugin_specs
+
+    specs = configured_plugin_specs(settings.plugin_module, settings.plugin_modules)
 
     for spec in specs:
         await _load_one_plugin(spec)
+
+    if not settings.plugin_required:
+        return
+    # Judged over the specs of THIS call, not the module-wide record.
+    failed = [
+        f"{spec} ({_plugin_status[spec].get('error')})"
+        for spec in specs
+        if not _plugin_status.get(spec, {}).get("ok")
+    ]
+    if failed:
+        # Not called `message`: in this backend that name means the chat
+        # message, and the log-content check (test_log_content_structure)
+        # rightly treats it as user content. This is specs and error types.
+        failure = "PLUGIN_REQUIRED is set and a startup plugin failed to load: " + "; ".join(failed)
+        logger.critical(f"🛑 {failure} — aborting startup")
+        raise PluginLoadError(failure)
 
 
 async def _init_paperless_audit(app: "FastAPI") -> None:

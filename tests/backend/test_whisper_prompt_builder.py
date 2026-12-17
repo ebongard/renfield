@@ -52,13 +52,13 @@ class TestPlatformDefaultBuilder:
     async def test_basic_prompt_with_user_and_room(self):
         builder = WhisperPromptBuilder()
         db = _make_db_session(
-            users=[(1, "Eduard", "evdb"), (2, "Anna", "anna")],
+            users=[(1, "Konrad", "kvdm"), (2, "Anna", "anna")],
             rooms=[(10, "Wohnzimmer"), (20, "Küche")],
         )
         with patch("services.whisper_prompt_builder.run_hooks", AsyncMock(return_value=[])):
             prompt = await builder.build(user_id=1, room_id=10, language="de", db_session=db)
 
-        assert "Sprecher: Eduard" in prompt
+        assert "Sprecher: Konrad" in prompt
         assert "Raum: Wohnzimmer" in prompt
         assert "Personen: Anna" in prompt
         assert "Räume: Küche" in prompt
@@ -67,7 +67,7 @@ class TestPlatformDefaultBuilder:
     async def test_prompt_omits_speaker_when_user_unknown(self):
         builder = WhisperPromptBuilder()
         db = _make_db_session(
-            users=[(1, "Eduard", "evdb")],
+            users=[(1, "Konrad", "kvdm")],
             rooms=[(10, "Wohnzimmer")],
         )
         with patch("services.whisper_prompt_builder.run_hooks", AsyncMock(return_value=[])):
@@ -77,32 +77,32 @@ class TestPlatformDefaultBuilder:
         assert "Sprecher" not in prompt
         assert "Raum: Wohnzimmer" in prompt
         # The single user becomes part of "Personen" since user_id doesn't match
-        assert "Personen: Eduard" in prompt
+        assert "Personen: Konrad" in prompt
 
     @pytest.mark.asyncio
     async def test_english_localization(self):
         builder = WhisperPromptBuilder()
         db = _make_db_session(
-            users=[(1, "Eduard", "evdb")],
+            users=[(1, "Konrad", "kvdm")],
             rooms=[(10, "Living Room")],
         )
         with patch("services.whisper_prompt_builder.run_hooks", AsyncMock(return_value=[])):
             prompt = await builder.build(user_id=1, room_id=10, language="en", db_session=db)
 
-        assert "Speaker: Eduard" in prompt
+        assert "Speaker: Konrad" in prompt
         assert "Room: Living Room" in prompt
 
     @pytest.mark.asyncio
     async def test_unknown_language_falls_back_to_german_labels(self):
         builder = WhisperPromptBuilder()
         db = _make_db_session(
-            users=[(1, "Eduard", "evdb")],
+            users=[(1, "Konrad", "kvdm")],
             rooms=[(10, "Wohnzimmer")],
         )
         with patch("services.whisper_prompt_builder.run_hooks", AsyncMock(return_value=[])):
             prompt = await builder.build(user_id=1, room_id=10, language="fr", db_session=db)
 
-        assert "Sprecher: Eduard" in prompt
+        assert "Sprecher: Konrad" in prompt
 
     @pytest.mark.asyncio
     async def test_returns_none_when_no_context_available(self):
@@ -164,14 +164,14 @@ class TestPluginPrecedence:
     async def test_plugin_returning_none_falls_through_to_default(self):
         builder = WhisperPromptBuilder()
         db = _make_db_session(
-            users=[(1, "Eduard", "evdb")],
+            users=[(1, "Konrad", "kvdm")],
             rooms=[(10, "Wohnzimmer")],
         )
         with patch("services.whisper_prompt_builder.run_hooks", AsyncMock(return_value=[])):
             prompt = await builder.build(user_id=1, room_id=10, language="de", db_session=db)
 
         assert prompt is not None
-        assert "Sprecher: Eduard" in prompt
+        assert "Sprecher: Konrad" in prompt
 
 
 @pytest.mark.unit
@@ -181,7 +181,7 @@ class TestCacheBehavior:
     async def test_repeat_same_key_hits_cache(self):
         builder = WhisperPromptBuilder()
         db = _make_db_session(
-            users=[(1, "Eduard", "evdb")],
+            users=[(1, "Konrad", "kvdm")],
             rooms=[(10, "Wohnzimmer")],
         )
         with patch("services.whisper_prompt_builder.run_hooks", AsyncMock(return_value=[])):
@@ -199,7 +199,7 @@ class TestCacheBehavior:
     async def test_different_keys_dont_share_cache(self):
         builder = WhisperPromptBuilder()
         db = _make_db_session(
-            users=[(1, "Eduard", "evdb")],
+            users=[(1, "Konrad", "kvdm")],
             rooms=[(10, "Wohnzimmer"), (20, "Küche")],
         )
         with patch("services.whisper_prompt_builder.run_hooks", AsyncMock(return_value=[])):
@@ -208,7 +208,7 @@ class TestCacheBehavior:
         # New session for the second call (the first iteration consumed the
         # mock's iterator) — different room_id triggers fresh resolution.
         db2 = _make_db_session(
-            users=[(1, "Eduard", "evdb")],
+            users=[(1, "Konrad", "kvdm")],
             rooms=[(10, "Wohnzimmer"), (20, "Küche")],
         )
         with patch("services.whisper_prompt_builder.run_hooks", AsyncMock(return_value=[])):
@@ -221,7 +221,7 @@ class TestCacheBehavior:
         """Past the TTL the cache must reject the entry and re-resolve."""
         builder = WhisperPromptBuilder()
         db = _make_db_session(
-            users=[(1, "Eduard", "evdb")],
+            users=[(1, "Konrad", "kvdm")],
             rooms=[(10, "Wohnzimmer")],
         )
         with patch("services.whisper_prompt_builder.run_hooks", AsyncMock(return_value=[])):
@@ -233,7 +233,7 @@ class TestCacheBehavior:
                 mock_time.monotonic.return_value = 400.0
                 # Need a fresh DB mock since the previous one's iterator is exhausted
                 db2 = _make_db_session(
-                    users=[(1, "Eduard", "evdb")],
+                    users=[(1, "Konrad", "kvdm")],
                     rooms=[(10, "Wohnzimmer")],
                 )
                 await builder.build(user_id=1, room_id=10, language="de", db_session=db2)
@@ -244,7 +244,7 @@ class TestCacheBehavior:
     async def test_invalidate_clears_cache(self):
         builder = WhisperPromptBuilder()
         db = _make_db_session(
-            users=[(1, "Eduard", "evdb")],
+            users=[(1, "Konrad", "kvdm")],
             rooms=[(10, "Wohnzimmer")],
         )
         with patch("services.whisper_prompt_builder.run_hooks", AsyncMock(return_value=[])):

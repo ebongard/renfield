@@ -453,6 +453,16 @@ class Settings(BaseSettings):
     search, and the input signature proved reproducibility -- but WHAT was in
     the prompt could not be read anywhere, and every reconstruction (6, then 10
     of 33 tools) chose correctly and therefore proved nothing."""
+    agent_prompt_dump_dir: str = ""
+    """Directory for the per-call agent payload dump (#1793). Empty = off.
+
+    🛑 The files hold EVERYTHING sent to the model (memory, document
+    excerpts, conversation). Only together with
+    `agent_prompt_dump_session_prefix`; see `services/agent_prompt_dump.py`."""
+    agent_prompt_dump_session_prefix: str = ""
+    """Only sessions whose `session_id` starts with this are dumped (#1793).
+    🛑 Empty = NO session is dumped, even with a directory set. Use a prefix
+    that matches synthetic canary sessions only, switch off afterwards."""
     agent_preselect_empty_means_none: bool = False
     """An empty preselect answer (`[]`) means "this task needs no tool" (#1599).
 
@@ -585,6 +595,10 @@ class Settings(BaseSettings):
     # are governed by tool_result_budget_chars / the token budget instead.
     agent_tool_result_text_max_chars: int = Field(default=8000, ge=500, le=500000)
     agent_parallel_tools: bool = True                                       # Allow multi-action in single step
+    # Calls one reply may run at once. A longer list runs NOTHING and the model
+    # is told. Keep it at or below agent_history_limit / 4: a step is two
+    # history entries per call, and the model must still see the step before.
+    agent_max_parallel_calls: int = Field(default=5, ge=2, le=20)
     agent_orchestrator_parallel: bool = True                                # Run orchestrator sub-agents in parallel
 
     # Embeddings
@@ -886,8 +900,8 @@ class Settings(BaseSettings):
     # Cosine threshold for the chat-injection path. Dropped from 0.7 to
     # 0.5 (2026-05-26) — the 0.7 gate was tuned for short paraphrase
     # matches but suppressed natural German question queries against
-    # third-person fact memories (e.g. "Was mag Jutta gerne essen?"
-    # against "Jutta mag Maracujas und Ananas" embeds at ~0.55). The
+    # third-person fact memories (e.g. "what does <name> like to eat?"
+    # against the matching "<name> likes ..." fact embeds at ~0.55). The
     # /brain page returned 0 hits even though the memory was a direct
     # answer. 0.5 is calibrated for qwen3-embedding:4b's distribution;
     # tune downward if cross-language false negatives still appear.
@@ -935,7 +949,6 @@ class Settings(BaseSettings):
     memory_episodic_max_per_user: int = Field(default=100, ge=10, le=1000)       # Max episodes per user
     memory_episodic_decay_days: int = Field(default=90, ge=7, le=365)            # Days until episodes deactivate
     memory_episodic_summarize_threshold: int = Field(default=50, ge=10, le=200)  # Episode count before summarization
-    memory_relevance_filter_enabled: bool = True                                  # Skip transactional queries
     memory_retrieval_budget_chars: int = Field(default=2000, ge=500, le=10000)   # Max chars for memory prompt block
 
     # Procedural Skills (self-learning Phase 1)
@@ -1164,11 +1177,6 @@ class Settings(BaseSettings):
     # WHICH client pushed (what server-authoritative sphere routing needs).
     # OFF ⇒ the legacy shared-token path only, byte-identical to before.
     ingest_credentials_enabled: bool = False
-    # Upper bound on the old-token overlap after a rotation. The primary cutover
-    # is acknowledgement-based (the old token stays valid until the client
-    # authenticates with the new one, proving it persisted the value) — a timer
-    # alone would cut off a client that had not yet managed to write its file.
-    ingest_credential_rotation_grace_seconds: int = 300
 
     # PDF-split: ingest-time detection + splitting of multi-document PDFs
     # (docs/design/pdf-split.md). Runs as a document-worker pre-stage on EVERY
@@ -1598,10 +1606,8 @@ class Settings(BaseSettings):
     # expected and must not by itself flag a healthy instance degraded.
     search_functional_backbone_engines: str = "bing,google-cse"
 
-    # n8n MCP
-    n8n_base_url: str | None = None
-    n8n_api_key: SecretStr | None = None
-    n8n_mcp_enabled: bool = False
+    # n8n MCP has no fields here: the server reads N8N_MCP_ENABLED, N8N_API_URL
+    # and N8N_API_KEY from the environment through config/mcp_servers.yaml.
 
     # Radio (TuneIn) / HA MCP settings moved to ha_glue/utils/config.py.
 
@@ -1611,6 +1617,11 @@ class Settings(BaseSettings):
     # e.g. "renfield_twin.hooks:register,other_pkg.mod:init". Loaded in order
     # after plugin_module; duplicates across both are deduped.
     plugin_modules: str = ""
+    # Off (default): a startup plugin that fails to load is logged and skipped,
+    # and the backend runs without it. On: any configured plugin that fails to
+    # load aborts startup. For a deployment that is nothing without its plugin
+    # (the plugin carries its guards), running without it is the worse failure.
+    plugin_required: bool = False
 
     # Optional binding of a startup plugin to the MCP server it backs, so a
     # failed plugin load marks that server "degraded" on the kiosk (connected
@@ -1619,6 +1630,14 @@ class Settings(BaseSettings):
     # stays out of this generic default (empty) — the deployment that ships the
     # plugin sets the binding. Matched by spec.startswith(prefix).
     plugin_mcp_bindings: str = ""
+
+    # Plugin pages (#1742): a loaded plugin may ship a built web UI that the
+    # shell loads at runtime. Off (default): GET /api/plugins/ui and
+    # /api/plugins/<id>/ui/<file> answer 404 and /api/config/features reports
+    # plugin_ui_enabled=false, so the shell asks for nothing. Independent of
+    # this flag: plugin permissions and plugin migration chains, which a plugin
+    # without a page needs too. See docs/PLUGIN_UI.md.
+    plugin_ui_enabled: bool = False
 
     # === Deployment environment ===
     # Deployment posture marker: "development" (default) | "dev" | "test" |
@@ -1934,6 +1953,11 @@ class Settings(BaseSettings):
     # limit holds across replicas — required once the multi-user clone runs >1
     # backend pod (#693). limits accepts "redis://host:port/db".
     api_rate_limit_storage_uri: str = "memory://"
+    # Socket timeout (connect + read) for a Redis limiter storage. slowapi checks
+    # limits SYNCHRONOUSLY on the event loop, so this bounds how long one check can
+    # stall every request when Redis is unreachable; after the first failure the
+    # limiter counts in memory per pod until Redis answers again (#1797).
+    api_rate_limit_storage_timeout_seconds: float = Field(default=0.5, gt=0)
 
     # Account lockout — throttle credential-stuffing beyond the per-IP rate
     # limit by locking a USERNAME after repeated failures (#693). Keyed on the
@@ -1980,10 +2004,8 @@ class Settings(BaseSettings):
     device_heartbeat_timeout: float = 60.0  # satellite silent this long -> disconnected (SatelliteManager only)
 
     # HA / Frigate integration timeouts moved to ha_glue/utils/config.py.
-    n8n_timeout: float = Field(default=30.0, ge=1.0, le=300.0)
 
     # Agent LLM Defaults (fallback when prompt_manager has no config)
-    agent_default_temperature: float = Field(default=0.1, ge=0.0, le=2.0)
     agent_default_num_predict: int = Field(default=2048, ge=64, le=32768)
 
     # Circuit Breaker
@@ -2088,6 +2110,10 @@ class Settings(BaseSettings):
     # Speak the answer sentence by sentence while the model still writes its JSON (#1696): the "say"
     # field comes first, so the note fields no longer delay the answer. One playback mark at the end.
     telephony_agent_stream_reply: bool = False
+    # Barge-in: the caller speaking over an answer (or a "noch da?" prompt) stops it; the unplayed rest is
+    # dropped at the gateway and what the caller says is the next turn. Never during the greeting (AI notice)
+    # or the final goodbye. Stricter than a normal turn start (~320 ms at VAD 0.7) so line echo does not cut.
+    telephony_agent_barge_in: bool = False
     telephony_agent_max_seconds: int = Field(default=180, ge=30, le=220)  # + one last turn (<= 30 s listen + STT/model/TTS) < Asterisk AGENT_MAX_SECONDS (300)
     telephony_agent_retention_days: int = Field(default=30, ge=1, le=365)
     # The model for the message dialogue; empty = OLLAMA_CHAT_MODEL. Called with thinking
@@ -2114,6 +2140,12 @@ class Settings(BaseSettings):
     # and organizations (docs/design/kg-contact-points.md). Off = no table reads,
     # the routes 404, internal.find_contact refuses, the drawer shows nothing.
     contact_points_enabled: bool = False
+    # Description proposals (#1753, docs/design/kg-description-proposals.md): a
+    # description / extra types a private source suggests for an entity shared
+    # more widely is kept as a proposal only the source's owner sees, instead of
+    # being dropped. Off = resolve_entity behaves exactly as before, no row is
+    # written, the routes 404, the review section is absent.
+    kg_description_proposals_enabled: bool = False
     # Region for numbers written without a country code ("0170 ...").
     contact_points_default_region: str = "DE"
     # Stage 4 (#1240): the issuer's own numbers from documents (letterhead/footer

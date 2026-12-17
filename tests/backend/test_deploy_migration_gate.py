@@ -47,6 +47,11 @@ case "$args" in
     fi
     printf '%s\n' "${STUB_IMG_HEADS}"; exit 0 ;;
   *"image inspect"*) exit "${STUB_IMG_PRESENT_EXIT:-0}" ;;
+  # The plugin half of the gate (#1742) asks the image which plugin chains it
+  # holds. Default: the plugin loads and registers none -- these tests are
+  # about the core chain; the plugin cases are further down in this file.
+  *"plugin_migrations describe"*)
+    printf '%s\n' "${STUB_PLUGIN_DESCRIBE:-RENFIELD_PLUGIN_DESCRIBE_OK plugins=0 chains=0}"; exit 0 ;;
   # The direction probe asks for BOTH revisions in ONE call and returns the
   # exit codes as text. `STUB_PROBE_SILENT=1` plays the case where ssh/docker
   # do not answer at all -- exactly the fail-open path from the review of
@@ -79,7 +84,10 @@ printf '%s\n' "$*" >> "$STUB_LOG"
 # `replace -f -` or `create -f -` cannot reopen the race. Calls that are not
 # piped read the runner's stdin, which `_run` pins to /dev/null, so this
 # never blocks.
-cat >/dev/null
+# `wc -c` reads everything like `cat >/dev/null` did and keeps the size: the
+# plugin revision probe (#1742) arrives over stdin, and a test must be able to
+# tell that the script really was piped in.
+stdin_bytes="$(wc -c | tr -d ' ')"
 args="$*"
 case "$args" in
   *"alembic current"*)
@@ -88,10 +96,23 @@ case "$args" in
       exit 1
     fi
     printf '%s\n' "${STUB_DB_OUT}"; exit 0 ;;
+  # The plugin revision probe: `exec -i ... python - <tables>` with the probe
+  # script on stdin. BEFORE the `*version*` branch below, which the table
+  # names (`alembic_version_...`) would otherwise match.
+  *"exec -i "*"python - "*)
+    printf 'probe-stdin=%s\n' "$stdin_bytes" >> "$STUB_LOG"
+    if [[ "${STUB_PLUGIN_DB_FAIL:-0}" == 1 ]]; then
+      echo 'error: unable to upgrade connection: container not found ("backend")'
+      exit 1
+    fi
+    printf '%s\n' "${STUB_PLUGIN_DB:-}"; exit 0 ;;
   *"get cm renfield-env"*)
-    # The plugin guard before the push reads PLUGIN_MODULES; an empty answer
-    # makes its pipeline fail under `pipefail`. A quirk of the stub.
-    printf 'stubpkg'; exit 0 ;;
+    # The plugins the instance names. `STUB_PLUGIN_MODULES=""` is an instance
+    # WITHOUT plugins (unset: one plugin package, as before); only the
+    # PLUGIN_MODULES key answers, PLUGIN_MODULE (singular) is empty.
+    [[ "${STUB_CM_FAIL:-0}" == 1 ]] && { echo 'Error from server (NotFound): configmaps "renfield-env" not found' >&2; exit 1; }
+    case "$args" in *PLUGIN_MODULES*) printf '%s' "${STUB_PLUGIN_MODULES-stubpkg}" ;; esac
+    exit 0 ;;
   *version*) echo '{}'; exit 0 ;;
 esac
 exit 0
@@ -122,6 +143,7 @@ def deploy(tmp_path):
         env = dict(os.environ)
         env["PATH"] = f"{stub_dir}{os.pathsep}{env.get('PATH', '')}"
         env["RENFIELD_REGISTRY"] = "stub.example/renfield"
+        env["RENFIELD_BUILD_HOST"] = "stub@build"
         # Keeps the drift step from touching real manifests.
         env["RENFIELD_MANIFESTS_DIR"] = str(tmp_path / "no-manifests")
         env["STUB_LOG"] = str(log)
@@ -359,3 +381,203 @@ def test_the_kubectl_stub_drains_stdin_on_every_call(tmp_path, subcommand):
         env={**os.environ, "STUB_LOG": str(tmp_path / "kubectl.log")},
     )
     assert proc.returncode == 0, f"exit {proc.returncode} (141 = SIGPIPE: the stub did not read stdin)"
+
+
+# ---------------------------------------------------------------------------
+# The plugin chains (#1742)
+#
+# A plugin with tables has its own Alembic chain and its own version table.
+# The gate asks the IMAGE which chains the instance's plugins bring
+# (`python -m utils.plugin_migrations describe`) and the LIVE database which
+# revision each version table holds (a probe piped into the old pod). The core
+# chain is at its head in every case below, so whatever stops the rollout is
+# the plugin half.
+# ---------------------------------------------------------------------------
+
+_CORE_AT_HEAD = {
+    "STUB_IMG_HEADS": "pc20260929_kg_validity (head)",
+    "STUB_DB_OUT": "pc20260929_kg_validity (head)",
+}
+_SAMPLE_CHAIN = (
+    "RENFIELD_PLUGIN_UI id=sample ok=1 api_version=1 entry=plugin-0123456789.js\n"
+    "RENFIELD_PLUGIN_CHAIN id=sample table=alembic_version_sample "
+    "heads=sample_0002 known=sample_0001,sample_0002\n"
+    "RENFIELD_PLUGIN_DESCRIBE_OK plugins=1 chains=1"
+)
+
+
+# How the revision probe shows up in the kubectl log (`python -m alembic ...`
+# of the core gate must not be mistaken for it).
+_PROBE_CALL = "exec -i deploy/backend -c backend -- sh -c cd /app && python - "
+
+
+def _db(revs: str) -> str:
+    return f"RENFIELD_PLUGIN_DB table=alembic_version_sample revs={revs}\nRENFIELD_PLUGIN_DB_OK tables=1"
+
+
+def _plugin_case(deploy, *args, **env):
+    return deploy(*args, **{**_CORE_AT_HEAD, "STUB_PLUGIN_DESCRIBE": _SAMPLE_CHAIN, **env})
+
+
+def test_plugin_head_ahead_of_db_without_migrate_aborts_before_rollout(deploy):
+    """The case the gate exists for: the image brings sample_0002, the database
+    holds sample_0001, and nobody typed --migrate."""
+    proc, rolled_out = _plugin_case(deploy, STUB_PLUGIN_DB=_db("sample_0001"))
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert not rolled_out, "the gate did NOT bite: the rollout happened anyway"
+    assert "sample_0002" in proc.stderr and "sample_0001" in proc.stderr
+    assert "--migrate" in proc.stderr
+
+
+def test_plugin_head_ahead_of_db_with_migrate_runs_the_job_and_proceeds(deploy):
+    proc, rolled_out = _plugin_case(deploy, "--migrate", STUB_PLUGIN_DB=_db("sample_0001"))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert rolled_out
+    assert "the plugin chain is upgraded before the rollout" in proc.stdout
+
+
+def test_plugin_tables_never_applied_without_migrate_abort(deploy):
+    """First rollout of a plugin: its version table does not exist yet."""
+    proc, rolled_out = _plugin_case(deploy, STUB_PLUGIN_DB=_db(""))
+    assert proc.returncode == 1
+    assert not rolled_out
+    assert "not applied" in proc.stderr
+
+
+def test_plugin_at_its_head_proceeds(deploy):
+    """The control for the three cases above: the same image, a database at
+    the plugin head -- the rollout happens."""
+    proc, rolled_out = _plugin_case(deploy, STUB_PLUGIN_DB=_db("sample_0002"))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert rolled_out
+    assert "OK: at sample_0002" in proc.stdout
+
+
+def test_the_probe_is_piped_into_the_old_pod_with_the_version_tables(deploy, tmp_path):
+    """The old pod may predate plugin chains, so the probe script comes over
+    stdin from this checkout -- and it must really arrive."""
+    proc, _ = _plugin_case(deploy, STUB_PLUGIN_DB=_db("sample_0002"))
+    assert proc.returncode == 0, proc.stderr
+    log = (tmp_path / "kubectl.log").read_text()
+    probe = next(line for line in log.splitlines() if _PROBE_CALL in line)
+    assert probe.endswith("alembic_version_sample")
+    script_size = (_REPO / "src" / "backend" / "utils" / "plugin_db_revisions.py").stat().st_size
+    assert f"probe-stdin={script_size}" in log
+
+
+def test_plugin_db_ahead_of_image_warns_but_proceeds(deploy):
+    """Rollback to an older plugin: the database holds a revision the image's
+    chain does not contain. Permitted like the core's rollback, not silent."""
+    proc, rolled_out = _plugin_case(deploy, STUB_PLUGIN_DB=_db("sample_0003"))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert rolled_out
+    assert "ROLLBACK" in proc.stderr
+
+
+def test_no_plugin_named_by_the_instance_changes_nothing(deploy, tmp_path):
+    """An instance without plugins: the image is never asked, the database is
+    never probed, the rollout happens. (It also died silently between build
+    and push before -- the old push guard could not handle the empty list.)"""
+    proc, rolled_out = deploy(**_CORE_AT_HEAD, STUB_PLUGIN_MODULES="", STUB_PLUGIN_DESCRIBE="garbage")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert rolled_out
+    assert "loads none" in proc.stdout
+    assert _PROBE_CALL not in (tmp_path / "kubectl.log").read_text()
+
+
+def test_plugins_without_a_chain_change_nothing(deploy, tmp_path):
+    """The usual case today: the instance loads plugins, none registers a
+    chain. No database probe, rollout as before."""
+    proc, rolled_out = deploy(**_CORE_AT_HEAD)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert rolled_out
+    assert _PROBE_CALL not in (tmp_path / "kubectl.log").read_text()
+
+
+def test_an_image_from_before_plugin_chains_is_a_finding_not_a_doubt(deploy):
+    proc, rolled_out = deploy(
+        **_CORE_AT_HEAD,
+        STUB_PLUGIN_DESCRIBE="/usr/local/bin/python: No module named 'utils.plugin_migrations'",
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert rolled_out
+    assert "predates plugin chains" in proc.stdout
+
+
+@pytest.mark.parametrize(
+    ("env", "expected"),
+    [
+        # `describe` died: no closing line.
+        ({"STUB_PLUGIN_DESCRIBE": "Traceback (most recent call last):"}, "cannot be determined"),
+        # A plugin the instance loads does not load in the image.
+        (
+            {
+                "STUB_PLUGIN_DESCRIBE": "RENFIELD_PLUGIN_LOAD_FAILED spec=sample.plugin:register "
+                "error=ImportError\nRENFIELD_PLUGIN_DESCRIBE_OK plugins=0 chains=0"
+            },
+            "does not load in the image",
+        ),
+        # The plugin's page was not built into the image.
+        (
+            {
+                "STUB_PLUGIN_DESCRIBE": "RENFIELD_PLUGIN_UI id=sample ok=0 error=no_manifest.json\n"
+                "RENFIELD_PLUGIN_DESCRIBE_OK plugins=1 chains=0"
+            },
+            "is broken in the image",
+        ),
+        # A forked plugin chain.
+        (
+            {
+                "STUB_PLUGIN_DESCRIBE": "RENFIELD_PLUGIN_CHAIN id=sample table=alembic_version_sample "
+                "heads=a_0002,b_0002 known=a_0002,b_0002\nRENFIELD_PLUGIN_DESCRIBE_OK plugins=1 chains=1"
+            },
+            "forked chain",
+        ),
+        # The old pod does not answer.
+        ({"STUB_PLUGIN_DESCRIBE": _SAMPLE_CHAIN, "STUB_PLUGIN_DB_FAIL": 1}, "cannot be determined"),
+        # The probe answered, but not for this table.
+        (
+            {"STUB_PLUGIN_DESCRIBE": _SAMPLE_CHAIN, "STUB_PLUGIN_DB": "RENFIELD_PLUGIN_DB_OK tables=0"},
+            "did not answer for alembic_version_sample",
+        ),
+        # Which plugins the instance loads cannot be read at all.
+        ({"STUB_PLUGIN_DESCRIBE": _SAMPLE_CHAIN, "STUB_CM_FAIL": 1}, "cannot be read"),
+    ],
+)
+def test_an_unclear_plugin_situation_never_rolls_out(deploy, env, expected):
+    """When in doubt, nothing is rolled out -- with --migrate set as well: the
+    switch answers "the database is behind", not "I could not find out"."""
+    proc, rolled_out = deploy("--migrate", **_CORE_AT_HEAD, **env)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert not rolled_out
+    assert expected in proc.stderr
+
+
+def test_the_explicit_bypass_skips_the_plugin_half_too(deploy):
+    proc, rolled_out = _plugin_case(deploy, "--skip-migration-gate", STUB_PLUGIN_DB=_db("sample_0001"))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert rolled_out
+
+
+def test_dry_run_shows_the_plugin_verdict_but_never_aborts(deploy):
+    proc, rolled_out = _plugin_case(deploy, "--dry-run", STUB_PLUGIN_DB=_db("sample_0001"))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert not rolled_out
+    assert "GATE WOULD ABORT" in proc.stdout and "sample_0002" in proc.stdout
+
+
+def test_the_migration_job_runs_the_plugin_chains_after_the_core_chain():
+    """`--migrate` applies this manifest; it has to upgrade the core chain
+    FIRST and must carry the Secret an instance may keep PLUGIN_MODULES in."""
+    import yaml
+
+    job = yaml.safe_load(_MIGRATION_JOB.read_text())
+    container = job["spec"]["template"]["spec"]["containers"][0]
+    script = container["command"][-1]
+    assert container["command"][:2] == ["sh", "-c"]
+    assert script.index("alembic upgrade head") < script.index("python -m utils.plugin_migrations upgrade")
+    assert "&&" in script, "a failed core upgrade must not be followed by the plugin step"
+    sources = [next(iter(entry.values()))["name"] for entry in container["envFrom"]]
+    assert sources == ["renfield-env", "renfield-env-private"]
+    assert container["envFrom"][1]["secretRef"]["optional"] is True
+    assert "namespace" not in job["metadata"]

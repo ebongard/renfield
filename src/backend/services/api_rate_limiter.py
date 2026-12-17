@@ -119,13 +119,33 @@ def get_client_ip(request: Request) -> str:
     return direct_ip
 
 
+def storage_options(storage_uri: str, timeout_seconds: float) -> dict:
+    """Socket timeouts for a Redis limiter storage; nothing for any other storage.
+
+    slowapi runs the limit check synchronously on the event loop, so a Redis call
+    without a timeout stalls every request for as long as the socket hangs
+    (#1797: ~45 s, liveness probes timed out).
+    """
+    if not storage_uri.startswith(("redis://", "rediss://", "redis+")):
+        return {}
+    return {"socket_timeout": timeout_seconds, "socket_connect_timeout": timeout_seconds}
+
+
 # Create limiter instance with custom key function. storage_uri is env-driven
 # (#693): "memory://" per-pod by default, Redis for shared per-cluster limiting.
+# Storage outage (#1797), decided deliberately: keep LIMITING, per pod in memory,
+# until the storage answers again (slowapi re-probes with exponential backoff).
+# Without the fallback slowapi hands the storage error to its default 429 handler,
+# which crashes on it (`'TimeoutError' object has no attribute 'detail'`) → 500.
 limiter = Limiter(
     key_func=get_client_ip,
     default_limits=[settings.api_rate_limit_default] if settings.api_rate_limit_enabled else [],
     enabled=settings.api_rate_limit_enabled,
     storage_uri=settings.api_rate_limit_storage_uri,
+    storage_options=storage_options(
+        settings.api_rate_limit_storage_uri, settings.api_rate_limit_storage_timeout_seconds
+    ),
+    in_memory_fallback_enabled=True,
 )
 
 

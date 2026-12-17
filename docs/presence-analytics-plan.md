@@ -1,10 +1,16 @@
 # Presence Analytics: Heatmap & Predictions
 
+> **Status 2026-12-08: implemented.** The code lives under `ha_glue/` rather than the paths below:
+> `ha_glue/services/presence_analytics.py`, routes `GET /api/presence/analytics/{heatmap,predictions,daily}` in
+> `ha_glue/api/routes/presence.py` (plus the later timeline routes), `presence_analytics_retention_days` in
+> `ha_glue/utils/config.py`, frontend `components/presence/{AnalyticsTab,PresenceHeatmap,PresencePredictions}.tsx`.
+> Current description: [FEATURES.md](FEATURES.md) → "Präsenz-Historie".
+
 ## Context
 
 Presence detection tracks room occupancy in real-time via BLE, voice, and web auth — but all data is **in-memory only** and lost on restart. No historical data is persisted. There's no way to analyze occupancy patterns or predict future presence.
 
-**Goal:** Persist presence events to PostgreSQL, provide a room x hour heatmap, and frequency-based predictions ("Montags um 14:00 ist Erik meist im Büro").
+**Goal:** Persist presence events to PostgreSQL, provide a room x hour heatmap, and frequency-based predictions ("Montags um 14:00 ist Max meist im Büro").
 
 ## Architecture
 

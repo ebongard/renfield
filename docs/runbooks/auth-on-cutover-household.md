@@ -5,6 +5,9 @@ Kommandofolge für den Cutover der Haushalts-Instanz (`renfield`) von
 `docs/design/household-auth-on-cutover.md` — dieser Runbook wiederholt sie nicht,
 er führt aus.
 
+Stand 2026-12-08: der Cutover ist am 2026-09-23 erfolgt; der Haushalt läuft seither auth-on, seit 2026-11-27 auch
+mit HttpOnly-Cookie-Sitzung + CSRF. Dieses Dokument ist der Ablauf, wie er ausgeführt wurde.
+
 **Der Schalter ist klein, der Datenbesitz ist das Projekt.** Unter auth-off
 schrieb der Haushalt alles auf einen Rückfall-Eigentümer mit Stufe 0 und wertete
 die Zugriffsfilter nie aus. Wer nur den Schalter umlegt, nimmt allen außer dem
@@ -24,7 +27,7 @@ Zeile für Zeile ausgeführt, mit Blick auf die Ausgabe.
 Der P0-Bau ist vollständig und gemergt (#1305–#1318). Ohne ihn nicht anfangen.
 
 ```bash
-kubectl config use-context renfield-private
+kubectl config use-context my-cluster
 kubectl -n renfield get deploy backend -o jsonpath='{.spec.template.spec.containers[0].image}'; echo
 kubectl -n renfield get cm renfield-env -o jsonpath='{.data.AUTH_ENABLED}'; echo   # erwartet: false
 ```
@@ -153,6 +156,7 @@ wurden im Haushalt-Cutover einzeln nachgesetzt.
 
 `AUTH_COOKIE_ENABLED` bleibt **aus** und folgt als P4 nach
 `docs/runbooks/cookie-auth-flag-flip-xidra.md` (D-8).
+(Stand 2026-12-08: P4 ist am 2026-11-27 erfolgt, `k8s/configmap.yaml` trägt `AUTH_COOKIE_ENABLED: "true"`.)
 
 ### 1.2 `MEMORY_SUBSUME_TO_KG` muss auf `false` — VOR dem Flag-Wechsel
 
@@ -208,6 +212,8 @@ asyncio.run(main())"
 ```
 
 **Stand 2026-09-23: der Schlüssel ist LEER und kein Nutzer trägt das Kennzeichen.**
+(Stand 2026-12-08: `k8s/configmap.yaml` setzt `SATELLITE_DEVICE_ACCOUNT`; ob das Konto in der Datenbank das
+Kennzeichen trägt, ist aus dem Repo nicht prüfbar.)
 Das ist kein Randfall, sondern eine Vorbedingung, ohne die ein gebautes Feature
 nicht wirkt: ein Raumverlauf GEHÖRT dem Gerätekonto (§8.1). Ohne eines gibt es
 keinen Eigentümer, und weil eine eigentümerlose Zeile auf Stufe 2 niemanden

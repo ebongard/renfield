@@ -66,9 +66,10 @@ CHAT_UPLOAD_TOOLS: dict = {
             "Do NOT pass file_content_base64 — the tool does that internally from "
             "real file bytes. Preferred over mcp.paperless.upload_document for "
             "user-attached files. "
-            "During the user's first 10 archives, this tool will return "
+            "For a user's first few archives this tool returns "
             "action_required=paperless_confirm with a preview for the user to "
-            "approve — relay the message verbatim to the user, then on their "
+            "approve instead of archiving right away. When it does, relay the "
+            "message verbatim to the user, then on their "
             "next message call internal.paperless_commit_upload with the "
             "confirm_token and the user's response."
         ),
@@ -195,8 +196,10 @@ async def forward_attachment_to_paperless(
             attachment_id = None
 
     # Nothing to resolve from: no usable id AND no session to fall back on.
-    # Return without touching the DB.
-    if attachment_id is None and session_id is None:
+    # Return without touching the DB. Under auth a turn WITHOUT a session has
+    # nothing either: the session is what ties an upload to its owner, and an
+    # id alone (a running number) would reach anyone's file.
+    if session_id is None and (attachment_id is None or settings.auth_enabled):
         return {
             "success": False,
             "message": (

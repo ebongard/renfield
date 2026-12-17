@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 
 import type { DocumentFact } from '../api/resources/brain';
-import { daysUntil } from '../utils/frist';
+import { fristLabel as buildFristLabel } from '../utils/fristLabel';
 import FactProvenance from './FactProvenance';
 import TierBadge from './TierBadge';
 
@@ -57,24 +57,7 @@ export default function ObligationRow({ fact, now, confirmed = false, className 
     }
   }
 
-  let fristLabel = '';
-  let absDate = '';
-  if (fact.obligation_date) {
-    const days = daysUntil(fact.obligation_date, now);
-    absDate = new Date(`${fact.obligation_date.slice(0, 10)}T00:00:00`).toLocaleDateString(
-      locale,
-      { dateStyle: 'medium' },
-    );
-    if (Number.isNaN(days)) {
-      fristLabel = absDate;
-    } else if (days < 0) {
-      fristLabel = t('obligations.frist.overdue', { count: -days, date: absDate });
-    } else if (days === 0) {
-      fristLabel = t('obligations.frist.today', { date: absDate });
-    } else {
-      fristLabel = t('obligations.frist.future', { count: days, date: absDate });
-    }
-  }
+  const fristLabel = buildFristLabel(fact.obligation_date, now, t, locale);
 
   return (
     <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-sm ${className}`}>

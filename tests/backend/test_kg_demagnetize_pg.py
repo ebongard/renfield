@@ -54,7 +54,7 @@ def _patch_embed(monkeypatch, vec):
 class TestDemagnetize:
     async def test_generic_person_is_repaired(self, pg_db_session, monkeypatch):
         owner = await _make_user(pg_db_session, "dm_generic")
-        hub = await _entity(pg_db_session, owner, "Anna Johanna von den Bongard",
+        hub = await _entity(pg_db_session, owner, "Anna Marlene von den Musterberg",
                             desc="Vollständiger Name einer Person", emb=_vec(7))
         _patch_embed(monkeypatch, _vec(123))
 
@@ -68,7 +68,7 @@ class TestDemagnetize:
 
     async def test_specific_description_untouched(self, pg_db_session, monkeypatch):
         owner = await _make_user(pg_db_session, "dm_specific")
-        keep = await _entity(pg_db_session, owner, "Jutta",
+        keep = await _entity(pg_db_session, owner, "Greta",
                              desc="Nachbarin aus Bonn", emb=_vec(8))
         _patch_embed(monkeypatch, _vec(124))
 
@@ -113,7 +113,7 @@ class TestDemagnetize:
         # Person carried as a SECONDARY type (primary organization) — the magnet
         # edge. Must still be cleaned.
         owner = await _make_user(pg_db_session, "dm_multitype")
-        e = KGEntity(user_id=owner.id, name="Die Bongards", entity_type="organization",
+        e = KGEntity(user_id=owner.id, name="Die Musterbergs", entity_type="organization",
                      entity_types=["organization", "person"], circle_tier=0,
                      description="Vollständiger Name einer Person", embedding=_vec(34))
         pg_db_session.add(e)

@@ -38,6 +38,8 @@ export const keys = {
     all: ['roles'] as const,
     list: () => ['roles', 'list'] as const,
     detail: (id: number) => ['roles', 'detail', id] as const,
+    /** Assignable permissions that loaded plugins contribute (#1742). */
+    pluginPermissions: () => ['roles', 'plugin-permissions'] as const,
   },
   rooms: {
     all: ['rooms'] as const,
@@ -127,6 +129,7 @@ export const keys = {
     relations: (filters?: Record<string, unknown>) => ['knowledgeGraph', 'relations', filters ?? {}] as const,
     circleTiers: () => ['knowledgeGraph', 'circle-tiers'] as const,
     mergeProposals: () => ['knowledgeGraph', 'merge-proposals'] as const,
+    descriptionProposals: () => ['knowledgeGraph', 'description-proposals'] as const,
     contactPoints: (entityId: number) => ['knowledgeGraph', 'contact-points', entityId] as const,
   },
   circles: {
@@ -184,11 +187,18 @@ export const keys = {
     facts: (documentId: number) => ['brain', 'facts', documentId] as const,
     obligations: (filters?: Record<string, unknown>) =>
       ['brain', 'obligations', filters ?? {}] as const,
+    pluginObligations: (dueBefore: string | null) =>
+      ['brain', 'obligations', 'plugin', dueBefore] as const,
     calendarPref: () => ['brain', 'calendar-pref'] as const,
   },
   config: {
     all: ['config'] as const,
     features: () => ['config', 'features'] as const,
+  },
+  plugins: {
+    all: ['plugins'] as const,
+    /** The plugin UI manifest; filtered per caller by the backend, so keyed by user. */
+    ui: (userId: number | null) => ['plugins', 'ui', userId] as const,
   },
   maintenance: {
     all: ['maintenance'] as const,

@@ -197,13 +197,13 @@ async def test_presence_map_groups_users_by_room(monkeypatch):
 
     presence = _FakePresence(
         {1: _P("Wohnzimmer"), 2: _P("Wohnzimmer"), 3: _P("Küche")},
-        {1: "Eduard", 2: "Anna", 3: "Ben"},
+        {1: "Konrad", 2: "Anna", 3: "Ben"},
     )
     with patch("ha_glue.services.presence_service.get_presence_service", return_value=presence):
         out = await svc._presence_map({})
     rooms = out["data"]["artifacts"][0]["data"]["rooms"]
     by_room = {r["room"]: r["users"] for r in rooms}
-    assert by_room["Wohnzimmer"] == ["Anna", "Eduard"]  # sorted
+    assert by_room["Wohnzimmer"] == ["Anna", "Konrad"]  # sorted
     assert by_room["Küche"] == ["Ben"]
     assert out["data"]["artifacts"][0]["kind"] == "presence_map"
 

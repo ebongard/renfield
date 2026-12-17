@@ -34,6 +34,10 @@ def register():
 PLUGIN_MODULE=my_plugin.hooks:register
 ```
 
+A plugin whose `register()` raises is logged and skipped; the backend then runs without it. A deployment that must
+not run without its plugin sets `PLUGIN_REQUIRED=true`, which turns a failed load into an aborted startup of the API
+process (scope and limits: `docs/ENVIRONMENT_VARIABLES.md`).
+
 ### 3. Done
 
 Hooks are called automatically at defined insertion points.
@@ -64,6 +68,7 @@ Hooks are called automatically at defined insertion points.
 | `presence_first_arrived` | First user detected |
 | `presence_last_left` | Last occupant left |
 | `post_login_granted` | A login was granted (password, voice, SSO) — notification only |
+| `collect_obligations` | Contribute a user's open deadlines to notifier, digest, agenda — pull, registered with `register_obligation_source(source, handler)`; `register_hook` RAISES for this event. A failing handler must raise, not return `[]` (`docs/PLUGIN_UI.md`) |
 
 ## See Also
 

@@ -363,7 +363,7 @@ One additive, reversible migration per phase (alembic `transaction_per_migration
 
 No backfill: existing rows keep `owner_user_id`, `owner_circle_id = NULL` → the new branch is
 dead until an operator creates a circle and shares into it. The migration-roundtrip test runs
-a real `alembic upgrade` on `.159` Postgres (create_all + stamp, then upgrade-verify, per the
+a real `alembic upgrade` on the build box Postgres (create_all + stamp, then upgrade-verify, per the
 Phase-0 note in the plan).
 
 ---
@@ -389,9 +389,9 @@ effort and doubles as the Phase-A security review artifact.
 
 ---
 
-## 9. TDD on `.159` — the tests that gate the merge
+## 9. TDD on the build box — the tests that gate the merge
 
-Real Postgres (`@pytest.mark.database`), run on `.159` (`memory/reference_test_runner_159.md`),
+Real Postgres (`@pytest.mark.database`), run on the build box (`memory/reference_test_runner_159.md`),
 because the whole feature is `halfvec` + `jsonb @>` + the SQL filter — the sqlite shim can't
 exercise it.
 
@@ -459,7 +459,7 @@ list.
 - **R2 — filter-plan regression.** A fifth OR-branch on every KG/memory/doc query. Mitigation:
   the branch is emitted but **dead** (`owner_circle_id IS NULL`) whenever the flag/feature is
   off, and `EXISTS(named_circle_members …)` is indexed on `(member_user_id, circle_id)`.
-  Verify with `EXPLAIN` on `.159` that flag-off plans are unchanged.
+  Verify with `EXPLAIN` on the build box that flag-off plans are unchanged.
 - **R3 — denormalization drift.** `owner_circle_id` now joins `circle_tier` as a denormalized
   mirror that must not diverge from `atoms`. Mitigation: same `AtomService`-only write
   discipline + CI lint that already guards direct source-table INSERTs (`docs/CIRCLES.md`
@@ -562,7 +562,7 @@ exclusively through owner-initiated tier promotion — never a reconciler merge 
 folding private into shared is *provably* visibility-raising and therefore cannot be a merge.
 The one invariant that carries the whole design is `audience(survivor) ⊆ audience(loser) ∩
 audience(winner)`, enforced by the **same-owner-AND-same-tier** auto-merge gate, backstopped
-by the `merge_entities` owner-equality assertion, and guarded by a mandatory `.159` leak-property
+by the `merge_entities` owner-equality assertion, and guarded by a mandatory the build box leak-property
 test. Two operator decisions (the primitive's shape, the scope of "canonicalization") must be
 confirmed before Phase A starts. *(Historical: the §14 spike chose co-reference on 2026-09-21;
 Phase A is not being built — see §14.5.)*

@@ -488,7 +488,7 @@ async def world(db_session):
     def _peer(key: str, **kw) -> PeerUser:
         return PeerUser(
             circle_owner_id=owner.id, remote_pubkey=key * 32,
-            remote_display_name="evdb", remote_user_id=555, granted_tier=2,
+            remote_display_name="kvdm", remote_user_id=555, granted_tier=2,
             paired_at=NOW - timedelta(days=3), **kw,
         )
 
@@ -587,7 +587,7 @@ class TestLastAsked:
     async def _log(self, db, world, peer, direction, at):
         db.add(FederationQueryLog(
             user_id=world["owner"].id, peer_user_id=peer.id,
-            peer_pubkey_snapshot=peer.remote_pubkey, peer_display_name_snapshot="evdb",
+            peer_pubkey_snapshot=peer.remote_pubkey, peer_display_name_snapshot="kvdm",
             query_text="frage", initiated_at=at, final_status="success",
             verified_signature=True, direction=direction,
         ))
@@ -619,7 +619,7 @@ class TestPeersListFeatureOff:
         assert _by_id(await async_client.get(PEERS), plain) == {
             "id": plain.id,
             "remote_pubkey": "ab" * 32,
-            "remote_display_name": "evdb",
+            "remote_display_name": "kvdm",
             "remote_user_id": 555,
             "paired_at": plain.paired_at.isoformat(),
             "last_seen_at": plain.last_seen_at.isoformat(),
@@ -639,7 +639,7 @@ class TestPeersListFeatureOff:
         # ... and the row says which of the two it carries.
         assert named["instance_name_verified"] is True
         assert hosted["instance_name_verified"] is False
-        assert named["remote_display_name"] == "evdb", "the person's name stays where it was"
+        assert named["remote_display_name"] == "kvdm", "the person's name stays where it was"
 
     async def test_check_now_does_not_exist(
         self, async_client: AsyncClient, world, as_user, feature_off, ping,
@@ -697,7 +697,7 @@ class TestPeersListFeatureOn:
         named = world["named"]
         db_session.add(FederationQueryLog(
             user_id=world["owner"].id, peer_user_id=named.id,
-            peer_pubkey_snapshot=named.remote_pubkey, peer_display_name_snapshot="evdb",
+            peer_pubkey_snapshot=named.remote_pubkey, peer_display_name_snapshot="kvdm",
             query_text="frage", final_status="success", verified_signature=True,
             initiated_at=datetime.now(UTC).replace(tzinfo=None) - timedelta(minutes=2),
         ))

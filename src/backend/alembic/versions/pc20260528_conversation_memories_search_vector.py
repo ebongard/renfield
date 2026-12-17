@@ -8,7 +8,7 @@ Adds ``conversation_memories.search_vector`` so the lexical retriever in
 ``services/lexical_retrieval.py`` can use Postgres FTS (``ts_rank``)
 instead of token-OR'd ILIKE. ts_rank applies IDF-style term weighting
 automatically, so frequent function-words like "gerne" or "mag" rank
-lower than rare proper nouns like "Jutta" — exactly what a natural-
+lower than rare proper nouns like "Greta" — exactly what a natural-
 language query needs.
 
 Multilingual by design: the expression unions ``to_tsvector`` across

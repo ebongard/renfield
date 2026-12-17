@@ -210,5 +210,5 @@ version without a section here. Pushed digests live in `RELEASES.md`.
 
 ## [0.1.5] — 2026-05 (retroactive)
 
-- Baseline STT/TTS/speaker image as deployed for Reva on cuda.local
+- Baseline STT/TTS/speaker image as deployed for Reva on gpu-server.local
   (`AUTH_MODE=callback`).

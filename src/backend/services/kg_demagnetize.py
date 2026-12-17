@@ -11,7 +11,7 @@ folded DIFFERENT people into that row — that is how entity #11 became a
 
 The resolve cascade no longer embedding-matches persons at all, so this stops
 NEW conflation. This pass repairs the EXISTING rows so they also stop polluting
-**retrieval** (a "Jutta" query would still semantically hit the Anna centroid)
+**retrieval** (a "Greta" query would still semantically hit the Anna centroid)
 and the **reconciler's** same-name embedding dedup: it NULLs the generic
 description and re-embeds the row from the bare name.
 

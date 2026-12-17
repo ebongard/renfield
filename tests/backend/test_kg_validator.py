@@ -94,10 +94,10 @@ class TestSelfLoop:
 class TestSourceGrounding:
     @pytest.mark.unit
     def test_both_names_present_passes(self):
-        eduard = FakeEntity(1, "Eduard", "person")
-        jutta = FakeEntity(2, "Jutta", "person")
-        r = _validate(eduard, jutta, "ist_verheiratet_mit", 0.9,
-                      "Eduard ist mit Jutta verheiratet.")
+        konrad = FakeEntity(1, "Konrad", "person")
+        greta = FakeEntity(2, "Greta", "person")
+        r = _validate(konrad, greta, "ist_verheiratet_mit", 0.9,
+                      "Konrad ist mit Greta verheiratet.")
         assert r.ok
 
     @pytest.mark.unit
@@ -106,7 +106,7 @@ class TestSourceGrounding:
         anna = FakeEntity(11, "Anna", "person")
         hans = FakeEntity(99, "Hans Filbinger", "person")
         r = _validate(anna, hans, "ist_verheiratet_mit", 1.0,
-                      "Anna Johanna von den Bongard ist meine Mutter.")
+                      "Anna Marlene von den Musterberg ist meine Mutter.")
         assert not r.ok
         assert r.reason == REASON_NOT_GROUNDED
 
@@ -114,28 +114,28 @@ class TestSourceGrounding:
     def test_german_inflection_genitive(self):
         # "Annas" (genitive) contains "anna" → grounded.
         anna = FakeEntity(11, "Anna", "person")
-        ben = FakeEntity(93, "Ben", "person")
+        ben = FakeEntity(93, "Finn", "person")
         r = _validate(anna, ben, "ist_mutter_von", 0.9,
-                      "Annas Sohn Ben kam zu Besuch.")
+                      "Annas Sohn Finn kam zu Besuch.")
         assert r.ok
 
     @pytest.mark.unit
     def test_multiword_name_all_words_present(self):
-        anna = FakeEntity(11, "Anna Johanna von den Bongard", "person")
-        ben = FakeEntity(93, "Ben", "person")
+        anna = FakeEntity(11, "Anna Marlene von den Musterberg", "person")
+        ben = FakeEntity(93, "Finn", "person")
         r = _validate(anna, ben, "ist_mutter_von", 0.9,
-                      "Anna Johanna von den Bongard ist Bens Mutter, und Ben ist hier.")
+                      "Anna Marlene von den Musterberg ist Finns Mutter, und Finn ist hier.")
         assert r.ok
 
     @pytest.mark.unit
     def test_canonical_name_grounds_on_partial_mention(self):
-        # F1 fix: resolve_entity may canonicalize a spoken "Eduard" into the
-        # stored "Eduard van den Bongard". The dialog only contains "Eduard".
+        # F1 fix: resolve_entity may canonicalize a spoken "Konrad" into the
+        # stored "Konrad van den Musterberg". The dialog only contains "Konrad".
         # The relation must STILL ground — one significant word anchors it.
         # (Pre-fix this was dropped as not_grounded, silently losing the fact.)
-        eduard = FakeEntity(1, "Eduard van den Bongard", "person")
+        konrad = FakeEntity(1, "Konrad van den Musterberg", "person")
         mango = FakeEntity(50, "Mango", "thing")
-        r = _validate(eduard, mango, "mag", 0.9, "Eduard mag Mango.")
+        r = _validate(konrad, mango, "mag", 0.9, "Konrad mag Mango.")
         assert r.ok
 
     @pytest.mark.unit
@@ -163,9 +163,9 @@ class TestSourceGrounding:
     @pytest.mark.unit
     def test_punctuation_surrounding_name(self):
         x = FakeEntity(1, "X-idra", "organization")
-        kb = FakeEntity(2, "Kleinenbroich", "place")
+        kb = FakeEntity(2, "Lindenfeld", "place")
         r = _validate(x, kb, "hat_sitz_in", 0.9,
-                      "Die Firma (X-idra) sitzt in Kleinenbroich.")
+                      "Die Firma (X-idra) sitzt in Lindenfeld.")
         assert r.ok
 
     @pytest.mark.unit
@@ -185,45 +185,45 @@ class TestSourceGrounding:
 class TestPredicateObjectType:
     @pytest.mark.unit
     def test_kinship_predicate_with_place_object_rejected(self):
-        # "Anna heißt_auch Kleinenbroich" — wait, heißt_auch isn't in table.
+        # "Anna heißt_auch Lindenfeld" — wait, heißt_auch isn't in table.
         # Use a kinship predicate to a place: ist_verheiratet_mit → place.
         anna = FakeEntity(11, "Anna", "person")
-        kb = FakeEntity(2, "Kleinenbroich", "place")
+        kb = FakeEntity(2, "Lindenfeld", "place")
         r = _validate(anna, kb, "ist_verheiratet_mit", 1.0,
-                      "Anna und Kleinenbroich.")
+                      "Anna und Lindenfeld.")
         assert not r.ok
         assert r.reason == REASON_TYPE_MISMATCH
 
     @pytest.mark.unit
     def test_kinship_predicate_with_person_object_passes(self):
-        eduard = FakeEntity(1, "Eduard", "person")
-        jutta = FakeEntity(2, "Jutta", "person")
-        r = _validate(eduard, jutta, "ist_verheiratet_mit", 0.9,
-                      "Eduard und Jutta sind verheiratet.")
+        konrad = FakeEntity(1, "Konrad", "person")
+        greta = FakeEntity(2, "Greta", "person")
+        r = _validate(konrad, greta, "ist_verheiratet_mit", 0.9,
+                      "Konrad und Greta sind verheiratet.")
         assert r.ok
 
     @pytest.mark.unit
     def test_location_predicate_with_org_object_rejected(self):
-        person = FakeEntity(1, "Eduard", "person")
+        person = FakeEntity(1, "Konrad", "person")
         org = FakeEntity(2, "X-idra", "organization")
-        r = _validate(person, org, "wohnt_in", 0.9, "Eduard wohnt in X-idra.")
+        r = _validate(person, org, "wohnt_in", 0.9, "Konrad wohnt in X-idra.")
         assert not r.ok
         assert r.reason == REASON_TYPE_MISMATCH
 
     @pytest.mark.unit
     def test_location_predicate_with_place_object_passes(self):
-        person = FakeEntity(1, "Eduard", "person")
-        place = FakeEntity(2, "Kleinenbroich", "place")
+        person = FakeEntity(1, "Konrad", "person")
+        place = FakeEntity(2, "Lindenfeld", "place")
         r = _validate(person, place, "wohnt_in", 0.9,
-                      "Eduard wohnt in Kleinenbroich.")
+                      "Konrad wohnt in Lindenfeld.")
         assert r.ok
 
     @pytest.mark.unit
     def test_unknown_predicate_allowed(self):
         # Open vocabulary: a predicate matching no rule passes regardless of type.
-        a = FakeEntity(1, "Eduard", "person")
+        a = FakeEntity(1, "Konrad", "person")
         b = FakeEntity(2, "Mango", "thing")
-        r = _validate(a, b, "mag", 0.9, "Eduard mag Mango.")
+        r = _validate(a, b, "mag", 0.9, "Konrad mag Mango.")
         assert r.ok
 
     @pytest.mark.unit
@@ -251,18 +251,18 @@ class TestConfidenceFloor:
     @pytest.mark.unit
     def test_below_floor_rejected(self):
         # Floor is 0.5 (matches the prompt's advertised 0.5-1.0 range).
-        a = FakeEntity(1, "Eduard", "person")
+        a = FakeEntity(1, "Konrad", "person")
         b = FakeEntity(2, "Mango", "thing")
-        r = _validate(a, b, "mag", 0.49, "Eduard mag Mango.")
+        r = _validate(a, b, "mag", 0.49, "Konrad mag Mango.")
         assert not r.ok
         assert r.reason == REASON_LOW_CONFIDENCE
 
     @pytest.mark.unit
     def test_at_floor_passes(self):
         # 0.5 is exactly the prompt's lower bound — must NOT be dropped.
-        a = FakeEntity(1, "Eduard", "person")
+        a = FakeEntity(1, "Konrad", "person")
         b = FakeEntity(2, "Mango", "thing")
-        r = _validate(a, b, "mag", 0.5, "Eduard mag Mango.")
+        r = _validate(a, b, "mag", 0.5, "Konrad mag Mango.")
         assert r.ok
 
     @pytest.mark.unit
@@ -281,56 +281,56 @@ class TestConfidenceFloor:
 # --------------------------------------------------------------------------
 
 class TestIncidentRegression:
-    """The dialog these came from (paraphrased): Eduard says he likes Mango,
-    his wife Jutta likes Maracuja, they have a son Ben, his mother is Anna
-    Johanna van den Bongard. Hans Filbinger and Kleinenbroich are NEVER
+    """The dialog these came from (paraphrased): Konrad says he likes Mango,
+    his wife Greta likes Maracuja, they have a son Finn, his mother is Anna
+    Marlene van den Musterberg. Hans Filbinger and Lindenfeld are NEVER
     mentioned. All garbage relations had subject 'Anna'.
     """
 
     # The actual dialog text the validator would see.
     DIALOG = (
-        "Ich, Eduard van den Bongard, bin mit Jutta van den Bongard geborene "
-        "Deussen verheiratet. Jutta mag Maracujas und Ananas. Mango ist mein "
-        "Lieblingsobst. Anna Johanna van den Bongard ist meine Mutter. Wir "
-        "haben zwei Kinder, Ben und Tom."
+        "Ich, Konrad van den Musterberg, bin mit Greta van den Musterberg geborene "
+        "Brandt verheiratet. Greta mag Maracujas und Ananas. Mango ist mein "
+        "Lieblingsobst. Anna Marlene van den Musterberg ist meine Mutter. Wir "
+        "haben zwei Kinder, Finn und Paul."
     )
 
     @pytest.mark.unit
     def test_self_loop_anna_married_anna(self):
-        anna = FakeEntity(11, "Anna Johanna van den Bongard", "person")
+        anna = FakeEntity(11, "Anna Marlene van den Musterberg", "person")
         r = _validate(anna, anna, "ist_verheiratet_mit", 1.0, self.DIALOG)
         assert not r.ok and r.reason == REASON_SELF_LOOP
 
     @pytest.mark.unit
     def test_self_loop_anna_mother_anna(self):
-        anna = FakeEntity(11, "Anna Johanna van den Bongard", "person")
+        anna = FakeEntity(11, "Anna Marlene van den Musterberg", "person")
         r = _validate(anna, anna, "ist_mutter_von", 1.0, self.DIALOG)
         assert not r.ok and r.reason == REASON_SELF_LOOP
 
     @pytest.mark.unit
     def test_hallucination_anna_married_filbinger(self):
-        anna = FakeEntity(11, "Anna Johanna van den Bongard", "person")
+        anna = FakeEntity(11, "Anna Marlene van den Musterberg", "person")
         hans = FakeEntity(99, "Hans Filbinger", "person")
         r = _validate(anna, hans, "ist_verheiratet_mit", 1.0, self.DIALOG)
         assert not r.ok and r.reason == REASON_NOT_GROUNDED
 
     @pytest.mark.unit
-    def test_hallucination_anna_heisst_kleinenbroich(self):
+    def test_hallucination_anna_heisst_lindenfeld(self):
         # heißt_auch is not in the type table, so this is caught by grounding:
-        # Kleinenbroich is not in the dialog.
-        anna = FakeEntity(11, "Anna Johanna van den Bongard", "person")
-        kb = FakeEntity(2, "Kleinenbroich", "place")
+        # Lindenfeld is not in the dialog.
+        anna = FakeEntity(11, "Anna Marlene van den Musterberg", "person")
+        kb = FakeEntity(2, "Lindenfeld", "place")
         r = _validate(anna, kb, "heißt_auch", 1.0, self.DIALOG)
         assert not r.ok and r.reason == REASON_NOT_GROUNDED
 
     @pytest.mark.unit
-    def test_hallucination_anna_vorheriger_name_kleinenbroich(self):
-        anna = FakeEntity(11, "Anna Johanna van den Bongard", "person")
-        kb = FakeEntity(2, "Kleinenbroich", "place")
+    def test_hallucination_anna_vorheriger_name_lindenfeld(self):
+        anna = FakeEntity(11, "Anna Marlene van den Musterberg", "person")
+        kb = FakeEntity(2, "Lindenfeld", "place")
         r = _validate(anna, kb, "heiratet_vorheriger_name", 1.0, self.DIALOG)
         # "heiratet" matches the kinship pattern → object must be person, but
-        # Kleinenbroich is a place → type mismatch (caught before grounding?).
-        # Rule order: grounding (rule 2) runs before type (rule 3). Kleinenbroich
+        # Lindenfeld is a place → type mismatch (caught before grounding?).
+        # Rule order: grounding (rule 2) runs before type (rule 3). Lindenfeld
         # is not in the dialog → NOT_GROUNDED wins.
         assert not r.ok and r.reason == REASON_NOT_GROUNDED
 
@@ -338,10 +338,10 @@ class TestIncidentRegression:
     def test_attribution_anna_mag_mango_SURVIVES(self):
         # This is the 11th relation the validator CANNOT catch: Anna is in the
         # dialog, Mango is in the dialog, 'mag' is an allowed predicate, conf
-        # is high. The misattribution (it's Eduard who likes Mango) is invisible
+        # is high. The misattribution (it's Konrad who likes Mango) is invisible
         # to a per-relation validator. Documented limitation — fixed at the
         # prompt layer (speaker-identity binding), not here.
-        anna = FakeEntity(11, "Anna Johanna van den Bongard", "person")
+        anna = FakeEntity(11, "Anna Marlene van den Musterberg", "person")
         mango = FakeEntity(50, "Mango", "thing")
         r = _validate(anna, mango, "mag", 1.0, self.DIALOG)
         assert r.ok, "validator cannot see attribution errors — this is expected"
@@ -432,10 +432,10 @@ class TestYamlHeuristicsMatchProduction:
 
         # Kinship predicate → place object must be rejected via the real config.
         anna = FakeEntity(11, "Anna", "person")
-        kb = FakeEntity(2, "Kleinenbroich", "place")
+        kb = FakeEntity(2, "Lindenfeld", "place")
         r = validate_relation(
             subject=anna, obj=kb, predicate="ist_verheiratet_mit",
-            confidence=1.0, source_text="Anna und Kleinenbroich.",
+            confidence=1.0, source_text="Anna und Lindenfeld.",
             heuristics=h,
         )
         assert not r.ok and r.reason == REASON_TYPE_MISMATCH

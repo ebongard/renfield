@@ -89,11 +89,8 @@ services:
       - home_assistant_token
       - secret_key
       - default_admin_password
-      - openweather_api_key
       - newsapi_key
       - jellyfin_api_key
-      - jellyfin_token
-      - jellyfin_base_url
       - jellyfin_user_id
       - n8n_api_key
       - paperless_api_token
@@ -192,16 +189,10 @@ secrets:
     file: ./secrets/secret_key
   default_admin_password:
     file: ./secrets/default_admin_password
-  openweather_api_key:
-    file: ./secrets/openweather_api_key
   newsapi_key:
     file: ./secrets/newsapi_key
   jellyfin_api_key:
     file: ./secrets/jellyfin_api_key
-  jellyfin_token:
-    file: ./secrets/jellyfin_token
-  jellyfin_base_url:
-    file: ./secrets/jellyfin_base_url
   jellyfin_user_id:
     file: ./secrets/jellyfin_user_id
   n8n_api_key:

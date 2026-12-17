@@ -58,9 +58,16 @@ def _install_service_stubs(
 
     blacklist_module = types.ModuleType("services.token_blacklist")
 
+    class RevocationCheckUnavailable(Exception):
+        pass
+
     class _Blacklist:
         async def is_blacklisted(self, _jti):
+            if blacklisted == "unavailable":
+                raise RevocationCheckUnavailable("redis down")
             return blacklisted
+
+    blacklist_module.RevocationCheckUnavailable = RevocationCheckUnavailable
 
     blacklist_module.token_blacklist = _Blacklist()
 
@@ -130,6 +137,19 @@ def test_verify_rejects_blacklisted_jti(monkeypatch):
     resp = _client().post("/api/internal/auth/verify", json={"token": "x"})
     assert resp.status_code == 401
     assert resp.json()["detail"] == "unauthorized"
+
+
+def test_verify_rejects_with_503_when_revocation_store_unreachable(monkeypatch):
+    """#1797: still a rejection (the voice-server accepts only 200), but 503 —
+    the token is not known to be revoked, the check just could not run."""
+    _install_service_stubs(
+        monkeypatch,
+        decode_return={"sub": "42", "type": "access", "jti": "abc"},
+        blacklisted="unavailable",
+    )
+    resp = _client().post("/api/internal/auth/verify", json={"token": "x"})
+    assert resp.status_code == 503
+    assert "user_id" not in resp.json()
 
 
 def test_verify_rejects_missing_sub(monkeypatch):

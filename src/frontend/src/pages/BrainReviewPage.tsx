@@ -5,6 +5,7 @@ import PageHeader from '../components/PageHeader';
 import { formatDateTime } from '../utils/datetime';
 import LensFrame from '../components/wissen/LensFrame';
 import MergeProposalsSection from '../components/MergeProposalsSection';
+import DescriptionProposalsSection from '../components/DescriptionProposalsSection';
 import PdfSplitReviewSection from '../components/PdfSplitReviewSection';
 import SimbaIngestReviewSection from '../components/SimbaIngestReviewSection';
 import DocumentDuplicatesSection from '../components/DocumentDuplicatesSection';
@@ -112,6 +113,7 @@ export default function BrainReviewPage() {
 
       {/* D7: merge-proposal review queue, above the per-atom tier review list */}
       <MergeProposalsSection />
+      <DescriptionProposalsSection enabled={features?.kg_description_proposals_enabled ?? false} />
       <PdfSplitReviewSection enabled={features?.pdf_split_enabled ?? false} />
       <SimbaIngestReviewSection enabled={features?.simba_ingest_review_enabled ?? false} />
       <DocumentDuplicatesSection enabled={features?.document_dedupe_enabled ?? false} />

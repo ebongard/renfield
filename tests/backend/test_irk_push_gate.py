@@ -37,10 +37,10 @@ class TestIrkPushGate:
     def test_irks_for_satellite_blocks_unlisted(self, monkeypatch):
         monkeypatch.setattr(settings, "satellite_irk_allowlist", "sat-known")
         svc = PresenceService.__new__(PresenceService)
-        svc._irks_hex = {"evdb": "00112233445566778899aabbccddeeff"}
+        svc._irks_hex = {"kvdm": "00112233445566778899aabbccddeeff"}
 
         assert svc.irks_for_satellite("sat-known") == [
-            {"name": "evdb", "irk": "00112233445566778899aabbccddeeff"}
+            {"name": "kvdm", "irk": "00112233445566778899aabbccddeeff"}
         ]
         # A rogue/unknown satellite gets nothing.
         assert svc.irks_for_satellite("sat-rogue") == []

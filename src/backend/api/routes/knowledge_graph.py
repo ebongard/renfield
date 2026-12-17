@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from api.routes.knowledge_graph_schemas import (
+    ApproveDescriptionProposalRequest,
     ApproveMergeRequest,
     CircleTierInfo,
     CircleTiersListResponse,
@@ -21,6 +22,10 @@ from api.routes.knowledge_graph_schemas import (
     ContactPointLookupResponse,
     ContactPointResponse,
     ContactPointUpdate,
+    DescriptionProposalEntity,
+    DescriptionProposalResponse,
+    DescriptionProposalsListResponse,
+    DescriptionProposalSource,
     DuplicateCluster,
     DuplicateClustersResponse,
     EntityBrief,
@@ -52,6 +57,7 @@ from services.api_rate_limiter import limiter
 from services.auth_service import require_permission
 from services.contact_points import ContactPointError, ContactPointService
 from services.database import get_db
+from services.kg_description_proposals import KgDescriptionProposalService, ProposalError
 from services.kg_reconciler_service import KgReconcilerService
 from services.kg_validity_sql import live_conditions
 from services.knowledge_graph_service import KnowledgeGraphService
@@ -708,6 +714,94 @@ async def resolve_merge_cluster(
         refusal_code=res.refusal_code,
         notes=res.notes,
     )
+
+
+# =========================================================================
+# Description proposals (#1753, docs/design/kg-description-proposals.md)
+#
+# What a private source suggested for a more widely shared entity, shown to the
+# OWNER OF THE SOURCE only. KG_VIEW like the merge queue (the owner resolves
+# their own queue); the identity comes from the permission dependency, never
+# from a parameter. Flag off = 404. A foreign or unknown id = the same 404.
+# Deliberately absent: a count, an "ignore", an admin view of the table.
+# =========================================================================
+
+_PROPOSAL_NOT_FOUND = "Description proposal not found"
+
+
+def _require_description_proposals() -> None:
+    if not settings.kg_description_proposals_enabled:
+        raise HTTPException(status_code=404, detail="Not found")
+
+
+@router.get("/description-proposals", response_model=DescriptionProposalsListResponse)
+async def list_description_proposals(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_permission(Permission.KG_VIEW)),
+):
+    """The caller's own open description proposals."""
+    _require_description_proposals()
+    views = await KgDescriptionProposalService(db).list_open(user.id if user else None)
+    return DescriptionProposalsListResponse(proposals=[
+        DescriptionProposalResponse(
+            id=v.proposal.id,
+            entity=DescriptionProposalEntity(
+                id=v.entity.id, name=v.entity.name, entity_type=v.entity.entity_type,
+                circle_tier=int(v.entity.circle_tier or 0),
+            ),
+            proposed_description=v.proposal.proposed_description,
+            proposed_types=v.types,
+            source=DescriptionProposalSource(
+                kind=v.proposal.source_kind, readable=v.source_readable, title=v.source_title,
+                date=v.source_date.isoformat() if v.source_date else None,
+            ),
+            created_at=v.proposal.created_at.isoformat() if v.proposal.created_at else "",
+            updated_at=v.proposal.updated_at.isoformat() if v.proposal.updated_at else "",
+        )
+        for v in views
+    ])
+
+
+@router.post("/description-proposals/{proposal_id}/approve", response_model=EntityResponse)
+@limiter.limit(settings.api_rate_limit_admin)
+async def approve_description_proposal(
+    request: Request,
+    proposal_id: int,
+    body: ApproveDescriptionProposalRequest | None = None,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_permission(Permission.KG_VIEW)),
+):
+    """Write the (optionally edited) description and the chosen types onto the entity."""
+    _require_description_proposals()
+    try:
+        entity = await KgDescriptionProposalService(db).approve(
+            proposal_id, user.id if user else None,
+            description=body.description if body else None,
+            types=body.types if body else None,
+            # Free text onto an entity that is not the caller's own is what
+            # PUT /entities requires KG_MANAGE for; the same holds here.
+            may_edit_shared=user is None or user.has_permission(Permission.KG_MANAGE.value),
+        )
+    except ProposalError as e:
+        raise HTTPException(status_code=e.status, detail={"code": e.code}) from None
+    if entity is None:
+        raise HTTPException(status_code=404, detail=_PROPOSAL_NOT_FOUND)
+    return _entity_to_response(entity)
+
+
+@router.post("/description-proposals/{proposal_id}/reject")
+@limiter.limit(settings.api_rate_limit_admin)
+async def reject_description_proposal(
+    request: Request,
+    proposal_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_permission(Permission.KG_VIEW)),
+):
+    """Reject: the text is dropped and does not come back for this entity."""
+    _require_description_proposals()
+    if not await KgDescriptionProposalService(db).reject(proposal_id, user.id if user else None):
+        raise HTTPException(status_code=404, detail=_PROPOSAL_NOT_FOUND)
+    return {"status": "rejected", "proposal_id": proposal_id}
 
 
 @router.post("/reconciler/run", response_model=ReconcilerRunResponse)

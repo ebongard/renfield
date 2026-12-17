@@ -81,6 +81,19 @@ export interface ObligationsFilter {
   offset?: number;
 }
 
+/**
+ * An obligation a plugin contributes (#1748) — not a document fact: no id, no
+ * tier, no confirmation. It ends when the plugin stops returning it. Always
+ * the caller's own. `title` and `detail` are plain text.
+ */
+export interface PluginObligation {
+  source: string;
+  key: string;
+  due: string;
+  title: string;
+  detail: string;
+}
+
 export interface CalendarOption {
   name: string;
   label: string;
@@ -136,6 +149,10 @@ export interface FeatureFlags {
   /** True when the Simba tax-portal MCP is connected (xidra). Gates the chat
    *  attachment menu's 'Send to Simba' items. */
   simba_upload_enabled?: boolean;
+  /** True when the backend serves plugin pages (`GET /api/plugins/ui`, #1742).
+   *  Optional -- a backend without plugin UI support does not send it, and the
+   *  shell then never asks for the manifest. */
+  plugin_ui_enabled?: boolean;
   /** True when watch-folder PDFs are routed to the Simba review queue (xidra).
    *  Gates the Simba review section on /brain/review. */
   simba_ingest_review_enabled?: boolean;
@@ -160,6 +177,8 @@ export interface FeatureFlags {
   notification_bell_enabled?: boolean;
   /** Contact points on KG entities (#1240). */
   contact_points_enabled?: boolean;
+  /** Description proposals for shared entities on the review page (#1753). */
+  kg_description_proposals_enabled?: boolean;
   /** Outbound calls (#1683): "own number for calls" on the account page. */
   telephony_outbound_enabled?: boolean;
   /** Calls Renfield answered itself (#1696): the /calls page the call notes link to. */
@@ -213,6 +232,13 @@ async function fetchObligations(filter: ObligationsFilter): Promise<DocumentFact
   };
   if (filter.dueBefore) params.due_before = filter.dueBefore;
   const response = await apiClient.get<DocumentFact[]>('/api/atoms/obligations', { params });
+  return response.data ?? [];
+}
+
+async function fetchPluginObligations(dueBefore: string | null): Promise<PluginObligation[]> {
+  const params: Record<string, unknown> = {};
+  if (dueBefore) params.due_before = dueBefore;
+  const response = await apiClient.get<PluginObligation[]>('/api/atoms/obligations/plugin', { params });
   return response.data ?? [];
 }
 
@@ -340,6 +366,22 @@ export function useObligationsQuery(filter: ObligationsFilter = {}) {
         offset: filter.offset ?? 0,
       }),
       queryFn: () => fetchObligations(filter),
+      staleTime: STALE.DEFAULT,
+    },
+    'obligations.loadError',
+  );
+}
+
+/**
+ * Obligations contributed by plugins, for the agenda. A separate request so a
+ * slow plugin never holds the document obligations back; `[]` on an instance
+ * without a contributing plugin.
+ */
+export function usePluginObligationsQuery(dueBefore: string | null) {
+  return useApiQuery(
+    {
+      queryKey: keys.brain.pluginObligations(dueBefore),
+      queryFn: () => fetchPluginObligations(dueBefore),
       staleTime: STALE.DEFAULT,
     },
     'obligations.loadError',

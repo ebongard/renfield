@@ -11,7 +11,7 @@ disable-model-invocation: true
 - **Pi Zero 2 W SD cards are EXTREMELY fragile** — SIGKILL during restart can brick the device. Always ask before restarting satellite services. See `references/satellite-deploy.md`.
 - **Never force-push to main** and never bypass branch protection; main merges go through a PR (see `git-workflow` skill).
 - **CI is intentionally non-functional for this project** — run tests on the .159 build box, not in CI.
-- **ConfigMap-provided files are NOT in the image.** `mcp_servers.yaml`, `agent_roles.yaml`, `kg_scopes.yaml`, `mail_accounts.yaml` live only in the `renfield-mcp-config` ConfigMap. If the build-box working copy ever grows these as untracked files or directories at `src/backend/config/*`, the resulting image breaks the pod's subPath mount with `not a directory`. Keep `src/backend/.dockerignore` carving these paths out, and clean them on .159 if you see root-owned leftovers from kubelet bind-mount artefacts.
+- **ConfigMap-provided files are NOT in the image.** `mcp_servers.yaml`, `agent_roles.yaml`, `mail_accounts.yaml` live only in the `renfield-mcp-config` ConfigMap. If the build-box working copy ever grows these as untracked files or directories at `src/backend/config/*`, the resulting image breaks the pod's subPath mount with `not a directory`. Keep `src/backend/.dockerignore` carving these paths out, and clean them on .159 if you see root-owned leftovers from kubelet bind-mount artefacts.
 - **`voice-server` is a separate image and a GPU deploy.** Changes under `voice-server/` need their own image build (see "Voice-server image" below) — the backend/frontend steps do NOT cover it. It runs on a GPU node; a NVIDIA driver/library mismatch there CrashLoops new pods. See that section.
 - **Config source of truth = git, NOT `kubectl patch`.** The `renfield-env` ConfigMap is defined in `k8s/configmap.yaml` (public). Sensitive per-instance values (mailbox JSON, weather location, twin endpoints/bindings) live in the **`renfield-env-private` Secret**, consumed via `envFrom: secretRef` on **every** backend-image deployment (backend, document-worker, meeting-worker, pdf-split-worker) — `bin/deploy-production.sh` rolls all four, and both instances carry the Secret under the same name — real values gitignored (`k8s/renfield-env-private.secret.yaml`), only the redacted `.example.yaml` committed. **To flip a feature flag: edit `k8s/configmap.yaml`, commit, `kubectl apply -f k8s/configmap.yaml` (three-way merge adds/updates keys; patch-added keys survive), then `rollout restart` backend + workers.** Do NOT `kubectl patch` the live ConfigMap as the source of truth — that is how 42 flags silently drifted out of git (reconciled 2026-07-17). A drift audit: `diff <(kubectl -n renfield get cm renfield-env -o json | jq -r '.data|keys[]'|sort) <(grep -oE '^  [A-Z_0-9]+:' k8s/configmap.yaml|tr -d ' :'|sort)`.
 
@@ -32,6 +32,10 @@ placeholder `your-registry.example/renfield/...`; the real host is supplied priv
 
 - **Scripts** (`bin/deploy-production.sh`, `bin/release-voice-server.sh`) require
   `RENFIELD_REGISTRY` (e.g. `export RENFIELD_REGISTRY=your-registry.example/renfield`).
+  They also require `RENFIELD_BUILD_HOST` (the ssh target of the build box, e.g.
+  `export RENFIELD_BUILD_HOST=user@build-box.example`) — like the registry it has no
+  default in the repo; the same holds for `bin/pip-audit.sh` and
+  `bin/update-compose-instance.sh`. Set both in the shell profile.
   Rolling deploys `kubectl set image` from `$RENFIELD_REGISTRY`, so they never read the
   manifest registry.
 - **Fresh-cluster bootstrap** (standing deploys): `cp overlays/private/kustomization.yaml.example
@@ -440,6 +444,12 @@ kubectl -n renfield logs job/alembic-upgrade
 kubectl -n renfield delete job alembic-upgrade
 ```
 
+> **Plugin chains (#1742).** The Job runs two steps: `alembic upgrade head` for the core, then
+> `python -m utils.plugin_migrations upgrade` for every plugin the instance loads that registered its own
+> Alembic chain. The migration gate in `bin/deploy-production.sh` and `bin/update-compose-instance.sh`
+> compares the plugin heads in the built image against the live database the same way it does for the core
+> (`bin/lib/plugin-migration-gate.sh`). No plugin installed → nothing is asked. Details: `docs/PLUGIN_UI.md`.
+
 The job uses the same backend image; if you just pushed a new image, run migrations **before** the deployment restart so the new code doesn't hit an old schema. The Job's `backoffLimit: 2` means 3 attempts max — failures are usually a chain conflict (see check above) or a missed env var, not a transient retry-able problem.
 
 ### Standing up a NEW instance (auth-on / separate namespace)
@@ -470,7 +480,7 @@ Then set `FEDERATION_REQUIRE_PERSISTENT_IDENTITY=true` on any instance that pair
 
 When `config/mcp_servers.yaml` or `config/agent_roles.yaml` change in the repo, update the household `renfield-mcp-config` ConfigMap **before** the rollout.
 
-**Do NOT rebuild the whole ConfigMap from files.** It carries four keys (`agent_roles.yaml`, `kg_scopes.yaml`, `mail_accounts.yaml`, `mcp_servers.yaml`), but `kg_scopes.yaml` is **not in the repo** and the live `mail_accounts.yaml` is not the committed default. A `create configmap --from-file=…` rebuild either fails (`error reading config/kg_scopes.yaml: no such file or directory` — hit on the 2026-09-14 deploy) or, with a key left out, silently drops it and pods then hang in `ContainerCreating` on the missing subPath. Swap ONLY the key(s) that changed, keeping every other key exactly as live:
+**Do NOT rebuild the whole ConfigMap from files.** It carries the keys `agent_roles.yaml`, `mail_accounts.yaml`, `mcp_servers.yaml` (an existing cluster may still carry `kg_scopes.yaml`, which nothing mounts since #1733), and the live `mail_accounts.yaml` is not the committed default. A `create configmap --from-file=…` rebuild replaces it with the default, and a key left out is silently dropped — pods then hang in `ContainerCreating` on the missing subPath. Swap ONLY the key(s) that changed, keeping every other key exactly as live:
 
 ```bash
 # 1. Check the live file differs from the repo only by the intended change (no live-only drift to revert):

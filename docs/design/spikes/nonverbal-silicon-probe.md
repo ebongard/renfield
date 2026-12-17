@@ -140,18 +140,18 @@ kernel 6.6.98-sun60iw2 — confirmed in §4):**
 
 ## 4. Board inspection findings (read-only)
 
-Performed via `kubectl --context renfield-private` (read-only; **no** package
+Performed via `kubectl --context my-cluster` (read-only; **no** package
 install, **no** pod/node mutation).
 
 | Check | Result |
 |---|---|
-| Node | `orangepizero3w` @ `192.168.1.82` |
+| Node | `orangepizero3w` @ `192.0.2.82` |
 | **Architecture** | **`arm64`** (confirmed `.status.nodeInfo.architecture`) |
 | OS image | `Orange Pi 1.0.0 Jammy` (Ubuntu 22.04 base) |
 | Kernel | `6.6.98-sun60iw2` (Allwinner "sun60iw2" = A733 family BSP kernel) |
 | Node status | **`NotReady`** — `Ready=Unknown (NodeStatusUnknown)`, Mem/Disk/PID pressure all `Unknown` |
 | Pod | `satellite-esszimmer-*`: one replica **`Terminating`** on the node, a new one **`Pending`** (unschedulable while node down) |
-| **`kubectl exec` for live thermal/CPU** | **FAILED — `dial tcp 192.168.1.82:10250: connect: no route to host`.** The node/kubelet is unreachable, so I could **not** read `/sys/class/thermal/thermal_zone*/temp`, `nproc`, or probe `/dev/video*` from inside the running pod. |
+| **`kubectl exec` for live thermal/CPU** | **FAILED — `dial tcp 192.0.2.82:10250: connect: no route to host`.** The node/kubelet is unreachable, so I could **not** read `/sys/class/thermal/thermal_zone*/temp`, `nproc`, or probe `/dev/video*` from inside the running pod. |
 | **Camera device** | **None.** `k8s/satellite-esszimmer.yaml` mounts only `/dev/snd` and `/dev/bus/usb` (+ `/run/dbus`, `/var/lib/bluetooth`). There is **no `/dev/video*` mount** → no camera exposed to the pod, exactly as the design doc states. A USB UVC camera + a `/dev/video*` (or `/dev/bus/usb` is already mounted, so a UVC device may enumerate) mount is required. |
 | Pod CPU budget | `resources.limits.cpu: "2"`, `requests: 250m` — the current pod is **capped at 2 cores**. If MediaPipe runs in this pod, **raise the CPU limit** (it wants both A76s + spill threads) or the cgroup throttles inference independently of thermals. |
 

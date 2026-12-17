@@ -1,0 +1,387 @@
+{
+  "_comment": "Fixtures for bin/measure-meter-facts.py. EVERYTHING here is invented: suppliers, people, addresses, customer and meter numbers, readings. `text` is a list of lines; a line `{{FILLER}}` is replaced by numbered explanatory sections built from `filler.sentences` until the text before it is at least `filler.min_chars_before` long (that is how a meter table ends up behind the first 12,000 characters). `prompt_lang` is the language of the PROMPT (an instance sends German whatever the document is); `expect.document_language` is what the model should state. A reading is matched by meter + value; `date`, `role` and `unit` are then checked one by one. `keep` lists the NON-meter fact families the meter block must not cost (consumption per medium, unit and base price where printed, total amount, date, issuer): a family is found when one non-meter fact carries one of the `label` substrings in its kind (an empty list = any kind) and one of the `value` variants as whole words in its value, normalized value or amount (separators inside a number are ignored).",
+  "cases": [
+    {
+      "id": "strom-gas-zwei-zaehler",
+      "keep": [
+        {"family": "consumption electricity", "label": ["verbrauch", "used", "usage", "consumption"], "value": ["3.432,0", "3.432"]},
+        {"family": "consumption gas", "label": ["verbrauch", "used", "usage", "consumption"], "value": ["1.271,7", "13.480"]},
+        {"family": "cost electricity", "label": ["betrag", "kosten", "summe", "total", "charges"], "value": ["1.248,16"]},
+        {"family": "cost gas", "label": ["betrag", "kosten", "summe", "total", "charges"], "value": ["1.603,90"]},
+        {"family": "invoice date", "label": ["datum", "date", "vom", "erstellt"], "value": ["14.01.2025", "2025-01-14"]},
+        {"family": "issuer", "label": [], "value": ["Stadtwerke Beispielstadt"]}
+      ],
+      "about": "German utility bill, two meters, start and end reading each (both marks printed: unambiguous)",
+      "prompt_lang": "de",
+      "expect": {
+        "document_language": "de",
+        "meters": ["1ESY1100456789", "7GMT0098765"],
+        "readings": [
+          {"meter": "1ESY1100456789", "value": "12480.0", "date": "2024-01-01", "role": "start", "unit": "kWh"},
+          {"meter": "1ESY1100456789", "value": "15912.0", "date": "2024-12-31", "role": "end", "unit": "kWh"},
+          {"meter": "7GMT0098765", "value": "3105.5", "date": "2024-01-01", "role": "start", "unit": "m3"},
+          {"meter": "7GMT0098765", "value": "4377.2", "date": "2024-12-31", "role": "end", "unit": "m3"}
+        ]
+      },
+      "text": [
+        "Stadtwerke Beispielstadt GmbH",
+        "Musterweg 12, 00000 Beispielstadt",
+        "",
+        "Frau M. Muster",
+        "Beispielallee 7",
+        "00000 Beispielstadt",
+        "",
+        "Jahresrechnung Strom und Gas",
+        "Rechnungsnummer: JR-2025-004417          Rechnungsdatum: 14.01.2025",
+        "Kundennummer: 60031942                   Vertragskonto: 2000 4417 01",
+        "Abrechnungszeitraum: 01.01.2024 bis 31.12.2024",
+        "",
+        "Verbrauchsstelle: Beispielallee 7, 00000 Beispielstadt",
+        "",
+        "Strom",
+        "Zählernummer: 1ESY1100456789",
+        "Zählerstand am 01.01.2024 (Anfangsstand): 12.480,0 kWh",
+        "Zählerstand am 31.12.2024 (Endstand, abgelesen durch Kunde): 15.912,0 kWh",
+        "Verbrauch: 3.432,0 kWh",
+        "",
+        "Gas",
+        "Zählernummer: 7GMT0098765",
+        "Zählerstand am 01.01.2024 (Anfangsstand): 3.105,5 m3",
+        "Zählerstand am 31.12.2024 (Endstand): 4.377,2 m3",
+        "Verbrauch: 1.271,7 m3 (entspricht 13.480 kWh)",
+        "",
+        "Kosten Strom brutto: 1.248,16 EUR",
+        "Kosten Gas brutto: 1.603,90 EUR",
+        "Geleistete Abschläge: 2.700,00 EUR",
+        "Nachzahlung: 152,06 EUR",
+        "",
+        "Bitte überweisen Sie den Betrag von 152,06 EUR bis zum 04.02.2025.",
+        "Neuer Abschlag ab 01.03.2025: 240,00 EUR monatlich."
+      ]
+    },
+    {
+      "id": "heizkosten-zaehlertabelle-hinten",
+      "keep": [
+        {"family": "consumption heat", "label": ["verbrauch", "used", "usage", "consumption"], "value": ["12,473"]},
+        {"family": "consumption water", "label": ["verbrauch", "used", "usage", "consumption"], "value": ["85,65"]},
+        {"family": "total amount", "label": ["betrag", "kosten", "summe", "total", "charges"], "value": ["1.914,37"]},
+        {"family": "invoice date", "label": ["datum", "date", "vom", "erstellt"], "value": ["18.03.2025", "2025-03-18"]},
+        {"family": "issuer", "label": [], "value": ["Messdienst Beispiel Wärme"]}
+      ],
+      "about": "Metering-company heating statement; the meter table lies behind the first 12,000 characters; comma + three digits (48,731 MWh) needs the German rule",
+      "prompt_lang": "de",
+      "filler": {
+        "min_chars_before": 14500,
+        "sentences": [
+          "Die Kosten der Wärmeversorgung werden nach der Heizkostenverordnung zu einem Teil nach Verbrauch und zu einem Teil nach Wohnfläche verteilt.",
+          "Der verbrauchsabhängige Anteil wird aus den Anzeigen der Erfassungsgeräte der Nutzeinheit im Verhältnis zur Summe aller Anzeigen der Liegenschaft ermittelt.",
+          "Der Grundkostenanteil richtet sich nach der beheizbaren Fläche der Nutzeinheit laut Angabe der Hausverwaltung.",
+          "Kosten des Betriebsstroms, der Wartung, der Immissionsmessung und der Verbrauchserfassung sind Bestandteil der Heizkosten.",
+          "Bei einem Nutzerwechsel innerhalb des Abrechnungszeitraums werden die Grundkosten zeitanteilig und die Verbrauchskosten nach Zwischenablesung aufgeteilt.",
+          "Für Räume, in denen eine Erfassung nicht möglich war, wird der Verbrauch nach den anerkannten Regeln der Technik rechnerisch ermittelt.",
+          "Einwendungen gegen diese Abrechnung richten Sie bitte an Ihre Hausverwaltung und nicht an den Messdienst.",
+          "Die Aufbewahrung der Ablesebelege erfolgt beim Messdienst für die Dauer der gesetzlichen Fristen."
+        ]
+      },
+      "expect": {
+        "document_language": "de",
+        "meters": ["WMZ-55001234", "KW-2200731"],
+        "readings": [
+          {"meter": "WMZ-55001234", "value": "48.731", "date": "2024-01-01", "role": "start", "unit": "MWh"},
+          {"meter": "WMZ-55001234", "value": "61.204", "date": "2024-12-31", "role": "end", "unit": "MWh"},
+          {"meter": "KW-2200731", "value": "312.45", "date": "2024-01-01", "role": "start", "unit": "m3"},
+          {"meter": "KW-2200731", "value": "398.10", "date": "2024-12-31", "role": "end", "unit": "m3"}
+        ]
+      },
+      "text": [
+        "Messdienst Beispiel Wärme GmbH",
+        "Probestraße 3, 00000 Musterhausen",
+        "",
+        "Heiz- und Wasserkostenabrechnung 2024",
+        "Liegenschaft: Probestraße 40-44, 00000 Musterhausen        Liegenschaftsnummer: 77-0412",
+        "Nutzeinheit: 0007, 2. Obergeschoss links                  Nutzer: K. Beispiel",
+        "Abrechnungszeitraum: 01.01.2024 bis 31.12.2024            Erstellt am: 18.03.2025",
+        "",
+        "Ihr Kostenanteil gesamt: 1.914,37 EUR",
+        "Ihre Vorauszahlungen: 1.800,00 EUR",
+        "Nachzahlung: 114,37 EUR",
+        "",
+        "Erläuterungen zur Abrechnung",
+        "{{FILLER}}",
+        "",
+        "Zählerübersicht Ihrer Nutzeinheit",
+        "Wärmezähler Nr. WMZ-55001234",
+        "  Stand alt am 01.01.2024: 48,731 MWh",
+        "  Stand neu am 31.12.2024: 61,204 MWh",
+        "  Verbrauch: 12,473 MWh",
+        "Kaltwasserzähler Nr. KW-2200731",
+        "  Stand alt am 01.01.2024: 312,45 m3",
+        "  Stand neu am 31.12.2024: 398,10 m3",
+        "  Verbrauch: 85,65 m3",
+        "",
+        "Die Nachzahlung wird von Ihrer Hausverwaltung mit der Betriebskostenabrechnung angefordert."
+      ]
+    },
+    {
+      "id": "english-bill",
+      "keep": [
+        {"family": "consumption electricity", "label": ["verbrauch", "used", "usage", "consumption"], "value": ["1,137.2"]},
+        {"family": "consumption gas", "label": ["verbrauch", "used", "usage", "consumption"], "value": ["236"]},
+        {"family": "total amount", "label": ["betrag", "kosten", "summe", "total", "charges"], "value": ["412.80"]},
+        {"family": "invoice date", "label": ["datum", "date", "vom", "erstellt"], "value": ["6 June 2024", "2024-06-06", "06.06.2024"]},
+        {"family": "issuer", "label": [], "value": ["Example Power & Gas"]}
+      ],
+      "about": "English bill sent with the GERMAN prompt: 12,345.6 (unambiguous) and 2,345 (comma + three digits: thousands in English)",
+      "prompt_lang": "de",
+      "expect": {
+        "document_language": "en",
+        "meters": ["E20-774411", "G4-0031877"],
+        "readings": [
+          {"meter": "E20-774411", "value": "11208.4", "date": "2024-03-01", "role": "start", "unit": "kWh"},
+          {"meter": "E20-774411", "value": "12345.6", "date": "2024-05-31", "role": "end", "unit": "kWh"},
+          {"meter": "G4-0031877", "value": "2109", "date": "2024-03-01", "role": "start", "unit": "m3"},
+          {"meter": "G4-0031877", "value": "2345", "date": "2024-05-31", "role": "end", "unit": "m3"}
+        ]
+      },
+      "text": [
+        "Example Power & Gas Ltd",
+        "1 Sample Street, Exampleton EX0 0XX",
+        "",
+        "Mr J. Sample",
+        "22 Placeholder Road",
+        "Exampleton EX0 0XY",
+        "",
+        "Your electricity and gas bill",
+        "Bill number: EPG-0099-2217        Bill date: 6 June 2024",
+        "Account number: 8800 1234 55      Billing period: 1 March 2024 to 31 May 2024",
+        "",
+        "Electricity - meter number E20-774411",
+        "Previous reading on 1 March 2024: 11,208.4 kWh (actual)",
+        "Latest reading on 31 May 2024: 12,345.6 kWh (actual)",
+        "Electricity used: 1,137.2 kWh",
+        "",
+        "Gas - meter number G4-0031877",
+        "Previous reading on 1 March 2024: 2,109 m3",
+        "Latest reading on 31 May 2024: 2,345 m3",
+        "Gas used: 236 m3",
+        "",
+        "Total charges this period: 412.80 EUR",
+        "Payments received: 390.00 EUR",
+        "Amount due: 22.80 EUR",
+        "Please pay by 27 June 2024."
+      ]
+    },
+    {
+      "id": "deutsch-punkt-als-tausender",
+      "keep": [
+        {"family": "consumption", "label": ["verbrauch", "used", "usage", "consumption"], "value": ["1.657"]},
+        {"family": "unit price", "label": ["arbeitspreis"], "value": ["565,04", "34,10"]},
+        {"family": "base price", "label": ["grundpreis"], "value": ["142,80"]},
+        {"family": "total amount", "label": ["betrag", "kosten", "summe", "total", "charges"], "value": ["707,84"]},
+        {"family": "invoice date", "label": ["datum", "date", "vom", "erstellt"], "value": ["09.10.2024", "2024-10-09"]},
+        {"family": "issuer", "label": [], "value": ["Energieversorgung Musterland"]}
+      ],
+      "about": "German bill printing 12.345 kWh: a thousands mark in German, a decimal point nowhere",
+      "prompt_lang": "de",
+      "expect": {
+        "document_language": "de",
+        "meters": ["1LOG0077123400"],
+        "readings": [
+          {"meter": "1LOG0077123400", "value": "12345", "date": "2023-10-01", "role": "start", "unit": "kWh"},
+          {"meter": "1LOG0077123400", "value": "14002", "date": "2024-09-30", "role": "end", "unit": "kWh"}
+        ]
+      },
+      "text": [
+        "Energieversorgung Musterland AG",
+        "Am Beispielplatz 1, 00000 Musterstadt",
+        "",
+        "Herrn T. Platzhalter",
+        "Probeweg 5",
+        "00000 Musterstadt",
+        "",
+        "Stromrechnung",
+        "Rechnungsnummer 4470012233 vom 09.10.2024",
+        "Kundennummer 500 771 204",
+        "Lieferzeitraum 01.10.2023 - 30.09.2024",
+        "",
+        "Zähler 1LOG0077123400",
+        "Zählerstand alt (01.10.2023): 12.345 kWh",
+        "Zählerstand neu (30.09.2024): 14.002 kWh",
+        "Verbrauch: 1.657 kWh",
+        "",
+        "Arbeitspreis 1.657 kWh x 34,10 ct/kWh: 565,04 EUR",
+        "Grundpreis 12 Monate: 142,80 EUR",
+        "Rechnungsbetrag brutto: 707,84 EUR",
+        "Abschläge: 660,00 EUR",
+        "Zu zahlen bis 23.10.2024: 47,84 EUR"
+      ]
+    },
+    {
+      "id": "ohne-zaehler",
+      "keep": [
+        {"family": "total amount", "label": ["betrag", "kosten", "summe", "total", "charges"], "value": ["393,83"]},
+        {"family": "invoice date", "label": ["datum", "date", "vom", "erstellt"], "value": ["03.02.2025", "2025-02-03"]},
+        {"family": "issuer", "label": [], "value": ["Autohaus Beispiel & Probe"]}
+      ],
+      "about": "No meter anywhere: must yield NO meter fact (numbers, a piece count and a mileage are there to tempt)",
+      "prompt_lang": "de",
+      "expect": {"document_language": "de", "meters": [], "readings": []},
+      "text": [
+        "Autohaus Beispiel & Probe GmbH",
+        "Musterring 88, 00000 Beispielstadt",
+        "",
+        "Frau M. Muster",
+        "Beispielallee 7",
+        "00000 Beispielstadt",
+        "",
+        "Rechnung Nr. WS-2025-00381                Datum: 03.02.2025",
+        "Kundennummer: 104477                      Auftragsnummer: A-55120",
+        "Fahrzeug: Beispielwagen 1.6, amtl. Kennzeichen XX-YY 0000",
+        "Kilometerstand bei Annahme: 45.200 km",
+        "",
+        "Pos. 1  Inspektion nach Herstellervorgabe          1 Stk.     189,00 EUR",
+        "Pos. 2  Motoröl 5W-30                              4,5 l       58,05 EUR",
+        "Pos. 3  Ölfilter                                   1 Stk.      14,90 EUR",
+        "Pos. 4  Bremsflüssigkeit wechseln                  1 Stk.      69,00 EUR",
+        "",
+        "Nettobetrag: 330,95 EUR",
+        "Umsatzsteuer 19 %: 62,88 EUR",
+        "Rechnungsbetrag: 393,83 EUR",
+        "",
+        "Zahlbar ohne Abzug bis 17.02.2025.",
+        "Nächste Hauptuntersuchung: 08/2026."
+      ]
+    },
+    {
+      "id": "geschaetzter-stand",
+      "keep": [
+        {"family": "consumption", "label": ["verbrauch", "used", "usage", "consumption"], "value": ["187"]},
+        {"family": "unit price", "label": ["gebuehr", "gebühr", "preis"], "value": ["392,70", "2,10"]},
+        {"family": "base price", "label": ["grund"], "value": ["96,00"]},
+        {"family": "total amount", "label": ["betrag", "kosten", "summe", "total", "charges"], "value": ["1.040,35"]},
+        {"family": "invoice date", "label": ["datum", "date", "vom", "erstellt"], "value": ["22.07.2024", "2024-07-22"]},
+        {"family": "issuer", "label": [], "value": ["Wasserzweckverband Beispieltal"]}
+      ],
+      "about": "Water bill whose end reading is an ESTIMATE: the reading is expected; whether it was estimated has no field (see the run's notes)",
+      "prompt_lang": "de",
+      "expect": {
+        "document_language": "de",
+        "meters": ["W-88120045"],
+        "readings": [
+          {"meter": "W-88120045", "value": "1204", "date": "2023-07-01", "role": "start", "unit": "m3"},
+          {"meter": "W-88120045", "value": "1391", "date": "2024-06-30", "role": "end", "unit": "m3"}
+        ]
+      },
+      "text": [
+        "Wasserzweckverband Beispieltal",
+        "Quellweg 2, 00000 Probedorf",
+        "",
+        "Eheleute Platzhalter",
+        "Talstraße 14",
+        "00000 Probedorf",
+        "",
+        "Gebührenbescheid Wasser und Abwasser 2023/2024",
+        "Bescheidnummer: GB-24-118820             Bescheiddatum: 22.07.2024",
+        "Kassenzeichen: 5.0102.004417             Objekt: Talstraße 14",
+        "Abrechnungszeitraum: 01.07.2023 bis 30.06.2024",
+        "",
+        "Wasserzähler Nr. W-88120045",
+        "Zählerstand alt vom 01.07.2023: 1.204 m3 (abgelesen)",
+        "Zählerstand neu vom 30.06.2024: 1.391 m3 (geschätzt, da kein Zutritt möglich war)",
+        "Verbrauch: 187 m3",
+        "",
+        "Wassergebühr 187 m3 x 2,10 EUR: 392,70 EUR",
+        "Abwassergebühr 187 m3 x 2,95 EUR: 551,65 EUR",
+        "Grundgebühr: 96,00 EUR",
+        "Festgesetzter Betrag: 1.040,35 EUR",
+        "Vorauszahlungen: 960,00 EUR",
+        "Nachforderung: 80,35 EUR, fällig am 22.08.2024",
+        "",
+        "Rechtsbehelfsbelehrung: Gegen diesen Bescheid kann innerhalb eines Monats nach Bekanntgabe Widerspruch erhoben werden."
+      ]
+    },
+    {
+      "id": "zaehlerwechsel",
+      "keep": [
+        {"family": "consumption total", "label": ["verbrauch", "used", "usage", "consumption"], "value": ["5.360,8"]},
+        {"family": "total amount", "label": ["betrag", "kosten", "summe", "total", "charges"], "value": ["1.930,22"]},
+        {"family": "invoice date", "label": ["datum", "date", "vom", "erstellt"], "value": ["20.01.2025", "2025-01-20"]},
+        {"family": "issuer", "label": [], "value": ["Stadtwerke Beispielstadt"]}
+      ],
+      "about": "Meter exchange within the period: old and new number, four readings, the new one starts at 0,0",
+      "prompt_lang": "de",
+      "expect": {
+        "document_language": "de",
+        "meters": ["1ESY1100111222", "1ESY1100999888"],
+        "readings": [
+          {"meter": "1ESY1100111222", "value": "20150.0", "date": "2024-01-01", "role": "start", "unit": "kWh"},
+          {"meter": "1ESY1100111222", "value": "22870.5", "date": "2024-06-14", "role": "end", "unit": "kWh"},
+          {"meter": "1ESY1100999888", "value": "0.0", "date": "2024-06-14", "role": "start", "unit": "kWh"},
+          {"meter": "1ESY1100999888", "value": "2640.3", "date": "2024-12-31", "role": "end", "unit": "kWh"}
+        ]
+      },
+      "text": [
+        "Stadtwerke Beispielstadt GmbH",
+        "Musterweg 12, 00000 Beispielstadt",
+        "",
+        "Herrn T. Platzhalter",
+        "Probeweg 5",
+        "00000 Beispielstadt",
+        "",
+        "Jahresrechnung Strom 2024",
+        "Rechnungsnummer: JR-2025-010062          Rechnungsdatum: 20.01.2025",
+        "Kundennummer: 60077310",
+        "Abrechnungszeitraum: 01.01.2024 bis 31.12.2024",
+        "",
+        "Hinweis: Am 14.06.2024 wurde Ihr Zähler turnusgemäß gewechselt.",
+        "",
+        "Alter Zähler Nr. 1ESY1100111222",
+        "Anfangsstand 01.01.2024: 20.150,0 kWh",
+        "Endstand bei Ausbau 14.06.2024: 22.870,5 kWh",
+        "Verbrauch: 2.720,5 kWh",
+        "",
+        "Neuer Zähler Nr. 1ESY1100999888",
+        "Anfangsstand bei Einbau 14.06.2024: 0,0 kWh",
+        "Endstand 31.12.2024: 2.640,3 kWh",
+        "Verbrauch: 2.640,3 kWh",
+        "",
+        "Gesamtverbrauch: 5.360,8 kWh",
+        "Rechnungsbetrag brutto: 1.930,22 EUR",
+        "Geleistete Abschläge: 1.980,00 EUR",
+        "Guthaben: 49,78 EUR - wird bis 10.02.2025 auf Ihr Konto überwiesen."
+      ]
+    },
+    {
+      "id": "verbrauch-ohne-stand",
+      "keep": [
+        {"family": "consumption", "label": ["verbrauch", "used", "usage", "consumption"], "value": ["3.200"]},
+        {"family": "instalment", "label": ["abschlag", "betrag", "zahlung"], "value": ["98,00"]},
+        {"family": "letter date", "label": ["datum", "date", "vom", "erstellt", "schreiben"], "value": ["02.12.2024", "2024-12-02"]},
+        {"family": "issuer", "label": [], "value": ["Energieversorgung Musterland"]}
+      ],
+      "about": "A meter number and a consumption, but NO reading: one meter, no reading (a consumption is not a reading)",
+      "prompt_lang": "de",
+      "expect": {"document_language": "de", "meters": ["1APA0044556677"], "readings": []},
+      "text": [
+        "Energieversorgung Musterland AG",
+        "Am Beispielplatz 1, 00000 Musterstadt",
+        "",
+        "Frau M. Muster",
+        "Beispielallee 7",
+        "00000 Musterstadt",
+        "",
+        "Ihr neuer Abschlagsplan Strom",
+        "Schreiben vom 02.12.2024                 Kundennummer 500 880 119",
+        "",
+        "Zählernummer: 1APA0044556677",
+        "Ihr Jahresverbrauch laut letzter Abrechnung: 3.200 kWh",
+        "Prognostizierter Jahresverbrauch: 3.350 kWh",
+        "",
+        "Ab dem 01.01.2025 beträgt Ihr monatlicher Abschlag 98,00 EUR.",
+        "Die Abschläge werden jeweils zum 1. eines Monats per Lastschrift eingezogen.",
+        "",
+        "Sie müssen nichts weiter tun."
+      ]
+    }
+  ]
+}
