@@ -6,6 +6,7 @@ misspelled total a measured run produced (`gesamterbrauch`, 4 of 4 reps).
 
 Pure: no model, no database.
 """
+import asyncio
 import importlib.util
 import json
 import sys
@@ -109,3 +110,257 @@ def test_meter_reading_cannot_stand_in_for_consumption():
                              _meter_exchange_facts("verbrauch_strom_gesamt", consumption=False))
     assert "consumption new meter" in verdict["missing"]
     assert "consumption old meter" in verdict["missing"]
+
+
+# ---------------------------------------------------------------------------
+# The convention labels through the real mapping, the scorer and the script
+# ---------------------------------------------------------------------------
+
+_MEDIA = ("strom", "gas", "wasser", "waerme")
+_CONVENTION_LABELS = [f"verbrauch_{medium}{suffix}" for medium in _MEDIA
+                      for suffix in ("", "_alt", "_neu", "_gesamt")]
+
+
+@pytest.mark.parametrize("label", _CONVENTION_LABELS)
+def test_convention_label_survives_the_mapping_unchanged(label):
+    """Every label the prompt's consumption line can produce fits the 32-char
+    kind column and is NOT folded into a meter kind: `fold_meter_kind` folds
+    only `zaehlerstand_*` / `zaehlernummer_*`, so `_alt` / `_neu` on a
+    consumption label must pass through as the model wrote it."""
+    from services.meter_facts import fold_meter_kind
+    from services.schicht_a_extractor import _facts_from_payload
+
+    assert len(label) <= 32
+    assert fold_meter_kind(label) == (label, None, None)
+    facts = _facts_from_payload({"facts": [
+        {"category": "amount", "kind": label.upper(), "value": "1.234,5 kWh",
+         "excerpt": "Verbrauch: 1.234,5 kWh"}]})
+    assert [(f.kind, f.category, f.normalized_value) for f in facts] == [(label, "universal", None)]
+
+
+def test_meter_suffix_is_folded_negative_control():
+    """Negative control for the test above: the same `_alt` suffix on a meter
+    reading IS folded, so the invariance check can fail."""
+    from services.meter_facts import METER_READING_KIND, fold_meter_kind
+
+    assert fold_meter_kind("zaehlerstand_alt")[0] == METER_READING_KIND
+    assert fold_meter_kind("zaehlerstand_alt_ende")[0] == METER_READING_KIND
+
+
+def test_keep_scorer_needs_the_printed_value_not_only_the_label():
+    """A consumption total under the convention label but with a value the
+    document does not print (e.g. a sum the model computed wrongly) is not
+    the family."""
+    facts = [f for f in _meter_exchange_facts("verbrauch_strom_gesamt")
+             if f.kind != "verbrauch_strom_gesamt"]
+    facts.append(_fact("verbrauch_strom_gesamt", "5.360,9"))
+    verdict = mmf.score_keep(_case("zaehlerwechsel"), facts)
+    assert verdict["missing"] == ["consumption total"]
+
+
+def test_keep_scorer_reads_the_amount_and_empty_labels():
+    """The total amount counts through `amount_value` alone; a family without
+    labels (issuer) matches any kind."""
+    case = {"keep": [{"family": "total amount", "label": ["betrag"], "value": ["1.930,22"]},
+                     {"family": "issuer", "label": [], "value": ["Stadtwerke Beispielstadt"]}]}
+    facts = [_fact("rechnungsbetrag", "siehe unten", amount_value="1930.22"),
+             _fact("absender", "Stadtwerke Beispielstadt GmbH")]
+    assert mmf.score_keep(case, facts)["missing"] == []
+    assert mmf.score_keep(case, facts[:1])["missing"] == ["issuer"]
+
+
+def test_score_counts_the_four_readings_and_no_drift():
+    """`score` over the meter-exchange facts as the mapping makes them: the
+    consumption labels are not counted as drifted meter labels."""
+    from services.schicht_a_extractor import _facts_from_payload
+
+    facts = _facts_from_payload(json.loads(_answer("verbrauch_strom_gesamt")))
+    verdict = mmf.score(_case("zaehlerwechsel"), facts)
+    assert verdict["meters"] == [2, 2]
+    assert verdict["readings"] == [4, 4]
+    assert (verdict["date"], verdict["role"], verdict["unit"]) == (4, 4, 4)
+    assert verdict["missing"] == [] and verdict["extra"] == []
+    assert verdict["drifted"] == [] and verdict["no_norm"] == 0
+
+
+def test_score_reports_drift_missing_and_extra_readings():
+    """Negative control for `score`: a reading of an unknown meter, a missing
+    reading and a label outside the fixed kinds are all reported."""
+    facts = [_fact("zaehlernummer", "1ESY1100111222", category="identifier",
+                   normalized_value="1ESY1100111222"),
+             _fact("zaehlerstandsdifferenz", "2.720,5")]
+    verdict = mmf.score(_case("zaehlerwechsel"), facts)
+    assert verdict["meters"] == [1, 2]
+    assert verdict["readings"] == [0, 4]
+    assert len(verdict["missing"]) == 4
+    assert verdict["drifted"] == ["zaehlerstandsdifferenz"]
+
+
+def test_other_facts_skip_meter_labels_and_key_obligations_by_date():
+    from datetime import date
+
+    facts = [_fact("zaehlerstand", "0,0"),
+             _fact("verbrauch_strom_gesamt", "5.360,8 kWh"),
+             ExtractedFact(category="obligation", kind="zahlung", value="bis 10.02.",
+                           obligation_date=date(2025, 2, 10))]
+    assert mmf.other_facts(facts) == {("verbrauch_strom_gesamt", "53608kwh"),
+                                      ("zahlung", "2025-02-10")}
+    dumped = mmf._dump(facts)
+    assert dumped[2]["obligation_date"] == "2025-02-10" and dumped[0]["amount_value"] is None
+    assert mmf._pair([5, 6]) == "5/6"
+    assert mmf.as_rows(facts[:1])[0] == {"id": 0, "document_id": 0, "category": "universal",
+                                         "kind": "zaehlerstand", "value": "0,0",
+                                         "normalized_value": None}
+
+
+def test_build_text_fills_up_to_the_requested_length():
+    case = {"text": ["Kopf", "{{FILLER}}", "Fuss"],
+            "filler": {"sentences": ["Satz eins.", "Satz zwei."], "min_chars_before": 200}}
+    text = mmf.build_text(case)
+    assert text.startswith("Kopf\n1. Erläuterung\n") and text.endswith("Fuss\n")
+    assert text.index("Fuss") >= 200
+
+
+def _reading(value: str, meter: str, date: str, role: str, excerpt: str) -> dict:
+    return {"category": "other", "kind": "zaehlerstand", "value": value, "meter": meter,
+            "reading_date": date, "role": role, "unit": "kWh", "medium": "strom",
+            "excerpt": excerpt}
+
+
+def _answer(total_kind: str) -> str:
+    """A model answer for the `zaehlerwechsel` fixture as the prompt asks for
+    it, with the total under `total_kind`; every excerpt is printed in the
+    fixture so grounding keeps it."""
+    old, new = "1ESY1100111222", "1ESY1100999888"
+    facts = [
+        {"category": "party", "kind": "aussteller", "value": "Stadtwerke Beispielstadt GmbH",
+         "excerpt": "Stadtwerke Beispielstadt GmbH"},
+        {"category": "date", "kind": "rechnungsdatum", "value": "20.01.2025",
+         "excerpt": "Rechnungsdatum: 20.01.2025"},
+        {"category": "amount", "kind": "rechnungsbetrag", "value": "1.930,22 EUR",
+         "amount": {"value": "1930.22", "currency": "EUR"},
+         "excerpt": "Rechnungsbetrag brutto: 1.930,22 EUR"},
+        {"category": "identifier", "kind": "zaehlernummer", "value": old,
+         "excerpt": f"Alter Zähler Nr. {old}"},
+        {"category": "identifier", "kind": "zaehlernummer", "value": new,
+         "excerpt": f"Neuer Zähler Nr. {new}"},
+        _reading("20.150,0", old, "2024-01-01", "start", "Anfangsstand 01.01.2024: 20.150,0 kWh"),
+        _reading("22.870,5", old, "2024-06-14", "end", "Endstand bei Ausbau 14.06.2024: 22.870,5 kWh"),
+        _reading("0,0", new, "2024-06-14", "start", "Anfangsstand bei Einbau 14.06.2024: 0,0 kWh"),
+        _reading("2.640,3", new, "2024-12-31", "end", "Endstand 31.12.2024: 2.640,3 kWh"),
+        {"category": "amount", "kind": "verbrauch_strom_alt", "value": "2.720,5 kWh",
+         "excerpt": "Verbrauch: 2.720,5 kWh"},
+        {"category": "amount", "kind": "verbrauch_strom_neu", "value": "2.640,3 kWh",
+         "excerpt": "Verbrauch: 2.640,3 kWh"},
+        {"category": "amount", "kind": total_kind, "value": "5.360,8 kWh",
+         "excerpt": "Gesamtverbrauch: 5.360,8 kWh"},
+    ]
+    return json.dumps({"document_language": "de", "obligations": [], "facts": facts},
+                      ensure_ascii=False)
+
+
+@pytest.fixture
+def offline_extractor(monkeypatch):
+    """The real extractor with a model name and no context probe: windows at
+    the fallback size, the answer from the test's Recorder."""
+    from services import schicht_a_extractor as S
+    from utils.config import settings
+
+    monkeypatch.setattr(settings, "schicht_a_extraction_model", "fixture-model")
+
+    async def _no_context(_model):
+        return None
+
+    monkeypatch.setattr(S, "_server_slot_context", _no_context)
+
+
+def _recorder(reply: str):
+    import _llm_quality_bench as bench
+
+    return bench.Recorder(None, dry_reply=reply)
+
+
+def test_run_current_maps_the_answer_through_the_extractor(offline_extractor):
+    case = _case("zaehlerwechsel")
+    run = asyncio.run(mmf.run_current(case, mmf.build_text(case),
+                                      _recorder(_answer("verbrauch_strom_gesamt"))))
+    assert run["error"] is None and run["calls"] == 1 and run["language"] == "de"
+    assert run["window_size_fallback"] == 1
+    kinds = {f.kind for f in run["facts"]}
+    assert {"verbrauch_strom_alt", "verbrauch_strom_neu", "verbrauch_strom_gesamt"} <= kinds
+    assert mmf.score_keep(case, run["facts"])["missing"] == []
+
+
+def test_run_current_reports_an_unusable_answer(offline_extractor):
+    case = _case("zaehlerwechsel")
+    run = asyncio.run(mmf.run_current(case, mmf.build_text(case), _recorder("kein json")))
+    assert run["facts"] == [] and run["error"]
+
+
+def test_run_baseline_swaps_the_old_prompt_for_one_call_only(offline_extractor):
+    from services.prompt_manager import prompt_manager
+
+    original = prompt_manager.get
+    baseline = {"de": {"system": "ALTER PROMPT"}}
+    recorder = _recorder(_answer("gesamtverbrauch"))
+    case = _case("zaehlerwechsel")
+    run = asyncio.run(mmf.run_baseline(case, mmf.build_text(case), recorder, baseline))
+    assert prompt_manager.get == original
+    assert run["error"] is None
+    assert recorder.calls[0]["messages"][0]["content"] == "ALTER PROMPT"
+    assert mmf.score_keep(case, run["facts"])["missing"] == []
+
+
+def _run_main(monkeypatch, capsys, tmp_path, reply: str, *extra: str):
+    import _llm_quality_bench as bench
+
+    from utils import llm_client
+
+    class _CannedRecorder(bench.Recorder):
+        def __init__(self, _client=None, **kwargs):
+            super().__init__(None, **{**kwargs, "dry_reply": reply})
+
+        def reset(self, dry_reply=None):
+            super().reset()
+
+    monkeypatch.setattr(bench, "Recorder", _CannedRecorder)
+    monkeypatch.setattr(bench, "quiet_backend_logs", lambda _verbose: None)
+    monkeypatch.setattr(bench, "pin_endpoint", lambda url, model: "openai" if url else "dry-run")
+    monkeypatch.setattr(bench, "endpoint_banner", lambda *_args: "banner")
+    monkeypatch.setattr(llm_client, "get_default_client", lambda: object())
+    out = tmp_path / "run.json"
+    monkeypatch.setattr(sys, "argv", ["measure-meter-facts.py", "--case", "zaehlerwechsel",
+                                      "--json-out", str(out), *extra])
+    assert asyncio.run(mmf.main()) == 0
+    return capsys.readouterr().out, out
+
+
+def test_main_reports_every_family_found_for_the_convention(offline_extractor, monkeypatch,
+                                                           capsys, tmp_path):
+    """The whole script over the fixture with an answer in the convention:
+    keep 6/6 for the current and the old arm, no 'NOT found' note."""
+    out, json_out = _run_main(monkeypatch, capsys, tmp_path, _answer("verbrauch_strom_gesamt"),
+                              "--url", "http://fixture.invalid/v1", "--model", "m", "--reps", "1")
+    assert "6/6 (old 6)" in out
+    assert "NOT found" not in out
+    job = json.loads(json_out.read_text(encoding="utf-8"))["jobs"][0]
+    assert job["verdict"]["keep"]["missing"] == []
+    assert job["verdict"]["readings"] == [4, 4]
+
+
+def test_main_reports_the_misspelled_total(offline_extractor, monkeypatch, capsys, tmp_path):
+    """Negative control, the recorded eval line: `gesamterbrauch` makes the
+    script print the 'NON-meter family NOT found' note for the total."""
+    out, _ = _run_main(monkeypatch, capsys, tmp_path, _answer("gesamterbrauch"),
+                       "--url", "http://fixture.invalid/v1", "--model", "m", "--reps", "1",
+                       "--no-baseline")
+    assert "NON-meter family NOT found: ['consumption total']" in out
+    assert "5/6" in out
+
+
+def test_main_dry_run_calls_nothing(offline_extractor, monkeypatch, capsys, tmp_path):
+    out, json_out = _run_main(monkeypatch, capsys, tmp_path, '{"obligations": [], "facts": []}',
+                              "--dry-run")
+    assert "zaehlerwechsel:" in out and "6 non-meter famil(ies) to keep" in out
+    assert "nothing was called" in out
+    assert not json_out.exists()
