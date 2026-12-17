@@ -9,8 +9,9 @@ own Paperless, and Caddy as the ingress. Issue #1636.
 **Nothing here may reach a production system or a real person.** `overrides.env` switches
 off every integration that writes, notifies or controls something real (HA, n8n, mail,
 Jellyfin, DLNA, Samsung, scanner, files/folder ingest, push, notifier, presence/BT,
-satellite enrollment, federation reachability, watchdog). Paperless is the test container
-in this project, never the household VM.
+satellite enrollment, media ducking, federation reachability, watchdog, and the phone line:
+telephony, caller lookup, voicemail transcripts). Paperless is the test container in this
+project, never the household VM.
 
 | What | Where |
 |---|---|
@@ -29,14 +30,19 @@ the test instance; `secrets.env` (generated on the box) carries the secrets. Com
 them in that order; the later file wins. Change a setting for the test box ONLY in
 `overrides.env` — `base.env` is overwritten on every render.
 
+**Adding a production flag:** every new `*_ENABLED` key in `k8s/configmap.yaml` lands on the
+test box too. `tests/backend/test_hostd_test_instance.py` fails until it is classified —
+`SAFE_ON` in that test (internal only) or switched off in `overrides.env`. The same test
+refuses a URL that leaves the box (unless its feature is off or `secrets.env` replaces it).
+
 ## Install (once)
 
 1. CT: unprivileged Debian 13, `features: nesting=1,keyctl=1`, 14 GB RAM, 120 GB, bridge
    `vmbr1` (DHCP), `startup: order=2` (after `gpu-ct`). Docker CE + compose plugin,
    `python3-yaml`, `avahi-daemon`, locale `de_DE.UTF-8`.
-2. Registry: `192.168.1.1  registry.treehouse.x-idra.de` in `/etc/hosts`
+2. Registry: pin the registry host to its LAN address in `/etc/hosts`
    (`private_k8s/docs/harbor-registry-internal-pin.md`), `docker login` with the pull-only
-   robot account `robot$renfield+hostd-pull` (token via stdin, never on the command line).
+   robot account (`robot$renfield+<pull-robot>`; token via stdin, never on the command line).
 3. Repo copy: from a checkout,
    `rsync -aR k8s/configmap.yaml k8s/searxng.yaml config/mcp_servers.yaml config/agent_roles.yaml config/mail_accounts.default.yaml deploy/hostd/renfield-test/ root@renfield-test.local:/opt/renfield-test/src/`.
    `kg_scopes.yaml` is not in git:
@@ -57,6 +63,9 @@ them in that order; the later file wins. Change a setting for the test box ONLY 
 - Config: refresh the repo copy (step 3), rerun `render.py` without `--init`, `docker compose up -d`.
 - Images: `bin/update-compose-instance.sh --target root@renfield-test.local --dir /opt/renfield-test/run --compose-file docker-compose.yml --backend-tag <tag> --frontend-tag <tag> [--migrate]`
   (backup, migration gate, rollout, health check — the same gate as the k8s deploy).
+  Needs `RENFIELD_REGISTRY` and `RENFIELD_BUILD_HOST` in the environment (no default in the
+  repo). It also runs the plugin-migration gate: the test box loads whatever
+  `PLUGIN_MODULES` the production config names, so a plugin chain migrates here too.
 
 ## Traps (each one happened during the setup, 2026-11-23)
 

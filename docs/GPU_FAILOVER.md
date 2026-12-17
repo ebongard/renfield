@@ -56,6 +56,10 @@ dann `to-prod`, sonst verliert die Produktion mit dem Ausschalten ihre GPU-Schic
 - **Browser-Voice bleibt beim Voice-Fallback weg.** Das Skript schaltet nur den Weg über das
   Backend (Satelliten, App). Die IngressRoutes für `wss://…/ws/voice`
   (`private_k8s/voice-server/41-/42-*`) zeigen weiter auf den Cluster-Dienst.
+- **Watchdog bleibt auf Produktion:** `WATCHDOG_TARGETS` prüft weiter den Produktions-voice-server.
+  Während eines Voice-Fallbacks ist der wirklich aus, der Alarm ist also richtig; das Skript
+  verschiebt das Ziel absichtlich nicht (der Test `test_gpu_failover.py` nimmt den Schlüssel
+  als einzige Ausnahme aus der Prüfung „jeder GPU-Schlüssel wird umgeschaltet").
 - **Nicht abgedeckt:** Reva (`ollama.test.local`, `voice.test.local`) und der Twin
   (`TWIN_OLLAMA_URL=gpu-server.local:11434`) haben eigene Konfigurationen.
 - **Ollama-Version:** Host D ist auf 0.30.8 gepinnt (geteilter Modellspeicher nur lesend, §6),
@@ -75,9 +79,19 @@ dann `to-prod`, sonst verliert die Produktion mit dem Ausschalten ihre GPU-Schic
 | `deploy/hostd/llama-server.service` | V100, Modell auf der lokalen SSD, persistenter PTX-JIT-Cache |
 | `deploy/hostd/ollama.service` | 4060 Ti, 0.30.8, Cluster-Modellspeicher nur lesend |
 | `deploy/hostd/voice-server.service` | 4060 Ti, Produktions-Digest, lokaler beschreibbarer HF-Cache |
-| `deploy/hostd/renfield-test/` | die Testinstanz (LXC 101), README mit Installation und Update |
+| `deploy/hostd/renfield-test/` | die Testinstanz (LXC 101), README mit Installation und Update; Tests: `tests/backend/test_hostd_test_instance.py` |
 
-Bilder: Harbor-Robot `robot$renfield+hostd-pull` (nur Pull, Projekt `renfield`). Der Token liegt
+**Testinstanz = Produktion + `overrides.env`:** Sie läuft mit den Produktionseinstellungen;
+`overrides.env` schaltet alles ab, was ein echtes System oder einen Menschen erreicht, auch die
+Telefonie (eine zweite Anmeldung an der echten Leitung oder ein ausgehender Anruf erreicht eine
+echte Person). Ein neuer Prod-Schalter lässt `test_hostd_test_instance.py` rot werden, bis er
+eingeordnet ist.
+
+**Tests:** `test_gpu_failover.py` fährt das echte Skript gegen eine `kubectl`-Attrappe;
+`test_hostd_test_instance.py` prüft `render.py` und die echten Dateien. Die Testkopie auf der
+Build-Box braucht dafür zusätzlich `deploy` im `rsync` (sonst überspringt das Modul).
+
+Bilder: ein Harbor-Robot `robot$renfield+<pull-robot>` (nur Pull, Projekt `renfield`). Der Token liegt
 nur in der Docker-Konfiguration der beiden Container. Die Registry ist dort auf das LAN gepinnt
 (`private_k8s/docs/harbor-registry-internal-pin.md`).
 
