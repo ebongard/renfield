@@ -1480,7 +1480,8 @@
       "savedAsNote": "Salvato come nota",
       "empty": "Nessuna notifica",
       "failed": "Impossibile caricare le notifiche",
-      "openCall": "Vedi chiamata"
+      "openCall": "Vedi chiamata",
+      "openDeadlines": "Vedi tutte le scadenze"
     }
   },
   "errors": {

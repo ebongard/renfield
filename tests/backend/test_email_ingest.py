@@ -347,3 +347,46 @@ async def test_health_401_without_token(client):
 async def test_token_mint_returns_token(client):
     r = await client.post("/api/email-ingest/token")
     assert r.status_code == 200 and len(r.json()["token"]) > 20
+
+
+async def _ledger_status(db_session, message_id):
+    from sqlalchemy import select
+
+    from models.database import EmailIngestLog
+
+    return (await db_session.execute(select(EmailIngestLog).where(
+        EmailIngestLog.message_id == message_id))).scalar_one()
+
+
+async def _doc(db_session, name):
+    from models.database import Document
+
+    doc = Document(filename=name, file_path=f"/x/{name}", status="completed")
+    db_session.add(doc)
+    await db_session.flush()
+    return doc.id
+
+
+@pytest.mark.integration
+async def test_a_duplicate_repush_keeps_the_ingested_status(db_session: AsyncSession):
+    """The ledger row of a mail that CREATED its document stays ``ingested`` when
+    the same mail is pushed again (answered duplicate): it is the record that
+    the document came by mail (obligation_bundles.AUTO_INGEST_SQL)."""
+    doc_id = await _doc(db_session, "m.pdf")
+    key = {"mailbox_id": "privat", "message_id": "<dup@ex.test>", "attachment_sha256": "2" * 64,
+           "sender": None, "subject": None}
+    await svc._record_ledger(db_session, **key, result=IngestResult(IngestStatus.INGESTED, document_id=doc_id))
+    await svc._record_ledger(db_session, **key, result=IngestResult(IngestStatus.DUPLICATE, document_id=doc_id))
+    row = await _ledger_status(db_session, "<dup@ex.test>")
+    assert row.status == "ingested" and row.document_id == doc_id
+
+
+@pytest.mark.integration
+async def test_a_failed_then_ingested_push_records_ingested(db_session: AsyncSession):
+    """Control: any other transition is recorded as before."""
+    doc_id = await _doc(db_session, "n.pdf")
+    key = {"mailbox_id": "privat", "message_id": "<retry@ex.test>", "attachment_sha256": "3" * 64,
+           "sender": None, "subject": None}
+    await svc._record_ledger(db_session, **key, result=IngestResult(IngestStatus.FAILED))
+    await svc._record_ledger(db_session, **key, result=IngestResult(IngestStatus.INGESTED, document_id=doc_id))
+    assert (await _ledger_status(db_session, "<retry@ex.test>")).status == "ingested"

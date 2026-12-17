@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { isAxiosError } from 'axios';
 import { Link } from 'react-router';
-import { Bell, Check, CheckCheck, NotebookPen, Phone } from 'lucide-react';
+import { Bell, CalendarClock, Check, CheckCheck, NotebookPen, Phone } from 'lucide-react';
 
 import {
   UNREAD_STATUSES,
@@ -291,8 +291,17 @@ export default function NotificationBell({ enabled, notesEnabled = false }: Noti
                             className="inline-flex items-center gap-1 text-xs font-medium text-primary-600 hover:underline dark:text-primary-400"
                             data-testid="notification-bell-link"
                           >
-                            <Phone className="w-3.5 h-3.5" aria-hidden="true" />
-                            {t('notifications.bell.openCall')}
+                            {link.startsWith('/brain/fristen') ? (
+                              <>
+                                <CalendarClock className="w-3.5 h-3.5" aria-hidden="true" />
+                                {t('notifications.bell.openDeadlines')}
+                              </>
+                            ) : (
+                              <>
+                                <Phone className="w-3.5 h-3.5" aria-hidden="true" />
+                                {t('notifications.bell.openCall')}
+                              </>
+                            )}
                           </Link>
                         )}
                         {notesEnabled && (

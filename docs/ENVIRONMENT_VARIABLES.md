@@ -688,6 +688,8 @@ CARD_EMIT_INLINE=false
 # 2048 Tokens, kappt sonst mitten im Satz).
 # ACHTUNG Fallback: bei LLM_OPENAI_FALLBACK_ENABLED laufen Prompts > OLLAMA_NUM_CTX
 # im Ausfall-Fall degradiert (Ollama schneidet still ab; WARNING im Log).
+# Ausnahme Schicht-A-Faktenextraktion: sie teilt ein zu großes Fenster im
+# Ausfall-Fall selbst auf (FallbackContextTooSmall), es geht nichts verloren.
 # LLM_OPENAI_NUM_CTX=262144
 
 # Reasoning-Budget für Reasoning-Modelle hinter dem Endpoint

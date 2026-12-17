@@ -261,6 +261,16 @@ history, the tooling and the frontend wiring.
 - The kind sets come from the kinds the extractor actually emits, including the date kinds the first cut left
   unranked (both instances measured, names/counts only).
 - The Simba booking period (`simba_ingest_review._document_period`) uses the same helper.
+- Ranking: explicit document-date kinds (`rechnungsdatum`, then `belegdatum`/`dokumentdatum`/`ausstellungsdatum`)
+  are trusted even AHEAD of the import (a pre-dated invoice); event/period kinds (`leistungsdatum`/
+  `transaktionsdatum`/`leistungszeitraum` …) and the title's date only up to `created_at` + 7 days, below the
+  shortest common payment term.
+- The canonical key (`_canonical_kind`) drops separators, strips a trailing 1–2 digit enumeration (a 4-digit year
+  tail like `rechnungsdatum_2024` stays a different fact), folds `datum_X`→`Xdatum`, `X_vom`→`Xdatum` and a linking
+  `s` before `datum` — so `Rechnungs-Datum`/`rechnung_datum`/`datum_rechnung`/`rechnung_vom` keep their rank.
+  Deliberately not folded: `_am` (`faellig_am` is a deadline; document-date `_am` forms are explicit entries);
+  `zahlungsdatum`/`payment_date` and bare `stichtag` stay unlisted (the import-relative limit cannot tell an old
+  document's due/debit date from a real date).
 
 ### Document-date backfill tooling
 
@@ -325,6 +335,17 @@ history, the tooling and the frontend wiring.
   re-OCR silently reset a deliberate override to the document tier.
 - The per-document advisory lock (`_reindex_lock`, NS `0x5341`) exists so two overlapping re-extractions of one
   document cannot both leave their new set behind (duplicate facts).
+- The hook holds NO database session while the model reads the document (minutes, one call per page): it reads
+  the document (and checks it has an owner), commits and gives the connection back, and opens a fresh session for the
+  storage, which re-reads the document and takes tier and owner from THAT read — a document made private meanwhile
+  gets facts no more visible than itself. A document deleted meanwhile stores nothing (INFO line, counter
+  `HOOK_COUNTERS["document_deleted_during_extraction"]`).
+  Before (#1742 review), the session sat idle in a transaction for the whole extraction.
+- Every fact is fitted to its `document_facts` row before it is written (`fit_fact_columns`, in `_store_fact`): an
+  amount `Numeric(14,2)` cannot hold (an IBAN or reference read as a sum) is dropped and the fact kept
+  (`amount_out_of_range`), a string longer than its column is cut (`column_clipped`), a NUL character (Postgres
+  refuses it in text) is removed from every string field (`nul_stripped`); all counted in
+  `HOOK_COUNTERS`, INFO line without content. Before, one such fact failed the flush and the document kept no facts.
 - A re-extraction whose LLM step failed (`SchichtAResult.error`: outage / timeout) holds only the deterministic
   subset. Since 2026-10-31 the hook then KEEPS the prior fact set, generated title and document date (WARNING
   `Schicht A: doc N re-extraction incomplete; kept the existing K fact(s)…`, id and count only) instead of replacing
@@ -341,6 +362,347 @@ history, the tooling and the frontend wiring.
   K fact(s), title and document date`. Before, the old regex identifiers from the possibly garbled text survived even
   when the new text read different ones, and a document whose LLM step always failed stayed frozen.
 
+### Meter facts — fixed labels and a linkable value (#1742)
+
+- **Why:** the extraction left the label to the model, so the same datum arrived as `zaehlerstand`,
+  `zaehlerstand_neu`, `zaehlerstand_ende`, `ablesung_beginn` … (household, 2026-12: 9 of 363 documents carried
+  meter-like facts, under 14 different labels), and a fact row has no column that ties a reading to its meter and
+  its date. A consumer would have had to re-read the document.
+- **Convention, no schema change** (`services/meter_facts.py`, both ends in one module):
+
+  | kind | bucket | `value` | `normalized_value` |
+  |---|---|---|---|
+  | `zaehlernummer` | `identifier` | the number as printed, e.g. `1 EMH 00 1234` | whitespace-collapsed: `1EMH001234` |
+  | `zaehlerstand` | `universal` | the reading as printed, e.g. `12.345,6 kWh` | `meter=1EMH001234;reading=12345.6;unit=kWh;date=2024-12-31;role=end;medium=strom` |
+
+  `reading` (plain decimal) and `role` (`start` \| `end` \| `unknown`) are always present; `meter`, `unit`, `date`
+  (ISO) and `medium` (`strom` \| `gas` \| `wasser` \| `waerme`) only when the document states them. Fields are
+  `;`-separated in that fixed order. One fact per reading — several meters and several readings are several rows.
+- **Who writes it:** the prompt (`prompts/schicht_a_extraction.yaml`, block „Zaehler") asks for the two fixed kinds
+  only when the document explicitly states a meter, and for the extra keys `meter`, `reading_date`, `unit`, `role`,
+  `medium`, `reading` on a reading; consumption, prices, costs and amounts stay ordinary facts and the block says
+  so (measured, see below). The model never writes the normalized string: `_facts_from_payload` builds it with
+  `compose_reading` and fixes the bucket of both kinds. Every other kind is mapped as before. The JSON schema example
+  carries no meter entry on purpose (an example there is what a small model copies into documents without a meter).
+  The block is short on purpose — the condition, the "stay ordinary facts" sentence, one shape line per kind and
+  the fixed labels in words ("zaehlerstand" for every reading incl. start/end, no variants; "zaehlernummer" for
+  old/new meters and every medium; one fact per meter / per reading — without these three lines the fixture eval
+  had the label drift back and missed the readings of three fixtures) —
+  and `document_language` is the LAST key of the schema, so the answer starts with obligations and facts as before:
+  every document pays for the block, and a noise run on short documents (3 reps) had the 23-line block below the
+  old prompt on amounts and identifiers in 2 of 3 reps. A test caps the block at 10 lines.
+  No feature flag (owner decision 2026-12-15): this is how the extractor works.
+- **Who reads it:** `parse_meter_facts(facts)` returns `Meter` / `MeterReading` records plus a `skipped` count. It
+  takes the facts the caller fetched with `DocumentFactRetrieval.facts_for_document(document_id, asker_id=…)` and
+  never queries on its own, so it cannot show more than the asker may read. Facts of two documents raise.
+- **The document's language decides how a number is read.** The prompt language (`lang`, the instance default) says
+  nothing about the document, so the model states `document_language` (ISO 639-1, determined from the document text)
+  in its answer. A printed number whose single separator is followed by exactly three digits (`12.345`, `1,234`) can
+  be a decimal or a thousands mark:
+  - `de` (also `de-AT`, `de-CH`): `.` groups, `,` is the decimal sign — `12.345` is 12345.
+  - `en`: the reverse — `12.345` is 12.345, `12,345` is 12345.
+  - any other or no language: the strict rule — normalized only when the model's numeric `reading` equals one of
+    the two readings of it.
+  - language rule and the model's `reading` contradict each other: stored verbatim, `normalized_value` NULL, counted.
+  An unambiguous print (`12.345,6`, `12,345.6`, `123.4`) is read as it stands in every language. The language is not
+  stored: it is used during the mapping only (see „open points").
+- **Nothing is guessed.** A reading that names no meter stays without one, even when the document has exactly one
+  meter. A meter number containing `;` or `=`, a unit with a blank, an unknown medium are dropped, not repaired.
+  Every reading left without a normalized form is logged as a count by reason
+  (`reading_ambiguous` / `reading_contradiction` / `reading_split_number` / `reading_several_numbers`, and one
+  `reading_malformed_<branch>` per branch that finds no number: `not_text`, `no_digit`, `sign`, `date_like`
+  (d.m.yyyy), `grouping`), never with its content (`ExtractionRun.unreadable_readings`). A number that WAS read
+  with text behind it that is no unit is counted as a note, not a reason (`read_with_trailing_text` /
+  `read_with_trailing_digits`, `ExtractionRun.reading_notes`) — the value stands; the counters exist to see
+  what the model sends along before any parsing is loosened or tightened.
+- **A unit is no meter number.** A `meter` that holds only a unit token (`m3`, `m³`, `kWh`, `MWh`, `Wh`, `l`,
+  `Liter`, `cbm`, `GJ` — case, blanks and the superscript ignored) is taken as no meter, and as the unit when the
+  reading has none of its own; counted as `read_with_meter_is_unit`. The fixture eval had the model put `m3` into
+  `meter`, which tied both readings to a phantom meter "m3". An id that merely starts like a unit (`M3-4471`)
+  stays a meter.
+- **Drifted labels are folded back** (`fold_meter_kind`, in the mapping, so before grounding, the sole-meter rule
+  and the merge — a folded copy collapses with its fixed-label twin): only `^zaehler(nummer|stand)_(suffix)$` with
+  the closed suffixes `alt neu start anfang anfangsstand ende end endstand vorjahr aktuell` (the de and en prompts
+  use the same German keys; nothing else is folded — `zaehlerstandsdifferenz`, `zaehlernummer_xyz`, `verbrauch`
+  stay). The suffix sets the role only when unambiguous (`start`/`anfang`/`anfangsstand` → start,
+  `ende`/`end`/`endstand` → end) and only when the model gave none; `alt`/`neu`/`vorjahr`/`aktuell` decide no role —
+  on a meter exchange `zaehlerstand_alt` is usually the OLD meter's final reading, an end. **Compound labels**
+  (fixture eval, meter exchange: all four readings came as `zaehlerstand_alt_start` … `zaehlerstand_neu_ende`)
+  fold too: exactly one era part (`alt neu vorjahr aktuell`) and one boundary part (the start/end suffixes), in
+  either order; the boundary part sets the role (model role still wins), the era part is only counted.
+  `zaehlerstand_alt_neu`, `zaehlerstand_alt_xyz`, `zaehlerstand_ende_differenz` stay. The kind is read up to 64
+  characters, folded, then clipped to the stored 32, so `zaehlerstand_vorjahr_anfangsstand` folds as well.
+  Counted per suffix class (`ExtractionRun.kind_folded`: `start` / `end` / `no_role` / `compound`;
+  `kind_folded_*` in the live run).
+- **A reading without a meter takes the document's ONLY meter** (`assign_sole_meter`, before the merge across
+  windows): only when the document names exactly one distinct meter — its `zaehlernummer` facts plus every meter a
+  reading names, all admitted by grounding — and the reading's medium and unit do not contradict that meter's
+  medium (known when the readings naming it agree on one; `kWh` measures no water, `m3` no electricity). With no
+  meter or two, nothing is assigned. Counted as `reading_meter_inferred` (`meter_inferred` in the live run). Why:
+  the fixture `geschaetzter-stand` lost both readings' meter in two of two reps once the unit was (correctly) no
+  longer taken as one.
+- **Which number is the reading.** The value starts with it, or carries a label in front of its ONLY number
+  (`Stand: 4567`, `Zählerstand neu 12.345,6 kWh` — the model often sends the label along). A label with several
+  numbers (`Stand 2024: 12.345`, a date in front) is `several_numbers`; a blank used as thousands mark
+  (`12 345,6`, 1–3 digits, blank, exactly 3 digits) is `split_number` — it used to be read as 12, silently. A
+  sign in front makes it no reading. The model's numeric `reading` is a hint only: a value that is unambiguous
+  on its own is normalized without it.
+- **Limits:**
+  - Only NEWLY extracted documents follow the convention. Existing facts keep their old labels until the document is
+    re-extracted; the existing path for that is the per-document reindex (`POST /api/knowledge/documents/{id}/reindex`,
+    the `user_reindex` worker task — purge + rebuild including Schicht A). There is no bulk re-extraction of facts;
+    `internal.reindex_documents` only covers documents without a searchable chunk. Older `zaehlernummer` facts are
+    read as they are; older reading labels are not.
+  - A local model may still miss a reading, use another label, attach a reading to the wrong meter or state the
+    wrong language. The mapping checks the form, not the truth; `excerpt` remains the trust anchor, and a consumer
+    should present these values as a pre-fill to confirm, not as a record. Whether the model honours the block is
+    MEASURED, not assumed: `bin/measure-meter-facts.py` (below).
+  - Whether a reading was estimated has no field. A meter's medium comes from its readings and only when they
+    agree; a `zaehlernummer` fact alone carries none.
+- **Open points:** `document_language` is not persisted. A column on `documents` would let the amount parser, the
+  document date and the search use it and would make a wrong language visible in the UI; it needs a migration and
+  was left out on purpose. `_parse_amount` still reads a STRING amount with one mark and three digits (`"1.234"`)
+  as 1.234 — the prompt asks for a JSON number there, so a string is ambiguous between the print and the JSON form.
+
+### Long texts — windows instead of a cut at 12,000 characters (#1742)
+
+- **Before:** the model saw `field_text[:12000]` and nothing else, silently. Household 2026-12 (text lengths only):
+  58 of 364 documents are longer, 26 longer than 24,000, the longest ~68,000 — the long supplier and metering
+  statements, whose meter table sits at the end.
+- **Now** (`services/schicht_a_windowing.py`, pure; called from `SchichtAExtractor._extract_llm`):
+  - **Window size from the model, not a constant:** the extractor asks the server for the context of ONE slot —
+    llama-server `/props` (`default_generation_settings.n_ctx`, else `n_ctx / total_slots`; in production a slot
+    may use 262,144 with a unified KV cache), Ollama the model's `num_ctx` from `/api/show` — once per DOCUMENT,
+    never cached (a server restarted with a smaller context gets windows cut for the new size; until #1742's review
+    the answer was cached per process). The PRIMARY alone decides: the Ollama fail-over is an emergency mode and
+    never shrinks the window. When a call fails over and the window does not fit the fallback's context
+    (`ollama_num_ctx` minus 8,192 answer tokens), the fail-over client raises `FallbackContextTooSmall` instead
+    of sending it middle-cut (opt-in `fallback_answer_tokens`, only the extractor passes it — every other caller
+    keeps the middle-cut), and the extractor splits THAT window at fallback size with the same boundary rules and
+    sends every piece (`_window_payloads`; counted `fallback_resplit_windows`). Nothing is lost while the primary
+    is down. A failed piece counts in `failed_failover_pieces` (and makes the result `llm_extraction_partial`); the window
+    counts in `failed_windows` once, and only when none of its pieces answered. Window = what the
+    prompt without the document leaves, minus room for the answer (half of it, at least 8,192 tokens), at a low
+    2.5 characters per token so a window always fits (`window_chars_for_context`). A server that cannot tell →
+    12,000 characters (the size one call was proven with), counted as `window_size_fallback` on `ExtractionRun`,
+    logged, and in both measuring scripts. A larger context means fewer, longer windows.
+  - **One window per PAGE** (`page_windows`): the processor returns, next to `field_text` (unchanged), the same
+    text page by page as `field_pages` (`DocumentProcessor._field_pages`): Docling's items grouped by their
+    provenance page (`_docling_pages`, as the chunks get `page_number`), the VLM transcription's pages, and the
+    raw text layer split at pdftotext's form feeds (`\f`) — per page the Docling/OCR part and the text-layer part
+    joined like `field_text` (`TEXT_LAYER_MARKER`); built in the executor (`_page_texts`), like `export_to_text` —
+    the walk touches every item. `RAGService` passes them to `post_document_ingest`
+    (`field_pages=`), the hook to `extract(pages=…)`; ingest and reindex are the same path. Each window opens with
+    the last complete paragraph of the previous page (per part; its last line when that paragraph is longer than
+    half a window), so a table split by a page break is read whole once. An empty page is skipped, short pages are
+    NOT merged, a page longer than the window is cut further by the rules below. Why: measured on 7 real bills
+    with context-sized windows (every bill ONE call): 489 facts against 769 with 12,000-character windows
+    (`zaehlerstand` 26 vs 43, `frist` 19 vs 48) — a call yields a bounded number of facts whatever its input
+    length, so the page, not the context, is the unit.
+  - **No page info** (plain text, the pages do not cover the Docling text to 98 % of its letters and digits — an
+    item without a page would go unread —, a multi-page document whose text layer has no form feeds, a script
+    without pages): the text is cut at the context size as below, counted `page_info_missing` on
+    `ExtractionRun` and in the live run. A text that fits one window is then ONE call, the text itself.
+  - A longer text is cut at boundaries: a window ends at the last paragraph break in its second half, else at its
+    last line break (a line is never split while one is in reach), else at a blank; only a single line longer than
+    the window is cut inside a word. The next window starts at the beginning of the LAST complete paragraph of the
+    previous one (a table block, a heading with its row), or its last line when that paragraph is longer than half
+    the window — the overlap is that boundary context, not a character count. Windows never leave a gap.
+  - **Every window is read** — no bound on their number (it used to be 8, ~73,000 characters, the rest silently
+    unread). One model call per window, strictly one after the other, so a document never holds more than one of
+    the server's slots, however long it is.
+  - The document language is decided once, by the first window that states it, and applies to every window.
+- **Measured, hence pages:** a whole long bill in one window lost facts (above). The live run prints
+  `window-size` and per document `windows`, `pages`, `page_info_missing`; file mode passes the processor's
+  `field_pages` exactly as the ingest hook does, the database mode has none (counted).
+- **Merge** (`merge_window_facts`) removes only what the OVERLAP duplicated: a fact is a duplicate when an EARLIER
+  window already yielded the same one. Two equal facts in ONE window's answer both stay, exactly as a single call
+  keeps them, and one kept fact absorbs at most one fact per later window. First occurrence wins.
+  - Same fact = same category + kind + normalized value (the value where there is none).
+  - A dated obligation = kind + date + amount AND the same passage: its value is an excerpt the model cuts
+    differently in every window, so equality is too strict — but two appointments on one day are two facts. Same
+    passage = one excerpt contains the other, or they share one run of at least 8 characters that is at least half
+    of the shorter one. If either copy says `legal_gate`, the kept one does.
+  - A meter reading = meter + value, unless the two state different dates, roles, units or media (what only ONE
+    copy states does not separate them); the copy that states more is kept. Value is part of the key on purpose:
+    two tariff registers of one meter have the same date and role.
+- **Grounding instead of counting** (`services/fact_grounding.py`; the `GroundingText` build and every `_admit` run
+  in a worker thread via `asyncio.to_thread` — seconds of CPU on a long document): there is NO cap on how many facts or
+  obligations a document keeps (the former 60 open facts / 50 obligations per answer and per document, the 120 per
+  document and the meter reserve are gone — a long real bill yielded 251 entries of which the caps kept 76). A model
+  entry is admitted when the text the model read holds it: its value, or its excerpt (a summary value passes by its
+  excerpt), or its amount, obligation date or — a meter reading — the number of its normalized form. Generous so no
+  real fact is lost: case, NFKC, soft hyphens, non-breaking spaces, typographic quotes and dashes, hyphenation at a
+  line end, all blanks and punctuation are ignored; a number matches in either grouping/decimal convention with or
+  without currency, unit or sign; a date in the usual German, English or ISO spellings; an excerpt shortened with
+  an ellipsis by its parts, a long one at 75 % coverage. A meter id or unit the text does not hold is removed from
+  the reading's normalized form (the reading stays, never tied to a phantom meter); no length rule for either.
+  Every drop is counted content-free by reason (`ungrounded_value_and_excerpt`, `ungrounded_value_no_excerpt`;
+  `meter_ungrounded`, `unit_ungrounded` for reading parts) on `ExtractionRun` and in the live run per family. If a
+  measurement shows a real fact dropped, the MATCHER is loosened, not the rule. Applied per window answer against
+  the whole field_text, before the merge. The title prompt reads the first 120 facts (`_MAX_TITLE_FACTS`, a prompt
+  bound, nothing is dropped); the title itself is cut to 160 characters for display.
+- **A failing window** (call failed, answer unusable) is logged and skipped; the facts of the others stay. The result
+  then carries `error='llm_extraction_partial'`: a FIRST extraction stores what there is, a RE-extraction keeps the
+  prior model facts, title and date and refreshes only the deterministic ones — the same rule as for a failed
+  extraction, so an incomplete run never replaces a complete set. If no window answers it is
+  `llm_extraction_failed`, as before. The hook names the document, counts only:
+  `Schicht A: doc D NOT fully read (llm_extraction_partial): F of W window(s) failed; N fact(s) from the windows
+  that answered` — the line to search for after a model-server restart or a run of timeouts; such a document is
+  completed by reindexing it.
+- **Why a window failed** (`ExtractionRun.window_failures`, logged, content-free): the exception class, the stage —
+  `open` (no chunk yet: request, queue for a server slot, prompt processing), `stream` (after at least one chunk),
+  `parse` (the complete answer unusable) —, seconds since the call started and since the last chunk, chunks and
+  characters streamed, and for an abort the reason (`no_progress_server`, `silence_progress_unknown`). Chunks
+  without characters would show a model streaming nothing visible.
+- **Progress watch, not a time limit** (`services/schicht_a_progress.py`, wired in `SchichtAExtractor._consume`):
+  while a window call is open, the extractor asks llama-server itself every 10 s how far it is with OUR request.
+  The call carries a `seed` unique to it; the slot of `/slots` whose `params.seed` matches (exactly one) is ours.
+  Our slot idle while our stream is open → no progress; while it processes, ANY moving counter is progress —
+  `n_decoded` (summed over `next_token`, a LIST on the real server), `n_prompt_tokens` (grows while decoding too),
+  `n_prompt_tokens_processed` (constant while decoding after a prompt-cache hit), or the chunks we received — and
+  only all of them standing still is a standstill (real slot keys, 2026-12: `id, id_task, is_processing, n_ctx,
+  n_prompt_tokens, n_prompt_tokens_cache, n_prompt_tokens_processed, next_token, params, speculative`; no
+  `n_past`). Nothing decoded, no chunk and no prompt counter shown: a prefill is never judged; our request in no slot while every slot is busy or requests are deferred (`/metrics`)
+  → queued, never counts — but only while our request never showed (no slot match, no chunk). Identified earlier and
+  now in no slot → no progress (a dropped request on a busy server otherwise waited forever). Whenever our slot is
+  not in view (never identified, `/metrics` alone, the Ollama fail-over streaming while the primary answers), chunks
+  that grew since the last poll are progress; chunks standing still with the slot never seen → unknown (600 s
+  silence). `/metrics` alone: nothing processing, nothing deferred, no new chunk → no progress. Abort only
+  after 6 consecutive polls without progress (a minute of the server reporting standstill): these two numbers fix
+  how a standstill is measured, not how long a progressing call may run. An abort closes the stream (the server
+  frees the slot; both `_chat_stream`s — fail-over wrapper and `OpenAICompatibleClient` — close their inner stream in
+  a `finally`, so the close reaches the openai `AsyncStream` and its HTTP response) and the window is sent ONCE more, fresh, with a new seed (`no_progress_retries`); a second
+  standstill fails it (`window_failures`, reason `no_progress_server`). For this call only the client sets no read
+  timeout and no SDK retries (`OpenAICompatibleClient.chat(request_options=…)`, opt-in, `AsyncOpenAI.with_options`;
+  the fail-over wrapper hands it to the primary only, never to Ollama; every other caller keeps the SDK defaults),
+  so neither 600 s of silence nor a silent re-send of the window decides. Our slot not identified (none or several
+  matches, nothing queued): today's behaviour — abort after 600 s without a chunk, the read timeout the watch
+  replaces (`silence_progress_unknown`, counted `progress_unknown`). No llama-server at all (the Ollama path) or
+  neither endpoint answers: no watch, counted `progress_unavailable`, the client's own timeouts as before.
+  Before this, a call was bounded only by the openai SDK default (600 s per read, 5 s connect, two silent retries on
+  a timeout before the response starts) and llama-server's default `--timeout` (600 s), never by progress.
+- **Stall stop, not a length cap** (`services/schicht_a_stream.py`): the answer is STREAMED and read entry by entry
+  (`AnswerWatch`). It is stopped only when the model demonstrably stopped producing new information: the last
+  entries are ALL repeats of entries this answer already emitted (same label + value, squished), and that run is at
+  least twice the number of distinct entries it cycles through and at least 20 long. One new entry resets the run,
+  so a long answer of distinct facts always runs to its end and a fact revisited now and then never stops it. On a
+  stop the stream is closed (the server frees its slot), the text up to the last NEW entry goes through the usual
+  salvage, and the window counts as answered: `ExtractionRun.stalled_windows`, logged as a count. Why: one window
+  answer of a real bill held ~1,100 entries of which 63 were distinct, another call ran 31 minutes and failed —
+  `schicht_a_extraction_num_predict` stays 0 (off), because every length cap cut real facts. A client that answers
+  whole despite `stream=True` is read as before (no stop possible); a stream gets no mid-stream fail-over.
+  **No completed entry:** an answer that keeps streaming without completing an entry (one runaway value, endless
+  blanks) stops once the characters since the end of the last completed entry exceed 20 times the longest entry
+  this answer completed so far (`NO_ENTRY_RATIO`, relative to the answer's own entries, never a fixed length); it
+  needs one completed entry first, and every completed entry — new or repeated — resets it, so it never fires
+  while entries arrive. Kept: everything up to that last completed entry. Counted `stalled_no_entry` (also in
+  `stalled_windows`).
+- **Amounts:** `_parse_amount` reads exactly one form differently than before — a number with comma groups and a
+  decimal point (`1,234.56`, formerly 1.23456). Only the number token decides; a dot in what follows it
+  (`12,50 EUR.`, `85,00 p.a.`) is not a decimal sign.
+- **Unchanged:** the deterministic identifiers always ran over the whole text; title, document date, contact points
+  work on the merged list as they did on the single one; every admitted fact is stored.
+- **Cost:** one call per window, in sequence, in the worker: one per non-empty page (more for a page longer than
+  the context); without page info as many as the context size gives (at the 12,000-character fallback a
+  68,000-character document is 7 calls).
+
+### Measuring the meter block against a real model
+
+`bin/measure-meter-facts.py` (same conventions as `bin/measure-extraction.py`: `--url` / `--model` without default,
+`--dry-run`, `--json-out` with every raw answer) runs the real extractor on eight invented documents
+(`bin/extraction-cases/meter-documents.json`: two meters, a meter table behind 12,000 characters, an English bill,
+`12.345` in German, no meter at all, an estimated reading, a meter exchange, a consumption without a reading) and
+prints expected vs. found meters and readings per fixture. A second run per fixture sends the system prompt as it
+was before the meter block (`bin/extraction-cases/meter-baseline-prompt.json`, kept for this comparison only) and
+compares the non-meter facts. It extracts only: nothing is stored and no database is opened.
+
+The column that guards the REST of the extraction is `keep`: per fixture a list of non-meter fact families that must
+survive the meter block (consumption per medium, unit and base price where printed, total amount, date, issuer),
+matched leniently — a label substring in the kind plus the printed value — and printed as found/expected next to
+what the old prompt found. It exists because the first wording of the block ("a consumption is NOT a meter reading")
+was read as "do not extract consumption": a first run against the production model found every meter and reading
+and lost the consumption, unit-price and base-price facts in both repetitions (56 of 78 families, the old prompt 74).
+The block now states positively that these stay ordinary facts and scopes its only prohibitions to the two meter
+kinds. A prompt change to this block is not done until `keep` is back at the old prompt's number.
+
+```bash
+docker exec -w /<copy>/src/backend -e PYTHONPATH=/<copy>/src/backend renfield-backend \
+    python /<copy>/bin/measure-meter-facts.py --url http://gpu-server.local:8080/v1 --model <model> --reps 2
+```
+
+### Measuring on real documents — without printing any content
+
+`bin/measure-meter-facts-live.py` is the counterpart for the documents an instance really holds. It runs INSIDE a
+backend or worker pod from a scratch copy of the checkout (so the checkout's extractor and prompt meet the pod's own
+database and model settings), runs `SchichtAExtractor._extract_llm` per document and stores nothing.
+
+- **It prints no content.** A report line is built by one writer (`Out.line`) that accepts only integers, booleans,
+  the fixed strings of the script, a language code from a fixed list (else `other`), a fact FAMILY from a fixed list
+  (`zaehlernummer`, `zaehlerstand`, `verbrauch`, `preis`, `betrag`, `datum`, `aussteller`, `frist`, `identifier`,
+  `other` — every model-produced kind is mapped by fixed substring rules) and the class name of an exception.
+  Anything else raises. Every other channel — stdout, stderr, both file descriptors, loguru, `logging`, warnings,
+  the exception hook — is pointed at the null device for the run. No `--json-out`, no file output. Documents appear
+  as running numbers in a shuffled order plus a length bucket.
+- **It cannot write.** One read-only transaction (`SET TRANSACTION READ ONLY`, SELECTs, rollback) loads the
+  selection, the texts and the stored facts; afterwards the session factory is replaced by one that raises. The
+  ingest hook, the only writer of facts, is not on the call path.
+- **Text:** the stored top-level chunks joined (`document_contact_points.document_text`). The ingest hook itself
+  sees the processor's `field_text`, which is not stored — the chunks are the closest stored form.
+- **File mode** (`--files-dir DIR --filenames-file <file>`): documents that were never ingested. Exactly the listed
+  files of DIR in the listed order (group `F`, `doc=1` = first line; a name that is not a plain file in DIR matches
+  0 and is not processed). The text is what ingest hands the extractor: `DocumentProcessor().process_document(path)`
+  (built as `RAGService` builds it) and its `field_text`; the prompt language `detect_document_language(field_text,
+  settings.default_language)`. No database at all: the session factory is replaced by one that raises before
+  anything runs, so every `stored` column is 0. Per file: found 1/0, page count, `field_text` length bucket,
+  processing seconds, and a failure as exception class or one of the processor's fixed error codes (else `other`).
+  Docling processes as at ingest — it may fill its model caches and the OCR engine uses temp files; it writes
+  nothing next to the input.
+- **Selection** (`--limit`, default 24; `--seed`): A = documents with a stored meter-like fact (at most 12), B = the
+  longest texts over 12,000 characters (at most 6), C = random others. `--max-windows-total` (default 120) is the
+  SCRIPT's own budget of model calls of BOTH arms, counted at the window size the extractor will use (printed as
+  `window-size`); the extractor itself has no window bound; `--dry-run` prints group sizes and length buckets only. `--reps N` runs the selection N
+  times (both arms each time) and prints per family in how many reps new < old — a loss in every rep is real, one in
+  some is the noise of the model; `--group A|B|C` runs one group of the same selection. `--filenames-file <file>`
+  replaces the selection by the documents the owner names (one filename per line, group `U`, `doc=1` is the first
+  line); the names are read inside the pod and never printed — the report shows only how many documents matched
+  each line, so the owner maps `doc=N` back to the N-th name.
+- **Two arms on the same text.** `stored` alone cannot say what a prompt change cost: it mixes the old prompt, the
+  processor's text and the model of the ingest day. So each document runs twice, same client and options: `new` =
+  the extractor as it is, `old` = the system prompt of `origin/main` (`bin/extraction-cases/meter-baseline-prompt.json`),
+  one call over the first 12,000 characters. Families print as `stored/old/new`; the verdict compares new against old.
+- **Per window** (`window` lines, from `ExtractionRun.window_stats`, before the sole-meter rule): page, characters
+  carried over from the previous page and whether that block looked like a table (`looks_like_table`: two Markdown
+  or layout rows), failed, meters, readings, readings without a meter, readings whose meter stands on the previous
+  page but not on their own (a meter table cut by a page break), and of those with a meter how many had it in the
+  carried block; summed per document in the `page-breaks` section. Per failed call a `window-failed` line (class,
+  stage, abort reason, seconds, idle seconds, chunks, characters); a `progress` section with `stalled_no_entry`,
+  `no_progress_retries`, `progress_unknown`, `progress_unavailable`.
+- **What it counts:** per document windows, pages given, `page_info_missing`, failed windows, the language the PROMPT was sent in
+  (`detect_document_language`, as at ingest) next to the one the model stated (mismatches counted), seconds in total
+  and of the slowest call. Per arm: facts, obligations, windows whose answer looped and was stopped (`stalled`;
+  the answer is streamed and counted when it ends, also when stopped); a `grounding` line (kept facts, model
+  entries not admitted by reason, reading parts removed) and a `dropped-by-family` line (per family
+  `value_and_excerpt/no_excerpt`), so what grounding would lose is visible per family; and per model answer whether it was JSON as sent, salvaged
+  by the parser, empty or unusable, and how many entries it held. For the new arm: meters and readings, readings
+  without normalized form BY REASON (the extractor's own counters from `ExtractionRun.unreadable_readings`, each
+  `reading_malformed_<branch>` in its own column, plus the `read_with_*` notes); from the raw answer, readings sent
+  without `meter`, without `reading`, with `value` as a JSON number instead of a string, and with `reading` but an
+  empty `value` (the mapping drops the last two without a trace); the GROUNDING — meter ids and printed reading values that occur verbatim in the text
+  (whitespace and case ignored), reading dates found as ISO or dd.mm.yyyy (a lower bound). LIKE-FOR-LIKE: meter
+  numbers and reading-like facts of BOTH arms counted by family whatever the label, and how many are grounded.
+  STORED METERS: found again by either arm; a missed one split by whether its value is still in today's text (if
+  not, the text differs from ingest and the miss is not the prompt's); a new id split by grounded and by equal to a
+  stored one once only letters and digits remain.
+- **The closing line** (`DECIDES`): ungrounded meters and readings of the new arm, families where new < old, documents
+  where new is empty and old is not, and the grounded meter numbers of old and new side by side.
+
+```bash
+kubectl exec -n <namespace> <backend-pod> -- sh -c \
+    'cd /tmp/<copy>/src/backend && PYTHONPATH=/tmp/<copy>/src/backend \
+     python /tmp/<copy>/bin/measure-meter-facts-live.py --limit 24 --seed 1'
+```
+
 ### Obligation notifier + weekly digest — background
 
 - Design follows the cross-model learning `schicht-a-obligations-source-of-truth`: obligations ARE the scheduling
@@ -355,7 +717,8 @@ history, the tooling and the frontend wiring.
   `[today − OBLIGATION_NOTIFIER_OVERDUE_GRACE_DAYS, today + 14d]`.
 - Digest (`OBLIGATION_DIGEST_ENABLED`, also needs `PROACTIVE_ENABLED`; `services/obligation_digest.py`, weekly,
   `run_at_boot`, per-user advisory lock ns `0x4F44`): deduped by a `(user, period_key)` row in
-  `obligation_digest_log`.
+  `obligation_digest_log`. The title carries the ISO week (`Wochenübersicht (KW nn): …`), so two weeks' digests in
+  the notification list stay apart.
 - Notifier and digest send with `process_webhook(dedup=False)` (#1754). Their own ledger (per fact and milestone, per
   user and week) plus the per-user lock already give exactly-once; the notification service's content dedup on top
   refused the second of two same-worded reminders, which was then recorded as sent and never came. A reminder the
@@ -363,6 +726,28 @@ history, the tooling and the frontend wiring.
   Known: two fact rows of ONE obligation (the same letter ingested twice, duplicate not yet resolved) yield one
   reminder each.
 - Calendar auto-push: see `docs/OBLIGATION_CALENDAR_SYNC.md`.
+- **Bundled per document** (#1742, owner decision "Je Dokument bündeln"; `services/obligation_bundles.py`): an
+  auto-ingested bill or contract can carry hundreds of obligations, and one reminder / event / digest line each
+  flooded the owner. The notifier sends ONE reminder per document and scan for the obligations that reached a new
+  milestone (title `Fristen: N aus einem Dokument`; payload content-free: document id, fact ids, milestones,
+  earliest date, count). Owner decision "Kurz mit Verweis": the text NAMES the next three by date
+  (`NAMED_PER_DOCUMENT`) and ends with `und N weitere Fristen in „<display name>“ — alle in der Fristen-Ansicht.`; the
+  bell links to `/brain/fristen#frist-<next fact id>` (`api/routes/notifications._notification_link`, built from the
+  payload ids; the deadlines view has no document filter, its `#frist-` anchor scrolls to and highlights that row;
+  label `notifications.bell.openDeadlines`). TTS speaks only `Nächste Frist: „…“ … und N weitere Fristen.`
+  (`process_webhook(tts_message=…)`, a transient attribute the ha_glue TTS reads — never stored). Up to three due
+  obligations read as before (all named, no short spoken form); one keeps the old message and payload byte-identical.
+  The ledger stays per obligation and milestone. The digest shows ONE entry per document, same shape: next three by
+  date + `und N weitere in „<display name>“` (`_MAX_LISTED` now counts entries; the summary counts obligations; the
+  overflow line says `aus N Dokumenten` only when every unnamed entry is a document, else `aus N Einträgen` — a plugin
+  obligation is an entry of its own). The calendar sync gives an AUTO-INGESTED
+  document — `documents.source = folder_ingest`, or an `email_ingest_log` row with status `ingested` for it or its PDF-split parent (a `duplicate` row = the
+  document was already there, e.g. uploaded by hand and then mailed; email
+  ingest records no source) — ONE event for its earliest open deadline in the window (summary `(+N weitere Fristen im
+  Dokument)`); it hangs on that obligation's ledger row, and when it is confirmed or leaves the window the next one
+  takes over (create + delete of the stale row, no schema change). Self-uploaded documents: one event per obligation,
+  unchanged. Naming three is a display choice only: every obligation stays stored, listed in the deadlines view
+  and counted in the payload.
 - Plugin obligations (#1748): a plugin contributes deadlines that belong to no document through the pull hook
   `collect_obligations`; notifier, digest, agenda and `.ics` export show them to their owner, the calendar auto-push
   does not. Contract: `docs/PLUGIN_UI.md` → "Obligations of a plugin".

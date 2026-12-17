@@ -561,6 +561,7 @@ class NotificationService:
         llm_eligible: bool = False,
         urgency_fallback: str = "info",
         dedup: bool = True,
+        tts_message: str | None = None,
     ) -> dict:
         """
         Process an incoming webhook notification.
@@ -658,6 +659,9 @@ class NotificationService:
             privacy=privacy,
             target_user_id=target_user_id,
         )
+        # What TTS speaks instead of ``message`` (a short form of a long
+        # message). Transient -- not stored; delivery reads it right below.
+        notification.tts_message = tts_message
         self.db.add(notification)
         await self.db.commit()
         await self.db.refresh(notification)

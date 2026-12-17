@@ -1875,7 +1875,8 @@
       "savedAsNote": "Enregistré comme note",
       "empty": "Aucune notification",
       "failed": "Impossible de charger les notifications",
-      "openCall": "Voir l'appel"
+      "openCall": "Voir l'appel",
+      "openDeadlines": "Voir toutes les échéances"
     },
     "scanJob": {
       "done": "Numérisation terminée – détails dans le chat.",

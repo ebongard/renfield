@@ -339,6 +339,31 @@ def log_llm_unreachable(exc: BaseException, *, where: str, configured_url: str) 
     )
 
 
+class FallbackContextTooSmall(Exception):
+    """The primary failed over, and the prompt does not fit the fallback's
+    context. Raised INSTEAD of sending it -- only for a caller that opted in with
+    ``fallback_answer_tokens`` (``_OpenAICompatFallbackClient.chat``), so it can
+    split its input to ``context_tokens`` itself rather than lose part of it to
+    the middle-cut. Carries numbers only."""
+
+    def __init__(self, context_tokens: int, prompt_tokens: int) -> None:
+        super().__init__(f"fallback context {context_tokens} tokens, prompt ~{prompt_tokens} tokens")
+        self.context_tokens = context_tokens
+        self.prompt_tokens = prompt_tokens
+
+
+async def _close_stream(stream: Any) -> None:
+    """Close a stream that was read to its end or abandoned: an async generator
+    (``aclose``) or an openai ``AsyncStream`` (``close``). A stream with neither
+    is left alone; a stream already finished closes as a no-op."""
+    closer = getattr(stream, "aclose", None) or getattr(stream, "close", None)
+    if closer is None:
+        return
+    result = closer()
+    if hasattr(result, "__await__"):
+        await result
+
+
 class _OpenAICompatFallbackClient:
     """Wrap the OpenAI-compat chat/agent client with a transparent retry on the
     in-cluster Ollama when the primary (external llama-server, e.g. cuda.local)
@@ -370,7 +395,18 @@ class _OpenAICompatFallbackClient:
       masked ``list`` would make a dead cuda.local look healthy), and embeddings
       never route through this client anyway (see :func:`get_embed_client`).
     - Recovery is automatic: the primary is always tried first.
+    - Opt-in, lossless: a caller passing ``fallback_answer_tokens=N`` gets
+      :class:`FallbackContextTooSmall` instead of a middle-cut prompt when the
+      prompt plus ``N`` answer tokens does not fit the fallback's context
+      (the Schicht-A extractor then splits its window). Without it: unchanged.
     """
+
+    # Callers check this before passing fallback_answer_tokens (a plain client
+    # takes no such keyword).
+    supports_fallback_context_check = True
+    # Opt-in per-call options for the PRIMARY (OpenAICompatibleClient.chat
+    # ``request_options``); never handed to the fallback.
+    supports_request_options = True
 
     def __init__(self, primary: LLMClient, fallback: LLMClient) -> None:
         self._primary = primary
@@ -471,6 +507,20 @@ class _OpenAICompatFallbackClient:
         )
         return out
 
+    @staticmethod
+    def _check_fits_fallback(
+        messages: list[dict[str, Any]] | None, kwargs: dict[str, Any], answer_tokens: int
+    ) -> None:
+        """Raise FallbackContextTooSmall when the prompt plus ``answer_tokens``
+        exceeds the context the fallback runs at (same estimate as the shrink)."""
+        from utils.token_counter import token_counter
+
+        options = kwargs.get("options") or {}
+        effective_ctx = int(options.get("num_ctx") or settings.ollama_num_ctx)
+        total = sum(token_counter.count(str(m.get("content") or "")) for m in messages or [])
+        if total + answer_tokens > effective_ctx:
+            raise FallbackContextTooSmall(effective_ctx, total)
+
     def _prepare_fallback(
         self,
         exc: Exception,
@@ -478,10 +528,14 @@ class _OpenAICompatFallbackClient:
         kwargs: dict[str, Any],
         *,
         stream: bool,
+        answer_tokens: int | None = None,
     ) -> tuple[str, dict[str, Any], list[dict[str, Any]] | None]:
         """Shared fail-over preamble for the streaming and non-streaming paths:
         resolve the in-cluster model, adjust kwargs, log the fail-over, and
-        shrink an oversized prompt into the fallback window."""
+        shrink an oversized prompt into the fallback window -- or, for a caller
+        that opted in (``answer_tokens``), refuse it with FallbackContextTooSmall."""
+        if answer_tokens is not None:
+            self._check_fits_fallback(messages, kwargs, answer_tokens)
         fb_model = self._fallback_model()
         fb_kwargs = self._fallback_kwargs(kwargs, fb_model)
         where = " on stream open" if stream else ""
@@ -498,38 +552,53 @@ class _OpenAICompatFallbackClient:
         messages: list[dict[str, Any]] | None = None,
         *,
         stream: bool = False,
+        fallback_answer_tokens: int | None = None,
+        request_options: dict[str, Any] | None = None,
         **kwargs: Any,
     ) -> Any:
+        primary_kwargs = {**kwargs, "request_options": request_options} if request_options else kwargs
         if stream:
-            return self._chat_stream(model, messages, kwargs)
+            return self._chat_stream(model, messages, kwargs, fallback_answer_tokens, primary_kwargs)
         try:
-            return await self._primary.chat(model=model, messages=messages, stream=False, **kwargs)
+            return await self._primary.chat(model=model, messages=messages, stream=False, **primary_kwargs)
         except Exception as exc:
             if not _should_fallback(exc):
                 raise
-            fb_model, fb_kwargs, fb_messages = self._prepare_fallback(exc, messages, kwargs, stream=False)
+            fb_model, fb_kwargs, fb_messages = self._prepare_fallback(
+                exc, messages, kwargs, stream=False, answer_tokens=fallback_answer_tokens)
             return await self._fallback.chat(model=fb_model, messages=fb_messages, stream=False, **fb_kwargs)
 
     async def _chat_stream(
-        self, model: str, messages: list[dict[str, Any]] | None, kwargs: dict[str, Any]
+        self, model: str, messages: list[dict[str, Any]] | None, kwargs: dict[str, Any],
+        answer_tokens: int | None = None, primary_kwargs: dict[str, Any] | None = None,
     ) -> Any:
         try:
-            primary_gen = await self._primary.chat(model=model, messages=messages, stream=True, **kwargs)
+            primary_gen = await self._primary.chat(
+                model=model, messages=messages, stream=True, **(primary_kwargs or kwargs))
             first = await primary_gen.__anext__()
         except StopAsyncIteration:
             return  # primary produced an empty (but successful) stream
         except Exception as exc:
             if not _should_fallback(exc):
                 raise
-            fb_model, fb_kwargs, fb_messages = self._prepare_fallback(exc, messages, kwargs, stream=True)
+            fb_model, fb_kwargs, fb_messages = self._prepare_fallback(
+                exc, messages, kwargs, stream=True, answer_tokens=answer_tokens)
             fb_gen = await self._fallback.chat(model=fb_model, messages=fb_messages, stream=True, **fb_kwargs)
-            async for chunk in fb_gen:
-                yield chunk
+            try:
+                async for chunk in fb_gen:
+                    yield chunk
+            finally:
+                await _close_stream(fb_gen)
             return
         # Primary opened successfully → stream it through (no mid-stream failover).
-        yield first
-        async for chunk in primary_gen:
-            yield chunk
+        # A caller that stops early closes this generator; the close has to
+        # reach the inner stream, or the server keeps generating for nobody.
+        try:
+            yield first
+            async for chunk in primary_gen:
+                yield chunk
+        finally:
+            await _close_stream(primary_gen)
 
     async def embeddings(self, *args: Any, **kwargs: Any) -> Any:
         # No fail-over: embeddings route via get_embed_client(), not this client.
@@ -770,6 +839,13 @@ class OpenAICompatibleClient:
     NotImplementedError so the caller falls through to the Ollama embed path.
     """
 
+    # Opt-in per-call options (``chat(request_options=...)``): handed to
+    # ``AsyncOpenAI.with_options`` for that one request -- e.g. the Schicht-A
+    # extraction sets no read timeout and no SDK retries, because its own
+    # progress watch decides (services/schicht_a_progress.py). Every other
+    # caller passes nothing and keeps the SDK defaults.
+    supports_request_options = True
+
     def __init__(self, base_url: str, api_key: str, default_model: str) -> None:
         import openai
 
@@ -892,8 +968,10 @@ class OpenAICompatibleClient:
         *,
         stream: bool = False,
         options: dict[str, Any] | None = None,
+        request_options: dict[str, Any] | None = None,
         **kwargs: Any,
     ) -> Any:
+        client = self._client.with_options(**request_options) if request_options else self._client
         oa_messages = self._convert_messages(messages)
         oa_kwargs = self._options_to_openai(options, kwargs)
         extra_body = self._think_extra_body(kwargs)
@@ -913,9 +991,9 @@ class OpenAICompatibleClient:
         request_model = model or self._default_model
 
         if stream:
-            return self._chat_stream(request_model, oa_messages, oa_kwargs, extra_body)
+            return self._chat_stream(request_model, oa_messages, oa_kwargs, extra_body, client)
 
-        response = await self._client.chat.completions.create(
+        response = await client.chat.completions.create(
             model=request_model,
             messages=oa_messages,
             stream=False,
@@ -930,31 +1008,37 @@ class OpenAICompatibleClient:
         messages: list[dict[str, Any]],
         oa_kwargs: dict[str, Any],
         extra_body: dict[str, Any],
+        client: Any = None,
     ) -> Any:
-        stream = await self._client.chat.completions.create(
+        stream = await (client or self._client).chat.completions.create(
             model=model,
             messages=messages,
             stream=True,
             extra_body=extra_body or None,
             **oa_kwargs,
         )
-        async for chunk in stream:
-            choice = chunk.choices[0] if chunk.choices else None
-            if not choice:
-                continue
-            delta = choice.delta
-            content = (delta.content or "") if delta else ""
-            tool_calls = getattr(delta, "tool_calls", None) if delta else None
-            yield _OllamaShapedResponse(
-                _OllamaShapedMessage(
-                    role="assistant",
-                    content=content,
-                    tool_calls=tool_calls,
-                    thinking=None,
-                ),
-                model,
-                done_reason=getattr(choice, "finish_reason", None),
-            )
+        # Closing the openai stream closes the HTTP response, which is how the
+        # server learns that nobody reads on (llama-server then frees the slot).
+        try:
+            async for chunk in stream:
+                choice = chunk.choices[0] if chunk.choices else None
+                if not choice:
+                    continue
+                delta = choice.delta
+                content = (delta.content or "") if delta else ""
+                tool_calls = getattr(delta, "tool_calls", None) if delta else None
+                yield _OllamaShapedResponse(
+                    _OllamaShapedMessage(
+                        role="assistant",
+                        content=content,
+                        tool_calls=tool_calls,
+                        thinking=None,
+                    ),
+                    model,
+                    done_reason=getattr(choice, "finish_reason", None),
+                )
+        finally:
+            await _close_stream(stream)
 
     @staticmethod
     def _wrap_response(response: Any, model: str) -> _OllamaShapedResponse:

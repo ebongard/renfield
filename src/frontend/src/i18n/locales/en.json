@@ -1880,7 +1880,8 @@
       "savedAsNote": "Saved as note",
       "empty": "No notifications",
       "failed": "Could not load notifications",
-      "openCall": "View call"
+      "openCall": "View call",
+      "openDeadlines": "View all deadlines"
     }
   },
   "errors": {

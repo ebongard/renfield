@@ -265,3 +265,77 @@ class TestDigest:
                                {"ns": _DIGEST_LOCK_NS, "uid": owner.id})
         assert rep.sent == 0
         assert any("holds this user's lock" in n for n in rep.notes)
+
+
+# ---------------------------------------------------------------------------
+# One digest entry per document (#1742)
+# ---------------------------------------------------------------------------
+async def _mk_document_obligations(db, owner, dates, *, kind="rate") -> int:
+    """ONE document owned by ``owner`` carrying one obligation per date."""
+    global _seq
+    _seq += 1
+    doc_atom = f"00000000-0000-0000-0000-{_seq:012d}"
+    db.add(Atom(atom_id=doc_atom, atom_type="kb_document", source_table="documents",
+                source_id=f"doc-{_seq}", owner_user_id=owner.id, policy={"tier": 0}))
+    await db.flush()
+    doc = Document(filename="d.pdf", file_path="/x/d.pdf", status="completed",
+                   circle_tier=0, atom_id=doc_atom)
+    db.add(doc)
+    await db.flush()
+    for i, d in enumerate(dates):
+        _seq += 1
+        fact_atom = f"00000000-0000-0000-0000-{_seq:012d}"
+        db.add(Atom(atom_id=fact_atom, atom_type="document_fact", source_table="document_facts",
+                    source_id=f"fact-{_seq}", owner_user_id=owner.id, policy={"tier": 0}))
+        await db.flush()
+        db.add(DocumentFact(document_id=doc.id, category="obligation", kind=f"{kind}_{i}",
+                            value=kind, obligation_date=d, source="llm",
+                            atom_id=fact_atom, circle_tier=0))
+        await db.flush()
+    return doc.id
+
+
+class TestOneEntryPerDocument:
+    async def test_a_document_is_one_line_with_its_deadlines_by_date(self, pg_db_session, monkeypatch):
+        _commit_as_flush(pg_db_session, monkeypatch)
+        owner = await _make_user(pg_db_session, "dg_bundle")
+        # Inserted out of date order: the line lists them by date.
+        await _mk_document_obligations(pg_db_session, owner, [
+            TODAY + dt.timedelta(days=9), TODAY + dt.timedelta(days=2), TODAY + dt.timedelta(days=5)])
+        await _mk_obligation(pg_db_session, owner, ob_date=TODAY + dt.timedelta(days=3), kind="miete")
+        rep = await ObligationDigest(pg_db_session).run_for_user(owner.id, today=TODAY)
+        assert rep.sent == 1 and rep.obligations == 4
+        msg = (await _digest_notifs(pg_db_session, owner.id))[0]
+        assert "4 offene Fristen" in msg                         # counts stay per obligation
+        bullets = [line for line in msg.split("\n") if line.startswith("• ")]
+        assert len(bullets) == 2
+        assert bullets[0].startswith("• 3 Fristen aus einem Dokument: „rate_1“ am ")
+        assert bullets[0].index("rate_1") < bullets[0].index("rate_2") < bullets[0].index("rate_0")
+        assert bullets[1].startswith("• „miete“ am ")
+
+    async def test_three_hundred_obligations_of_one_document_are_one_entry(self, pg_db_session, monkeypatch):
+        _commit_as_flush(pg_db_session, monkeypatch)
+        owner = await _make_user(pg_db_session, "dg_flood")
+        await _mk_document_obligations(
+            pg_db_session, owner, [TODAY + dt.timedelta(days=1 + i % 20) for i in range(300)])
+        for k in range(3):
+            await _mk_obligation(pg_db_session, owner, ob_date=TODAY + dt.timedelta(days=21 + k), kind=f"k{k}")
+        await ObligationDigest(pg_db_session).run_for_user(owner.id, today=TODAY)
+        msg = (await _digest_notifs(pg_db_session, owner.id))[0]
+        bullets = [line for line in msg.split("\n") if line.startswith("• ")]
+        assert len(bullets) == 4                                 # not buried: k0..k2 still named
+        assert bullets[0].startswith("• 300 Fristen aus einem Dokument: „rate_0“ am ")
+        assert bullets[0].endswith(" und 297 weitere in „d.pdf“")         # next three + the count
+        assert bullets[0].count("„rate_") == 3
+        assert [b[:8] for b in bullets[1:]] == ["• „k0“ a", "• „k1“ a", "• „k2“ a"]
+
+    async def test_separate_documents_stay_separate_entries(self, pg_db_session, monkeypatch):
+        """Negative control: two documents → two entries."""
+        _commit_as_flush(pg_db_session, monkeypatch)
+        owner = await _make_user(pg_db_session, "dg_two_docs")
+        await _mk_obligation(pg_db_session, owner, ob_date=TODAY + dt.timedelta(days=2), kind="a")
+        await _mk_obligation(pg_db_session, owner, ob_date=TODAY + dt.timedelta(days=2), kind="b")
+        await ObligationDigest(pg_db_session).run_for_user(owner.id, today=TODAY)
+        msg = (await _digest_notifs(pg_db_session, owner.id))[0]
+        assert [line for line in msg.split("\n") if line.startswith("• ")] == [
+            "• „a“ am 08.06.2026", "• „b“ am 08.06.2026"]

@@ -1880,7 +1880,8 @@
       "savedAsNote": "Als Notiz gespeichert",
       "empty": "Keine Benachrichtigungen",
       "failed": "Benachrichtigungen konnten nicht geladen werden",
-      "openCall": "Gespräch ansehen"
+      "openCall": "Gespräch ansehen",
+      "openDeadlines": "Alle Fristen ansehen"
     }
   },
   "errors": {
