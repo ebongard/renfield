@@ -435,8 +435,11 @@ HOOK_EVENTS: frozenset[str] = frozenset({
     # FAIL-CLOSED: a handler that RAISES, or returns anything else, makes
     # THIS turn private (not the conversation; nothing is persisted by the
     # classifier). A handler may also call ``turn.mark_private(source=...)``
-    # itself. The handler sees the user's message: it must not send it off
-    # the host — classify locally.
+    # itself. A classification that takes longer than
+    # ``turn_privacy.CLASSIFY_TIMEOUT_SECONDS`` (5 s) is cancelled and makes
+    # the turn private, the same as a raising handler. The handler sees the
+    # user's message: it must not send it off the host — classify locally.
+    # Register with ``local_only=True``; ``register_hook`` raises otherwise.
     "classify_turn",
     # Per-tool admission policy — fired at the tool seam (``ActionExecutor``)
     # before a tool runs, AFTER the host's own checks (flag, private turn vs.
@@ -449,7 +452,9 @@ HOOK_EVENTS: frozenset[str] = frozenset({
     # raises refuses the tool (``run_hooks_with_errors``). A handler may
     # call ``turn.mark_private(source=...)``; the host re-checks the
     # private-turn rule after the policies ran. ``reason_code`` is a short
-    # code for logs and the refusal text, never content.
+    # code for logs and the refusal text, never content. The parameters carry
+    # the turn's content: register with ``local_only=True``;
+    # ``register_hook`` raises otherwise.
     "tool_policy",
 })
 
@@ -482,6 +487,12 @@ _DEDICATED_REGISTRATION: dict[str, str] = {
 
 _clear_callbacks: list[Callable[[], None]] = []
 
+# Events whose handlers receive the turn's content by contract (the message,
+# a tool's parameters) on turns that may be private. A handler that sends that
+# content off the host would defeat the feature, so register_hook refuses an
+# unmarked handler for these events — at plugin load, not on the first turn.
+_LOCAL_ONLY_REQUIRED: frozenset[str] = frozenset({"classify_turn", "tool_policy"})
+
 
 def register_hook(
     event: str, fn: HookFn, *, priority: int = 0, local_only: bool = False,
@@ -500,6 +511,8 @@ def register_hook(
     this host (no network egress with the kwargs' content). On a private turn
     only handlers marked this way are meant to receive content; query it with
     ``is_local_only``. The mark is stored only — dispatch does not read it yet.
+    For the events in ``_LOCAL_ONLY_REQUIRED`` (``classify_turn``,
+    ``tool_policy``) the mark is mandatory: an unmarked handler raises.
     """
     if event not in HOOK_EVENTS:
         raise ValueError(f"Unknown hook event {event!r}. Valid: {sorted(HOOK_EVENTS)}")
@@ -507,6 +520,11 @@ def register_hook(
         raise ValueError(
             f"Hook event {event!r} is not registered with register_hook: "
             f"use {_DEDICATED_REGISTRATION[event]}"
+        )
+    if event in _LOCAL_ONLY_REQUIRED and not local_only:
+        raise ValueError(
+            f"Hook event {event!r} receives the turn's content: register the "
+            f"handler with local_only=True (it must keep the content on this host)"
         )
     _append_hook(event, fn, priority, local_only)
 

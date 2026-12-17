@@ -18,6 +18,7 @@ by the caller and handed in as ``sticky_private``.
 
 from __future__ import annotations
 
+import asyncio
 import re
 from dataclasses import dataclass
 from enum import StrEnum
@@ -27,9 +28,14 @@ from loguru import logger
 from utils.config import settings
 from utils.hooks import run_hooks_with_errors
 
-# Logged source codes are short identifiers, never content.
-_SOURCE_MAX_LEN = 40
-_SOURCE_UNSAFE = re.compile(r"[^A-Za-z0-9_.:-]")
+# Logged codes (source, channel) are short identifiers, never content.
+_CODE_MAX_LEN = 40
+_CODE_UNSAFE = re.compile(r"[^A-Za-z0-9_.:-]")
+
+# Upper bound for the whole ``classify_turn`` round. A safety bound, not a
+# tuning knob: a stuck classifier must not hang the turn. Exceeding it makes
+# the turn private (fail-closed, like a raising handler).
+CLASSIFY_TIMEOUT_SECONDS = 5.0
 
 
 class TurnPrivacy(StrEnum):
@@ -38,8 +44,8 @@ class TurnPrivacy(StrEnum):
     PRIVATE = "private"
 
 
-def _safe_source(source: str) -> str:
-    return _SOURCE_UNSAFE.sub("_", str(source))[:_SOURCE_MAX_LEN] or "unspecified"
+def _safe_code(value: object) -> str:
+    return _CODE_UNSAFE.sub("_", str(value))[:_CODE_MAX_LEN] or "unspecified"
 
 
 @dataclass(eq=False)
@@ -72,12 +78,14 @@ class TurnContext:
 
     def mark_private(self, *, source: str) -> None:
         """Make this turn private. One-way. ``source`` is a short code (e.g.
-        ``classifier_error``) and is the only thing logged."""
+        ``classifier_error``); it and the channel are the only things logged,
+        both reduced to a short code."""
         if self.state is TurnPrivacy.PRIVATE:
             return
         self.state = TurnPrivacy.PRIVATE
         logger.info(
-            f"turn marked private (source={_safe_source(source)}, channel={self.channel})"
+            f"turn marked private (source={_safe_code(source)}, "
+            f"channel={_safe_code(self.channel)})"
         )
 
     def mark_normal(self) -> None:
@@ -106,6 +114,9 @@ async def open_turn(
     contract in ``utils/hooks.py``): a raising handler or an unrecognised
     answer makes THIS turn private; any ``"private"`` makes it private;
     unanimous ``"normal"`` (None ignored) makes it normal; else unknown.
+    The whole classification is bounded by ``CLASSIFY_TIMEOUT_SECONDS``; when
+    it runs out the hooks are cancelled and the turn is private
+    (``classifier_timeout``).
     """
     turn = TurnContext(channel=channel, session_id=session_id, user_id=user_id)
 
@@ -116,15 +127,22 @@ async def open_turn(
     if not settings.turn_privacy_enabled:
         return turn
 
-    results, errors = await run_hooks_with_errors(
-        "classify_turn",
-        turn=turn,
-        message=message,
-        user_id=user_id,
-        session_id=session_id,
-        channel=channel,
-        lang=lang,
-    )
+    try:
+        results, errors = await asyncio.wait_for(
+            run_hooks_with_errors(
+                "classify_turn",
+                turn=turn,
+                message=message,
+                user_id=user_id,
+                session_id=session_id,
+                channel=channel,
+                lang=lang,
+            ),
+            timeout=CLASSIFY_TIMEOUT_SECONDS,
+        )
+    except TimeoutError:
+        turn.mark_private(source="classifier_timeout")
+        return turn
 
     if errors:
         turn.mark_private(source="classifier_error")
