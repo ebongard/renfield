@@ -211,6 +211,22 @@ def test_missing_configmap_exits(render, tmp_path):
     assert render.configmap(str(path), "something-else") == {"A": "1"}
 
 
+def test_render_as_a_script_reads_sys_argv(fake_repo, tmp_path, monkeypatch, capsys):
+    """README runs ``python3 render.py <repo> <run> ...``: the __main__ entry must parse argv."""
+    import runpy
+
+    run = tmp_path / "run"
+    _place_kg_scopes(run)
+    monkeypatch.setattr("sys.argv", ["render.py", *_init_args(fake_repo, run)])
+    runpy.run_path(str(SRC / "render.py"), run_name="__main__")
+    assert "rendered" in capsys.readouterr().out
+    # Negative control: argv without the runtime directory is an argparse error (exit 2).
+    monkeypatch.setattr("sys.argv", ["render.py", str(fake_repo)])
+    with pytest.raises(SystemExit) as exc:
+        runpy.run_path(str(SRC / "render.py"), run_name="__main__")
+    assert exc.value.code == 2
+
+
 def test_render_runs_against_the_real_repo(render, tmp_path, capsys):
     """A '$' or multi-line value landing in the prod ConfigMap fails here, not on the box."""
     run = tmp_path / "run"

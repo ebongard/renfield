@@ -13,7 +13,8 @@
 #   voice   VOICE_SERVER_URL                                voice-server-anon -> Host D :8091 (4060 Ti)
 #
 # Before ANY instance is changed, every instance must have backend/worker deployments to
-#   restart (wrong context or RBAC -> "nothing changed", rc 1) and pass its probe.
+#   restart (wrong context or RBAC -> "nothing changed", rc 1), a readable committed ConfigMap
+#   holding every key of the part (X_REN_DIR wrong -> rc 1) and pass its probe.
 # to-hostd: probes the Host D endpoints FROM INSIDE a backend pod of the instance (the path the
 #   backend will take) and aborts if one is not healthy; then patches the keys in the live
 #   ConfigMap, marks it (annotation renfield.io/gpu-failover) and restarts backend + workers.
@@ -209,6 +210,10 @@ for inst in $(instances); do
     exit 1
   fi
   printf -v "WL_$inst" '%s' "$wl"
+  # Every committed value the run needs must be readable NOW: called directly (not in a
+  # command substitution), git_value's exit ends the script before the first patch, and
+  # health_urls (whose failure a here-string would swallow) can no longer skip a probe.
+  for k in $(keys_of "$PART"); do git_value "$(git_cm "$inst")" "$k" >/dev/null; done
 done
 for inst in $(instances); do
   ns=$(ns_of "$inst")

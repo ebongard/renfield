@@ -10,13 +10,18 @@ them. What has to hold:
 - to-prod refuses while the production endpoint is down, unless --force;
 - the parser reads the real k8s/configmap.yaml (a wrong regex would restore garbage);
 - no backend/worker deployment found -> NOTHING changes (no patch, no mark, rc 1);
+- a committed ConfigMap that is unreadable (X_REN_DIR wrong) or lacks a key -> NOTHING
+  changes on ANY instance (before the fix household was switched and restarted, then
+  the run aborted on xidra);
 - every probe of every instance passes before the first instance is switched;
 - every GPU-tier URL key in the real ConfigMap is one the script moves (or a reviewed exclusion).
 
 Negative controls: with the probe gate disabled (``if ! probe`` -> ``if false``) the
 two probe tests fail; on the script before the workload check moved ahead of the
 patch, ``test_no_workload_found_changes_nothing`` fails (the ConfigMap was patched and
-marked, rc 0); ``_unmanaged_gpu_keys`` is fed a synthetic new GPU key inside its test.
+marked, rc 0); on the script before the git values were read in phase 1, the three
+unreadable/missing-key cases fail (household patched + restarted);
+``_unmanaged_gpu_keys`` is fed a synthetic new GPU key inside its test.
 """
 
 from __future__ import annotations
@@ -126,6 +131,8 @@ def env(tmp_path):
              STUB_DEPLOYS="backend document-worker", HOSTD_GPU_HOST=HOSTD, X_REN_DIR=str(xren))
 
     class Env:
+        log_path = str(log)
+
         def run(self, *args, **extra):
             return subprocess.run(["bash", str(repo / "bin" / "gpu-failover.sh"), *args],
                                   env=dict(e, **extra), capture_output=True, text=True, timeout=60)
@@ -255,12 +262,83 @@ def test_to_hostd_both_probes_every_instance_before_switching(env):
     assert env.live("renfield-xidra")["data"]["LLM_OPENAI_BASE_URL"] == f"http://{HOSTD}:8081/v1"
 
 
+@pytest.mark.parametrize("action", ["to-hostd", "to-prod"])
+def test_unreadable_git_configmap_of_one_instance_changes_nothing(env, tmp_path, action):
+    """X_REN_DIR wrong (run from a worktree without x-ren next to it): household must not
+    be switched before the script notices that xidra's committed ConfigMap is missing."""
+    if action == "to-prod":
+        assert env.run("to-hostd", "llm", "--instance", "both").returncode == 0
+        before = env.live("renfield")["data"]
+        open(env.log_path, "w").close()
+    else:
+        before = dict(_PROD)
+    r = env.run(action, "llm", "--instance", "both", X_REN_DIR=str(tmp_path / "missing"))
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "not readable" in r.stderr
+    assert env.live("renfield")["data"] == before
+    assert " patch " not in env.calls() and "rollout" not in env.calls()
+
+
+def test_key_missing_from_git_changes_nothing(env, tmp_path):
+    """A committed ConfigMap without one of the part's keys: refuse before any patch."""
+    xren = tmp_path / "x-ren"
+    cm = xren / "k8s" / "configmap.yaml"
+    cm.write_text("\n".join(line for line in cm.read_text().splitlines()
+                            if "OLLAMA_VISION_URL" not in line) + "\n")
+    r = env.run("to-hostd", "llm", "--instance", "both")
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "OLLAMA_VISION_URL not in" in r.stderr
+    assert env.live("renfield")["data"] == _PROD
+    assert " patch " not in env.calls()
+
+
+def test_status_survives_an_unhealthy_endpoint_and_reports_it(env):
+    r = env.run("status", STUB_PROBE_BAD=HOSTD)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert f"FAIL http://{HOSTD}:8081/health" in r.stdout
+    assert "OK   http://cuda.local:8081/health" in r.stdout   # control: prod probed and healthy
+    # xidra has voice off in git: its status probes no voice endpoint at all.
+    xidra = r.stdout.split("== xidra", 1)[1]
+    assert ":8091" not in xidra and "voice-server" not in xidra
+    assert " patch " not in env.calls() and "rollout" not in env.calls()
+
+
+def test_to_hostd_all_moves_every_key_to_its_port(env):
+    r = env.run("to-hostd", "all", "--instance", "household")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert env.live("renfield")["data"] == {
+        "LLM_OPENAI_BASE_URL": f"http://{HOSTD}:8081/v1",
+        "OLLAMA_VISION_URL": f"http://{HOSTD}:8081/v1",
+        "OLLAMA_URL": f"http://{HOSTD}:11434",
+        "OLLAMA_EMBED_URL": f"http://{HOSTD}:11434",
+        "AGENT_ROUTER_URL": f"http://{HOSTD}:11434",
+        "LLM_OPENAI_EMBED_BASE_URL": f"http://{HOSTD}:11434/v1",
+        "VOICE_SERVER_URL": f"http://{HOSTD}:8091",
+    }
+    # Exactly one patch and one restart for the whole part, all three probes before it.
+    calls = env.calls()
+    assert calls.count(" patch ") == 1 and calls.count("rollout restart") == 1
+    probe = next(line for line in calls.splitlines() if " exec " in line)
+    for path in (":8081/health", ":11434/api/version", ":8091/health"):
+        assert path in probe
+    assert calls.index(" exec ") < calls.index(" patch ")
+
+
+def test_kube_context_is_honoured(env):
+    assert env.run("to-hostd", "llm", "--instance", "household", "--dry-run",
+                   KUBE_CONTEXT="some-other-ctx").returncode == 0
+    lines = [line for line in env.calls().splitlines() if line]
+    assert lines and all(line.startswith("--context some-other-ctx ") for line in lines)
+
+
 @pytest.mark.parametrize("args", [
     ("to-hostd", "bogus"),
     ("to-hostd", "llm", "--instance", "nowhere"),
     ("sideways", "llm"),
     ("to-hostd",),
     ("to-hostd", "llm", "--what"),
+    ("to-hostd", "llm", "--instance"),
+    ("to-prod", "llm", "--help"),
     (),
 ])
 def test_bad_arguments_exit_2_without_touching_kubectl(env, args):

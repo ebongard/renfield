@@ -27,7 +27,9 @@ leer: xidra hat Voice aus, und der Fallback schaltet es dort nicht ein.
    `bin/gpu-failover.sh to-hostd llm` (oder `ollama`, `voice`, `all`; `--instance household|xidra|both`,
    Vorgabe `both`; `--dry-run` zeigt nur an). Ist ein Endpunkt auf Host D nicht gesund oder
    findet das Skript in einer Instanz kein Backend-/Worker-Deployment (falscher Kontext, fehlende
-   Rechte), ändert es **nichts**, in keiner Instanz: geprüft wird alles, bevor die erste umschaltet.
+   Rechte) oder kann es die ConfigMap in git nicht lesen (für xidra liegt sie im `x-ren`-Checkout
+   neben dem Repo, sonst `X_REN_DIR` setzen; das gilt auch beim Aufruf aus einem Worktree), ändert
+   es **nichts**, in keiner Instanz: geprüft wird alles, bevor die erste umschaltet.
    Sonst setzt es die Schlüssel, markiert die ConfigMap
    (`renfield.io/gpu-failover`) und startet Backend und Worker neu. Der Init-Container wartet
    dabei bis zu 30 s auf `gpu-server.local` (`WAIT_CUDA_MAX_SECONDS`) und läuft dann weiter.
