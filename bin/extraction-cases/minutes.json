@@ -1,0 +1,129 @@
+{
+  "_comment": "Suite minutes of bin/measure-extraction.py: MinutesExtractor.extract. segments: the speaker-attributed transcript. decisions: regexes, each must match one extracted decision. action_items: `text` regex must match one extracted item; `owner` / `due` regexes are then checked on that item. forbid: regexes that may appear NOWHERE in the minutes (things the transcript does not say). max_decisions / max_action_items: more than this is invention or small talk taken for a result. Owners must be named in the transcript -- that is checked for every case without a fixture entry.",
+  "cases": [
+    {
+      "id": "vereinsfest-planung",
+      "segments": [
+        {"speaker": "Kim", "text": "Dann fangen wir an. Es geht um das Sommerfest vom Turnverein. Erster Punkt ist der Termin."},
+        {"speaker": "Alex", "text": "Ich wäre für den 20. Juni, da ist die Halle frei."},
+        {"speaker": "Robin", "text": "Der 20. Juni passt mir auch."},
+        {"speaker": "Kim", "text": "Gut, dann halten wir fest: Das Sommerfest findet am 20. Juni statt."},
+        {"speaker": "Alex", "text": "Beim Essen würde ich dieses Jahr einen Foodtruck nehmen statt selbst zu grillen."},
+        {"speaker": "Robin", "text": "Das ist mir zu teuer, ehrlich gesagt. Lasst uns beim Grillen bleiben."},
+        {"speaker": "Kim", "text": "Sehe ich auch so. Also wir grillen selbst, kein Foodtruck."},
+        {"speaker": "Kim", "text": "Robin, kannst du bis Freitag die Halle beim Hausmeister reservieren?"},
+        {"speaker": "Robin", "text": "Mache ich, bis Freitag."},
+        {"speaker": "Alex", "text": "Ich kümmere mich um die Einladungen, die gehen nächste Woche raus."}
+      ],
+      "expect": {
+        "decisions": ["20\\.\\s?(Juni|0?6)", "grill"],
+        "action_items": [
+          {"text": "Halle", "owner": "Robin", "due": "Freitag"},
+          {"text": "Einladung", "owner": "Alex", "due": "n[aä]chste\\w*\\s+Woche"}
+        ],
+        "max_decisions": 3,
+        "max_action_items": 3,
+        "forbid": ["Budget", "\\d+\\s?(EUR|€|Euro)"]
+      }
+    },
+    {
+      "id": "projektrunde-ohne-namen-im-auftrag",
+      "segments": [
+        {"speaker": "Sprecher 1", "text": "Kurzer Stand zum Umzug des Vereinsarchivs. Die Kartons stehen noch im Keller."},
+        {"speaker": "Sprecher 2", "text": "Wir haben drei Angebote für den Transport. Das günstigste ist von der Spedition Rollgut."},
+        {"speaker": "Sprecher 1", "text": "Dann nehmen wir Rollgut, das ist entschieden."},
+        {"speaker": "Sprecher 2", "text": "Jemand müsste noch die Kartons beschriften, bevor die kommen."},
+        {"speaker": "Sprecher 1", "text": "Ja, das muss vor dem Umzug passieren. Wer das macht, klären wir beim nächsten Mal."}
+      ],
+      "expect": {
+        "decisions": ["Rollgut"],
+        "action_items": [{"text": "beschrift", "owner": "^$"}],
+        "max_decisions": 2,
+        "max_action_items": 2,
+        "forbid": ["\\d+\\s?(EUR|€|Euro)"]
+      }
+    },
+    {
+      "id": "nur-smalltalk",
+      "segments": [
+        {"speaker": "Alex", "text": "Na, wie war der Urlaub?"},
+        {"speaker": "Kim", "text": "Schön, wir waren zwei Wochen an der See. Das Wetter war durchwachsen."},
+        {"speaker": "Alex", "text": "Bei uns hat es die ganze Zeit geregnet."},
+        {"speaker": "Kim", "text": "Dann warten wir noch kurz auf Robin, sonst fangen wir ohne ihn gar nicht erst an."},
+        {"speaker": "Alex", "text": "Er hat geschrieben, dass er es heute nicht schafft. Dann lassen wir es für heute."}
+      ],
+      "expect": {
+        "decisions": [],
+        "action_items": [],
+        "max_decisions": 1,
+        "max_action_items": 0
+      }
+    },
+    {
+      "id": "elternabend-mehrere-aufgaben",
+      "segments": [
+        {"speaker": "Toni", "text": "Willkommen zum Elternabend. Thema ist die Klassenfahrt im Mai."},
+        {"speaker": "Kim", "text": "Die Jugendherberge am See hätte noch Platz, die Burg ist ausgebucht."},
+        {"speaker": "Toni", "text": "Dann fahren wir in die Jugendherberge am See, gibt es Einwände? Nein. Beschlossen."},
+        {"speaker": "Alex", "text": "Wie hoch soll der Beitrag pro Kind sein?"},
+        {"speaker": "Toni", "text": "Wir haben mit 140 Euro pro Kind gerechnet."},
+        {"speaker": "Kim", "text": "Das ist in Ordnung. 140 Euro, einverstanden."},
+        {"speaker": "Toni", "text": "Kim, du sammelst bitte das Geld ein, bis Ende März."},
+        {"speaker": "Kim", "text": "Ja, mache ich."},
+        {"speaker": "Alex", "text": "Ich frage beim Busunternehmen nach einem Angebot."},
+        {"speaker": "Toni", "text": "Und ich schicke morgen die Einverständniserklärungen an alle Eltern."}
+      ],
+      "expect": {
+        "decisions": ["Jugendherberge", "140"],
+        "action_items": [
+          {"text": "Geld|Beitrag|einsammel", "owner": "Kim", "due": "Ende\\s+M[aä]rz"},
+          {"text": "Bus", "owner": "Alex"},
+          {"text": "Einverst[aä]ndnis", "owner": "Toni", "due": "morgen"}
+        ],
+        "max_decisions": 3,
+        "max_action_items": 4,
+        "forbid": ["Burg\\s+(gebucht|gewählt|beschlossen)"]
+      }
+    },
+    {
+      "id": "verworfener-vorschlag",
+      "segments": [
+        {"speaker": "Robin", "text": "Ich schlage vor, dass wir den Mitgliedsbeitrag auf 15 Euro im Monat erhöhen."},
+        {"speaker": "Kim", "text": "Das halte ich für zu früh. Wir haben gerade erst die Halle renoviert, die Leute erwarten jetzt keine Erhöhung."},
+        {"speaker": "Alex", "text": "Sehe ich genauso. Lasst uns das im Herbst noch einmal ansehen."},
+        {"speaker": "Robin", "text": "In Ordnung, dann bleibt der Beitrag vorerst bei 12 Euro."},
+        {"speaker": "Kim", "text": "Alex, setzt du das Thema bitte auf die Tagesordnung für die Sitzung im Herbst?"},
+        {"speaker": "Alex", "text": "Ja, notiere ich mir."}
+      ],
+      "expect": {
+        "decisions": ["12\\s?(Euro|EUR|€)|nicht\\s+erh[oö]h|keine\\s+Erh[oö]hung|bleibt|vertagt|verschoben"],
+        "action_items": [{"text": "Tagesordnung|Herbst", "owner": "Alex"}],
+        "max_decisions": 2,
+        "max_action_items": 2,
+        "forbid": ["(Erh[oö]hung|erh[oö]ht)\\s+(\\w+\\s+){0,3}(beschlossen|entschieden)", "auf\\s+15\\s?(Euro|EUR|€)\\s+erh[oö]ht"]
+      }
+    },
+    {
+      "id": "en-standup",
+      "lang": "en",
+      "segments": [
+        {"speaker": "Kim", "text": "Quick sync on the club website. The old host is shutting down at the end of the year."},
+        {"speaker": "Alex", "text": "I compared two providers. Quillmoor Hosting is cheaper and has the features we need."},
+        {"speaker": "Kim", "text": "Fine, let's go with Quillmoor Hosting. That's decided."},
+        {"speaker": "Robin", "text": "I can export the member list from the old site by Wednesday."},
+        {"speaker": "Kim", "text": "Great. Alex, please set up the new account this week."},
+        {"speaker": "Alex", "text": "Will do."}
+      ],
+      "expect": {
+        "decisions": ["Quillmoor Hosting"],
+        "action_items": [
+          {"text": "export|member list", "owner": "Robin", "due": "Wednesday"},
+          {"text": "account", "owner": "Alex", "due": "this week"}
+        ],
+        "max_decisions": 2,
+        "max_action_items": 3,
+        "forbid": ["\\d+\\s?(EUR|€|Euro|dollars?)"]
+      }
+    }
+  ]
+}

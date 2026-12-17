@@ -1,5 +1,7 @@
 # Handover — Graph-Expansion Retrieval Stage ("MemGraphRAG" fusion)
 
+> **As of 2026-12-08:** implemented — `services/graph_expansion.py::expand_fused` runs post-RRF in `PolymorphicAtomStore.query` (PR #707, built on §4 of this brief), the agent context path goes through it since #1196, behind `GRAPH_EXPANSION_ENABLED` (on in the household ConfigMap). The "not yet implemented" status below is the brief's original state. Current reference: [`.claude/rules/kg-memory.md`](../.claude/rules/kg-memory.md), [`docs/design/structured-memory.md`](design/structured-memory.md).
+
 **Repo:** `ebongard/renfield`
 **Feature working name:** `graph_expansion` (a.k.a. wiring true GraphRAG traversal into the existing cross-source RRF)
 **Audience:** a local Claude Code agent with write access to the repo
@@ -58,7 +60,7 @@ multi-hop answers without changing caller signatures.
 ### Non-goals (explicitly out of scope for this work)
 - **No new graph database.** Stay on Postgres.
 - **No bi-temporal / longitudinal rework** of edges or memories. That is a separate, later effort
-  (see §7, Phase 4, and the existing `PR_DRAFT_wissensbasis_longitudinal.md`). Coordinate; do not
+  (see §7, Phase 4, and the description of PR #558). Coordinate; do not
   collide.
 - **No community-detection / global-summarization** (Microsoft-GraphRAG "global query") in this PR.
 - **No change to the ReAct agent loop's contract.** `get_relevant_context` keeps its signature.
@@ -150,7 +152,7 @@ From `CLAUDE.md`:
 - **Alembic** (only if Phase 3 adds a table): migrations run `transaction_per_migration=True`. For any
   `CREATE INDEX CONCURRENTLY`, use `op.get_context().autocommit_block()` and precede it with
   `DROP INDEX IF EXISTS` so the migration is rerunnable (see migration `pc20260528` as a pattern).
-- **Tests run on the `.159` build box, not CI.** GitHub CI is intentionally non-functional. See
+- **Tests run on the build box, not CI.** GitHub CI is intentionally non-functional. See
   `memory/reference_test_runner_159.md` for the ssh/docker-exec workflow.
 
 ---
@@ -202,7 +204,7 @@ From `CLAUDE.md`:
       pipeline missed (include this as an integration test fixture).
 - [ ] The tier-leak guard test passes for every pivot kind implemented.
 - [ ] `max_expanded` cap is provably enforced.
-- [ ] `make lint` and `make test-backend` are green (run on `.159` per §5).
+- [ ] `make lint` and `make test-backend` are green (run on the build box per §5).
 - [ ] Affected docs updated in the same PR (doc-update gate).
 - [ ] No `git push` performed without explicit permission.
 
@@ -217,7 +219,7 @@ make test-backend               # backend suite (3,400+ tests)
 make test-coverage              # coverage (fail-under=50%)
 ```
 
-(Actual execution path is the `.159` build box — see `memory/reference_test_runner_159.md`.)
+(Actual execution path is the build box — see `memory/reference_test_runner_159.md`.)
 
 ## 9. Risks & things to confirm against real source
 
@@ -241,7 +243,7 @@ make test-coverage              # coverage (fail-under=50%)
 - `docs/SECOND_BRAIN.md` — the four information types, atoms layer, RRF retrieval, ingestion
 - `docs/CIRCLES.md` — tier model, tables, retrieval filter detail
 - `docs/FEDERATION_MULTI_PEER.md` — cross-instance queries
-- `PR_DRAFT_wissensbasis_longitudinal.md` — the temporal/longitudinal effort (Phase 4 territory)
+- The description of PR #558 (the file `PR_DRAFT_wissensbasis_longitudinal.md` was removed from the repository, #1734) — the temporal/longitudinal effort (Phase 4 territory)
 - `docs/ENVIRONMENT_VARIABLES.md` — where the new flag is documented
 
 ---

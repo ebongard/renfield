@@ -1,5 +1,7 @@
 # Speaker-Rec Integration mit Speaches — Architektur-Analyse
 
+> **Stand 2026-12-08:** abgeschlossen — in [`docs/VOICE_PIPELINE_DESIGN.md`](../VOICE_PIPELINE_DESIGN.md) v1.4 (2026-05-05) eingearbeitet, Urteil „Build, not buy“: der eigene voice-server berechnet die Sprecher-Einbettungen (ONNX-ECAPA); Speaches ist nicht ausgerollt (`k8s/speaches.yaml` steht nicht in `k8s/kustomization.yaml`).
+
 **Status:** Spike-Material, nicht final. Wird in v1.4 von `VOICE_PIPELINE_DESIGN.md` eingearbeitet.
 
 ## Ausgangslage

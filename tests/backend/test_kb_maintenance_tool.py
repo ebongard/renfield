@@ -234,14 +234,13 @@ async def test_reindex_allowed_with_rag_manage(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_reindex_allowed_when_permissions_none(monkeypatch):
-    # auth on but user_permissions None (auth-off context / unidentified voice) → allowed
-    cm, _ = _session([_scalar_result(0), _scalars_result([1]), MagicMock()])
-    monkeypatch.setattr(kb, "AsyncSessionLocal", cm)
+async def test_reindex_refused_when_permissions_absent_under_auth(monkeypatch):
+    # auth on and no permission list = a turn nobody is behind (an unrecognised
+    # voice). That is not an administrator.
     monkeypatch.setattr(kb.settings, "auth_enabled", True)
-    _patch_queue(monkeypatch)
+    monkeypatch.setattr(kb, "AsyncSessionLocal", MagicMock(side_effect=AssertionError("must not query")))
     out = await kb.reindex_documents({}, user_id=None, user_permissions=None)
-    assert out["success"] and out["data"]["reindexed"] == 1
+    assert out["success"] is False and out["action_taken"] is False
 
 
 @pytest.mark.asyncio
@@ -622,7 +621,6 @@ async def test_list_unfiled_owner_scoped_for_non_admin(monkeypatch):
     cm, session = _session([_all_result([])])
     monkeypatch.setattr(kb, "AsyncSessionLocal", cm)
     monkeypatch.setattr(kb.settings, "auth_enabled", True)
-    monkeypatch.setattr(kb, "has_permission", lambda *_a: False)  # non-admin
 
     await kb.list_unfiled_documents({"query": "x"}, user_id=5, user_permissions=[])
     sql = _compiled(session)
@@ -634,7 +632,6 @@ async def test_list_unfiled_admin_sees_all(monkeypatch):
     cm, session = _session([_all_result([])])
     monkeypatch.setattr(kb, "AsyncSessionLocal", cm)
     monkeypatch.setattr(kb.settings, "auth_enabled", True)
-    monkeypatch.setattr(kb, "has_permission", lambda *_a: True)  # admin
 
     await kb.list_unfiled_documents({"query": "x"}, user_id=5, user_permissions=["admin"])
     sql = _compiled(session)
@@ -670,7 +667,7 @@ async def test_list_unfiled_withholds_the_paperless_id_without_the_permission(
     monkeypatch.setattr(kb, "AsyncSessionLocal", cm)
 
     out = await kb.list_unfiled_documents(
-        {"query": "Taxon"}, user_id=None, user_permissions=permissions,
+        {"query": "Taxon"}, user_id=5, user_permissions=permissions,
     )
 
     doc = out["data"]["documents"][0]
@@ -689,7 +686,7 @@ async def test_list_unfiled_shows_the_paperless_id_with_the_permission(monkeypat
     monkeypatch.setattr(kb, "AsyncSessionLocal", cm)
 
     out = await kb.list_unfiled_documents(
-        {"query": "Taxon"}, user_id=None, user_permissions=permissions,
+        {"query": "Taxon"}, user_id=5, user_permissions=permissions,
     )
 
     assert out["data"]["documents"][0]["paperless_document_id"] == 50

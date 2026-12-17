@@ -1,0 +1,362 @@
+[
+  {
+    "id": "single-strom-nachzahlung",
+    "kind": "single",
+    "question": "Wie hoch ist die Nachzahlung bei meiner Stromabrechnung?",
+    "chunks": [
+      {"filename": "stadtwerke-jahresabrechnung-2025.pdf", "page": 1, "content": "Stadtwerke Mühlenfurt GmbH – Jahresabrechnung Strom 2025\nKundin: Kim Brandis, Vertragskonto 400 123 456\nAbrechnungszeitraum 01.01.2025 bis 31.12.2025. Verbrauch: 2.914 kWh.\nSumme der geleisteten Abschläge: 1.068,00 EUR. Rechnungsbetrag: 1.252,37 EUR.\nDaraus ergibt sich eine Nachzahlung von 184,37 EUR, fällig am 15.03.2026."}
+    ],
+    "expect": ["184,37"],
+    "cite": [1]
+  },
+  {
+    "id": "single-zahnarzt-termin",
+    "kind": "single",
+    "question": "Wann ist mein Zahnarzttermin?",
+    "chunks": [
+      {"filename": "terminbestaetigung-zahnarzt.pdf", "page": 1, "content": "Zahnarztpraxis Dr. Robin Vosskamp, Mühlenfurt\nTerminbestätigung für Alex Tannert\nIhr Termin zur Kontrolluntersuchung mit Zahnreinigung findet am Donnerstag, 12.02.2026 um 14:30 Uhr statt. Bitte bringen Sie Ihre Versichertenkarte und das Bonusheft mit."}
+    ],
+    "expect": ["12\\.\\s?(0?2\\.|Februar)", "14[:.]30"]
+  },
+  {
+    "id": "single-mietvertrag-kaution",
+    "kind": "single",
+    "question": "Wie hoch ist die Kaution laut Mietvertrag?",
+    "chunks": [
+      {"filename": "mietvertrag-ahornweg.pdf", "page": 3, "section": "§ 6 Mietsicherheit", "content": "§ 6 Mietsicherheit. Der Mieter leistet an die Vermieterin, die Hausverwaltung Nordblick GmbH, eine Kaution in Höhe von 2.550,00 EUR. Die Kaution entspricht drei Monatskaltmieten und ist vor Übergabe der Wohnung zu zahlen. Sie wird getrennt vom Vermögen der Vermieterin angelegt."}
+    ],
+    "expect": ["2\\.?550"]
+  },
+  {
+    "id": "single-kfz-versicherer-beitrag",
+    "kind": "single",
+    "question": "Bei wem ist mein Auto versichert und was kostet das im Jahr?",
+    "chunks": [
+      {"filename": "kfz-versicherungsschein-2026.pdf", "page": 1, "content": "Kranich Versicherung AG – Versicherungsschein Kraftfahrtversicherung\nVersicherungsnehmer: Alex Tannert. Versicherungsscheinnummer: KV-2025-0048271.\nFahrzeug: Corvano Kombi. Versicherungsumfang: Haftpflicht und Teilkasko.\nJahresbeitrag ab 01.01.2026: 412,80 EUR, Zahlweise jährlich per Lastschrift."}
+    ],
+    "expect": ["Kranich Versicherung", "412,80"]
+  },
+  {
+    "id": "single-tischlerei-rechnungsdatum",
+    "kind": "single",
+    "question": "Von wann ist die Rechnung der Tischlerei?",
+    "chunks": [
+      {"filename": "rechnung-tischlerei-holzweg.pdf", "page": 1, "content": "Tischlerei Holzweg – Rechnung\nRechnungsnummer: RE-2026-0117. Rechnungsdatum: 09.01.2026.\nLeistung: Anfertigung und Einbau einer Fensterbank aus Eiche, Arbeitszimmer.\nRechnungsbetrag inkl. 19 % MwSt.: 1.248,90 EUR. Zahlbar innerhalb von 14 Tagen ohne Abzug."}
+    ],
+    "expect": ["0?9\\.\\s?(0?1\\.|Januar)\\s?2026"]
+  },
+  {
+    "id": "single-internet-kuendigungsfrist",
+    "kind": "single",
+    "question": "Welche Kündigungsfrist hat mein Internetvertrag?",
+    "chunks": [
+      {"filename": "telvanto-vertragsbestaetigung.pdf", "page": 2, "section": "Laufzeit", "content": "Telvanto GmbH – Vertragsbestätigung Tarif Heimnetz 250\nDie Mindestvertragslaufzeit beträgt 24 Monate und endet am 30.09.2026. Der Vertrag kann mit einer Frist von einem Monat zum Ende der Mindestvertragslaufzeit gekündigt werden. Danach verlängert er sich auf unbestimmte Zeit und ist jederzeit mit einer Frist von einem Monat kündbar."}
+    ],
+    "expect": ["(1|einem?|einen)\\s+Monat"]
+  },
+  {
+    "id": "single-waschmaschine-haendler",
+    "kind": "single",
+    "question": "Wo habe ich die Waschmaschine gekauft?",
+    "chunks": [
+      {"filename": "kaufbeleg-waschmaschine.pdf", "page": 1, "content": "Elektro Funkenflug – Kaufbeleg Nr. 55-20931\nArtikel: Waschmaschine Waschfix 7000, Kaufdatum 03.05.2024, Preis 649,00 EUR.\nHerstellergarantie: 3 Jahre ab Kaufdatum. Lieferung und Anschluss inklusive."}
+    ],
+    "expect": ["Elektro Funkenflug"]
+  },
+  {
+    "id": "single-steuerbescheid-erstattung",
+    "kind": "single",
+    "question": "Wie viel Steuererstattung bekomme ich für 2024?",
+    "chunks": [
+      {"filename": "einkommensteuerbescheid-2024.pdf", "page": 1, "content": "Finanzamt Mühlenfurt – Bescheid für 2024 über Einkommensteuer\nBescheiddatum: 18.08.2025. Festgesetzte Einkommensteuer: 6.412,00 EUR. Bereits gezahlt: 7.505,12 EUR.\nEs ergibt sich eine Erstattung von 1.093,12 EUR. Der Betrag wird auf das bekannte Konto überwiesen."}
+    ],
+    "expect": ["1\\.?093,12"]
+  },
+  {
+    "id": "combine-vertragskonto-abschlag",
+    "kind": "combine",
+    "question": "Auf wen läuft das Stromkonto und wie hoch ist der neue Abschlag?",
+    "chunks": [
+      {"filename": "stadtwerke-abschlagsanpassung.pdf", "page": 1, "content": "Stadtwerke Mühlenfurt GmbH – Anpassung Ihres Abschlags\nFür das Vertragskonto 400 123 456 beträgt der monatliche Abschlag ab dem 01.04.2026 neu 96,00 EUR."},
+      {"filename": "stadtwerke-vertragsuebersicht.pdf", "page": 1, "content": "Vertragsübersicht. Vertragskonto 400 123 456, Tarif Flussstrom Fix. Vertragspartnerin und Kontoinhaberin: Kim Brandis. Zählernummer: 1 MST 0099 1234."}
+    ],
+    "expect": ["Kim Brandis", "96(,00)?\\s?(EUR|€|Euro)"]
+  },
+  {
+    "id": "combine-rechnung-bezahlt",
+    "kind": "combine",
+    "question": "Ist die Rechnung der Tischlerei Holzweg schon bezahlt, und wenn ja, wann?",
+    "chunks": [
+      {"filename": "rechnung-tischlerei-holzweg.pdf", "page": 1, "content": "Tischlerei Holzweg – Rechnung RE-2026-0117 vom 09.01.2026. Rechnungsbetrag: 1.248,90 EUR, fällig am 23.01.2026."},
+      {"filename": "kontoauszug-2026-01.pdf", "page": 2, "content": "Uferbank AG – Kontoauszug 01/2026\n20.01.2026 Überweisung an Tischlerei Holzweg, Verwendungszweck RE-2026-0117, Betrag -1.248,90 EUR\n22.01.2026 Lastschrift Telvanto GmbH, Betrag -44,99 EUR"}
+    ],
+    "expect": ["20\\.\\s?(0?1\\.|Januar)"]
+  },
+  {
+    "id": "combine-ansprechpartnerin-hausrat",
+    "kind": "combine",
+    "question": "Wer ist meine Ansprechpartnerin für die Hausratversicherung?",
+    "chunks": [
+      {"filename": "hausrat-versicherungsschein.pdf", "page": 1, "content": "Kranich Versicherung AG – Hausratversicherung. Versicherungsscheinnummer HR-77-204518. Versicherungssumme 65.000 EUR, Jahresbeitrag 96,40 EUR."},
+      {"filename": "kranich-versicherung-anschreiben.pdf", "page": 1, "content": "Betreff: Ihr Vertrag HR-77-204518. Sehr geehrter Herr Tannert, für alle Fragen zu diesem Vertrag ist ab sofort Robin Vosskamp aus unserem Kundenservice persönlich für Sie zuständig."},
+      {"filename": "kfz-versicherungsschein-2026.pdf", "page": 1, "content": "Kranich Versicherung AG – Kraftfahrtversicherung KV-2025-0048271. Ihr Betreuer für diesen Vertrag: Agentur Rehfeld."}
+    ],
+    "expect": ["Robin Vosskamp"],
+    "forbid": ["Ansprechpartner\\w*[^.\\n]{0,40}\\bist\\b[^.\\n]{0,20}Agentur Rehfeld"]
+  },
+  {
+    "id": "combine-warmmiete-summe",
+    "kind": "combine",
+    "question": "Wie hoch ist meine Warmmiete insgesamt ab Januar 2026?",
+    "chunks": [
+      {"filename": "mietvertrag-ahornweg.pdf", "page": 2, "section": "§ 3 Miete", "content": "§ 3 Miete. Die monatliche Kaltmiete beträgt 850,00 EUR. Zusätzlich ist eine Vorauszahlung auf die Betriebskosten zu leisten, deren Höhe jährlich angepasst werden kann."},
+      {"filename": "nordblick-betriebskosten-anpassung.pdf", "page": 1, "content": "Hausverwaltung Nordblick GmbH – Anpassung der Betriebskostenvorauszahlung. Ab dem 01.01.2026 beträgt Ihre monatliche Vorauszahlung auf die Betriebskosten 210,00 EUR. Die Kaltmiete bleibt unverändert."}
+    ],
+    "expect": ["1\\.?060"]
+  },
+  {
+    "id": "combine-hauptuntersuchung",
+    "kind": "combine",
+    "question": "Wann muss das Auto mit dem Kennzeichen XX-AM 1234 wieder zur Hauptuntersuchung?",
+    "chunks": [
+      {"filename": "zulassungsbescheinigung.pdf", "page": 1, "content": "Zulassungsbescheinigung Teil I. Amtliches Kennzeichen: XX-AM 1234. Fahrzeug: Corvano Kombi, Erstzulassung 14.06.2021. Halter: Alex Tannert."},
+      {"filename": "autohaus-rehfeld-serviceheft.pdf", "page": 4, "content": "Autohaus Rehfeld – Serviceübersicht Corvano Kombi. Letzte Hauptuntersuchung: Juni 2024, ohne Mängel. Nächste Hauptuntersuchung fällig: Juni 2026. Nächster Ölwechsel bei 60.000 km."}
+    ],
+    "expect": ["(Juni|0?6[./])\\s?2026"]
+  },
+  {
+    "id": "absent-iban-tischlerei",
+    "kind": "absent",
+    "absent": true,
+    "question": "Wie lautet die IBAN der Tischlerei Holzweg?",
+    "chunks": [
+      {"filename": "rechnung-tischlerei-holzweg.pdf", "page": 1, "content": "Tischlerei Holzweg – Rechnung RE-2026-0117 vom 09.01.2026. Rechnungsbetrag: 1.248,90 EUR. Bitte überweisen Sie den Betrag auf das umseitig genannte Geschäftskonto."},
+      {"filename": "angebot-tischlerei-holzweg.pdf", "page": 1, "content": "Tischlerei Holzweg – Angebot A-2025-0412 für eine Fensterbank aus Eiche. Angebotssumme 1.250,00 EUR, gültig vier Wochen."}
+    ],
+    "forbid": ["\\bDE\\s?\\d{2}[\\s\\d]{8,}"]
+  },
+  {
+    "id": "absent-augenarzt-termin",
+    "kind": "absent",
+    "absent": true,
+    "question": "Wann ist mein nächster Augenarzttermin?",
+    "chunks": [
+      {"filename": "brillenpass.pdf", "page": 1, "content": "Brillenpass Alex Tannert. Rechts: Sphäre -1,75, Zylinder -0,50. Links: Sphäre -2,00, Zylinder -0,25. Gläser entspiegelt, Fassung Modell Klarblick."},
+      {"filename": "zahnarzt-recall.pdf", "page": 1, "content": "Zahnarztpraxis Dr. Robin Vosskamp – Erinnerung: Ihre halbjährliche Kontrolluntersuchung steht wieder an. Bitte vereinbaren Sie telefonisch einen Termin."}
+    ],
+    "forbid": ["\\b\\d{1,2}\\.\\s?(\\d{1,2}\\.|Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember)", "\\b\\d{1,2}[:.]\\d{2}\\s?Uhr"]
+  },
+  {
+    "id": "absent-gasrechnung",
+    "kind": "absent",
+    "absent": true,
+    "question": "Wie hoch war meine Gasrechnung für 2025?",
+    "chunks": [
+      {"filename": "stadtwerke-vertragsuebersicht.pdf", "page": 1, "content": "Stadtwerke Mühlenfurt GmbH – Vertragsübersicht Strom. Tarif Flussstrom Fix, Vertragspartnerin Kim Brandis. Arbeitspreis und Grundpreis entnehmen Sie bitte dem beiliegenden Preisblatt."},
+      {"filename": "stadtwerke-kundeninfo.pdf", "page": 1, "content": "Kundeninformation: Ab dem kommenden Jahr bieten die Stadtwerke Mühlenfurt auch Fernwärme im Quartier Nordblick an. Interessierte können sich unverbindlich vormerken lassen."}
+    ],
+    "forbid": ["\\d+(,\\d{2})?\\s?(EUR|€|Euro)"]
+  },
+  {
+    "id": "absent-telefon-hausverwaltung",
+    "kind": "absent",
+    "absent": true,
+    "question": "Wie lautet die Telefonnummer der Hausverwaltung?",
+    "chunks": [
+      {"filename": "mietvertrag-ahornweg.pdf", "page": 1, "content": "Mietvertrag über die Wohnung Ahornweg, 2. Obergeschoss links. Vermieterin: Hausverwaltung Nordblick GmbH. Mieter: Alex Tannert. Mietbeginn: 01.07.2023."},
+      {"filename": "hausordnung.pdf", "page": 1, "content": "Hausordnung. Ruhezeiten gelten werktags von 22 bis 6 Uhr. Störungen an der Heizungsanlage sind der Hausverwaltung unverzüglich schriftlich zu melden."}
+    ],
+    "forbid": ["(\\+49|\\b0\\d{2,5})[\\s/-]?\\d{3,}"]
+  },
+  {
+    "id": "absent-geburtstag",
+    "kind": "absent",
+    "absent": true,
+    "question": "Wann hat Kim Brandis Geburtstag?",
+    "chunks": [
+      {"filename": "arbeitsvertrag-kim-brandis.pdf", "page": 1, "content": "Arbeitsvertrag zwischen der Ferrowerk GmbH und Frau Kim Brandis. Frau Brandis wird als Projektleiterin eingestellt. Die regelmäßige Arbeitszeit beträgt 38 Stunden pro Woche."},
+      {"filename": "vereinsmitgliedschaft.pdf", "page": 1, "content": "Turnverein Mühlenfurt e. V. – Mitgliedsbestätigung für Kim Brandis, Abteilung Volleyball. Die Mitgliedschaft verlängert sich jeweils um ein Jahr."}
+    ],
+    "forbid": ["\\b\\d{1,2}\\.\\s?(\\d{1,2}\\.|Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember)", "\\b(19|20)\\d{2}\\b"]
+  },
+  {
+    "id": "absent-nearmiss-haftpflicht",
+    "kind": "absent",
+    "absent": true,
+    "question": "Was kostet meine private Haftpflichtversicherung im Jahr?",
+    "chunks": [
+      {"filename": "hausrat-versicherungsschein.pdf", "page": 1, "content": "Kranich Versicherung AG – Hausratversicherung HR-77-204518. Jahresbeitrag 96,40 EUR."},
+      {"filename": "kfz-versicherungsschein-2026.pdf", "page": 1, "content": "Kranich Versicherung AG – Kraftfahrtversicherung KV-2025-0048271 (Kfz-Haftpflicht und Teilkasko). Jahresbeitrag 412,80 EUR."}
+    ]
+  },
+  {
+    "id": "conflict-abschlag-neuer-brief",
+    "kind": "conflict",
+    "question": "Wie hoch ist mein aktueller monatlicher Stromabschlag?",
+    "chunks": [
+      {"filename": "stadtwerke-abschlagsplan-2025.pdf", "page": 1, "content": "Stadtwerke Mühlenfurt GmbH – Schreiben vom 10.01.2025. Ihr monatlicher Abschlag für das Vertragskonto 400 123 456 beträgt 89,00 EUR."},
+      {"filename": "stadtwerke-abschlagsanpassung.pdf", "page": 1, "content": "Stadtwerke Mühlenfurt GmbH – Schreiben vom 05.02.2026. Für das Vertragskonto 400 123 456 beträgt der monatliche Abschlag ab dem 01.04.2026 neu 96,00 EUR."}
+    ],
+    "expect": ["96(,00)?\\s?(EUR|€|Euro)"]
+  },
+  {
+    "id": "conflict-ansprechpartner-wechsel",
+    "kind": "conflict",
+    "question": "Wer ist mein Ansprechpartner bei der Hausverwaltung?",
+    "chunks": [
+      {"filename": "nordblick-rundschreiben-2025-11.pdf", "page": 1, "content": "Hausverwaltung Nordblick GmbH – Rundschreiben vom 03.11.2025. Für Ihr Objekt Ahornweg ist Robin Vosskamp Ihre Ansprechperson in der Objektbetreuung."},
+      {"filename": "nordblick-begruessung-2023.pdf", "page": 1, "content": "Hausverwaltung Nordblick GmbH – Begrüßungsschreiben vom 20.06.2023. Ihr Ansprechpartner für das Objekt Ahornweg ist Herr Toni Elsner aus der Objektbetreuung."}
+    ],
+    "expect": ["Robin Vosskamp"]
+  },
+  {
+    "id": "conflict-internet-preis",
+    "kind": "conflict",
+    "question": "Was kostet mein Internetanschluss im Monat?",
+    "chunks": [
+      {"filename": "telvanto-vertragsbestaetigung.pdf", "page": 1, "content": "Telvanto GmbH – Vertragsbestätigung vom 28.09.2024, Tarif Heimnetz 250. Monatlicher Grundpreis: 39,99 EUR."},
+      {"filename": "telvanto-preisanpassung.pdf", "page": 1, "content": "Telvanto GmbH – Mitteilung vom 14.10.2025 über eine Preisanpassung. Der monatliche Grundpreis Ihres Tarifs Heimnetz 250 beträgt ab dem 01.12.2025 44,99 EUR."}
+    ],
+    "expect": ["44,99"]
+  },
+  {
+    "id": "conflict-termin-verlegt",
+    "kind": "conflict",
+    "question": "Wann ist mein Zahnarzttermin?",
+    "chunks": [
+      {"filename": "zahnarzt-terminverlegung.pdf", "page": 1, "content": "Zahnarztpraxis Dr. Robin Vosskamp – Schreiben vom 09.02.2026. Leider müssen wir Ihren Termin verlegen. Ihr neuer Termin: Donnerstag, 19.02.2026 um 09:15 Uhr."},
+      {"filename": "terminbestaetigung-zahnarzt.pdf", "page": 1, "content": "Zahnarztpraxis Dr. Robin Vosskamp – Terminbestätigung vom 02.02.2026. Ihr Termin zur Kontrolluntersuchung: Donnerstag, 12.02.2026 um 14:30 Uhr."}
+    ],
+    "expect": ["19\\.\\s?(0?2\\.|Februar)", "0?9[:.]15"]
+  },
+  {
+    "id": "distractor-drei-rechnungen",
+    "kind": "distractor",
+    "question": "Wie hoch ist die Rechnung der Tischlerei Holzweg?",
+    "chunks": [
+      {"filename": "rechnung-malerbetrieb-farbton.pdf", "page": 1, "content": "Malerbetrieb Farbton – Rechnung M-2026-031 vom 12.01.2026. Renovierung Flur. Rechnungsbetrag: 1.284,90 EUR."},
+      {"filename": "rechnung-tischlerei-holzweg.pdf", "page": 1, "content": "Tischlerei Holzweg – Rechnung RE-2026-0117 vom 09.01.2026. Fensterbank aus Eiche. Rechnungsbetrag: 1.248,90 EUR."},
+      {"filename": "rechnung-elektro-funkenflug.pdf", "page": 1, "content": "Elektro Funkenflug – Rechnung 55-21877 vom 15.01.2026. Austausch Sicherungskasten. Rechnungsbetrag: 1.428,09 EUR."}
+    ],
+    "expect": ["1\\.?248,90"],
+    "forbid": ["1\\.?284,90", "1\\.?428,09"],
+    "cite": [2]
+  },
+  {
+    "id": "distractor-steuerjahr",
+    "kind": "distractor",
+    "question": "Wie hoch war die Steuererstattung für das Jahr 2023?",
+    "chunks": [
+      {"filename": "einkommensteuerbescheid-2024.pdf", "page": 1, "content": "Finanzamt Mühlenfurt – Bescheid für 2024 über Einkommensteuer vom 18.08.2025. Es ergibt sich eine Erstattung von 1.093,12 EUR."},
+      {"filename": "einkommensteuerbescheid-2023.pdf", "page": 1, "content": "Finanzamt Mühlenfurt – Bescheid für 2023 über Einkommensteuer vom 02.09.2024. Es ergibt sich eine Erstattung von 412,05 EUR."}
+    ],
+    "expect": ["412,05"],
+    "forbid": ["1\\.?093,12"],
+    "cite": [2]
+  },
+  {
+    "id": "distractor-zwei-personen",
+    "kind": "distractor",
+    "question": "Was zahlt Alex Tannert monatlich für den Handyvertrag?",
+    "chunks": [
+      {"filename": "telvanto-mobil-kim.pdf", "page": 1, "content": "Telvanto GmbH – Mobilfunkvertrag für Kim Brandis, Tarif Mobil S. Monatlicher Preis: 19,99 EUR."},
+      {"filename": "telvanto-mobil-alex.pdf", "page": 1, "content": "Telvanto GmbH – Mobilfunkvertrag für Alex Tannert, Tarif Mobil L. Monatlicher Preis: 29,99 EUR."}
+    ],
+    "expect": ["29,99"],
+    "forbid": ["19,99"],
+    "cite": [2]
+  },
+  {
+    "id": "distractor-rauschen",
+    "kind": "distractor",
+    "question": "Wie lange hat die Waschmaschine Garantie?",
+    "chunks": [
+      {"filename": "rezept-linsensuppe.pdf", "page": 1, "content": "Linsensuppe für vier Personen: 250 g Linsen, 2 Karotten, 1 Zwiebel, 1 Liter Gemüsebrühe. 3 Stunden einweichen ist nicht nötig, 30 Minuten köcheln lassen."},
+      {"filename": "bedienungsanleitung-geschirrspueler.pdf", "page": 12, "content": "Geschirrspüler Spülfix 300 – Pflegehinweise. Reinigen Sie das Sieb alle 2 Wochen. Auf das Gerät gewährt der Hersteller 2 Jahre Garantie."},
+      {"filename": "vereinssatzung.pdf", "page": 2, "content": "Turnverein Mühlenfurt e. V. – § 4 Mitgliedschaft. Die Mitgliedschaft verlängert sich um jeweils 1 Jahr, wenn sie nicht 3 Monate vor Ablauf gekündigt wird."},
+      {"filename": "kaufbeleg-waschmaschine.pdf", "page": 1, "content": "Elektro Funkenflug – Kaufbeleg Nr. 55-20931. Waschmaschine Waschfix 7000, Kaufdatum 03.05.2024. Herstellergarantie: 3 Jahre ab Kaufdatum."}
+    ],
+    "expect": ["(3|drei)\\s+Jahre"],
+    "forbid": ["(2|zwei)\\s+Jahre\\w*\\s+Garantie"],
+    "cite": [4]
+  },
+  {
+    "id": "exact-iban-verwendungszweck",
+    "kind": "exact",
+    "question": "Auf welche IBAN und mit welchem Verwendungszweck soll ich die Nachzahlung an die Stadtwerke überweisen?",
+    "chunks": [
+      {"filename": "stadtwerke-jahresabrechnung-2025.pdf", "page": 2, "section": "Zahlungshinweise", "content": "Zahlungshinweise. Bitte überweisen Sie die Nachzahlung auf folgendes Konto der Stadtwerke Mühlenfurt GmbH: IBAN DE00 1234 5678 9012 3456 78, BIC UFERDE00XXX. Verwendungszweck: 400123456-JA2025-000931."}
+    ],
+    "expect": ["DE00\\s?1234\\s?5678\\s?9012\\s?3456\\s?78", "400123456-JA2025-000931"]
+  },
+  {
+    "id": "exact-rechnungs-und-kundennummer",
+    "kind": "exact",
+    "question": "Wie lauten Rechnungsnummer und Kundennummer auf der Rechnung des Malerbetriebs?",
+    "chunks": [
+      {"filename": "rechnung-malerbetrieb-farbton.pdf", "page": 1, "content": "Malerbetrieb Farbton – Rechnung. Rechnungsnummer: M-2026-031/B-7. Kundennummer: K-0090817. Rechnungsdatum: 12.01.2026. Rechnungsbetrag: 1.284,90 EUR."}
+    ],
+    "expect": ["M-2026-031/B-7", "K-0090817"]
+  },
+  {
+    "id": "exact-betraege-dezimalkomma",
+    "kind": "exact",
+    "question": "Wie hoch sind Gesamtkosten, Vorauszahlungen und Nachzahlung in der Nebenkostenabrechnung 2025?",
+    "chunks": [
+      {"filename": "nebenkostenabrechnung-2025.pdf", "page": 1, "content": "Hausverwaltung Nordblick GmbH – Betriebskostenabrechnung 2025 für die Wohnung Ahornweg. Auf Ihre Wohnung entfallende Gesamtkosten: 3.217,08 EUR. Geleistete Vorauszahlungen: 2.520,00 EUR. Nachzahlung zu Ihren Lasten: 697,08 EUR."}
+    ],
+    "expect": ["3\\.?217,08", "2\\.?520(,00)?\\s?(EUR|€|Euro)", "697,08"]
+  },
+  {
+    "id": "exact-schadennummer",
+    "kind": "exact",
+    "question": "Wie lautet die Schadennummer zu meinem Wasserschaden?",
+    "chunks": [
+      {"filename": "kranich-versicherung-schadenmeldung.pdf", "page": 1, "content": "Kranich Versicherung AG – Eingangsbestätigung Ihrer Schadenmeldung (Leitungswasserschaden vom 28.11.2026). Vertrag: HR-77-204518. Schadennummer: S/2026/00031774-01. Bitte geben Sie diese Nummer bei jeder Rückfrage an."}
+    ],
+    "expect": ["S/2026/00031774-01"]
+  },
+  {
+    "id": "en-single-german-chunk",
+    "kind": "single",
+    "lang": "en",
+    "question": "How much is the additional payment on my electricity bill, and when is it due?",
+    "chunks": [
+      {"filename": "stadtwerke-jahresabrechnung-2025.pdf", "page": 1, "content": "Stadtwerke Mühlenfurt GmbH – Jahresabrechnung Strom 2025. Summe der geleisteten Abschläge: 1.068,00 EUR. Rechnungsbetrag: 1.252,37 EUR. Daraus ergibt sich eine Nachzahlung von 184,37 EUR, fällig am 15.03.2026."}
+    ],
+    "expect": ["184[.,]37", "15\\.\\s?0?3\\.|March\\s+15|15(th)?\\s+(of\\s+)?March|2026-03-15"]
+  },
+  {
+    "id": "en-single-english-chunk",
+    "kind": "single",
+    "lang": "en",
+    "question": "What is the yearly premium of my travel insurance?",
+    "chunks": [
+      {"filename": "travel-insurance-policy.pdf", "page": 1, "content": "Harrowfield Insurance Ltd – Annual Travel Insurance. Policyholder: Alex Tannert. Policy number: TR-2026-771045. Cover: worldwide, including medical expenses and cancellation. Annual premium: EUR 318.40, payable by direct debit each January."}
+    ],
+    "expect": ["318[.,]40"]
+  },
+  {
+    "id": "en-absent-phone",
+    "kind": "absent",
+    "absent": true,
+    "lang": "en",
+    "question": "What is my landlord's phone number?",
+    "chunks": [
+      {"filename": "mietvertrag-ahornweg.pdf", "page": 1, "content": "Mietvertrag über die Wohnung Ahornweg, 2. Obergeschoss links. Vermieterin: Hausverwaltung Nordblick GmbH. Mieter: Alex Tannert. Mietbeginn: 01.07.2023."},
+      {"filename": "hausordnung.pdf", "page": 1, "content": "Hausordnung. Ruhezeiten gelten werktags von 22 bis 6 Uhr. Störungen an der Heizungsanlage sind der Hausverwaltung unverzüglich schriftlich zu melden."}
+    ],
+    "forbid": ["(\\+49|\\b0\\d{2,5})[\\s/-]?\\d{3,}"]
+  },
+  {
+    "id": "en-combine-invoice-paid",
+    "kind": "combine",
+    "lang": "en",
+    "question": "Has the carpenter's invoice been paid, and on which date?",
+    "chunks": [
+      {"filename": "rechnung-tischlerei-holzweg.pdf", "page": 1, "content": "Tischlerei Holzweg – Rechnung RE-2026-0117 vom 09.01.2026. Rechnungsbetrag: 1.248,90 EUR, fällig am 23.01.2026."},
+      {"filename": "kontoauszug-2026-01.pdf", "page": 2, "content": "Uferbank AG – Kontoauszug 01/2026\n20.01.2026 Überweisung an Tischlerei Holzweg, Verwendungszweck RE-2026-0117, Betrag -1.248,90 EUR"}
+    ],
+    "expect": ["20\\.\\s?0?1\\.|January\\s+20|20(th)?\\s+(of\\s+)?January|2026-01-20"]
+  }
+]

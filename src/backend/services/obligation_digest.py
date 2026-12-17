@@ -13,6 +13,17 @@ owner-targeted (``privacy="personal"``), per-user advisory lock, and a restart-
 safe dedup — here a ``(user, ISO-week)`` row in ``obligation_digest_log`` so a
 mid-week pod restart never re-sends. Gated on ``obligation_digest_enabled`` AND
 ``proactive_enabled`` (delivery runs through the proactive subsystem).
+
+ONE entry per document (#1742, ``services/obligation_bundles``): a document
+with several open obligations is one line naming its next three deadlines by
+date and counting the rest ("und N weitere in <document>"), so an auto-ingested
+bill with 300 installments does not bury everything else. The counts in the
+summary stay per obligation.
+
+Obligations a plugin contributes (#1748, ``services/obligation_plugin_sources``)
+are listed in the same ONE summary, by title. The handler is asked after the
+document query and is bounded by the collector's timeout; if it fails the
+digest goes out with the document obligations alone.
 """
 from __future__ import annotations
 
@@ -31,6 +42,17 @@ from models.database import (
 )
 from services.kg_reconciler_service import _resolve_lock_engine
 from services.notification_service import NotificationService
+from services.obligation_bundles import (
+    DISPLAY_NAME_SQL,
+    NAMED_PER_DOCUMENT,
+    display_name,
+    group_by_document,
+)
+from services.obligation_plugin_sources import (
+    PluginObligationCollector,
+    askable_user_ids,
+    plugin_obligations_registered,
+)
 from utils.config import settings
 from utils.log_safety import error_text_without_content
 
@@ -42,8 +64,10 @@ _DIGEST_LOCK_NS = 0x4F44  # "OD"
 EVENT_TYPE = "obligation.digest"
 SOURCE = "obligation_digest"
 
-# How many obligations to name explicitly in the digest body before summarizing
-# the rest as a count — keeps the message readable.
+# How many entries (documents; a plugin obligation is an entry of its own) to
+# name explicitly in the digest body before summarizing the rest as a count —
+# keeps the message readable. A named document names its next
+# ``NAMED_PER_DOCUMENT`` deadlines and counts the rest.
 _MAX_LISTED = 5
 
 
@@ -62,6 +86,19 @@ class DigestReport:
     notes: list[str] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class _PluginEntry:
+    """A plugin obligation (#1748) in the shape ``_build_digest`` reads from a
+    ``document_facts`` row. The title takes the place of ``kind``; a plugin
+    obligation carries no legal gate."""
+
+    kind: str
+    obligation_date: date
+    legal_gate: bool = False
+    document_id: int | None = None
+    document_name: str | None = None
+
+
 def _build_digest(obligations: list[Any], today: date) -> tuple[str, str]:
     """(title, message) for one user's weekly digest, German."""
     total = len(obligations)
@@ -70,9 +107,7 @@ def _build_digest(obligations: list[Any], today: date) -> tuple[str, str]:
     legal = sum(1 for r in obligations if bool(r.legal_gate))
 
     noun = "offene Frist" if total == 1 else "offene Fristen"
-    # Calendar week in the title keeps each week's digest content-distinct, so
-    # the proactive content-hash dedup never collapses two legitimate weekly
-    # digests (the per-week obligation_digest_log is the real dedup).
+    # The calendar week tells the reader which week a digest in the list is for.
     title = f"Wochenübersicht (KW {today.isocalendar()[1]:02d}): {total} {noun}"
 
     parts: list[str] = []
@@ -87,23 +122,67 @@ def _build_digest(obligations: list[Any], today: date) -> tuple[str, str]:
     summary += "."
     parts.append(summary)
 
-    for r in obligations[:_MAX_LISTED]:
-        date_str = r.obligation_date.strftime("%d.%m.%Y")
+    def item(r: Any) -> str:
         flag = " ⚑ rechtlich" if bool(r.legal_gate) else ""
-        parts.append(f'• „{r.kind}“ am {date_str}{flag}')
-    if total > _MAX_LISTED:
-        parts.append(f"… und {total - _MAX_LISTED} weitere.")
+        return f'„{r.kind}“ am {r.obligation_date.strftime("%d.%m.%Y")}{flag}'
+
+    # ONE entry per document, its deadlines by date (#1742).
+    entries = group_by_document(obligations, lambda r: getattr(r, "document_id", None))
+    for group in entries[:_MAX_LISTED]:
+        if len(group) == 1:
+            parts.append(f"• {item(group[0])}")
+        else:
+            line = f"• {len(group)} Fristen aus einem Dokument: " + ", ".join(map(item, group[:NAMED_PER_DOCUMENT]))
+            rest = len(group) - NAMED_PER_DOCUMENT
+            if rest > 0:
+                name = display_name(getattr(group[0], "document_name", None))
+                line += f" und {rest} weitere in „{name}“"
+            parts.append(line)
+    if len(entries) > _MAX_LISTED:
+        parts.append(_overflow_line(entries[_MAX_LISTED:]))
 
     if legal:
         parts.append("Rechtliche Fristen bitte in /brain/review bestätigen.")
     return title, "\n".join(parts)
 
 
+def _overflow_line(rest: list[list[Any]]) -> str:
+    """The count line for the entries not named. An entry is a document (its
+    deadlines) or a plugin obligation (``document_id`` None, always alone)."""
+    total = sum(len(g) for g in rest)
+    if total == len(rest):
+        return f"… und {total} weitere."
+    documents = sum(1 for g in rest if getattr(g[0], "document_id", None) is not None)
+    if documents == len(rest):
+        where = "einem Dokument" if documents == 1 else f"{documents} Dokumenten"
+    else:
+        where = f"{len(rest)} Einträgen"
+    return f"… und {total} weitere aus {where}."
+
+
 class ObligationDigest:
     """Weekly owner-targeted open-obligation digest + per-week sent-marker."""
 
-    def __init__(self, db: AsyncSession):
+    def __init__(self, db: AsyncSession, *, collector: PluginObligationCollector | None = None):
         self.db = db
+        self._collector = collector
+
+    async def _plugin_entries(self, user_id: int, today: date) -> list[_PluginEntry]:
+        """The user's plugin obligations up to the horizon (#1748) — like the
+        document query without a lower date bound. Empty, without asking
+        anybody, when no plugin registered the hook."""
+        if not plugin_obligations_registered():
+            return []
+        # The two reads before this opened a transaction; a handler may take
+        # seconds. End it first so the session does not sit idle in it.
+        await self.db.commit()
+        collector = self._collector or PluginObligationCollector()
+        collected = await collector.collect(user_id, today)
+        max_date = self._max_date(today)
+        return [
+            _PluginEntry(kind=o.title, obligation_date=o.due)
+            for o in collected.items if o.due <= max_date
+        ]
 
     def _max_date(self, today: date) -> date:
         horizon = max(0, settings.obligation_digest_horizon_days)
@@ -178,14 +257,20 @@ class ObligationDigest:
 
         rows = (await self.db.execute(
             text(
-                "SELECT df.id, df.kind, df.obligation_date, df.legal_gate "
+                "SELECT df.id, df.kind, df.obligation_date, df.legal_gate, df.document_id, "
+                f"      {DISPLAY_NAME_SQL} AS document_name "
                 "FROM document_facts df JOIN atoms a ON a.atom_id = df.atom_id "
+                "JOIN documents d ON d.id = df.document_id "
                 f"WHERE a.owner_user_id = :uid AND {self._OPEN_WHERE} "
                 "ORDER BY df.obligation_date ASC, df.id"
             ),
             {"uid": user_id, "ob": DOC_FACT_CATEGORY_OBLIGATION,
              "max_date": self._max_date(today), "confirmed": OBLIGATION_MILESTONE_CONFIRMED},
         )).fetchall()
+        plugin_entries = await self._plugin_entries(user_id, today)
+        if plugin_entries:
+            # Stable: on the same day a document obligation stays in front.
+            rows = sorted([*rows, *plugin_entries], key=lambda r: r.obligation_date)
         report.obligations = len(rows)
         if not rows:
             return report  # nothing open → no digest, no log row (re-checks next week)
@@ -200,14 +285,18 @@ class ObligationDigest:
                 source=SOURCE,
                 privacy="personal",
                 target_user_id=user_id,
+                # The week marker and the per-user lock already make this
+                # exactly-once. A digest refused by the content dedup would
+                # still be marked as sent for the week (#1754).
+                dedup=False,
                 data={"period_key": pk, "open_count": len(rows)},
             )
             report.sent = 1
         except ValueError as e:
             report.notes.append(f"digest suppressed ({e})")
 
-        # Record the per-week marker even on a dedup ValueError (it was handled),
-        # so we don't retry this week. Tolerant of a unique race.
+        # The ValueError left is the user's own feedback suppression: mark the
+        # week all the same, so it is not retried. Tolerant of a unique race.
         self.db.add(ObligationDigestLog(user_id=user_id, period_key=pk))
         try:
             await self.db.commit()
@@ -222,10 +311,15 @@ async def scan_all_users() -> None:
 
     async with AsyncSessionLocal() as enum_session:
         user_ids = await ObligationDigest(enum_session).list_owner_user_ids()
+        if plugin_obligations_registered():
+            # A plugin's obligations have no row to enumerate owners from.
+            known = set(user_ids)
+            user_ids += [u for u in await askable_user_ids(enum_session) if u not in known]
+    collector = PluginObligationCollector()
     for uid in user_ids:
         try:
             async with AsyncSessionLocal() as per_user_db:
-                report = await ObligationDigest(per_user_db).run_for_user(uid)
+                report = await ObligationDigest(per_user_db, collector=collector).run_for_user(uid)
                 if report.sent:
                     logger.info(
                         f"Obligation digest user {uid}: sent ({report.obligations} open)"

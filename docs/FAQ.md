@@ -71,11 +71,11 @@ hat. Fehlen sie, ist das Dokument zwar da, aber die Suche findet es nicht über
 den Inhalt.
 
 - **Auflisten:** *„Welche Dokumente haben keine Chunks?"* — mit Kennzeichnung
-  **REPARIERBAR** vs. **UNINDEXIERBAR**.
+  **reparierbar** vs. **vermutlich unlesbar**.
 - **Reparieren:** *„Indexiere die Dokumente ohne Chunks neu."* — reparierbare
   Dokumente werden neu eingelesen.
 - **Unlesbare Scans erzwungen mit OCR neu verarbeiten:** *„Verarbeite die
-  unlesbaren Scans neu mit OCR."* — auch die als **UNINDEXIERBAR** markierten
+  unlesbaren Scans neu mit OCR."* — auch die als **vermutlich unlesbar** markierten
   Dokumente (schlechte Scans, die die Qualitätsprüfung wiederholt verwirft)
   werden dann mit voller Seiten-OCR erneut eingelesen.
 

@@ -319,3 +319,139 @@ class TestCalendarPrefRoutes:
         pref = (await pg_db_session.execute(
             text("SELECT 1 FROM obligation_calendar_pref WHERE user_id = :u"), {"u": owner.id})).first()
         assert pref is None
+
+
+# ---------------------------------------------------------------------------
+# One calendar event per AUTO-INGESTED document (#1742)
+# ---------------------------------------------------------------------------
+async def _mk_document_obligations(db, owner, dates, *, source=None, kind="rate") -> tuple[int, list[int]]:
+    """ONE document (``documents.source`` = ``source``) with one obligation per date."""
+    global _seq
+    _seq += 1
+    doc_atom = f"00000000-0000-0000-0000-{_seq:012d}"
+    db.add(Atom(atom_id=doc_atom, atom_type="kb_document", source_table="documents",
+                source_id=f"doc-{_seq}", owner_user_id=owner.id, policy={"tier": 0}))
+    await db.flush()
+    doc = Document(filename="d.pdf", file_path="/x/d.pdf", status="completed",
+                   circle_tier=0, atom_id=doc_atom, source=source)
+    db.add(doc)
+    await db.flush()
+    ids: list[int] = []
+    for i, d in enumerate(dates):
+        _seq += 1
+        fact_atom = f"00000000-0000-0000-0000-{_seq:012d}"
+        db.add(Atom(atom_id=fact_atom, atom_type="document_fact", source_table="document_facts",
+                    source_id=f"fact-{_seq}", owner_user_id=owner.id, policy={"tier": 0}))
+        await db.flush()
+        fact = DocumentFact(document_id=doc.id, category="obligation", kind=f"{kind}_{i}",
+                            value=kind, obligation_date=d, source="llm",
+                            atom_id=fact_atom, circle_tier=0)
+        db.add(fact)
+        await db.flush()
+        ids.append(fact.id)
+    return doc.id, ids
+
+
+_THREE = [TODAY + dt.timedelta(days=9), TODAY + dt.timedelta(days=4), TODAY + dt.timedelta(days=20)]
+
+
+class TestOneEventPerAutoIngestedDocument:
+    async def test_a_folder_ingested_document_gets_one_event_for_its_earliest_deadline(
+        self, pg_db_session, monkeypatch,
+    ):
+        from models.database import FOLDER_INGEST_SOURCE
+
+        _commit_as_flush(pg_db_session, monkeypatch)
+        owner = await _make_user(pg_db_session, "cal_auto_folder")
+        await _set_pref(pg_db_session, owner.id, "family")
+        _doc, ids = await _mk_document_obligations(pg_db_session, owner, _THREE, source=FOLDER_INGEST_SOURCE)
+        mcp = FakeMcp()
+        rep = await ObligationCalendarSync(pg_db_session, mcp).run_for_user(owner.id, today=TODAY)
+        assert rep.created == 1
+        created = mcp.calls_for("create_event")
+        assert len(created) == 1 and created[0]["title"] == "Frist: rate_1 (+2 weitere Fristen im Dokument)"
+        led = await _ledger(pg_db_session, owner.id)
+        assert [r[0] for r in led] == [ids[1]] and led[0][2] == _THREE[1]
+
+    async def test_the_next_deadline_takes_over_once_the_earliest_is_confirmed(
+        self, pg_db_session, monkeypatch,
+    ):
+        from models.database import FOLDER_INGEST_SOURCE
+
+        _commit_as_flush(pg_db_session, monkeypatch)
+        owner = await _make_user(pg_db_session, "cal_auto_next")
+        await _set_pref(pg_db_session, owner.id, "family")
+        _doc, ids = await _mk_document_obligations(pg_db_session, owner, _THREE, source=FOLDER_INGEST_SOURCE)
+        mcp = FakeMcp()
+        sync = ObligationCalendarSync(pg_db_session, mcp)
+        await sync.run_for_user(owner.id, today=TODAY)
+        await pg_db_session.execute(
+            text("INSERT INTO obligation_acknowledgements (document_fact_id, user_id, milestone) "
+                 "VALUES (:f, :u, 'confirmed')"), {"f": ids[1], "u": owner.id})
+        await pg_db_session.flush()
+        rep = await sync.run_for_user(owner.id, today=TODAY)
+        assert (rep.created, rep.deleted) == (1, 1)
+        assert mcp.calls_for("create_event")[-1]["title"] == "Frist: rate_0 (+1 weitere Frist im Dokument)"
+        assert [r[0] for r in await _ledger(pg_db_session, owner.id)] == [ids[0]]
+
+    async def test_a_mailbox_ingested_document_gets_one_event(self, pg_db_session, monkeypatch):
+        """Email ingest records no source on the document; its ledger row tells."""
+        from models.database import EmailIngestLog
+
+        _commit_as_flush(pg_db_session, monkeypatch)
+        owner = await _make_user(pg_db_session, "cal_auto_mail")
+        await _set_pref(pg_db_session, owner.id, "family")
+        doc_id, _ids = await _mk_document_obligations(pg_db_session, owner, _THREE)
+        pg_db_session.add(EmailIngestLog(mailbox_id="box", message_id="<m@ex.test>",
+                                         attachment_sha256="0" * 64, document_id=doc_id,
+                                         status="ingested"))
+        await pg_db_session.flush()
+        mcp = FakeMcp()
+        rep = await ObligationCalendarSync(pg_db_session, mcp).run_for_user(owner.id, today=TODAY)
+        assert rep.created == 1 and len(mcp.calls_for("create_event")) == 1
+
+    async def test_a_self_uploaded_document_keeps_one_event_per_obligation(
+        self, pg_db_session, monkeypatch,
+    ):
+        """Negative control: an upload by hand is unchanged -- three obligations,
+        three events, titles without a count."""
+        _commit_as_flush(pg_db_session, monkeypatch)
+        owner = await _make_user(pg_db_session, "cal_self_upload")
+        await _set_pref(pg_db_session, owner.id, "family")
+        _doc, ids = await _mk_document_obligations(pg_db_session, owner, _THREE)
+        mcp = FakeMcp()
+        rep = await ObligationCalendarSync(pg_db_session, mcp).run_for_user(owner.id, today=TODAY)
+        assert rep.created == 3
+        assert sorted(c["title"] for c in mcp.calls_for("create_event")) == [
+            "Frist: rate_0", "Frist: rate_1", "Frist: rate_2"]
+        assert sorted(r[0] for r in await _ledger(pg_db_session, owner.id)) == sorted(ids)
+
+
+class TestDuplicateMailIsNotAutoIngest:
+    """An email ledger row with status ``duplicate`` points at a document that
+    was already there -- uploaded by hand, then mailed. It did not come by mail,
+    so its calendar stays one event per obligation (#1742 review)."""
+
+    async def _run(self, pg_db_session, monkeypatch, name, status):
+        from models.database import EmailIngestLog
+
+        _commit_as_flush(pg_db_session, monkeypatch)
+        owner = await _make_user(pg_db_session, name)
+        await _set_pref(pg_db_session, owner.id, "family")
+        doc_id, _ids = await _mk_document_obligations(pg_db_session, owner, _THREE)
+        pg_db_session.add(EmailIngestLog(mailbox_id="box", message_id=f"<{name}@ex.test>",
+                                         attachment_sha256="1" * 64, document_id=doc_id, status=status))
+        await pg_db_session.flush()
+        mcp = FakeMcp()
+        return await ObligationCalendarSync(pg_db_session, mcp).run_for_user(owner.id, today=TODAY)
+
+    async def test_a_duplicate_mail_of_an_uploaded_document_keeps_one_event_per_obligation(
+        self, pg_db_session, monkeypatch,
+    ):
+        rep = await self._run(pg_db_session, monkeypatch, "cal_dup_mail", "duplicate")
+        assert rep.created == 3
+
+    async def test_an_ingested_mail_is_bundled(self, pg_db_session, monkeypatch):
+        """Control: the push that created the document → one event."""
+        rep = await self._run(pg_db_session, monkeypatch, "cal_ing_mail", "ingested")
+        assert rep.created == 1

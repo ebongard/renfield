@@ -177,10 +177,11 @@ def _names_related(name_a: str | None, name_b: str | None) -> bool:
 
     The person-guard's evidence (find_duplicate_pairs applies it to any pair with
     a person on either side): distinct person names embed >= the candidate
-    threshold by themselves (measured: Jutta~Anna 0.894, Jutta~Gaby 0.863), so
+    threshold by themselves (measured on two pairs of real given names: 0.894,
+    0.863), so
     embedding similarity alone cannot tell two different people apart.
-    "Alice" ⊆ "Alice B.", "Jutta" ⊆ "Jutta van den Bongard" -> related (likely the
-    same entity, a surface-form variant). "Jutta" vs "Anna", "Anna Schmidt" vs
+    "Alice" ⊆ "Alice B.", "Greta" ⊆ "Greta van den Musterberg" -> related (likely the
+    same entity, a surface-form variant). "Greta" vs "Anna", "Anna Schmidt" vs
     "Anna Müller" -> unrelated. Empty on either side -> not related (can't tell).
     """
     ta, tb = set(_norm(name_a).split()), set(_norm(name_b).split())
@@ -257,7 +258,7 @@ class MergeCandidate:
     # entirely by the name, so two genuinely different people ("Anna" the
     # mother vs "Anna" the friend) or releases ("… 1.2.4" vs "… 1.2.3", #1329)
     # look like a dupe. Never auto-merge these — route to owner review — else the
-    # memory↔entity bridge's backfill would feed the Jutta/Anna conflation back
+    # memory↔entity bridge's backfill would feed the Greta/Anna conflation back
     # through the reconciler (Phase 3 P3-T2).
     block_auto_merge: bool = False
     # Person-guard defense-in-depth: whether the pair involves a person and whether

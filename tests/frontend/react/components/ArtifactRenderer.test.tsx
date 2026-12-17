@@ -180,12 +180,12 @@ describe('ArtifactRenderer — per-kind render', () => {
     renderArtifact({
       id: 'apm', kind: 'presence_map', title: 'Wer ist wo',
       data: { rooms: [
-        { room: 'Wohnzimmer', users: ['Eduard', 'Anna'] },
+        { room: 'Wohnzimmer', users: ['Konrad', 'Anna'] },
         { room: 'Küche', users: [] },
       ] },
     });
     expect(screen.getByText('Wohnzimmer')).toBeInTheDocument();
-    expect(screen.getByText('Eduard')).toBeInTheDocument();
+    expect(screen.getByText('Konrad')).toBeInTheDocument();
     expect(screen.getByText('Anna')).toBeInTheDocument();
     expect(screen.getByText('Küche')).toBeInTheDocument();
   });

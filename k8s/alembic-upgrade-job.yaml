@@ -18,6 +18,15 @@
 # instead of quietly doing the wrong thing.
 #
 # The Job is idempotent: running it with the DB already at HEAD is a no-op.
+#
+# TWO steps, in this order (#1742): the core chain, then the chain of every
+# plugin the instance loads (`PLUGIN_MODULE` / `PLUGIN_MODULES`). A plugin with
+# tables has its own Alembic chain and its own version table; the second step
+# upgrades each registered one and fails the Job when a chain does not reach
+# its head. An instance without such a plugin gets "chains=0" from it and
+# nothing else happens. The private Secret is mounted as well because that is
+# where an instance may keep PLUGIN_MODULES -- without it the Job would not
+# know the plugins the backend loads.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -43,10 +52,16 @@ spec:
           image: your-registry.example/renfield/backend:latest
           imagePullPolicy: Always
           workingDir: /app
-          command: ["alembic", "upgrade", "head"]
+          command:
+            - sh
+            - -c
+            - alembic upgrade head && python -m utils.plugin_migrations upgrade
           envFrom:
             - configMapRef:
                 name: renfield-env
+            - secretRef:
+                name: renfield-env-private
+                optional: true
           env:
             - name: POSTGRES_PASSWORD
               valueFrom:

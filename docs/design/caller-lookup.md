@@ -1,6 +1,8 @@
 # Caller lookup: who is calling? (builds on #1240 contact points)
 
 **Status:** Stage 1 (lookup in the call notification, §4) built 2026-11-26, dark behind `CALLER_LOOKUP_ENABLED` — see §10.
+*(2026-12-08: the flag (default `false`) is on in the household, `k8s/configmap.yaml`. The address-book import — #1240
+Stage 2, vCard/CardDAV — is not built.)*
 Order changed by the owner: #1240 documents first (built), then this, then the address-book import.
 **Depends on:** [`kg-contact-points.md`](kg-contact-points.md) (#1240). That design defines where
 numbers live: `kg_entity_contact_points`. This one defines how a caller number is **resolved**, plus

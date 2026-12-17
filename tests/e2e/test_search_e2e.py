@@ -151,11 +151,11 @@ class TestKnowledgePageSearch:
             assert relevance.is_visible(), "No relevance badge on results"
 
     def test_a4_address_search(self, knowledge_page):
-        """Address search for 'Am Stirkenbend 20' returns results."""
-        _search_knowledge_page(knowledge_page, "Am Stirkenbend 20")
+        """Address search for 'Am Birkenhain 20' returns results."""
+        _search_knowledge_page(knowledge_page, "Am Birkenhain 20")
 
         results = _get_search_results(knowledge_page)
-        assert len(results) > 0, "No results for address 'Am Stirkenbend 20'"
+        assert len(results) > 0, "No results for address 'Am Birkenhain 20'"
 
     def test_a5_nonsense_query_no_crash(self, knowledge_page):
         """Nonsense query doesn't crash (dense search may still return low-relevance results)."""
@@ -265,7 +265,7 @@ class TestChatSearch:
         """Combined address+time query works."""
         _send_chat_message(
             chat_page,
-            "Rechnungen 2022 für Am Stirkenbend 20",
+            "Rechnungen 2022 für Am Birkenhain 20",
             timeout=120_000,
         )
 

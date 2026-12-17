@@ -495,7 +495,7 @@ class PolymorphicAtomStore:
             )
 
         # Lexical retrievers — keyword / name fallback for queries the
-        # vector path mis-ranks (single tokens like "Jutta", short
+        # vector path mis-ranks (single tokens like "Greta", short
         # German questions whose embedding sits below
         # memory_retrieval_threshold). Returns RAG-shape and memory-shape
         # dicts so the existing _wrap_rag_results / _wrap_memory_results

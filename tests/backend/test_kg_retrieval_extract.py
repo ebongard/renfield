@@ -52,15 +52,15 @@ class TestExtractQueryEntitiesParity:
     @pytest.mark.asyncio
     @pytest.mark.unit
     async def test_parses_clean_json_array(self, patched_prompt_manager, patched_llm_client):
-        patched_llm_client.return_value = '["Anna", "Norway", "Eduard"]'
-        chat_resp = _ollama_chat_response('["Anna", "Norway", "Eduard"]')
+        patched_llm_client.return_value = '["Anna", "Norway", "Konrad"]'
+        chat_resp = _ollama_chat_response('["Anna", "Norway", "Konrad"]')
 
         for cls in (KnowledgeGraphService, KGRetrieval):
             instance = cls(MagicMock())
             instance._chat_client = MagicMock()
             instance._chat_client.chat = AsyncMock(return_value=chat_resp)
             result = await instance._extract_query_entities("any query", lang="en")
-            assert result == ["Anna", "Norway", "Eduard"], f"{cls.__name__} returned {result}"
+            assert result == ["Anna", "Norway", "Konrad"], f"{cls.__name__} returned {result}"
 
     @pytest.mark.asyncio
     @pytest.mark.unit

@@ -27,7 +27,7 @@ The backend REFUSES to boot with `AUTH_COOKIE_ENABLED=true` if any of these are
 wrong (`config.py::assert_auth_config_consistency`). Confirm before flipping:
 
 ```bash
-KX="kubectl --context renfield-private -n renfield-xidra"
+KX="kubectl --context my-cluster -n renfield-xidra"
 $KX get cm renfield-env -o jsonpath='{.data.CORS_ORIGINS}{"\n"}'      # MUST NOT be "*"  → expect https://x-ren.local
 $KX get cm renfield-env -o jsonpath='{.data.AUTH_ENABLED}{"\n"}'       # MUST be "true" (deckt auch die WS-Oberfläche ab)
 $KX get cm renfield-env -o jsonpath='{.data.RENFIELD_ENV}{"\n"}'       # "production" → COOKIE_SECURE must stay true
@@ -73,7 +73,7 @@ change, no code review gate needed but keep the audit trail).
 ## 2. Apply the flag (surgical merge-patch — does NOT touch other keys)
 
 ```bash
-KX="kubectl --context renfield-private -n renfield-xidra"
+KX="kubectl --context my-cluster -n renfield-xidra"
 $KX patch cm renfield-env --type merge -p '{"data":{"AUTH_COOKIE_ENABLED":"true"}}'
 $KX get cm renfield-env -o jsonpath='{.data.AUTH_COOKIE_ENABLED}{"\n"}'   # → true
 ```
@@ -144,7 +144,7 @@ Household: since 2026-11-27 cookie-on as well — run the same checks against `h
 Confirm the merged git change (step 1) matches the live ConfigMap so a future
 full reconcile doesn't drift:
 ```bash
-diff <(kubectl --context renfield-private -n renfield-xidra get cm renfield-env -o jsonpath='{.data.AUTH_COOKIE_ENABLED}') <(echo -n true)
+diff <(kubectl --context my-cluster -n renfield-xidra get cm renfield-env -o jsonpath='{.data.AUTH_COOKIE_ENABLED}') <(echo -n true)
 ```
 
 ---
@@ -153,7 +153,7 @@ diff <(kubectl --context renfield-private -n renfield-xidra get cm renfield-env 
 
 If anything misbehaves — set the flag back off and roll:
 ```bash
-KX="kubectl --context renfield-private -n renfield-xidra"
+KX="kubectl --context my-cluster -n renfield-xidra"
 $KX patch cm renfield-env --type merge -p '{"data":{"AUTH_COOKIE_ENABLED":"false"}}'
 $KX rollout restart deploy/backend deploy/document-worker
 $KX rollout status deploy/backend --timeout=600s

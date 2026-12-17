@@ -93,6 +93,13 @@ def _notification_link(n) -> str | None:
     record = data.get("call_record_id")
     if n.event_type == "telephony.call_note" and isinstance(record, int) and not isinstance(record, bool):
         return f"/calls/{record}"
+    # A bundled deadline reminder (#1742): the deadlines view at the document's
+    # next obligation (the view has no document filter; its #frist- anchor
+    # scrolls to and highlights the row). Built from the payload's ids only.
+    facts = data.get("document_fact_ids")
+    if (n.event_type == "obligation.deadline" and isinstance(facts, list) and facts
+            and isinstance(facts[0], int) and not isinstance(facts[0], bool)):
+        return f"/brain/fristen#frist-{facts[0]}"
     return None
 
 

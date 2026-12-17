@@ -276,7 +276,7 @@ class RAGRetrieval:
             # downstream. The garbage rows match every query at a flat
             # low score and snag rank=1 in the merge, drowning real
             # answers. See utils.content_quality + the brain-search
-            # debug session that surfaced the Jutta queries.
+            # debug session that surfaced the Greta queries.
             if is_low_quality_text(row.content):
                 logger.debug(
                     f"🗑️ Dropping low-quality chunk id={row.id} "

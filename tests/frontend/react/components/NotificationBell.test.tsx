@@ -112,6 +112,28 @@ describe('NotificationBell', () => {
     expect(window.location.pathname).toBe('/calls/7');
   });
 
+  it('labels a bundled deadline reminder link as the deadlines view, a call link as a call (#1742)', async () => {
+    server.use(
+      http.get(`${BASE_URL}/api/notifications/unread-count`, () => HttpResponse.json({ count: 2 })),
+      http.get(`${BASE_URL}/api/notifications`, () => HttpResponse.json({
+        notifications: [
+          { ...item(1, 'Fristen: 12 aus einem Dokument'), event_type: 'obligation.deadline',
+            link: '/brain/fristen#frist-41' },
+          { ...item(2, 'Gesprächsnotiz'), event_type: 'telephony.call_note', link: '/calls/7' },
+        ],
+        total: 2, limit: 20, offset: 0,
+      })),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<NotificationBell enabled />);
+    await user.click(await screen.findByTestId('notification-bell'));
+    await screen.findAllByTestId('notification-bell-item');
+    const links = screen.getAllByTestId('notification-bell-link');
+    expect(links.map((l) => l.getAttribute('href'))).toEqual(['/brain/fristen#frist-41', '/calls/7']);
+    expect(links[0]).toHaveTextContent(/alle fristen ansehen|view all deadlines/i);
+    expect(links[1]).toHaveTextContent(/gespräch ansehen|view call/i);
+  });
+
   it('renders nothing and fetches nothing when disabled', async () => {
     const api = mockApi(3);
     renderWithProviders(<NotificationBell enabled={false} />);

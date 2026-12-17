@@ -25,10 +25,10 @@ GARBAGE_SAMPLES = [
 
 # Realistic medium-to-long text that MUST NOT trip the heuristic.
 CLEAN_SAMPLES = [
-    "Jutta mag Maracujas und Ananas. Sie isst diese Früchte fast jeden Morgen zum Frühstück.",
+    "Greta mag Maracujas und Ananas. Sie isst diese Früchte fast jeden Morgen zum Frühstück.",
     "Invoice number 1SOGUR2D0010, Date of issue April 17, 2026, Amount due 142.50 EUR.",
     "The agent loop dispatches MCP tools sequentially until either the budget exhausts or the model emits a final_answer step.",
-    "Der Benutzer und Jutta sind seit 26 Jahren verheiratet und feiern ihren Hochzeitstag am 27. Mai.",
+    "Der Benutzer und Greta sind seit 26 Jahren verheiratet und feiern ihren Hochzeitstag am 27. Mai.",
 ]
 
 
@@ -72,7 +72,7 @@ def test_short_text_always_passes():
     """Length floor: <40 char inputs are never flagged. A short fragment
     might be all punctuation but isn't OCR garbage at the scale that
     matters (single-token names, dates, etc.)."""
-    assert is_low_quality_text("Jutta") is False
+    assert is_low_quality_text("Greta") is False
     assert is_low_quality_text("?!?!?!") is False
     assert is_low_quality_text("$$$") is False
 

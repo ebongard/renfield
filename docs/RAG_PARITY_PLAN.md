@@ -90,7 +90,7 @@ Three approaches, ordered by risk / scope:
   current system, then decide which phases of B actually earn their place. Data-driven.
 
 Office-hours landed on C. See full office-hours design doc:
-`~/.gstack/projects/ebongard-renfield/evdb-main-design-20260419-181300-rag-parity.md`
+`~/.gstack/projects/ebongard-renfield/main-design-20260419-181300-rag-parity.md`
 (external to repo — personal design archive).
 
 ---
@@ -200,9 +200,9 @@ optimize for. If it doesn't, you save 2 weeks.
 ## References
 
 - Office-hours design doc (personal archive):
-  `~/.gstack/projects/ebongard-renfield/evdb-main-design-20260419-181300-rag-parity.md`
+  `~/.gstack/projects/ebongard-renfield/main-design-20260419-181300-rag-parity.md`
 - Plan eng-review test plan (personal archive):
-  `~/.gstack/projects/ebongard-renfield/evdb-main-eng-review-test-plan-20260419-181800.md`
+  `~/.gstack/projects/ebongard-renfield/main-eng-review-test-plan-20260419-181800.md`
 - Existing eval infrastructure:
   - `src/backend/services/rag_eval_service.py`
   - `data/rag-eval/test_cases.yaml`

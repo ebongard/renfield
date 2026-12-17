@@ -206,7 +206,11 @@ def _deploy_copy(tmp_path: Path, *, plain_stdin_loop: bool) -> Path:
     regression the real-run test must catch."""
     repo = tmp_path / ("mutant" if plain_stdin_loop else "repo")
     (repo / "bin" / "lib").mkdir(parents=True)
-    shutil.copy2(_HELPER, repo / "bin" / "lib" / "backend-build-extras.sh")
+    # Every library the script sources, not only the one under test here: it
+    # reads them at start (`set -e`), so a missing one ends the run before the
+    # staging step and the test would report the wrong thing.
+    for library in sorted(_HELPER.parent.glob("*.sh")):
+        shutil.copy2(library, repo / "bin" / "lib" / library.name)
     text = _DEPLOY.read_text()
     if plain_stdin_loop:
         assert "read -r -u 3 _extras_cmd" in text and "done 3< <(backend_extras_rsync_cmds" in text

@@ -1,5 +1,7 @@
 # A satellite running hot: chasing 16 °C down to a missing kernel module
 
+> **As of 2026-12-08:** historical — the Esszimmer satellite left the Kubernetes cluster on 2026-11-06 and runs bare-metal via Ansible (#1494), so the Calico setup described here no longer applies to it. Current reference: [`docs/SATELLITE_ACOUSTIC_COMMISSIONING.md`](../SATELLITE_ACOUSTIC_COMMISSIONING.md), [`.claude/rules/satellites.md`](../../.claude/rules/satellites.md).
+
 *How "the node is warm" turned into building netfilter modules for a vendor ARM
 kernel — and why the obvious fix was the wrong one.*
 

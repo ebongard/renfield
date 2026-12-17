@@ -3,6 +3,8 @@
 **Issue:** [#1240](https://github.com/ebongard/renfield/issues/1240)
 **Status:** Stufe 1 gebaut 2026-11-26 (§13), dunkel hinter `CONTACT_POINTS_ENABLED`. Stufe 4 (Dokumente) vorgezogen
 und gebaut 2026-11-26 (§14), dunkel hinter `CONTACT_POINTS_FROM_DOCUMENTS_ENABLED`. Stufen 2 und 3 offen.
+*(2026-12-08: beide Schalter — Vorgabe `false` — sind im Haushalt an, `k8s/configmap.yaml`. Stufe 2 (vCard-Import) und
+Stufe 3 (Chat-Extraktion) weiter nicht gebaut.)*
 **Datum:** 2026-09-13
 **Autor:** Claude Opus 5
 **Bezug:** #875 / PR #1213 (Gültigkeitsintervalle auf `kg_relations`)

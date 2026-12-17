@@ -59,7 +59,7 @@ class TestConflationMonitor:
         # Persons skip embedding-match in resolve → a close person pair can't fold;
         # the tripwire must not flag it (would be permanent noise — names cluster).
         owner = await _make_user(pg_db_session, "cm_person")
-        await _entity(pg_db_session, owner, "Jutta", etype="person", emb=_vec(6))
+        await _entity(pg_db_session, owner, "Greta", etype="person", emb=_vec(6))
         await _entity(pg_db_session, owner, "Anna", etype="person", emb=_vec(6))
         pairs = await KgConflationMonitor(pg_db_session).scan_for_user(owner.id)
         assert pairs == []

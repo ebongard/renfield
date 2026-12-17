@@ -37,10 +37,11 @@
 # deren Zustand niemand kennt — die frueher hier genannte „.159-Baumaschine" war von diesem
 # Rechner aus nicht einmal per Schluessel erreichbar.
 #
-#   kubectl apply -f k8s/cnpg/build-pgvector-job.yaml   # Marke dort eintragen
+#   sed "s#your-registry.example/renfield#$RENFIELD_REGISTRY#" k8s/cnpg/build-pgvector-job.yaml | kubectl apply -f -
+#   (Marke dort eintragen; der Registry-Host steht nicht im Repo)
 #
 # Von Hand geht es weiter wie bisher, auf einer amd64-Maschine mit docker:
-#   R=registry.treehouse.x-idra.de/renfield
+#   R=your-registry.example/renfield
 #   docker build -f Dockerfile.pgvector \
 #     -t $R/cnpg-pg16-pgvector:16.14-pgvector0.8.6 \
 #     -t $R/cnpg-pg16-pgvector:latest .

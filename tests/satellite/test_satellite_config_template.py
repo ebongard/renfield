@@ -71,7 +71,7 @@ def _unit_groups(platform: str) -> str:
     )
     unit = env.from_string(
         (PROVISIONING / "templates" / "renfield-satellite.service.j2").read_text()
-    ).render(satellite_hw_groups=groups, ansible_user="evdb", satellite_venv="/v",
+    ).render(satellite_hw_groups=groups, ansible_user="kvdm", satellite_venv="/v",
              satellite_base_dir="/b")
     return next(line for line in unit.splitlines() if line.startswith("SupplementaryGroups="))
 

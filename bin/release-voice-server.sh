@@ -14,7 +14,7 @@
 #   bin/release-voice-server.sh v0.3.0            # release
 #   bin/release-voice-server.sh v0.3.0 --dry-run  # print, don't build
 #
-# Env overrides: RENFIELD_BUILD_HOST (default evdb@192.168.1.159),
+# Env:           RENFIELD_BUILD_HOST (required, ssh target, e.g. user@build-box.example),
 #                RENFIELD_REGISTRY   (required, e.g. your-registry.example/renfield),
 #                HF_TOKEN_FILE       (default ~/.hf_token on the build host; used
 #                                     as the BuildKit secret to bake pyannote)
@@ -37,7 +37,6 @@
 #   image: <registry>/voice-server@sha256:...
 set -euo pipefail
 
-BUILD_HOST="${RENFIELD_BUILD_HOST:-evdb@192.168.1.159}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VSDIR="$REPO_ROOT/voice-server"
 # shellcheck source=lib/voice-release-smoke.sh
@@ -61,6 +60,8 @@ fi
 # Required only after the usage paths above, so the usage is readable without
 # first setting the variable it documents (#1399).
 REGISTRY="${RENFIELD_REGISTRY:?set RENFIELD_REGISTRY, e.g. export RENFIELD_REGISTRY=your-registry.example/renfield}"
+# The build box (ssh target). Required like the registry: the real host stays out of the repo.
+BUILD_HOST="${RENFIELD_BUILD_HOST:?set RENFIELD_BUILD_HOST, e.g. export RENFIELD_BUILD_HOST=user@build-box.example}"
 IMAGE="$REGISTRY/voice-server"
 
 log()  { printf '\n\033[1;36m=== %s ===\033[0m\n' "$*"; }

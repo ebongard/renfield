@@ -60,11 +60,33 @@ class AmplitudeVad:
         return probs
 
 
+class Listening:
+    """Set while a call session is inside ``_listen`` (the ``fast`` fixture wires it up).
+
+    A fake line that plays a caller turn "after the prompt" waits for this instead of a fixed
+    delay: frames that arrive before the session listens are carried over, not heard, so a
+    stalled event loop used to change what a test measured."""
+
+    def __init__(self):
+        self.event = asyncio.Event()
+
+    async def wait(self, limit: float = 1.0) -> None:
+        """Returns once the session listens -- or after ``limit``, for a prompt no turn follows."""
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(self.event.wait(), limit)
+
+
+LISTENING = Listening()
+
+
 class FakeLine:
     """The gateway end of one call's audio connection."""
 
-    def __init__(self, script, *, ready=None, hang_up_after=None, keepalive=True):
+    def __init__(self, script, *, ready=None, hang_up_after=None, keepalive=True, greeting_plays_s=0.0):
         self.keepalive = keepalive  # False: no frames while the caller is silent (as the live line does)
+        # How long the FIRST prompt takes to play. Instant by default; a test about the age of
+        # earlier audio sets it, because "old" is measured against CARRY_S in real time.
+        self.greeting_plays_s = greeting_plays_s
         self.script = list(script)  # caller turns, each a list of frames (None = say nothing)
         self.ready = ready or {"type": "ready", "rate": 16000, "frame_bytes": 640}
         self.hang_up_after = hang_up_after  # close after this many marks
@@ -81,7 +103,8 @@ class FakeLine:
 
     async def handler(self, ws):
         await ws.send(json.dumps(self.ready))
-        # Audio before Renfield listens is never part of a turn
+        # Audio from before the call starts. It reaches a turn only while it is younger than CARRY_S
+        # when Renfield first listens (the session knows the age of audio, not what it belongs to).
         for f in frames(0.2, loud=True):
             await ws.send(f)
         try:
@@ -93,6 +116,8 @@ class FakeLine:
                 if ev.get("type") != "mark":
                     continue
                 self.marks.append(ev["id"])
+                if len(self.marks) == 1:
+                    await asyncio.sleep(self.greeting_plays_s)
                 await ws.send(json.dumps({"type": "mark_played", "id": ev["id"]}))
                 if self.hang_up_after is not None and len(self.marks) >= self.hang_up_after:
                     await ws.close()
@@ -100,6 +125,7 @@ class FakeLine:
                 if self.script:
                     turn = self.script.pop(0)
                     await asyncio.sleep(0.05)
+                    await LISTENING.wait()
                     for f in turn or []:
                         await ws.send(f)
                     # keep the line alive with silence (keepalive) or send nothing, like the live line
@@ -111,6 +137,17 @@ class FakeLine:
 
 @pytest.fixture(autouse=True)
 def fast(monkeypatch):
+    LISTENING.event = asyncio.Event()
+    real_listen = tcall.CallSession._listen
+
+    async def listen(self, *args, **kwargs):
+        LISTENING.event.set()  # no await before _listen sets _listening: nothing is read in between
+        try:
+            return await real_listen(self, *args, **kwargs)
+        finally:
+            LISTENING.event.clear()
+
+    monkeypatch.setattr(tcall.CallSession, "_listen", listen)
     monkeypatch.setattr(tcall, "NO_INPUT_S", 0.4)
     monkeypatch.setattr(tcall, "END_SILENCE_S", 0.1)
     monkeypatch.setattr(tcall, "END_SILENCE_NUMBER_S", 0.2)
@@ -164,7 +201,10 @@ class ListRecorder(tcall.CallRecorder):
 
 
 async def test_echo_call_turn_taking_and_hangup():
-    line = FakeLine([frames(0.4, loud=True)])
+    # The line sends 0.2 s of audio on connect. The greeting plays longer than CARRY_S, so by the
+    # time Renfield listens that audio is stale. (With an instant greeting it was ~0.5 s old --
+    # inside CARRY_S, and rightly carried: the assertion below then held only on a slow machine.)
+    line = FakeLine([frames(0.4, loud=True)], greeting_plays_s=tcall.CARRY_S + 0.2)
     rec = ListRecorder()
     reason, session, heard = await run_call(line, recorder=rec, max_turns=1)
     assert reason == "max_turns"
@@ -220,6 +260,7 @@ class OverlapLine(FakeLine):
                     await ws.send(f)
                 await asyncio.sleep(0.05)
                 await ws.send(json.dumps({"type": "mark_played", "id": ev["id"]}))
+                await LISTENING.wait()
                 await asyncio.sleep(self.pause)
                 for f in frames(self.after, loud=True):  # in real time, like the line
                     await ws.send(f)
@@ -236,6 +277,15 @@ async def test_speech_that_started_during_our_prompt_is_kept():
     assert 0.25 <= t.carried_s <= 0.35
     with wave.open(io.BytesIO(heard[0])) as w:
         assert w.getnframes() / RATE >= 0.65  # the first word is in the turn
+
+
+async def test_audio_younger_than_the_carry_window_is_carried(monkeypatch):
+    """The counterpart of the stale case in test_echo_call_turn_taking_and_hangup: the same audio,
+    but still inside CARRY_S when Renfield listens and the caller speaks -- it joins the turn."""
+    monkeypatch.setattr(tcall, "CARRY_S", 5.0)  # far above what connecting + an instant greeting take
+    line = FakeLine([frames(0.4, loud=True)])
+    _reason, session, _heard = await run_call(line, max_turns=1)
+    assert session.timings[0].carried_s == pytest.approx(0.2)
 
 
 async def test_speech_long_after_listening_does_not_get_the_old_audio(monkeypatch):
@@ -1014,6 +1064,7 @@ async def test_a_gap_after_speech_drops_the_early_text_when_speech_resumes(early
                 if self.script:
                     self.script.pop(0)
                     await asyncio.sleep(0.05)
+                    await LISTENING.wait()
                     for f in frames(0.4, loud=True):
                         await ws.send(f)
                     await asyncio.sleep(0.2)  # > early mark (0.1 s), < end of turn (0.3 s)
@@ -1227,3 +1278,217 @@ async def test_probe_voice_server(status, body, ok, monkeypatch):
 async def test_probe_without_a_voice_server_is_always_up(monkeypatch):
     monkeypatch.setattr(settings, "voice_server_url", None)
     assert await tcall.probe_voice_server() is True
+
+
+# --------------------------------------------------------------------------- barge-in
+
+
+class BargeLine:
+    """A gateway end where the caller speaks over Renfield's first answer.
+
+    Greeting mark -> turn 1. The second audio message after turn 1 (ack, then the answer) makes the caller
+    talk over it; the answer's mark is held until a flush comes (as Asterisk would still be playing it).
+    Without a flush the held mark is confirmed after ``release_s``. ``during_greeting`` speaks over the
+    greeting instead. Hangs up after ``hang_up_after`` marks."""
+
+    def __init__(self, *, during_greeting=False, release_s=0.4, hang_up_after=4):
+        self.during_greeting = during_greeting
+        self.release_s = release_s
+        self.hang_up_after = hang_up_after
+        self.marks: list[str] = []
+        self.flushes = 0
+        self.close_code = None
+
+    def check(self, connection, request):
+        return None
+
+    async def _speak_over(self, ws):
+        for f in frames(0.6, loud=True) + frames(0.5, loud=False):
+            await ws.send(f)
+
+    async def handler(self, ws):
+        await ws.send(json.dumps({"type": "ready", "rate": 16000, "frame_bytes": 640}))
+        held: list[str] = []
+        audio_after_turn = 0
+        turn_sent = False
+        barged = False
+        release = None
+
+        async def confirm_later(mark):
+            await asyncio.sleep(self.release_s)
+            if mark in held:
+                held.remove(mark)
+                await ws.send(json.dumps({"type": "mark_played", "id": mark}))
+                await after_mark()
+
+        async def after_mark():
+            if len(self.marks) >= self.hang_up_after:
+                await ws.close()
+            elif not turn_sent:
+                await send_turn()
+            else:
+                for f in frames(0.4, loud=True) + frames(0.5, loud=False):
+                    await ws.send(f)
+
+        async def send_turn():
+            nonlocal turn_sent
+            turn_sent = True
+            await asyncio.sleep(0.05)
+            await LISTENING.wait()
+            for f in frames(0.4, loud=True) + frames(0.3, loud=False):
+                await ws.send(f)
+
+        try:
+            async for msg in ws:
+                if isinstance(msg, bytes):
+                    if self.during_greeting and not barged:
+                        barged = True
+                        await self._speak_over(ws)
+                    elif turn_sent and not barged:
+                        audio_after_turn += 1
+                        if audio_after_turn == 2:
+                            barged = True
+                            await self._speak_over(ws)
+                    continue
+                ev = json.loads(msg)
+                if ev.get("type") == "flush":
+                    self.flushes += 1
+                    for mark in held:
+                        await ws.send(json.dumps({"type": "mark_played", "id": mark}))
+                    held.clear()
+                    continue
+                if ev.get("type") != "mark":
+                    continue
+                self.marks.append(ev["id"])
+                if barged and len(self.marks) == (1 if self.during_greeting else 2):
+                    held.append(ev["id"])  # still "playing" while the caller talks
+                    release = asyncio.create_task(confirm_later(ev["id"]))
+                    continue
+                await ws.send(json.dumps({"type": "mark_played", "id": ev["id"]}))
+                await after_mark()
+        finally:
+            if release is not None:
+                release.cancel()
+            self.close_code = ws.close_code
+
+
+async def run_barge(line, *, dialogue=None, tts_log=None, **kw):
+    async with serve(line.handler, "127.0.0.1", 0, process_request=line.check) as server:
+        url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/events"
+        heard = []
+
+        async def stt(audio):
+            heard.append(audio)
+            return "hallo welt"
+
+        async def tts(text):
+            if tts_log is not None:
+                tts_log.append(text)
+            return wav(0.1)
+
+        rec = ListRecorder()
+        session = tcall.CallSession(
+            offer={"call_id": "1764.7", "did": "+49301", "caller": "+49170"},
+            ws_factory=tcall.make_ws_factory(url, "tok", None),
+            dialogue=dialogue or tcall.EchoDialogue(),
+            synthesize=tts,
+            transcribe=stt,
+            recorder=rec,
+            vad=AmplitudeVad(),
+            **kw,
+        )
+        reason = await asyncio.wait_for(session.run(), 10)
+        await asyncio.sleep(0.05)
+        return reason, session, heard, rec
+
+
+def seconds(wav_bytes: bytes) -> float:
+    with wave.open(io.BytesIO(wav_bytes)) as w:
+        return w.getnframes() / w.getframerate()
+
+
+async def test_caller_speaking_over_the_answer_stops_it_and_becomes_the_next_turn():
+    line = BargeLine()
+    reason, session, heard, rec = await run_barge(line, barge_in=True, max_turns=2)
+    assert reason == "max_turns"
+    assert session.barge_ins == 1 and line.flushes == 1  # the unplayed rest was dropped at the gateway
+    assert [t.cut for t in session.timings] == [True, False]
+    assert ("renfield", "Sie sagten: hallo welt …") in rec.events  # the transcript shows it was cut
+    # what the caller said over the answer is the second turn, from its start (the speech before the
+    # barge-in fired comes along)
+    assert len(heard) == 2 and seconds(heard[1]) >= 0.5
+
+
+async def test_without_barge_in_the_answer_plays_to_the_end():
+    line = BargeLine()
+    _, session, _, rec = await run_barge(line, barge_in=False, max_turns=2)
+    assert session.barge_ins == 0 and line.flushes == 0
+    assert not any(t.cut for t in session.timings)
+    assert ("renfield", "Sie sagten: hallo welt") in rec.events
+
+
+async def test_the_greeting_is_never_cut_short():
+    """The AI notice (EU AI Act Art. 50) is heard in full, even when the caller talks over it."""
+    line = BargeLine(during_greeting=True, hang_up_after=1)
+    _, session, _, _ = await run_barge(line, barge_in=True)
+    assert session.barge_ins == 0 and line.flushes == 0
+
+
+class FinishingDialogue(tcall.Dialogue):
+    def __init__(self):
+        self.texts = []
+
+    def greeting(self):
+        return tcall.Reply("Hallo, hier ist Renfield, ein KI-Assistent.")
+
+    async def respond(self, text, speak=None):
+        self.texts.append(text)
+        return tcall.Reply("Danke, auf Wiederhören.", done=True)
+
+
+async def test_a_cut_goodbye_hears_the_caller_out_before_hanging_up():
+    line = BargeLine()
+    d = FinishingDialogue()
+    reason, session, _, _ = await run_barge(line, dialogue=d, barge_in=True)
+    assert reason == "done"
+    assert session.barge_ins == 1
+    assert d.texts == ["hallo welt", "hallo welt"]  # the words over the goodbye still got an answer
+
+
+class TwoSentenceDialogue(tcall.Dialogue):
+    def greeting(self):
+        return tcall.Reply("Hallo, hier ist Renfield, ein KI-Assistent.")
+
+    async def respond(self, text, speak=None):
+        await speak("Erster Satz der Antwort.")
+        await asyncio.sleep(0.3)
+        await speak("Zweiter Satz der Antwort.")
+        return tcall.Reply("Erster Satz der Antwort. Zweiter Satz der Antwort.", spoken=True)
+
+
+async def test_a_streamed_answer_drops_the_sentences_after_the_barge_in():
+    line = BargeLine()
+    said: list[str] = []
+    _, session, _, _ = await run_barge(
+        line, dialogue=TwoSentenceDialogue(), tts_log=said, barge_in=True, stream_reply=True, max_turns=2
+    )
+    assert session.barge_ins == 1 and line.flushes == 1
+    assert session.timings[0].cut
+    assert said.count("Erster Satz der Antwort.") >= 1
+    # the second sentence of the cut answer is never synthesized; later answers may say it again
+    first_cut = said.index("Erster Satz der Antwort.")
+    assert said[first_cut + 1] != "Zweiter Satz der Antwort."
+
+
+async def test_barge_in_counts_in_the_summary_log(caplog):
+    from loguru import logger
+
+    lines: list[str] = []
+    sink = logger.add(lines.append, format="{message}")
+    try:
+        await run_barge(BargeLine(), barge_in=True, max_turns=2)
+    finally:
+        logger.remove(sink)
+    assert any("1 barge-ins" in m for m in lines)
+    assert any("cut by the caller" in m for m in lines)
+    assert any("spoke over the answer" in m for m in lines)

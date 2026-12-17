@@ -785,6 +785,32 @@ class TestWebSocketAuthentication:
             settings.auth_enabled = original
         assert result is None
 
+    @pytest.mark.asyncio
+    async def test_authenticate_websocket_rejects_when_revocation_store_unreachable(self):
+        """#1797: an unverifiable token opens no WS (fail closed) and the check does
+        not crash the handshake; the client reconnects once Redis is back."""
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        from services.auth_service import create_access_token
+        from services.token_blacklist import RevocationCheckUnavailable
+        from services.websocket_auth import authenticate_websocket
+        from utils.config import settings
+
+        tok = create_access_token({"sub": "7"}, token_epoch=0)
+        fake_user = MagicMock(id=7, is_active=True, must_change_password=False, token_epoch=0)
+        ws = MagicMock(); ws.headers = {}
+        original = settings.auth_enabled
+        settings.auth_enabled = True
+        try:
+            with patch("services.auth_service.get_user_by_id", new=AsyncMock(return_value=fake_user)), \
+                 patch("services.database.AsyncSessionLocal", new=_fake_session_local()), \
+                 patch("services.token_blacklist.token_blacklist.is_blacklisted",
+                       new=AsyncMock(side_effect=RevocationCheckUnavailable("redis down"))):
+                result = await authenticate_websocket(ws, token=tok)
+        finally:
+            settings.auth_enabled = original
+        assert result is None
+
     @pytest.mark.unit
     @pytest.mark.asyncio
     async def test_authenticate_websocket_jwt_rejects_unknown_user(self):

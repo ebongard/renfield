@@ -903,6 +903,8 @@
     "permissions": "Autorizzazioni",
     "selected": "{{count}} selezionati",
     "selectAll": "Seleziona tutto",
+    "pluginCategory": "Estensione «{{plugin}}»",
+    "pluginCategoryDescription": "Autorizzazioni di questa estensione",
     "clear": "Pulisci",
     "systemRole": "Ruolo di sistema",
     "systemRoleInfo": "Questo è un ruolo di sistema. Puoi modificarne le autorizzazioni ma non rinominarlo o eliminarlo.",
@@ -1180,7 +1182,7 @@
       "satellite": "Satellite",
       "selectSatellite": "Seleziona satellite…",
       "label": "Etichetta",
-      "labelPlaceholder": "es. eduard-iphone",
+      "labelPlaceholder": "es. konrad-iphone",
       "startPairing": "Avvia accoppiamento",
       "waiting": "In attesa del telefono…",
       "instructions": "Sul telefono: Impostazioni → Bluetooth → tocca “Renfield {{room}}”.",
@@ -1478,7 +1480,8 @@
       "savedAsNote": "Salvato come nota",
       "empty": "Nessuna notifica",
       "failed": "Impossibile caricare le notifiche",
-      "openCall": "Vedi chiamata"
+      "openCall": "Vedi chiamata",
+      "openDeadlines": "Vedi tutte le scadenze"
     }
   },
   "errors": {
@@ -1491,6 +1494,17 @@
     "validationError": "Errore di validazione",
     "couldNotProcess": "Spiacente, si è verificato un errore nell'elaborazione della tua richiesta.",
     "connectionInterrupted": "La connessione si è interrotta durante la risposta. Riprova."
+  },
+  "plugins": {
+    "loading": "Caricamento della pagina",
+    "loadFailedTitle": "Impossibile caricare la pagina",
+    "loadFailedBody": "Questa pagina proviene da un'estensione e al momento non è raggiungibile. Riprova tra poco.",
+    "retry": "Riprova",
+    "incompatibleTitle": "Estensione non compatibile",
+    "incompatibleBody": "L'estensione «{{plugin}}» è stata creata per la versione {{pluginApiVersion}} dell'interfaccia; questa interfaccia offre la versione {{hostApiVersion}}. La pagina quindi non viene caricata.",
+    "reloadTitle": "Ricaricamento necessario",
+    "reloadBody": "Una parte dell'interfaccia non è stata caricata – di solito perché Renfield è stato aggiornato mentre questa scheda era aperta. Ricarica l'interfaccia per aprire la pagina.",
+    "reload": "Ricarica l'interfaccia"
   },
   "errorBoundary": {
     "title": "Qualcosa è andato storto",
@@ -1699,6 +1713,7 @@
     "title": "Scadenze",
     "subtitle": "Prossimi obblighi dai tuoi documenti",
     "loadError": "Impossibile caricare le scadenze.",
+    "pluginLoadError": "Impossibile caricare le scadenze delle estensioni.",
     "confirmError": "Impossibile salvare la conferma.",
     "exportIcs": "Esporta (.ics)",
     "calendarSyncLabel": "Sincronizzazione calendario:",
@@ -1812,6 +1827,39 @@
         "undecidableMore": "{{pairs}} e altre {{count}}",
         "undecidable_one": "Questo gruppo contiene una coppia che potrebbe essere due cose diverse. Decidila prima: {{pairs}}",
         "undecidable_other": "Questo gruppo contiene {{count}} coppie che potrebbero essere cose diverse. Decidile prima: {{pairs}}"
+      }
+    },
+    "descriptionProposals": {
+      "sectionTitle": "Proposte di descrizione",
+      "intro": "Da una fonte privata: questi dati non sono ancora sull'entità condivisa. Li vedi solo tu finché non li approvi.",
+      "visibleTo": "Visibile a: {{tier}}",
+      "proposedText": "Descrizione proposta",
+      "edit": "Modifica",
+      "editLabel": "Modifica la descrizione di {{name}}",
+      "resetEdit": "Ripristina",
+      "proposedTypes": "Tipi proposti",
+      "typeOn": "{{type}} – verrà aggiunto",
+      "typeOff": "{{type}} – non verrà aggiunto",
+      "source": {
+        "turn": "da una conversazione",
+        "turnDated": "da una conversazione del {{date}}",
+        "document": "da un documento",
+        "documentTitled": "dal documento «{{title}}»"
+      },
+      "afterApproval": "Dopo l'approvazione, chiunque veda questa entità vede il testo.",
+      "afterApprovalTypes": "Dopo l'approvazione, chiunque veda questa entità vede i tipi.",
+      "reject": "Rifiuta",
+      "approve": "Approva",
+      "errors": {
+        "not_found": "Questa proposta non è più aperta.",
+        "description_present": "L'entità ha ormai una descrizione. Il testo non è stato applicato.",
+        "edit_not_allowed": "Questa entità non è solo tua. Puoi solo approvare il testo senza modifiche oppure rifiutarlo.",
+        "entity_gone": "L'entità non esiste più. La proposta è chiusa.",
+        "description_generic": "Questa descrizione non dice nulla sulla persona. Sii più preciso.",
+        "description_empty": "La descrizione è vuota.",
+        "description_too_long": "La descrizione è troppo lunga (al massimo 1000 caratteri).",
+        "nothing_to_apply": "Non è stato selezionato nulla da applicare.",
+        "generic": "Non è stato possibile applicare la proposta."
       }
     },
     "settingsTitle": "Cerchie e Membri",

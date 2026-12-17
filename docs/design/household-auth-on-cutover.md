@@ -1,7 +1,8 @@
 # Haushalt auf auth-on — Entwurf (BL-0400)
 
 **Backlog:** BL-0400 (BL-0139 darin aufgegangen) mit den eingebrachten Posten BL-0141 (Sichtbarkeit von Unterhaltungen), BL-0255 (Subsume mehrnutzerfähig), BL-0302/#876 (Spike, erledigt), BL-0305 (F-ID-2 Double-Login)
-**Status:** **Entscheidungen D-2 … D-10 getroffen 2026-09-21 (§13).** Die Mehrnutzerfähigkeit des Haushalts ist gewollt; dieser Entwurf plant den Weg. Bau der P0-Posten je PR nach Freigabe; Umschalten erst nach dem Runbook (§14) und der Abnahme (§11).
+**Status (2026-12-08): umgesetzt.** P0 gebaut (§14), Umschalten P3 am 2026-09-23 (`AUTH_ENABLED: "true"` in `k8s/configmap.yaml`), P4 Cookie am 2026-11-27 (`AUTH_COOKIE_ENABLED: "true"`). Offen: `MEMORY_SUBSUME_TO_KG` steht im Haushalt weiter auf `"false"` (§8.2); der Co-Referenz-Linker (P5, E-1) ist nicht gebaut. Invarianten: `.claude/rules/auth.md`, `.claude/rules/circles.md`.
+**Status (ursprünglich):** **Entscheidungen D-2 … D-10 getroffen 2026-09-21 (§13).** Die Mehrnutzerfähigkeit des Haushalts ist gewollt; dieser Entwurf plant den Weg. Bau der P0-Posten je PR nach Freigabe; Umschalten erst nach dem Runbook (§14) und der Abnahme (§11).
 **Datum:** 2026-09-21
 **Autor:** Claude Fable 5.1
 **Datengrundlage:** Code auf `main` `57306315`; Zählwerte der Haushalts-Datenbank vom 2026-09-21 (nur Aggregate, keine Inhalte), adversarisch nachgeprüft (zwei Reviews, Zitate gegen den Code). Die Zahlen bemessen den Umzug; sie begründen weder das Ob noch den Nutzen. Andere Instanzen können eine andere Verteilung haben und sind hier kein Argument.

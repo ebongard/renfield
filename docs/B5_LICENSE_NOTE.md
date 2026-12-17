@@ -1,5 +1,7 @@
 # B.5 License Note — XTTS-v2 / Coqui Public Model License 1.0.0
 
+> **As of 2026-12-08:** historical — the spike concluded **stay on Piper** ([`docs/B5_XTTS_EVAL.md`](B5_XTTS_EVAL.md)), so XTTS-v2 never shipped and the CPML scope question below never reached production.
+
 **Status:** Step 0 deliverable. **Exit (a) chosen 2026-05-07** — run the spike, narrow the swap-in's scope on win.
 **Date:** 2026-05-07.
 

@@ -85,7 +85,7 @@ class TestTheFlagIsTheContract:
 
         monkeypatch.setattr(sh, "_device_account_warned", False)
         monkeypatch.setattr(sh, "AsyncSessionLocal", _session_yielding(_Usr()))
-        cfg(auth=True, device="eduard")
+        cfg(auth=True, device="konrad")
         assert await sh._load_device_account() is None
 
     async def test_the_flagged_account_resolves(self, cfg, monkeypatch):

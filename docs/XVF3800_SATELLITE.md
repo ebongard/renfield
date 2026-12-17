@@ -2,6 +2,8 @@
 
 ## Status: Planung
 
+> **Stand 2026-12-08:** Ansatz A (XVF3800 per USB am Satelliten) ist umgesetzt — Erkennung und Aufnahme in `src/satellite/renfield_satellite/audio/capture.py` und `config.py`, LED in `hardware/led.py`, Provisioning in `src/satellite/provisioning/provision.yml`. Ansatz B (ESPHome/ESP32S3) ist nicht umgesetzt: es gibt weder `ESPHOME_SATELLITES_ENABLED` noch `config/esphome_satellites.yaml`.
+
 Dieses Dokument beschreibt zwei Integrationswege fuer das Seeed Studio ReSpeaker XMOS XVF3800
 4-Mic Array als Renfield-Satellite. Das Board gibt es in zwei Varianten:
 

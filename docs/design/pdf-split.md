@@ -2,7 +2,8 @@
 
 **Status:** PR1 (core auto-split) + PR2 (owner review flow) + PR3 (slow-lane
 split worker with VLM page transcription) implemented. Dark by default
-(`PDF_SPLIT_ENABLED=false`).
+(`PDF_SPLIT_ENABLED=false`). *(2026-12-08: on in the household, `k8s/configmap.yaml`, worker
+`k8s/pdf-split-worker.yaml`. Invariants: `.claude/rules/pdf-split.md`.)*
 
 Closes the "multi-document files" deferral in
 `docs/design/paperless-llm-metadata.md` (open question 3).
@@ -34,7 +35,7 @@ per-document facts.
 ### Insertion point: document-worker pre-stage
 
 All batch entry points (folder-ingest MCP push, email ingest,
-`internal.ingest_file`, meeting pipeline) converge on
+meeting pipeline) converge on
 `services/folder_ingest.py::ingest_document` → `DocumentTaskQueue` →
 `workers/document_processor_worker.py::_process_entry`. Detection runs there,
 **before Docling**, so one seam covers every entry point and the API pod never

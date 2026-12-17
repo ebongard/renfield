@@ -116,7 +116,7 @@ Der Unterschied ist gerichtet: einen **zusammengeführten** Knoten zu löschen z
 
 ### 3.8 Wo es sich überhaupt prüfen lässt
 
-`AUTH_ENABLED: "false"` macht auf dem Haushalt jeden Circle-Filter zum Leerstring (`kg_retrieval.py:246,487,193`; `graph_expansion.py:49,94`; `kg_graph_service.py:134,203,245`). Leck-Eigenschaften eines Linkers sind **nur auf der auth-on-Instanz oder in `.159`-Tests mit auth-on-Fixture** prüfbar — OV-8 des Entwurfs, im Code bestätigt. Der Haushalt hat weiterhin keinen Verbraucher; ein Linker ist zunächst ein Feature der auth-on-Instanz, dunkel im Haushalt.
+`AUTH_ENABLED: "false"` macht auf dem Haushalt jeden Circle-Filter zum Leerstring (`kg_retrieval.py:246,487,193`; `graph_expansion.py:49,94`; `kg_graph_service.py:134,203,245`). Leck-Eigenschaften eines Linkers sind **nur auf der auth-on-Instanz oder in the build box-Tests mit auth-on-Fixture** prüfbar — OV-8 des Entwurfs, im Code bestätigt. Der Haushalt hat weiterhin keinen Verbraucher; ein Linker ist zunächst ein Feature der auth-on-Instanz, dunkel im Haushalt.
 
 ## 4. Vergleichstabelle
 
@@ -170,5 +170,5 @@ Umriss des Linkers (Design, kein Bauauftrag):
 1. Dieses Dokument mergen; Entwurf §14.5 verweist hierher (dieser PR).
 2. PR #1301 deployen. Falls der Reconciler auf der auth-on-Instanz tatsächlich aus ist (E-6): einschalten. Dann die Review-Queue dort zwei Läufe beobachten: erwartet ist **mindestens das H-Paar** als `name_typo`-Vorschlag (0,9011 in der Trockenübung); die Paare von C und D nur, falls sie nach dem Embedding-Backfill ≥ 0,85 liegen — die Trockenübung fand sie nicht.
 3. Eigentümer entscheidet E-1 bis E-6 (Option-Picker, kein Freitext).
-4. Bei Go: Spezifikation aus §5 in ein Design-Dokument `docs/design/kg-coreference-linker.md` überführen (Schema, Tests auf `.159` mit auth-on-Fixture; Leck-Eigenschaftstest über **Knoten und Kanten**: ein Link darf weder einen Knoten noch eine Relation sichtbar machen, die der Filter ohne Link verbirgt — auch nicht als `same_as ?`), dann `/plan-eng-review`; der Art.-15-Report bekommt ein eigenes Sicherheits-Review.
+4. Bei Go: Spezifikation aus §5 in ein Design-Dokument `docs/design/kg-coreference-linker.md` überführen (Schema, Tests auf der Build-Box mit auth-on-Fixture; Leck-Eigenschaftstest über **Knoten und Kanten**: ein Link darf weder einen Knoten noch eine Relation sichtbar machen, die der Filter ohne Link verbirgt — auch nicht als `same_as ?`), dann `/plan-eng-review`; der Art.-15-Report bekommt ein eigenes Sicherheits-Review.
 5. Messung nach Rollout auf der auth-on-Instanz: Anzahl verlinkter Personen, Anteil der Art.-15-Abfragen, die vollständig sind (13/13 Zeilen für die gemessene Person).

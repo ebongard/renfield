@@ -395,6 +395,29 @@ HOOK_EVENTS: frozenset[str] = frozenset({
     # Platform default (no handler) is a no-op — proceeds to
     # ``pre_mcp_call`` and the MCP call as before.
     "verify_tool_call",
+    # Obligations (deadlines) a plugin contributes that do not belong to a
+    # document (#1748). PULL hook, asked per user by
+    # services/obligation_plugin_sources.PluginObligationCollector — never via
+    # run_hooks (each handler gets its own timeout). Register with
+    # `register_obligation_source(source, handler)` from that module: a handler
+    # speaks for exactly one source (the plugin's id, `[a-z][a-z0-9_-]{0,31}`).
+    # `register_hook` RAISES for this event (`_DEDICATED_REGISTRATION` below) —
+    # a handler without a source would never be asked, yet switch every
+    # consumer on.
+    # Kwargs: `user_id: int`, `today: date`. A handler returns a list of dicts
+    # `{"key": str, "due": date | "YYYY-MM-DD", "title": str, "detail": str}`
+    # (detail optional) — that user's COMPLETE open set from this plugin — or
+    # None/[] for nothing open. On its own failure it must RAISE: an empty
+    # answer makes the core forget that source's reminder ledger. Nothing is
+    # stored: an item no longer returned is gone. `key` is the plugin's stable identity of the obligation
+    # (`[A-Za-z0-9._:-]{1,128}`); reminders fire once per
+    # (source, key, user, milestone). Title/detail are plain text and are
+    # shown to `user_id` only. A handler that raises or takes longer than
+    # HOOK_TIMEOUT_SECONDS is skipped and logged; a malformed item is dropped.
+    # Consumers: deadline notifier, weekly digest, agenda route, .ics export.
+    # NOT the calendar auto-push (its ledger is keyed on fact ids). Platform
+    # default (no handler): nothing changes anywhere.
+    "collect_obligations",
     # ---------- Turn privacy (services/turn_privacy.py) ----------
     # Declared ahead of their call sites; with TURN_PRIVACY_ENABLED=false
     # neither event is ever fired.
@@ -448,6 +471,17 @@ _hook_priorities: dict[tuple[str, int], int] = {}
 # and a stale "local" mark is the fail-OPEN direction for a privacy filter.
 _hook_local_only: dict[tuple[str, int], HookFn] = {}
 
+# Events with a registration function of their own, which records something
+# register_hook cannot (the source a handler speaks for). A handler registered
+# past it would count as "a plugin is there" without ever being asked, so
+# register_hook refuses these events and names the function to use. The value
+# is only that name: this module imports nothing from the services.
+_DEDICATED_REGISTRATION: dict[str, str] = {
+    "collect_obligations": "services.obligation_plugin_sources.register_obligation_source",
+}
+
+_clear_callbacks: list[Callable[[], None]] = []
+
 
 def register_hook(
     event: str, fn: HookFn, *, priority: int = 0, local_only: bool = False,
@@ -469,6 +503,17 @@ def register_hook(
     """
     if event not in HOOK_EVENTS:
         raise ValueError(f"Unknown hook event {event!r}. Valid: {sorted(HOOK_EVENTS)}")
+    if event in _DEDICATED_REGISTRATION:
+        raise ValueError(
+            f"Hook event {event!r} is not registered with register_hook: "
+            f"use {_DEDICATED_REGISTRATION[event]}"
+        )
+    _append_hook(event, fn, priority, local_only)
+
+
+def _append_hook(
+    event: str, fn: HookFn, priority: int = 0, local_only: bool = False,
+) -> None:
     _hooks[event].append(fn)
     if priority:
         _hook_priorities[(event, id(fn))] = priority
@@ -478,6 +523,21 @@ def register_hook(
         # A re-registration without the mark must not inherit an old one.
         _hook_local_only.pop((event, id(fn)), None)
     logger.debug(f"Hook registered: {event} → {getattr(fn, '__qualname__', repr(fn))}")
+
+
+def _register_dedicated_hook(event: str, fn: HookFn) -> None:
+    """Entry for the registration function named in ``_DEDICATED_REGISTRATION``
+    — the only caller. Everybody else gets the refusal of ``register_hook``."""
+    if event not in _DEDICATED_REGISTRATION:
+        raise ValueError(f"Hook event {event!r} has no dedicated registration")
+    _append_hook(event, fn)
+
+
+def on_clear_hooks(reset: Callable[[], None]) -> None:
+    """Have ``clear_hooks`` also call ``reset`` — for a module that keeps state
+    next to the registry (the source of each obligation handler)."""
+    if reset not in _clear_callbacks:
+        _clear_callbacks.append(reset)
 
 
 def is_local_only(event: str, fn: HookFn) -> bool:
@@ -589,3 +649,5 @@ def clear_hooks() -> None:
     _hooks.clear()
     _hook_priorities.clear()
     _hook_local_only.clear()
+    for reset in _clear_callbacks:
+        reset()

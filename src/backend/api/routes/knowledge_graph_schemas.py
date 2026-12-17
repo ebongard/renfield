@@ -234,6 +234,44 @@ class ApproveMergeRequest(BaseModel):
     winner_id: int | None = None
 
 
+# --- Description proposals (#1753) --------------------------------------------
+
+class DescriptionProposalEntity(BaseModel):
+    id: int
+    name: str
+    entity_type: str
+    circle_tier: int
+
+
+class DescriptionProposalSource(BaseModel):
+    kind: Literal["turn", "document"]
+    # False = the caller can no longer read the source; only the kind is shown.
+    readable: bool = False
+    title: str | None = None
+    date: str | None = None
+
+
+class DescriptionProposalResponse(BaseModel):
+    id: int
+    entity: DescriptionProposalEntity
+    proposed_description: str | None = None
+    proposed_types: list[str] = Field(default_factory=list)
+    source: DescriptionProposalSource
+    created_at: str
+    updated_at: str
+
+
+class DescriptionProposalsListResponse(BaseModel):
+    proposals: list[DescriptionProposalResponse]
+
+
+class ApproveDescriptionProposalRequest(BaseModel):
+    # Omitted = the proposed text as it stands; given = the owner's edited text.
+    description: str | None = Field(default=None, max_length=4000)
+    # Omitted = every proposed type; given = the subset to take over.
+    types: list[str] | None = Field(default=None, max_length=32)
+
+
 # --- Contact points (#1240) ---------------------------------------------------
 
 ContactPointKind = Literal["phone", "mobile", "fax"]

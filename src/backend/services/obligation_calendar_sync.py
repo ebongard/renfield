@@ -15,6 +15,13 @@ Design (mirrors the notifier/digest):
 - Per-user advisory lock so two passes don't double-create.
 - All-day events aren't supported by the MCP, so events are timed at
   ``obligation_calendar_event_hour``.
+- An AUTO-INGESTED document (watch folder, mailbox -- ``obligation_bundles``)
+  gets ONE event, for its earliest open deadline in the window, instead of one
+  per obligation (#1742): the event hangs on that obligation's ledger row; once
+  it is confirmed or leaves the window, the next one takes over (its row is
+  created, the old one deleted like any stale row). The summary counts the
+  document's other open deadlines. A self-uploaded document is unchanged: one
+  event per obligation.
 - MCP failures are non-fatal: the op is skipped and retried next pass (a failed
   create writes no ledger row; a failed delete keeps the row), so the ledger
   never claims a calendar state that didn't happen. A delete that reports the
@@ -52,6 +59,7 @@ from models.database import (
     ObligationCalendarEvent,
 )
 from services.kg_reconciler_service import _resolve_lock_engine
+from services.obligation_bundles import AUTO_INGEST_PARAMS, AUTO_INGEST_SQL
 from utils.config import settings
 from utils.log_safety import error_text_without_content, logged_content
 
@@ -78,11 +86,14 @@ class CalSyncReport:
     notes: list[str] = field(default_factory=list)
 
 
-def _summary(kind: str, amount: Any, currency: str | None, legal: bool) -> str:
+def _summary(kind: str, amount: Any, currency: str | None, legal: bool, more: int = 0) -> str:
     s = f"Frist: {kind}"
     if amount is not None:
         cur = (currency or "").strip()
         s += f" ({amount}{(' ' + cur) if cur else ''})"
+    if more:
+        # An auto-ingested document's one event: its other open deadlines.
+        s += f" (+{more} weitere {'Frist' if more == 1 else 'Fristen'} im Dokument)"
     if legal:
         s = "⚠ " + s
     return s
@@ -180,26 +191,42 @@ class ObligationCalendarSync:
         rows = (await self.db.execute(
             text(
                 "SELECT df.id, df.kind, df.obligation_date, df.legal_gate, "
-                "       df.amount_value, df.amount_currency, df.value "
+                "       df.amount_value, df.amount_currency, df.value, "
+                f"      df.document_id, {AUTO_INGEST_SQL} AS auto_ingest "
                 "FROM document_facts df JOIN atoms a ON a.atom_id = df.atom_id "
+                "JOIN documents d ON d.id = df.document_id "
                 "WHERE a.owner_user_id = :uid AND df.category = :ob "
                 "  AND df.obligation_date IS NOT NULL "
                 "  AND df.obligation_date >= :min_date AND df.obligation_date <= :max_date "
                 "  AND NOT EXISTS (SELECT 1 FROM obligation_acknowledgements oa "
                 "                  WHERE oa.document_fact_id = df.id AND oa.user_id = :uid "
-                "                    AND oa.milestone = :confirmed)"
+                "                    AND oa.milestone = :confirmed) "
+                "ORDER BY df.obligation_date ASC, df.id"
             ),
             {"uid": user_id, "ob": DOC_FACT_CATEGORY_OBLIGATION,
              "min_date": min_date, "max_date": max_date,
-             "confirmed": OBLIGATION_MILESTONE_CONFIRMED},
+             "confirmed": OBLIGATION_MILESTONE_CONFIRMED, **AUTO_INGEST_PARAMS},
         )).fetchall()
-        desired = {
-            int(r[0]): {
+        # An auto-ingested document: only its earliest open deadline (rows by
+        # date, then id) is desired; the others are counted on that event.
+        open_per_auto_doc: dict[int, int] = {}
+        for r in rows:
+            if r[8]:
+                open_per_auto_doc[int(r[7])] = open_per_auto_doc.get(int(r[7]), 0) + 1
+        desired: dict[int, dict[str, Any]] = {}
+        seen_auto: set[int] = set()
+        for r in rows:
+            more = 0
+            if r[8]:
+                doc_id = int(r[7])
+                if doc_id in seen_auto:
+                    continue
+                seen_auto.add(doc_id)
+                more = open_per_auto_doc[doc_id] - 1
+            desired[int(r[0])] = {
                 "kind": r[1], "date": r[2], "legal": bool(r[3]),
-                "amount": r[4], "currency": r[5], "value": r[6],
+                "amount": r[4], "currency": r[5], "value": r[6], "more": more,
             }
-            for r in rows
-        }
 
         ledger = {
             int(lr[1]) if lr[1] is not None else None: lr
@@ -233,7 +260,7 @@ class ObligationCalendarSync:
                 report.notes.append(f"op cap reached ({cap}); remaining deferred to next pass")
                 break
             try:
-                summary = _summary(ob["kind"], ob["amount"], ob["currency"], ob["legal"])
+                summary = _summary(ob["kind"], ob["amount"], ob["currency"], ob["legal"], ob["more"])
                 start, end = _event_times(ob["date"])
                 desc = str(ob["value"] or "")
                 row = ledger.get(fact_id)

@@ -2,10 +2,10 @@
 
 DOCS = [
     # 71
-    ("satzung_tv_angermund.pdf", "Satzung TV Angermund 04 e.V.",
-     """Satzung des Turnvereins Angermund 1904 e.V.
+    ("satzung_tv_lindental.pdf", "Satzung TV Lindental 04 e.V.",
+     """Satzung des Turnvereins Lindental 1904 e.V.
 
-§1 Name und Sitz: Der Verein führt den Namen Turnverein Angermund 1904 e.V. (kurz: TV Angermund 04). Sitz ist Düsseldorf-Angermund. Gründungsjahr: 1904.
+§1 Name und Sitz: Der Verein führt den Namen Turnverein Lindental 1904 e.V. (kurz: TV Lindental 04). Sitz ist Düsseldorf-Lindental. Gründungsjahr: 1904.
 
 §2 Zweck: Förderung des Sports, insbesondere Turnen, Leichtathletik, Volleyball, Badminton und Fitness. Jugendarbeit und Breitensport.
 
@@ -13,21 +13,21 @@ DOCS = [
 
 §4 Vorstand: 1. Vorsitzender, 2. Vorsitzender, Schatzmeister, Schriftführer. Wahl alle 2 Jahre auf der Jahreshauptversammlung.
 
-§5 Aktueller Vorstand (seit JHV 2024): 1. Vorsitzender: Michael Schröder, 2. Vorsitzende: Claudia Bauer, Schatzmeisterin: Lisa Kern, Schriftführer: Erik van den Berg
+§5 Aktueller Vorstand (seit JHV 2024): 1. Vorsitzender: Michael Schröder, 2. Vorsitzende: Claudia Bauer, Schatzmeisterin: Lisa Kern, Schriftführer: Erik Bergmann
 
 Eingetragen im Vereinsregister des Amtsgerichts Düsseldorf unter VR 4711.
 
 Letzte Satzungsänderung beschlossen auf der JHV am 22.03.2024."""),
 
     # 72
-    ("protokoll_jhv_2024.docx", "Protokoll JHV TV Angermund 2024",
+    ("protokoll_jhv_2024.docx", "Protokoll JHV TV Lindental 2024",
      """Protokoll der Jahreshauptversammlung 2024
-Turnverein Angermund 1904 e.V.
+Turnverein Lindental 1904 e.V.
 
 Datum: 22.03.2024, 19:00 Uhr
-Ort: Vereinsheim TV Angermund, Angermunder Straße 110
+Ort: Vereinsheim TV Lindental, Lindentaler Straße 110
 Anwesend: 67 stimmberechtigte Mitglieder (von 285 gesamt)
-Protokoll: Erik van den Berg (Schriftführer)
+Protokoll: Erik Bergmann (Schriftführer)
 
 TOP 1: Begrüßung durch den 1. Vorsitzenden Michael Schröder. Feststellung der Beschlussfähigkeit.
 
@@ -37,7 +37,7 @@ TOP 3: Kassenbericht 2023 durch Lisa Kern (Schatzmeisterin). Einnahmen: 39.800 E
 
 TOP 4: Entlastung des Vorstands: Einstimmig erteilt.
 
-TOP 5: Neuwahl Vorstand: Michael Schröder (1. Vorsitzender, wiedergewählt), Claudia Bauer (2. Vorsitzende, neu), Lisa Kern (Schatzmeisterin, wiedergewählt), Erik van den Berg (Schriftführer, neu)
+TOP 5: Neuwahl Vorstand: Michael Schröder (1. Vorsitzender, wiedergewählt), Claudia Bauer (2. Vorsitzende, neu), Lisa Kern (Schatzmeisterin, wiedergewählt), Erik Bergmann (Schriftführer, neu)
 
 TOP 6: Neue Beitragsordnung ab 2025: Erwachsene 120 Euro (bisher 108 Euro), Jugendliche 60 Euro (bisher 54 Euro). Beschlossen mit 52 Ja, 12 Nein, 3 Enthaltungen.
 
@@ -47,14 +47,14 @@ Ende: 21:15 Uhr"""),
 
     # 73
     ("protokoll_vorstandssitzung_2024_03.md", "Vorstandssitzung März 2024",
-     """## Protokoll Vorstandssitzung TV Angermund 04 e.V.
+     """## Protokoll Vorstandssitzung TV Lindental 04 e.V.
 **Datum:** 28.03.2024, 19:30 Uhr
 **Ort:** Vereinsheim
-**Anwesend:** Michael Schröder, Claudia Bauer, Lisa Kern, Erik van den Berg
+**Anwesend:** Michael Schröder, Claudia Bauer, Lisa Kern, Erik Bergmann
 
 ### TOP 1: Konstituierung neuer Vorstand
 - Aufgabenverteilung besprochen
-- Erik van den Berg übernimmt zusätzlich Website und Social Media
+- Erik Bergmann übernimmt zusätzlich Website und Social Media
 
 ### TOP 2: Planung Sommerfest 2024
 - Termin: 12.07.2024
@@ -75,10 +75,10 @@ Nächste Sitzung: 25.04.2024"""),
 
     # 74
     ("protokoll_vorstandssitzung_2024_09.md", "Vorstandssitzung September 2024",
-     """## Protokoll Vorstandssitzung TV Angermund 04 e.V.
+     """## Protokoll Vorstandssitzung TV Lindental 04 e.V.
 **Datum:** 19.09.2024, 19:30 Uhr
 **Ort:** Vereinsheim
-**Anwesend:** Michael Schröder, Claudia Bauer, Lisa Kern, Erik van den Berg
+**Anwesend:** Michael Schröder, Claudia Bauer, Lisa Kern, Erik Bergmann
 
 ### TOP 1: Rückblick Sommerfest
 - Sehr gut besucht (ca. 300 Gäste)
@@ -91,7 +91,7 @@ Nächste Sitzung: 25.04.2024"""),
 - Hallenbelegungsplan wird an Abteilungsleiter verteilt
 
 ### TOP 3: Stadtmeisterschaft Ergebnisse
-- TV Angermund 3. Platz gesamt
+- TV Lindental 3. Platz gesamt
 - Beste Einzelleistung: Markus Lehmann (Turnen, 2. Platz Sprung)
 - Ehrung auf JHV geplant
 
@@ -103,10 +103,10 @@ Nächste Sitzung: 17.10.2024"""),
 
     # 75
     ("protokoll_vorstandssitzung_2024_12.md", "Vorstandssitzung Dezember 2024",
-     """## Protokoll Vorstandssitzung TV Angermund 04 e.V.
+     """## Protokoll Vorstandssitzung TV Lindental 04 e.V.
 **Datum:** 12.12.2024, 19:30 Uhr
 **Ort:** Vereinsheim
-**Anwesend:** Michael Schröder, Claudia Bauer, Lisa Kern, Erik van den Berg
+**Anwesend:** Michael Schröder, Claudia Bauer, Lisa Kern, Erik Bergmann
 
 ### TOP 1: Jahresplanung 2025
 - JHV Termin: 21.03.2025
@@ -126,19 +126,19 @@ Nächste Sitzung: 17.10.2024"""),
 - Trainer: Jens Becker (Übungsleiterpauschale)
 
 ### TOP 4: Digitalisierung
-- Erik van den Berg stellt neues Mitgliederverwaltungssystem vor
+- Erik Bergmann stellt neues Mitgliederverwaltungssystem vor
 - Umstellung von Excel auf SEWOBE (Vereinssoftware)
 - Kosten: 240 Euro/Jahr
 
 Nächste Sitzung: 23.01.2025"""),
 
     # 76
-    ("mitgliederliste_2024.xlsx", "Mitgliederliste TV Angermund 2024",
-     """Mitgliederliste|TV Angermund 04 e.V.|Stand 01.01.2024
+    ("mitgliederliste_2024.xlsx", "Mitgliederliste TV Lindental 2024",
+     """Mitgliederliste|TV Lindental 04 e.V.|Stand 01.01.2024
 Nr|Name|Abteilung|Beitrittsdatum|Beitrag|Status
 1|Michael Schröder|Turnen|01.05.1998|120 Euro|Aktiv, 1. Vorsitzender
 2|Lisa Kern|Fitness|15.03.2005|120 Euro|Aktiv, Schatzmeisterin
-3|Erik van den Berg|Volleyball|01.09.2020|120 Euro|Aktiv, Schriftführer
+3|Erik Bergmann|Volleyball|01.09.2020|120 Euro|Aktiv, Schriftführer
 4|Claudia Bauer|Badminton|12.06.2012|120 Euro|Aktiv, 2. Vorsitzende
 5|Jens Becker|Turnen, Jugend|01.01.2015|120 Euro|Aktiv, Übungsleiter
 6|Markus Lehmann|Turnen|15.08.2010|120 Euro|Aktiv
@@ -153,8 +153,8 @@ Jugendliche (bis 18)|68
 Passive/Ehrenmitglieder|22"""),
 
     # 77
-    ("finanzbericht_2024.pdf", "Finanzbericht TV Angermund 2024",
-     """TV Angermund 04 e.V. - Finanzbericht 2024
+    ("finanzbericht_2024.pdf", "Finanzbericht TV Lindental 2024",
+     """TV Lindental 04 e.V. - Finanzbericht 2024
 Erstellt von: Lisa Kern, Schatzmeisterin
 
 Einnahmen:
@@ -185,8 +185,8 @@ Kontostand 31.12.2024: 18.750,00 Euro (Sparkasse Düsseldorf)
 Kassenprüfung: Durchgeführt am 10.01.2025 durch Herbert Lange und Brigitte Müller. Keine Beanstandungen."""),
 
     # 78
-    ("haushaltsplan_2025.xlsx", "Haushaltsplan TV Angermund 2025",
-     """Haushaltsplan 2025|TV Angermund 04 e.V.|Erstellt: Lisa Kern
+    ("haushaltsplan_2025.xlsx", "Haushaltsplan TV Lindental 2025",
+     """Haushaltsplan 2025|TV Lindental 04 e.V.|Erstellt: Lisa Kern
 Position|Plan 2025|Ist 2024|Differenz
 EINNAHMEN|||
 Mitgliedsbeiträge (285 x neue Sätze)|33.000|30.200|+2.800
@@ -215,7 +215,7 @@ Geplanter Überschuss|2.000|4.300|-2.300"""),
      """Sponsoringvertrag
 
 zwischen Sparkasse Düsseldorf, Berliner Allee 33, 40212 Düsseldorf (Sponsor)
-und TV Angermund 04 e.V., Angermunder Straße 110, 40489 Düsseldorf (Gesponsert)
+und TV Lindental 04 e.V., Lindentaler Straße 110, 40999 Düsseldorf (Gesponsert)
 
 Vertragslaufzeit: 01.01.2024 bis 31.12.2026 (3 Jahre)
 Jährlicher Sponsoringbetrag: 5.000 Euro, zahlbar jeweils zum 15.01.
@@ -237,8 +237,8 @@ Verein: Michael Schröder (1. Vorsitzender)"""),
     ("sponsorenvertrag_autohaus_mueller.docx", "Sponsoringvertrag Autohaus Müller",
      """Sponsoringvertrag
 
-zwischen Autohaus Müller GmbH, Angermunder Straße 55, 40489 Düsseldorf (Sponsor)
-und TV Angermund 04 e.V. (Gesponsert)
+zwischen Autohaus Müller GmbH, Lindentaler Straße 55, 40999 Düsseldorf (Sponsor)
+und TV Lindental 04 e.V. (Gesponsert)
 
 Vertragslaufzeit: 01.01.2024 bis 31.12.2024 (1 Jahr, verlängerbar)
 Jährlicher Sponsoringbetrag: 2.000 Euro
@@ -261,7 +261,7 @@ Unterzeichnet am 08.01.2024"""),
 
 An: Sportamt der Landeshauptstadt Düsseldorf, Burgplatz 1, 40213 Düsseldorf
 
-Antragsteller: TV Angermund 04 e.V., Angermunder Straße 110, 40489 Düsseldorf
+Antragsteller: TV Lindental 04 e.V., Lindentaler Straße 110, 40999 Düsseldorf
 Vereinsregister: VR 4711, Amtsgericht Düsseldorf
 Gemeinnützigkeit: Anerkannt (Finanzamt Düsseldorf-Nord, letzte Prüfung 2022)
 
@@ -287,7 +287,7 @@ Sportamt - Abteilung Sportförderung
 
 Förderbescheid
 
-An: TV Angermund 04 e.V., z.Hd. Michael Schröder, Angermunder Straße 110, 40489 Düsseldorf
+An: TV Lindental 04 e.V., z.Hd. Michael Schröder, Lindentaler Straße 110, 40999 Düsseldorf
 
 Aktenzeichen: Sport-Förd-2024-0847
 Datum: 15.06.2024
@@ -311,9 +311,9 @@ Sabine Richter, Abteilungsleiterin Sportförderung"""),
 
     # 83
     ("email_schroeder_hallenzeiten.txt", "Email Michael Schröder Hallenzeiten",
-     """Von: Michael Schröder <m.schroeder@tv-angermund.de>
-An: Erik van den Berg <e.vandenberg@tv-angermund.de>
-CC: Claudia Bauer <c.bauer@tv-angermund.de>
+     """Von: Michael Schröder <m.schroeder@tv-lindental.de>
+An: Erik Bergmann <e.bergmann@tv-lindental.de>
+CC: Claudia Bauer <c.bauer@tv-lindental.de>
 Datum: 05.09.2024, 20:15
 Betreff: Neue Hallenzeiten ab Oktober
 
@@ -336,8 +336,8 @@ Michael"""),
 
     # 84
     ("email_kern_beitraege.txt", "Email Lisa Kern Beitragsrückstand",
-     """Von: Lisa Kern <l.kern@tv-angermund.de>
-An: Vorstand <vorstand@tv-angermund.de>
+     """Von: Lisa Kern <l.kern@tv-lindental.de>
+An: Vorstand <vorstand@tv-lindental.de>
 Datum: 15.10.2024, 18:30
 Betreff: Beitragsrückstände - 12 Mitglieder mahnen
 
@@ -361,8 +361,8 @@ Schatzmeisterin"""),
     # 85
     ("email_sportamt_foerderung.txt", "Email Sportamt Verwendungsnachweis",
      """Von: Sabine Richter <s.richter@duesseldorf.de>
-An: Michael Schröder <m.schroeder@tv-angermund.de>
-CC: Lisa Kern <l.kern@tv-angermund.de>
+An: Michael Schröder <m.schroeder@tv-lindental.de>
+CC: Lisa Kern <l.kern@tv-lindental.de>
 Datum: 10.01.2025, 10:00
 Betreff: Erinnerung Verwendungsnachweis Förderung 2024
 
@@ -388,10 +388,10 @@ Sportamt Düsseldorf"""),
 
     # 86
     ("sommerfest_2024_planung.html", "Sommerfest 2024 Planung",
-     """TV Angermund 04 e.V. - Sommerfest 2024
+     """TV Lindental 04 e.V. - Sommerfest 2024
 
 Datum: Freitag, 12. Juli 2024, 15:00 bis 22:00 Uhr
-Ort: Sportplatz und Vereinsheim, Angermunder Straße 110
+Ort: Sportplatz und Vereinsheim, Lindentaler Straße 110
 
 Programm:
 15:00 - Eröffnung durch Michael Schröder (1. Vorsitzender)
@@ -400,7 +400,7 @@ Programm:
 17:00 - Vorführung Turnen-Jugend (Trainer: Jens Becker)
 18:00 - Ehrungen langjährige Mitglieder (25 Jahre: Heike Braun, 40 Jahre: Dieter Scholz)
 18:30 - Grillbuffet (Bratwurst, Steaks, vegetarisch)
-19:00 - Livemusik: Die Angermunder (lokale Coverband)
+19:00 - Livemusik: Die Lindentaler (lokale Coverband)
 21:00 - Tombola (Hauptpreis: Wellness-Wochenende, gesponsert von Sparkasse Düsseldorf)
 22:00 - Ende
 
@@ -415,7 +415,7 @@ Budget: 3.000 Euro (aus Vereinskasse). Getränke auf Kommission."""),
 
     # 87
     ("sommerfest_2024_abrechnung.xlsx", "Abrechnung Sommerfest 2024",
-     """Abrechnung Sommerfest 2024|TV Angermund 04 e.V.
+     """Abrechnung Sommerfest 2024|TV Lindental 04 e.V.
 Erstellt von|Lisa Kern|Datum: 20.07.2024
 
 EINNAHMEN||
@@ -430,7 +430,7 @@ Grillgut und Zutaten|680,00 Euro
 Getränke-Einkauf|520,00 Euro
 Hüpfburg Miete|280,00 Euro
 Tombola-Preise|350,00 Euro
-Liveband Die Angermunder|500,00 Euro
+Liveband Die Lindentaler|500,00 Euro
 Deko und Material|180,00 Euro
 GEMA-Gebühr|120,00 Euro
 Sonstiges (Strom, Reinigung)|170,00 Euro
@@ -442,11 +442,11 @@ Besucher geschätzt|ca. 300"""),
 
     # 88
     ("trainingsplan_jugend_2024.docx", "Trainingsplan Jugendabteilung 2024",
-     """TV Angermund 04 e.V. - Trainingsplan Jugendabteilung 2024/2025
+     """TV Lindental 04 e.V. - Trainingsplan Jugendabteilung 2024/2025
 Erstellt von: Jens Becker (Jugendtrainer / Übungsleiter)
 
 Trainingszeiten:
-Montag 18:00-20:00: Turnen Jugend U14/U16 (Halle Angermund)
+Montag 18:00-20:00: Turnen Jugend U14/U16 (Halle Lindental)
 Donnerstag 17:00-19:00: Leichtathletik Jugend (Sportplatz, bei Regen Halle)
 
 Trainer: Jens Becker (Haupttrainer, Lizenz C Turnen, B Breitensport)
@@ -471,13 +471,13 @@ Wettkampfplanung 2024/2025:
 - Mai 2025: Jugend-Trainingscamp (geplant, 5 Tage)"""),
 
     # 89
-    ("vereinsregister_auszug.pdf", "Vereinsregisterauszug TV Angermund",
+    ("vereinsregister_auszug.pdf", "Vereinsregisterauszug TV Lindental",
      """Amtsgericht Düsseldorf - Vereinsregister
 
 Auszug aus dem Vereinsregister
 
 Registernummer: VR 4711
-Vereinsname: Turnverein Angermund 1904 e.V.
+Vereinsname: Turnverein Lindental 1904 e.V.
 Sitz: Düsseldorf
 
 Eintragungen:
@@ -491,18 +491,18 @@ Vorstand (§26 BGB): Vertretungsberechtigt sind jeweils zwei Vorstandsmitglieder
 1. Vorsitzender: Michael Schröder (seit 22.03.2024)
 2. Vorsitzende: Claudia Bauer (seit 22.03.2024)
 Schatzmeisterin: Lisa Kern (seit 22.03.2022)
-Schriftführer: Erik van den Berg (seit 22.03.2024)
+Schriftführer: Erik Bergmann (seit 22.03.2024)
 
 Auszugsdatum: 10.06.2024
 Gebühr: 20,00 Euro"""),
 
     # 90
-    ("datenschutzerklaerung_verein.html", "DSGVO-Datenschutzerklärung TV Angermund",
-     """Datenschutzerklärung - TV Angermund 04 e.V.
+    ("datenschutzerklaerung_verein.html", "DSGVO-Datenschutzerklärung TV Lindental",
+     """Datenschutzerklärung - TV Lindental 04 e.V.
 
 Stand: 01.01.2024
 
-1. Verantwortlicher: TV Angermund 04 e.V., Angermunder Straße 110, 40489 Düsseldorf, vertreten durch Michael Schröder (1. Vorsitzender), Email: datenschutz@tv-angermund.de
+1. Verantwortlicher: TV Lindental 04 e.V., Lindentaler Straße 110, 40999 Düsseldorf, vertreten durch Michael Schröder (1. Vorsitzender), Email: datenschutz@tv-lindental.de
 
 2. Erhobene Daten: Name, Adresse, Geburtsdatum, Telefon, Email, Bankverbindung (für Beitragseinzug), Abteilungszugehörigkeit, Trainingsgruppe
 
@@ -514,7 +514,7 @@ Stand: 01.01.2024
 
 6. Betroffenenrechte: Auskunft, Berichtigung, Löschung, Einschränkung, Datenportabilität, Widerspruch
 
-7. Datenschutzbeauftragter: Erik van den Berg, datenschutz@tv-angermund.de
+7. Datenschutzbeauftragter: Erik Bergmann, datenschutz@tv-lindental.de
 
 Erstellt mit Unterstützung des Landessportbundes NRW."""),
 
@@ -541,12 +541,12 @@ Boden, Sprung, Reck (männlich) / Stufenbarren (weiblich), Schwebebalken (weibli
 - Meldegebühr: 8 Euro pro Starter
 - Meldung an: turnen@stadtsportverband-duesseldorf.de
 
-### TV Angermund Meldungen
+### TV Lindental Meldungen
 - U14: Laura Weber, Tim Braun, Sophia Müller
 - U16: Markus Lehmann, Jonas Kern, Anna Schmidt
 - Erwachsene: keine Meldung
 
-Betreuer: Jens Becker, Kontakt: j.becker@tv-angermund.de"""),
+Betreuer: Jens Becker, Kontakt: j.becker@tv-lindental.de"""),
 
     # 92
     ("ergebnisse_stadtmeisterschaft_2024.md", "Ergebnisse Stadtmeisterschaft 2024",
@@ -556,10 +556,10 @@ Betreuer: Jens Becker, Kontakt: j.becker@tv-angermund.de"""),
 ### Mannschaftswertung (Gesamtergebnis alle Altersklassen)
 1. Platz: TSG Benrath (287,5 Punkte)
 2. Platz: Düsseldorfer TG (279,3 Punkte)
-3. Platz: **TV Angermund 04 e.V.** (271,8 Punkte)
+3. Platz: **TV Lindental 04 e.V.** (271,8 Punkte)
 4. Platz: TuS Gerresheim (265,1 Punkte)
 
-### Beste Einzelleistungen TV Angermund
+### Beste Einzelleistungen TV Lindental
 - **Markus Lehmann** (U16): 2. Platz Sprung (14,2 Punkte), 4. Platz Boden
 - Jonas Kern (U16): 5. Platz Mehrkampf
 - Laura Weber (U14): 6. Platz Schwebebalken
@@ -574,7 +574,7 @@ Nächster Wettkampf: Bezirksmeisterschaft Ratingen, 12.10.2024"""),
      """Landessportbund Nordrhein-Westfalen e.V.
 Sportversicherung - Versicherungsbestätigung 2024
 
-Versicherter Verein: TV Angermund 04 e.V.
+Versicherter Verein: TV Lindental 04 e.V.
 Vereinsnummer LSB: NRW-04-DUS-4711
 Mitgliederzahl (Basis): 285
 
@@ -601,9 +601,9 @@ Schadensmeldung: schaden@lsb-nrw.de oder Tel. 0203-7381-0"""),
      """Hallennutzungsvertrag
 
 zwischen der Landeshauptstadt Düsseldorf, vertreten durch das Sportamt (Vermieter)
-und TV Angermund 04 e.V. (Nutzer)
+und TV Lindental 04 e.V. (Nutzer)
 
-Objekt: Sporthalle Angermund, Am Sportpark 5, 40489 Düsseldorf
+Objekt: Sporthalle Lindental, Am Sportpark 5, 40999 Düsseldorf
 Nutzungsfläche: Sporthalle (680 qm) inkl. Umkleiden und Geräteraum
 
 Nutzungszeiten (ab 01.10.2024):
@@ -616,26 +616,26 @@ Nutzungszeiten (ab 01.10.2024):
 
 Nutzungsgebühr: 25 Euro/Stunde = ca. 1.000 Euro/Monat = 12.000 Euro/Jahr
 
-Schlüsselinhaber: Michael Schröder, Erik van den Berg, Jens Becker
+Schlüsselinhaber: Michael Schröder, Erik Bergmann, Jens Becker
 Haftung: Verein haftet für Schäden durch Vereinsmitglieder
 
 Vertragsbeginn: 01.10.2024
 Vertragslaufzeit: 2 Jahre, verlängerbar"""),
 
     # 95
-    ("jubilaeum_120_jahre_festschrift.html", "Festschrift 120 Jahre TV Angermund",
-     """TV Angermund 04 e.V. - 120 Jahre Turnsport in Angermund
+    ("jubilaeum_120_jahre_festschrift.html", "Festschrift 120 Jahre TV Lindental",
+     """TV Lindental 04 e.V. - 120 Jahre Turnsport in Lindental
 Festschrift zum Jubiläum 2024
 
 Vorwort von Michael Schröder, 1. Vorsitzender:
-Liebe Mitglieder und Freunde des TV Angermund, 120 Jahre Vereinsgeschichte sind ein Grund zum Feiern und zum Innehalten. Was 1904 mit einer Handvoll Turnbegeisterter begann, ist heute ein Sportverein mit 285 Mitgliedern in 5 Abteilungen.
+Liebe Mitglieder und Freunde des TV Lindental, 120 Jahre Vereinsgeschichte sind ein Grund zum Feiern und zum Innehalten. Was 1904 mit einer Handvoll Turnbegeisterter begann, ist heute ein Sportverein mit 285 Mitgliedern in 5 Abteilungen.
 
 Meilensteine:
-1904 - Gründung als Turnverein Angermund. 12 Gründungsmitglieder.
+1904 - Gründung als Turnverein Lindental. 12 Gründungsmitglieder.
 1920 - Erste Teilnahme an den Düsseldorfer Turnfestspielen
 1945 - Vereinsauflösung durch Besatzungsmacht
 1952 - Wiedergründung durch Heinrich Scholz und 28 Mitglieder
-1975 - Bau des Vereinsheims an der Angermunder Straße
+1975 - Bau des Vereinsheims an der Lindentaler Straße
 1990 - Erweiterung um Volleyball- und Badminton-Abteilung
 2004 - 100-jähriges Jubiläum mit Festwoche und 400 Gästen
 2020 - Corona-Pandemie: Outdoor-Training und Online-Fitness
@@ -646,21 +646,21 @@ Ehrenvorsitzende: Dieter Scholz (Enkel des Wiedergründers), Ehrenmitglied seit 
     # 96
     ("pressetext_stadtmeisterschaft.md", "Pressemitteilung Stadtmeisterschaft",
      """## Pressemitteilung
-### TV Angermund holt Bronze bei der Stadtmeisterschaft Turnen
+### TV Lindental holt Bronze bei der Stadtmeisterschaft Turnen
 
-**Düsseldorf, 16. September 2024** - Bei der diesjährigen Stadtmeisterschaft Turnen in der Arena Düsseldorf hat der TV Angermund 04 e.V. einen hervorragenden 3. Platz in der Mannschaftswertung erreicht.
+**Düsseldorf, 16. September 2024** - Bei der diesjährigen Stadtmeisterschaft Turnen in der Arena Düsseldorf hat der TV Lindental 04 e.V. einen hervorragenden 3. Platz in der Mannschaftswertung erreicht.
 
 Besonders herausragend war die Leistung von **Markus Lehmann** (U16), der am Sprung den 2. Platz errang und nur knapp den Titel verpasste. Trainer **Jens Becker** zeigte sich begeistert: \"Markus hat das Potenzial, bei den Bezirksmeisterschaften ganz vorne mitzumischen.\"
 
-Der TV Angermund 04 e.V. ist ein Breitensportverein mit 285 Mitgliedern und wurde 1904 gegründet. Die Jugendabteilung unter Leitung von Jens Becker umfasst aktuell 28 aktive Nachwuchssportler.
+Der TV Lindental 04 e.V. ist ein Breitensportverein mit 285 Mitgliedern und wurde 1904 gegründet. Die Jugendabteilung unter Leitung von Jens Becker umfasst aktuell 28 aktive Nachwuchssportler.
 
-**Kontakt:** Erik van den Berg (Pressewart), presse@tv-angermund.de
+**Kontakt:** Erik Bergmann (Pressewart), presse@tv-lindental.de
 **Fotos:** Auf Anfrage verfügbar"""),
 
     # 97
     ("email_schroeder_vereinsausflug.txt", "Email Michael Schröder Vereinsausflug",
-     """Von: Michael Schröder <m.schroeder@tv-angermund.de>
-An: Vorstand <vorstand@tv-angermund.de>
+     """Von: Michael Schröder <m.schroeder@tv-lindental.de>
+An: Vorstand <vorstand@tv-lindental.de>
 Datum: 28.12.2024, 11:00
 Betreff: Vereinsausflug 2025 planen
 
@@ -685,15 +685,15 @@ Michael"""),
     ("kooperationsvertrag_schule.docx", "Kooperation Carl-Benz-Realschule",
      """Kooperationsvertrag
 
-zwischen TV Angermund 04 e.V. (Sportverein) und Carl-Benz-Realschule, Am Litzgraben 28, 40489 Düsseldorf (Schule)
+zwischen TV Lindental 04 e.V. (Sportverein) und Carl-Benz-Realschule, Am Litzgraben 28, 40999 Düsseldorf (Schule)
 
 Gegenstand: Durchführung einer Sport-AG (Turnen und Leichtathletik) im Rahmen des offenen Ganztags.
 
 Zeitraum: Schuljahr 2024/2025 (01.08.2024 bis 31.07.2025, verlängerbar)
 
-Trainingszeiten: Mittwoch 16:00-18:00 Uhr, Sporthalle Angermund
+Trainingszeiten: Mittwoch 16:00-18:00 Uhr, Sporthalle Lindental
 Teilnehmer: Schüler der Klassen 5-8, max. 20 Teilnehmer
-Trainer: Jens Becker (TV Angermund, Lizenz C Turnen, Führungszeugnis vorliegend)
+Trainer: Jens Becker (TV Lindental, Lizenz C Turnen, Führungszeugnis vorliegend)
 
 Leistungen des Vereins:
 - Qualifizierter Übungsleiter
@@ -713,7 +713,7 @@ Unterschrieben: Michael Schröder (Verein), Gabriele Fischer (Schulleiterin)""")
     ("uebungsleiter_vertrag_becker.pdf", "Übungsleiterpauschale Jens Becker",
      """Vereinbarung über eine Übungsleiterpauschale
 
-zwischen TV Angermund 04 e.V. (Verein) und Jens Becker, Ratinger Weg 12, 40489 Düsseldorf (Übungsleiter)
+zwischen TV Lindental 04 e.V. (Verein) und Jens Becker, Ratinger Weg 12, 40999 Düsseldorf (Übungsleiter)
 
 Tätigkeit: Trainer der Jugendabteilung (Turnen und Leichtathletik)
 Zeitumfang: ca. 8 Stunden pro Woche (2 Trainingseinheiten à 2h + Vorbereitung + Wettkämpfe)
@@ -733,10 +733,10 @@ Unterschrieben am 15.12.2023: Michael Schröder (1. Vorsitzender), Jens Becker""
 
     # 100
     ("abteilungsleiter_treffen_2024.md", "Abteilungsleiter-Treffen Dezember 2024",
-     """## Abteilungsleiter-Treffen TV Angermund 04 e.V.
+     """## Abteilungsleiter-Treffen TV Lindental 04 e.V.
 **Datum:** 05.12.2024, 19:00 Uhr
 **Ort:** Vereinsheim
-**Anwesend:** Michael Schröder (Vorstand), Erik van den Berg (Vorstand), Jens Becker (Turnen), Heike Braun (Volleyball), Claudia Bauer (Badminton), Sandra Voss (Fitness), Thomas Schmidt (Leichtathletik)
+**Anwesend:** Michael Schröder (Vorstand), Erik Bergmann (Vorstand), Jens Becker (Turnen), Heike Braun (Volleyball), Claudia Bauer (Badminton), Sandra Voss (Fitness), Thomas Schmidt (Leichtathletik)
 
 ### Thema: Hallen- und Platzverteilung 2025
 

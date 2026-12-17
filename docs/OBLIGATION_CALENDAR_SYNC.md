@@ -28,9 +28,20 @@ pod today (see the checklist).
 - **Owner-scoped.** Events are written to the obligation OWNER's calendar via the
   Calendar MCP (`mcp.calendar.{create,update,delete}_event`); the MCP enforces
   per-calendar write access by `user_id`.
+- **MCP failures retry.** A failed MCP call is skipped and retried on the next
+  pass: a failed create writes NO ledger row (so the next pass creates again), a
+  failed delete KEEPS the row (so the next pass deletes again). A delete the MCP
+  answers with not-found counts as done (the user removed the event).
 - **Timed events.** All-day events are unsupported by the MCP, so each event is a
   30-min slot at `OBLIGATION_CALENDAR_EVENT_HOUR` (default 09:00, interpreted in
   the calendar backend's timezone — Europe/Berlin for the Google backend).
+- **One event per auto-ingested document** (#1742). A document from a watch folder
+  (`documents.source = folder_ingest`) or a mailbox (an `email_ingest_log` row with status `ingested` — not `duplicate` — for it
+  or its PDF-split parent) gets ONE event, for its earliest open deadline in the
+  window, titled `Frist: <kind> (+N weitere Fristen im Dokument)`. The event sits on
+  that obligation's ledger row; once it is confirmed or leaves the window the next
+  deadline takes over (new event, the old one deleted as stale). A self-uploaded
+  document keeps one event per obligation.
 
 ## Moving parts
 
@@ -114,7 +125,7 @@ xidra's config lives in the `x-ren` repository).
    `Recreate` and gated on the LLM endpoint, so pre-check it is healthy. The task
    is `run_at_boot`, so the first real pass runs immediately.
 5. **Verify:**
-   - `calendar` appears in `GET /api/mcp/servers` with its tools;
+   - `calendar` appears in `GET /api/mcp/status` with its tools;
    - „Fristen-Kalender-Sync" in `/admin/scheduled-tasks` shows a run that is no
      longer `skipped: … is off`;
    - a user opens `/wissen/fristen`, the „Kalender-Sync" selector lists their
@@ -144,6 +155,8 @@ runs synchronously), or leave the rows — they are inert while the sync is off.
 - **Timed, not all-day.** Events land at `OBLIGATION_CALENDAR_EVENT_HOUR`; the MCP
   has no all-day support. (The read-only `.ics` export at
   `/api/atoms/obligations/export.ics` IS all-day — different path.)
+- Obligations a plugin contributes (#1748, `docs/PLUGIN_UI.md`) are NOT pushed: the ledger maps a document fact to
+  its event. They are in the `.ics` export.
 - **A pref pointing at a now-unwritable calendar errors every pass** (logged); it
   never self-heals until the user changes the pref.
 

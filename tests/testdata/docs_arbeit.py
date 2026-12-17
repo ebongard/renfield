@@ -3,16 +3,16 @@
 DOCS = [
     # 1
     ("arbeitsvertrag_technova.pdf", "Arbeitsvertrag TechNova GmbH",
-     """Arbeitsvertrag zwischen TechNova GmbH, Musterstraße 42, 40210 Düsseldorf, vertreten durch die Geschäftsführung, und Erik van den Berg, Am Stirkenbend 20, 40489 Düsseldorf.
+     """Arbeitsvertrag zwischen TechNova GmbH, Musterstraße 42, 40210 Düsseldorf, vertreten durch die Geschäftsführung, und Erik Bergmann, Am Birkenhain 20, 40999 Düsseldorf.
 
 Beginn des Arbeitsverhältnisses: 01.03.2021. Position: Software Developer in der Abteilung Softwareentwicklung unter der Leitung von Dr. Sandra Meier. Das jährliche Bruttogehalt beträgt 72.000 Euro, zahlbar in 12 gleichen Monatsraten. Es gelten 30 Urlaubstage pro Kalenderjahr.
 
-Probezeit: 6 Monate. Kündigungsfrist: 3 Monate zum Quartalsende. Arbeitsort: Düsseldorf, mit Option auf Homeoffice nach Vereinbarung. Unterschrieben am 15.02.2021 von Dr. Sandra Meier (Abteilungsleiterin) und Erik van den Berg."""),
+Probezeit: 6 Monate. Kündigungsfrist: 3 Monate zum Quartalsende. Arbeitsort: Düsseldorf, mit Option auf Homeoffice nach Vereinbarung. Unterschrieben am 15.02.2021 von Dr. Sandra Meier (Abteilungsleiterin) und Erik Bergmann."""),
 
     # 2
     ("gehaltsabrechnung_2024_01.pdf", "Gehaltsabrechnung Januar 2024",
      """TechNova GmbH - Gehaltsabrechnung
-Mitarbeiter: Erik van den Berg, Personalnummer: TN-2021-0342
+Mitarbeiter: Erik Bergmann, Personalnummer: TN-2021-0342
 Abrechnungsmonat: Januar 2024
 
 Bruttogehalt: 6.000,00 Euro
@@ -32,7 +32,7 @@ Abteilung: Softwareentwicklung, Vorgesetzte: Dr. Sandra Meier"""),
     # 3
     ("gehaltsabrechnung_2024_06.pdf", "Gehaltsabrechnung Juni 2024",
      """TechNova GmbH - Gehaltsabrechnung
-Mitarbeiter: Erik van den Berg, Personalnummer: TN-2021-0342
+Mitarbeiter: Erik Bergmann, Personalnummer: TN-2021-0342
 Abrechnungsmonat: Juni 2024
 
 Bruttogehalt: 6.000,00 Euro
@@ -48,7 +48,7 @@ Resturlaub: 18 Tage von 30 Tagen"""),
     # 4
     ("gehaltsabrechnung_2024_12.pdf", "Gehaltsabrechnung Dezember 2024",
      """TechNova GmbH - Gehaltsabrechnung
-Mitarbeiter: Erik van den Berg, Personalnummer: TN-2021-0342
+Mitarbeiter: Erik Bergmann, Personalnummer: TN-2021-0342
 Abrechnungsmonat: Dezember 2024
 
 Bruttogehalt: 6.000,00 Euro
@@ -67,7 +67,7 @@ Jahresbrutto 2024: 81.000,00 Euro (inkl. Urlaubs- und Weihnachtsgeld)"""),
 Datum: 15.01.2024, 10:00-12:00 Uhr
 Ort: TechNova GmbH, Konferenzraum 3, Düsseldorf
 
-Teilnehmer: Dr. Sandra Meier (Projektleiterin), Erik van den Berg (Lead Developer), Thomas Krüger (Backend-Entwickler), Vertreter Cloudify Solutions AG (München): Stefan Brandl, Anna Hofmann
+Teilnehmer: Dr. Sandra Meier (Projektleiterin), Erik Bergmann (Lead Developer), Thomas Krüger (Backend-Entwickler), Vertreter Cloudify Solutions AG (München): Stefan Brandl, Anna Hofmann
 
 Projektziel: Migration der Legacy-Infrastruktur auf Cloud-native Architektur mit Kubernetes. Partnerschaft mit Cloudify Solutions AG für Hosting und Beratung. Budget: 450.000 Euro. Zeitraum: Q1-Q3 2024.
 
@@ -77,7 +77,7 @@ Meilensteine: Phase 1 (Q1) - Assessment und Planung. Phase 2 (Q2) - Migration de
     ("projekt_aurora_statusbericht_q3.docx", "Projekt Aurora - Statusbericht Q3 2024",
      """Projekt Aurora - Statusbericht Q3 2024
 Berichtszeitraum: Juli bis September 2024
-Erstellt von: Erik van den Berg
+Erstellt von: Erik Bergmann
 
 Status: Im Plan (Ampel: Grün)
 Budget: 387.000 Euro von 450.000 Euro verbraucht (86%)
@@ -97,7 +97,7 @@ Projektleitung: Dr. Sandra Meier
 
 Zusammenfassung: Das Projekt Aurora wurde erfolgreich abgeschlossen. Alle 18 Microservices wurden auf die Kubernetes-Infrastruktur bei Cloudify Solutions AG migriert. Das Go-Live erfolgte am 18.11.2024, zwei Wochen nach dem ursprünglichen Plan.
 
-Endbudget: 438.000 Euro von 450.000 Euro (97% Ausschöpfung). Kernteam: Dr. Sandra Meier, Erik van den Berg, Thomas Krüger, externe Berater von Cloudify Solutions AG.
+Endbudget: 438.000 Euro von 450.000 Euro (97% Ausschöpfung). Kernteam: Dr. Sandra Meier, Erik Bergmann, Thomas Krüger, externe Berater von Cloudify Solutions AG.
 
 Lessons Learned: Frühzeitige Einbindung des Ops-Teams war entscheidend. Container-Sizing erforderte mehrere Iterationen. Dokumentation der Legacy-Systeme war unzureichend.
 
@@ -106,7 +106,7 @@ Empfehlung: Wartungsvertrag mit Cloudify Solutions AG für 24/7-Support."""),
     # 8
     ("email_krueger_servermigration.txt", "Email Thomas Krüger Servermigration",
      """Von: Thomas Krüger <t.krueger@technova.de>
-An: Erik van den Berg <e.vandenberg@technova.de>
+An: Erik Bergmann <e.bergmann@technova.de>
 Datum: 15.05.2024, 14:22
 Betreff: Re: Servermigration am Wochenende
 
@@ -127,7 +127,7 @@ Grüße, Thomas"""),
     # 9
     ("email_meier_befoerderung.txt", "Email Dr. Sandra Meier Beförderung",
      """Von: Dr. Sandra Meier <s.meier@technova.de>
-An: Erik van den Berg <e.vandenberg@technova.de>
+An: Erik Bergmann <e.bergmann@technova.de>
 Datum: 02.09.2024, 09:15
 Betreff: Beförderung zum Senior Developer
 
@@ -149,7 +149,7 @@ Abteilungsleiterin Softwareentwicklung"""),
 
     # 10
     ("email_hoffmann_urlaubsantrag.txt", "Email Petra Hoffmann Urlaubsantrag",
-     """Von: Erik van den Berg <e.vandenberg@technova.de>
+     """Von: Erik Bergmann <e.bergmann@technova.de>
 An: Petra Hoffmann <p.hoffmann@technova.de>
 CC: Dr. Sandra Meier <s.meier@technova.de>
 Datum: 12.06.2024, 08:30
@@ -164,13 +164,13 @@ Resturlaub aktuell: 22 Tage. Nach dem beantragten Urlaub: 12 Tage.
 Frau Dr. Meier hat dem Urlaub bereits mündlich zugestimmt.
 
 Mit freundlichen Grüßen,
-Erik van den Berg"""),
+Erik Bergmann"""),
 
     # 11
     ("besprechung_2024_03_15.md", "Protokoll Team-Meeting 15.03.2024",
      """## Team-Meeting Softwareentwicklung
 **Datum:** 15.03.2024, 14:00-15:30 Uhr
-**Teilnehmer:** Dr. Sandra Meier, Erik van den Berg, Thomas Krüger, Julia Berger, Markus Wolf
+**Teilnehmer:** Dr. Sandra Meier, Erik Bergmann, Thomas Krüger, Julia Berger, Markus Wolf
 
 ### Sprint Review
 - Feature Login-Redesign: Abgeschlossen, deployed in v2.4.1
@@ -192,7 +192,7 @@ Erik van den Berg"""),
     ("besprechung_2024_07_22.md", "Protokoll Cloudify-Meeting 22.07.2024",
      """## Projekt-Meeting mit Cloudify Solutions AG
 **Datum:** 22.07.2024, 10:00-11:30 Uhr (Video-Call)
-**Teilnehmer TechNova:** Dr. Sandra Meier, Erik van den Berg
+**Teilnehmer TechNova:** Dr. Sandra Meier, Erik Bergmann
 **Teilnehmer Cloudify:** Stefan Brandl, Anna Hofmann (Cloudify Solutions AG, München)
 
 ### Agenda
@@ -212,7 +212,7 @@ Erik van den Berg"""),
 
     # 13
     ("performance_review_2024.docx", "Jahresgespräch 2024",
-     """Performance Review 2024 - Erik van den Berg
+     """Performance Review 2024 - Erik Bergmann
 Bewertet durch: Dr. Sandra Meier, Abteilungsleiterin Softwareentwicklung
 Datum: 28.11.2024
 
@@ -239,7 +239,7 @@ Zielvereinbarung 2025:
      """Certified Kubernetes Administrator (CKA)
 The Linux Foundation
 
-Hiermit wird bestätigt, dass Erik van den Berg die Prüfung zum Certified Kubernetes Administrator erfolgreich bestanden hat.
+Hiermit wird bestätigt, dass Erik Bergmann die Prüfung zum Certified Kubernetes Administrator erfolgreich bestanden hat.
 
 Prüfungsdatum: 28.09.2024
 Ergebnis: Bestanden (Score: 87/100)
@@ -254,7 +254,7 @@ Arbeitgeber: TechNova GmbH, Düsseldorf."""),
     ("fortbildung_cloud_architecture.html", "Schulungsunterlagen Cloud Architecture",
      """TechNova Academy - Cloud Architecture Fundamentals
 Kursleiter: Prof. Dr. Anna Richter
-Teilnehmer: Erik van den Berg
+Teilnehmer: Erik Bergmann
 
 Modul 1: Cloud-Native Design Principles
 - 12-Factor App Methodology
@@ -340,7 +340,7 @@ Gültig bis: 31.01.2024."""),
     # 19
     ("reisekostenabrechnung_muenchen.xlsx", "Reisekosten München Cloudify",
      """Reisekostenabrechnung|TechNova GmbH
-Mitarbeiter|Erik van den Berg
+Mitarbeiter|Erik Bergmann
 Reiseziel|München (Cloudify Solutions AG)
 Reisezeitraum|12.03.2024 bis 14.03.2024
 Anlass|Projekt Aurora Kickoff vor Ort
@@ -359,7 +359,7 @@ Genehmigt durch|Dr. Sandra Meier"""),
     # 20
     ("reisekostenabrechnung_berlin.xlsx", "Reisekosten Berlin Digital Dynamics",
      """Reisekostenabrechnung|TechNova GmbH
-Mitarbeiter|Erik van den Berg
+Mitarbeiter|Erik Bergmann
 Reiseziel|Berlin (Digital Dynamics GmbH Workshop)
 Reisezeitraum|22.04.2024 bis 23.04.2024
 Anlass|API-Integration Workshop
@@ -399,7 +399,7 @@ Technologie-Radar:
     # 22
     ("onboarding_checkliste.html", "Onboarding-Checkliste neue Mitarbeiter",
      """TechNova GmbH - Onboarding-Checkliste IT
-Erstellt von: Erik van den Berg, Senior Developer
+Erstellt von: Erik Bergmann, Senior Developer
 Letzte Aktualisierung: 15.10.2024
 
 Tag 1 - IT-Setup:
@@ -461,7 +461,7 @@ Vertragsbeginn: 01.04.2024
 Vertragslaufzeit: 24 Monate mit automatischer Verlängerung
 Lizenzgebühr: 8.900 Euro/Jahr (siehe separate Rechnung)
 
-Ansprechpartner TechNova: Erik van den Berg (technisch), Dr. Sandra Meier (kaufmännisch)
+Ansprechpartner TechNova: Erik Bergmann (technisch), Dr. Sandra Meier (kaufmännisch)
 Ansprechpartner Digital Dynamics: Markus Weber (Key Account)
 
 Geheimhaltung: Beide Parteien verpflichten sich zur Geheimhaltung aller ausgetauschten Daten gemäß beigefügtem NDA.
@@ -471,7 +471,7 @@ Unterschrieben am 15.03.2024 in Düsseldorf."""),
     # 25
     ("email_krueger_code_review.txt", "Email Thomas Krüger Code-Review",
      """Von: Thomas Krüger <t.krueger@technova.de>
-An: Erik van den Berg <e.vandenberg@technova.de>
+An: Erik Bergmann <e.bergmann@technova.de>
 Datum: 03.07.2024, 16:45
 Betreff: Code-Review Findings Aurora MR #247
 
@@ -493,7 +493,7 @@ Grüße, Thomas"""),
     ("meeting_notes_retro_q4.md", "Retrospektive Q4 2024",
      """## Sprint-Retrospektive Q4 2024
 **Datum:** 20.12.2024
-**Moderator:** Erik van den Berg
+**Moderator:** Erik Bergmann
 **Team:** Dr. Sandra Meier, Thomas Krüger, Julia Berger, Markus Wolf, Sarah Klein
 
 ### Was lief gut?
@@ -538,7 +538,7 @@ Vergütung: 72.000 - 84.000 Euro brutto p.a., 30 Urlaubstage, Urlaubs- und Weihn
 
     # 28
     ("zeiterfassung_2024_q3.xlsx", "Zeiterfassung Q3 2024",
-     """Arbeitszeiterfassung|Erik van den Berg|Q3 2024
+     """Arbeitszeiterfassung|Erik Bergmann|Q3 2024
 Monat|Soll-Stunden|Ist-Stunden|Überstunden|Urlaub
 Juli 2024|176|182|6|0 Tage
 August 2024|176|80|0|10 Tage Urlaub (Mallorca)
@@ -554,7 +554,7 @@ Genehmigt durch|Dr. Sandra Meier|01.10.2024"""),
     ("homeoffice_vereinbarung.pdf", "Homeoffice-Vereinbarung",
      """Vereinbarung über mobiles Arbeiten (Homeoffice)
 
-zwischen TechNova GmbH, Musterstraße 42, 40210 Düsseldorf und Erik van den Berg, Am Stirkenbend 20, 40489 Düsseldorf
+zwischen TechNova GmbH, Musterstraße 42, 40210 Düsseldorf und Erik Bergmann, Am Birkenhain 20, 40999 Düsseldorf
 
 Regelung: Der Arbeitnehmer arbeitet an bis zu 3 Tagen pro Woche von seinem häuslichen Arbeitsplatz. An mindestens 2 Tagen pro Woche ist Anwesenheit am Standort Düsseldorf erforderlich.
 
@@ -564,11 +564,11 @@ Erreichbarkeit: Kernarbeitszeit 09:00-15:00 Uhr, Erreichbarkeit über Slack und 
 
 Datenschutz: Es gelten die Regelungen der IT-Sicherheitsrichtlinie. VPN-Pflicht für alle Zugriffe.
 
-Gültig ab: 01.04.2021, kündbar mit 4 Wochen zum Monatsende. Unterschrieben von Petra Hoffmann (HR) und Erik van den Berg."""),
+Gültig ab: 01.04.2021, kündbar mit 4 Wochen zum Monatsende. Unterschrieben von Petra Hoffmann (HR) und Erik Bergmann."""),
 
     # 30
-    ("inventarliste_hardware.xlsx", "Hardware-Inventar Erik van den Berg",
-     """IT-Inventarliste|TechNova GmbH|Erik van den Berg
+    ("inventarliste_hardware.xlsx", "Hardware-Inventar Erik Bergmann",
+     """IT-Inventarliste|TechNova GmbH|Erik Bergmann
 Inventarnummer|Gerät|Modell|Seriennummer|Standort
 INV-2021-0891|Laptop|Dell XPS 15 9520|DL-SN-4721983|Homeoffice
 INV-2021-0892|Monitor|Dell U2722D 27 Zoll|DL-MN-8834521|Homeoffice
@@ -581,7 +581,7 @@ Verantwortlich|IT-Service TechNova"""),
 
     # 31
     ("email_hoffmann_krankmeldung.txt", "Email Petra Hoffmann Krankmeldung",
-     """Von: Erik van den Berg <e.vandenberg@technova.de>
+     """Von: Erik Bergmann <e.bergmann@technova.de>
 An: Petra Hoffmann <p.hoffmann@technova.de>
 CC: Dr. Sandra Meier <s.meier@technova.de>
 Datum: 12.11.2024, 07:45
@@ -594,7 +594,7 @@ leider muss ich mich für heute und voraussichtlich bis einschließlich Donnerst
 Meine laufenden Aufgaben hat Thomas Krüger übernommen. Dringende Anfragen bitte an ihn weiterleiten.
 
 Mit freundlichen Grüßen,
-Erik van den Berg"""),
+Erik Bergmann"""),
 
     # 32
     ("schulungsplan_2025.html", "Schulungsplan 2025 TechNova",
@@ -604,7 +604,7 @@ Abteilung Softwareentwicklung, erstellt von Dr. Sandra Meier
 Budget pro Mitarbeiter: 3.000 Euro, Gesamtbudget Abteilung: 45.000 Euro (15 Mitarbeiter)
 
 Q1 2025:
-- Kubernetes Advanced (3 Tage): Erik van den Berg, Thomas Krüger
+- Kubernetes Advanced (3 Tage): Erik Bergmann, Thomas Krüger
 - Python Performance Optimization (2 Tage): Julia Berger, Sarah Klein
 - Anbieter: Cloud Academy Düsseldorf (Prof. Dr. Anna Richter)
 
@@ -614,7 +614,7 @@ Q2 2025:
 - Anbieter: Extern (wird noch ausgeschrieben)
 
 Q3 2025:
-- ML/AI Grundlagen für Entwickler (5 Tage): Erik van den Berg, 2 weitere
+- ML/AI Grundlagen für Entwickler (5 Tage): Erik Bergmann, 2 weitere
 - Anbieter: TechNova Academy intern
 
 Q4 2025:
@@ -632,7 +632,7 @@ Tagesordnung:
 1. Jahresrückblick 2024 (Geschäftsführung)
 2. Finanzbericht (CFO Markus Hahn): Umsatz 18,5 Mio Euro (+12%), EBIT 2,1 Mio Euro
 3. Personalentwicklung: 15 Neueinstellungen, Fluktuation 8%
-4. Projekt Aurora Erfolg: Vorgestellt durch Erik van den Berg
+4. Projekt Aurora Erfolg: Vorgestellt durch Erik Bergmann
 5. Ausblick 2025: Projekt Phoenix, neue Geschäftsfelder KI
 
 Beschlüsse:
@@ -663,7 +663,7 @@ Cloudify: Stefan Brandl, Senior Cloud Architect"""),
     # 35
     ("dienstreiseantrag_hamburg.md", "Dienstreiseantrag Hamburg",
      """## Dienstreiseantrag
-**Antragsteller:** Erik van den Berg
+**Antragsteller:** Erik Bergmann
 **Datum des Antrags:** 15.01.2025
 
 ### Reisedetails

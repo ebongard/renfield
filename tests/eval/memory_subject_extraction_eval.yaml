@@ -38,21 +38,21 @@ cases:
 
   - id: named-possessive
     lang: de
-    user: "Meine Frau Jutta mag Beachvolleyball."
+    user: "Meine Frau Greta mag Beachvolleyball."
     assistant: "Schön."
-    expect: {subjects_any: ["Jutta"]}
+    expect: {subjects_any: ["Greta"]}
 
   - id: name-introduction
     lang: de
-    user: "Meine Frau heißt Jutta."
+    user: "Meine Frau heißt Greta."
     assistant: "Ok."
-    expect: {subjects_any: ["Jutta"]}
+    expect: {subjects_any: ["Greta"]}
 
   - id: multi-subject
     lang: de
-    user: "Ich heiße Max, meine Frau Jutta mag Jazz und mein Sohn Tim spielt Fussball."
+    user: "Ich heiße Max, meine Frau Greta mag Jazz und mein Sohn Tim spielt Fussball."
     assistant: "Notiert."
-    expect: {subjects_any: ["Jutta", "Tim"]}
+    expect: {subjects_any: ["Greta", "Tim"]}
 
   - id: unnamed-possessive-null
     lang: de

@@ -145,9 +145,19 @@ async def _seed_doc_with_fact(
         return doc.id, row.id
 
 
-def _patch_extractor(monkeypatch, facts: list[ExtractedFact]):
-    """Stub SchichtAExtractor().extract → facts and the title LLM call."""
-    async def _fake_extract(self, field_text, *, lang="de"):
+def _patch_extractor(monkeypatch, facts: list[ExtractedFact]) -> list[dict]:
+    """Stub SchichtAExtractor().extract → facts and the title LLM call.
+
+    Returns the list of calls the stub received. The hook is best-effort and
+    swallows any exception, so a stub whose signature no longer matches the
+    hook's call (e.g. the ``pages=`` keyword) would leave the seeded row in
+    place and let these tests pass without a re-extraction. Every test
+    asserts the stub ran.
+    """
+    calls: list[dict] = []
+
+    async def _fake_extract(self, field_text, *, lang="de", pages=None):
+        calls.append({"field_text": field_text, "lang": lang, "pages": pages})
         return SchichtAResult(facts=facts)
 
     monkeypatch.setattr(
@@ -160,6 +170,7 @@ def _patch_extractor(monkeypatch, facts: list[ExtractedFact]):
     monkeypatch.setattr(
         "services.schicht_a_extractor.settings.schicht_a_extraction_enabled", True,
     )
+    return calls
 
 
 @pytest.mark.database
@@ -180,10 +191,11 @@ class TestOverrideCarryOver:
         )
 
         # Re-extraction: the same issuer fact is produced again.
-        _patch_extractor(monkeypatch, [issuer])
+        calls = _patch_extractor(monkeypatch, [issuer])
         await schicht_a_post_document_ingest_hook(
             chunks=["x"], document_id=doc_id, user_id=1, field_text="some text",
         )
+        assert len(calls) == 1          # the re-extraction really ran
 
         async with maker() as db:
             rows = (await db.execute(
@@ -212,10 +224,11 @@ class TestOverrideCarryOver:
             maker, doc_tier=2, fact=steuernr, fact_tier=2, overridden=False,
         )
 
-        _patch_extractor(monkeypatch, [steuernr])
+        calls = _patch_extractor(monkeypatch, [steuernr])
         await schicht_a_post_document_ingest_hook(
             chunks=["x"], document_id=doc_id, user_id=1, field_text="text",
         )
+        assert len(calls) == 1          # the re-extraction really ran
 
         async with maker() as db:
             rows = (await db.execute(
@@ -244,10 +257,11 @@ class TestOverrideCarryOver:
             category="universal", kind="issuer", value="Stadtkasse Köln",
             normalized_value=None, source="llm",
         )
-        _patch_extractor(monkeypatch, [drifted])
+        calls = _patch_extractor(monkeypatch, [drifted])
         await schicht_a_post_document_ingest_hook(
             chunks=["x"], document_id=doc_id, user_id=1, field_text="text",
         )
+        assert len(calls) == 1          # the re-extraction really ran
 
         async with maker() as db:
             rows = (await db.execute(
@@ -284,10 +298,11 @@ class TestOverrideCarryOver:
             row.circle_tier = 0
             await db.commit()
 
-        _patch_extractor(monkeypatch, [issuer])
+        calls = _patch_extractor(monkeypatch, [issuer])
         await schicht_a_post_document_ingest_hook(
             chunks=["x"], document_id=doc_id, user_id=1, field_text="text",
         )
+        assert len(calls) == 1          # the re-extraction really ran
 
         async with maker() as db:
             rows = (await db.execute(

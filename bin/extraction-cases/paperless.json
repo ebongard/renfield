@@ -1,0 +1,89 @@
+{
+  "_comment": "Suite paperless of bin/measure-extraction.py: PaperlessMetadataExtractor.extract_from_doc_text. `doc` names an entry in documents.json. The taxonomy stands in for the Paperless instance the extractor would query over MCP; it is NOT shown to the model (the real prompt does not carry it) -- it only feeds the real server-side resolution. correspondent / document_type: regex on the value the MODEL wrote. *_canonical: the taxonomy entry the real resolution must land on (omit when the taxonomy deliberately has none). created_date: the issue date, ISO. tags_any: at least one tag must match. title: regexes that must all be in the title.",
+  "taxonomy": {
+    "correspondents": [
+      "Tischlerei Holzweg", "Hausverwaltung Nordblick GmbH", "Kranich Versicherung", "Ferrowerk GmbH",
+      "Telvanto", "Finanzamt Mühlenfurt", "Stadtwerke Mühlenfurt", "Stadt Mühlenfurt",
+      "Uferbank AG", "Elektro Funkenflug", "Autohaus Rehfeld"
+    ],
+    "document_types": [
+      "Rechnung", "Vertrag", "Mahnung", "Steuerbescheid", "Bescheid", "Gehaltsabrechnung",
+      "Versicherung", "Brief", "Kontoauszug", "Jahresabrechnung", "Kündigungsbestätigung"
+    ],
+    "tags": [
+      "wohnung", "steuer", "versicherung", "handwerker", "gesundheit", "arbeit",
+      "telekommunikation", "energie", "auto", "wichtig", "gebühren", "sport"
+    ],
+    "storage_paths": ["/wohnung", "/steuer", "/versicherung", "/arbeit", "/gesundheit"]
+  },
+  "cases": [
+    {
+      "id": "rechnung-tischlerei", "doc": "rechnung-tischlerei",
+      "expect": {"correspondent": "Tischlerei Holzweg", "correspondent_canonical": "Tischlerei Holzweg",
+                 "document_type": "^Rechnung$", "document_type_canonical": "Rechnung",
+                 "created_date": "2026-01-09", "tags_any": ["handwerk", "wohn", "haus", "tischler", "rechnung"],
+                 "title": ["Rechnung", "Holzweg"]}
+    },
+    {
+      "id": "mietvertrag", "doc": "mietvertrag",
+      "expect": {"correspondent": "Hausverwaltung Nordblick", "correspondent_canonical": "Hausverwaltung Nordblick GmbH",
+                 "document_type": "vertrag", "created_date": "2026-05-28",
+                 "tags_any": ["wohn", "miet"], "title": ["Mietvertrag", "Nordblick"]}
+    },
+    {
+      "id": "versicherung-beitragsanpassung", "doc": "versicherung-beitragsanpassung",
+      "expect": {"correspondent": "Kranich Versicherung", "correspondent_canonical": "Kranich Versicherung",
+                 "document_type": "Beitrag|Versicherung|Brief|Schreiben|Mitteilung|Anpassung", "created_date": "2026-11-12",
+                 "tags_any": ["versicherung", "hausrat"], "title": ["Kranich Versicherung", "Beitrag|Hausrat"]}
+    },
+    {
+      "id": "gehaltsabrechnung", "doc": "gehaltsabrechnung",
+      "expect": {"correspondent": "Ferrowerk", "correspondent_canonical": "Ferrowerk GmbH",
+                 "document_type": "Gehalt|Lohn|Entgelt|Bezüge|Abrechnung", "created_date": "2026-11-24",
+                 "tags_any": ["arbeit", "gehalt", "lohn"], "title": ["Ferrowerk", "November|2026"]}
+    },
+    {
+      "id": "terminbrief-neuer-absender", "doc": "terminbrief",
+      "expect": {"correspondent": "Radiologie am Stadtpark",
+                 "document_type": "Termin|Brief|Schreiben|Einladung|Bestätigung", "created_date": "2026-12-02",
+                 "tags_any": ["gesundheit", "arzt", "mrt", "termin", "medizin"], "title": ["Radiologie", "Termin|MRT"]}
+    },
+    {
+      "id": "mahnung", "doc": "mahnung",
+      "expect": {"correspondent": "Telvanto", "correspondent_canonical": "Telvanto",
+                 "document_type": "^Mahnung$", "document_type_canonical": "Mahnung",
+                 "created_date": "2026-11-20", "tags_any": ["telekommunikation", "telefon", "internet", "mahnung", "wichtig"],
+                 "title": ["Mahnung", "Telvanto"]}
+    },
+    {
+      "id": "steuerbescheid", "doc": "steuerbescheid",
+      "expect": {"correspondent": "Finanzamt Mühlenfurt", "correspondent_canonical": "Finanzamt Mühlenfurt",
+                 "document_type": "^Steuerbescheid$", "document_type_canonical": "Steuerbescheid",
+                 "created_date": "2026-11-16", "tags_any": ["steuer"], "title": ["bescheid", "2025", "Finanzamt"]}
+    },
+    {
+      "id": "stadtwerke-jahresabrechnung", "doc": "stadtwerke-jahresabrechnung",
+      "expect": {"correspondent": "Stadtwerke Mühlenfurt", "correspondent_canonical": "Stadtwerke Mühlenfurt",
+                 "document_type": "Rechnung|Abrechnung", "created_date": "2026-02-06",
+                 "tags_any": ["energie", "strom", "wohn"], "title": ["abrechnung", "2025", "Stadtwerke"]}
+    },
+    {
+      "id": "kuendigungsbestaetigung-neuer-absender", "doc": "kuendigungsbestaetigung",
+      "expect": {"correspondent": "Vitalwerk",
+                 "document_type": "Kündigung|Bestätigung|Brief|Schreiben", "created_date": "2026-12-08",
+                 "tags_any": ["sport", "fitness", "kündigung", "mitglied"], "title": ["Kündigung", "Vitalwerk"]}
+    },
+    {
+      "id": "gebuehrenbescheid", "doc": "gebuehrenbescheid",
+      "expect": {"correspondent": "Stadt Mühlenfurt", "correspondent_canonical": "Stadt Mühlenfurt",
+                 "document_type": "bescheid", "created_date": "2026-11-30",
+                 "tags_any": ["gebühr", "abfall", "wohn", "müll"], "title": ["Abfall", "2027", "Mühlenfurt"]}
+    },
+    {
+      "id": "en-hosting-invoice", "doc": "en-hosting-invoice", "lang": "en",
+      "expect": {"correspondent": "Quillmoor Hosting",
+                 "document_type": "^(Invoice|Rechnung)$", "created_date": "2026-11-03",
+                 "tags_any": ["hosting", "web", "internet", "it", "invoice"], "title": ["Invoice", "Quillmoor Hosting"]}
+    }
+  ]
+}

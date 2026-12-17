@@ -1,5 +1,10 @@
 # BLE Presence Improvement
 
+**Status (2026-12-08):** Phases 1, 1c and 2 shipped (status block below); Phases 1b and 3 deferred. Placement v2
+(section at the end): stage 1 shadow (`PRESENCE_PLACEMENT_V2_SHADOW_ENABLED`) and stage 2 state
+(`PRESENCE_PLACEMENT_V2_STATE_ENABLED`, `ha_glue/services/presence_placement_state.py`) built, both default `false`,
+both on in the household (`k8s/configmap.yaml`); stage 3 open — the legacy path is still in place. Rule: `.claude/rules/presence-daypart.md`.
+
 Improve household BLE presence (accuracy, latency, reliability), prompted by the
 Esszimmer Orange Pi Zero 3W (Allwinner A733, **Bluetooth 5.4**) being a much
 stronger BT radio than the Pi-Zero fleet — and a good primary anchor.

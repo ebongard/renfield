@@ -27,9 +27,9 @@ Loaded only when a manifest or the deploy script is read. The runbook is the `de
   ANY apply; it cannot see fields that exist only live.
 - Never put a `namespace:` field into `k8s/alembic-upgrade-job.yaml` — it overrides `-n` and would silently migrate the
   wrong instance. Apply the Job BEFORE the rolling restart.
-- Never rebuild the `renfield-mcp-config` ConfigMap from files: `kg_scopes.yaml` is not in the repo and the live
-  `mail_accounts.yaml` is not the committed default. Swap ONLY the changed key. `mcp_servers.yaml`, `agent_roles.yaml`,
-  `kg_scopes.yaml`, `mail_accounts.yaml` are ConfigMap-served and must NEVER appear in the backend image.
+- Never rebuild the `renfield-mcp-config` ConfigMap from files: the live `mail_accounts.yaml` is not the committed
+  default. Swap ONLY the changed key. (`kg_scopes.yaml` is no longer mounted, #1733; a live ConfigMap may still carry
+  the key.) `mcp_servers.yaml`, `agent_roles.yaml`, `mail_accounts.yaml` are ConfigMap-served and must NEVER appear in the backend image.
 - Never `kubectl patch` the live `renfield-env` ConfigMap as the source of truth: edit `k8s/configmap.yaml`, commit,
   apply, then restart backend + workers. A live change that is not in git is a bug.
 - Never touch satellites from a deploy (Pi Zero SD cards brick on a bad restart) — see `.claude/rules/satellites.md`.
@@ -39,7 +39,9 @@ Images are owned by `kubectl set image` (the deploy script); everything else in 
 `frontend` and `voice-server` run pinned tags, so `rollout restart` is a no-op for them. Every backend rebuild must
 stage the private plugin packages named in `PLUGIN_MODULES` via `RENFIELD_BACKEND_EXTRA_PACKAGES`; the script refuses to
 push an image that cannot import them. Roll all four backend-image deployments together (backend, document-worker,
-meeting-worker, pdf-split-worker).
+meeting-worker, pdf-split-worker). A plugin that fails to load is skipped and the backend reports healthy without it;
+`PLUGIN_REQUIRED=true` aborts the API startup instead — with `Recreate` that is an outage until the plugin is fixed or
+the image rolled back. Workers never load startup plugins. Scope: `docs/ENVIRONMENT_VARIABLES.md`.
 
 ## Frontend propagation
 The frontend is a PWA: `sw.js`, `registerSW.js`, `index.html`, `manifest.webmanifest` must be `no-cache`, hashed bundles
@@ -61,6 +63,13 @@ Behoben: `sqlalchemy[asyncio]>=2.0.25,<2.1`, dazu `tests/backend/test_async_stac
 Umgebungstest wäre genau dort grün, wo er nichts beweist; geprüft wird deshalb die **Deklaration**.
 🛑 **Nach einem Bau, der Abhängigkeiten neu auflöst, die Versionen vergleichen** (`pip show` im alten gegen das
 neue Bild). Ein grüner Testlauf beweist hier nichts.
+🛑 **Der Testcontainer der Build-Box altert für sich** (2026-12-15, #1788): er trug FastAPI 0.136, die Produktion
+0.165 — dort stehen eingebundene Router nicht mehr in `app.routes`, und eine Suche nach `route.path` meldete in
+Produktion „nicht eingebunden", während die Suite grün blieb. Routen fragt man über `utils/route_table.py` ab,
+nie über `app.routes` (auch das Test-Geschirr hängte so jeden Router bei jedem Aufruf neu ein).
+Der Lauf, der zählt, ist **die Suite IM NEUEN Bild**: Wegwerf-Container aus dem gebauten Bild mit
+`--volumes-from renfield-backend`, dessen Netz und Umgebung, Testpakete nachinstalliert, dann
+`bin/run-backend-tests.sh` wie gewohnt.
 
 ## Das Vorflug-Tor: Alembic-Kopf im BILD gegen die laufende Datenbank
 🛑 `--migrate` ist ein Schalter, den der Bediener setzen muss — also prüft `bin/deploy-production.sh` ihn nicht
@@ -84,6 +93,24 @@ Produktion lag: ob der *PR* Migrationen enthält (das Bild wird aus `main` gebau
 mit demselben Tor (`tests/backend/test_update_compose_instance.py`). `alembic current` druckt eine Datenbank HINTER
 dem Kopf ohne „(head)"; ein Parser, der das Suffix verlangt, verweigert genau den Fall, für den `--migrate` da ist.
 
+## The gate's plugin half: every plugin chain against the live database (#1742)
+A plugin with tables has its OWN Alembic chain and version table; the core head says nothing about it. After the
+core verdict the gate asks the NEW image which chains the instance's plugins bring (`docker run … python -m
+utils.plugin_migrations describe`, plugins from `PLUGIN_MODULES` in ConfigMap + private Secret) and the live
+database which revision each version table holds. The judgement is `bin/lib/plugin-migration-gate.sh`, sourced by
+BOTH `bin/deploy-production.sh` and `bin/update-compose-instance.sh` — change it there, never in one script.
+- 🛑 **The revision probe is piped INTO the old pod** (`kubectl exec -i … python - <tables> <
+  src/backend/utils/plugin_db_revisions.py`): that pod may predate plugin chains or not carry the plugin. The file
+  must stay self-contained (SQLAlchemy + `utils.config` only).
+- 🛑 **Unclear = no rollout, with `--migrate` too:** a named plugin that does not load in the bare image, an
+  unreadable chain, a probe without its closing line, a registered UI directory without a usable manifest.
+  Registering a plugin must therefore not depend on the instance's environment.
+- The Job (`k8s/alembic-upgrade-job.yaml`) runs `alembic upgrade head && python -m utils.plugin_migrations
+  upgrade` and mounts the optional Secret, where an instance may keep `PLUGIN_MODULES`.
+- No plugin, or none with a chain: nothing is asked of the database. Reference: `docs/PLUGIN_UI.md`.
+- 🛑 No `producer | grep -q` / `… | head -1` in the gate code: under `pipefail` an early reader turns a finding
+  into exit 141. Here-strings instead (`grep -q … <<< "$out"`).
+
 ## Bildmarken in den Manifesten
 🛑 `kubectl set image` ändert die LIVE-Objekte, NICHT die Dateien — ohne Nachziehen wirft ein späteres
 `kubectl apply -f` die Instanz auf das alte Bild zurück. `bin/deploy-production.sh` ruft dafür
@@ -101,3 +128,7 @@ betroffen: dort stehen überall konkrete Marken, und die werden nachgezogen wie 
 🛑 Ein fehlgeschlagener Schreibvorgang (schreibgeschützte Datei) wird **gemeldet und beendet mit 1** — er
 zählte vorher als Erfolg, und der Betreiber las „5 Manifeste geschrieben", während nichts geschrieben war.
 Bei Teilerfolg nennt die Ausgabe beide Hälften: was steht und was von Hand nachzuziehen ist.
+
+🛑 `RENFIELD_REGISTRY` und `RENFIELD_BUILD_HOST` sind in allen vier Skripten (`deploy-production`, `release-voice-server`,
+`update-compose-instance`, `pip-audit`) Pflicht, ohne Default: echte Hosts und Logins stehen nicht im Repo. Geprüft wird
+NACH der Argumentauswertung (`--help` geht ohne), vor dem ersten Schritt (`test_release_scripts_help.py`).

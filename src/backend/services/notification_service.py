@@ -151,9 +151,19 @@ class NotificationService:
     # ------------------------------------------------------------------
 
     async def _is_semantic_duplicate(
-        self, embedding: list[float], window_seconds: int | None = None,
+        self,
+        embedding: list[float],
+        window_seconds: int | None = None,
+        target_user_id: int | None = None,
     ) -> bool:
-        """Check if a semantically similar notification exists within the suppression window."""
+        """Check if a semantically similar notification for the SAME recipient
+        exists within the suppression window.
+
+        Scoped like the hash key: a per-user notification is compared only with
+        that user's, a broadcast (``target_user_id is None``) only with
+        broadcasts. Unscoped, a sender addressing several users with
+        near-identical texts reached only the first of them (#1754).
+        """
         if not settings.proactive_semantic_dedup_enabled:
             return False
 
@@ -169,10 +179,11 @@ class NotificationService:
                     FROM notifications
                     WHERE embedding IS NOT NULL
                       AND created_at >= :since
+                      AND target_user_id IS NOT DISTINCT FROM CAST(:uid AS integer)
                     ORDER BY embedding <=> CAST(:embedding AS vector)
                     LIMIT 1
                 """),
-                {"embedding": str(embedding), "since": since},
+                {"embedding": str(embedding), "since": since, "uid": target_user_id},
             )
             row = result.first()
             if row and row.similarity >= threshold:
@@ -550,6 +561,7 @@ class NotificationService:
         llm_eligible: bool = False,
         urgency_fallback: str = "info",
         dedup: bool = True,
+        tts_message: str | None = None,
     ) -> dict:
         """
         Process an incoming webhook notification.
@@ -564,10 +576,11 @@ class NotificationService:
 
         ``dedup=False`` skips the hash and the semantic duplicate check (the
         user's own feedback suppression still applies). Only for server-side
-        senders that already deliver exactly once per event — the telephony
-        client (#1650): two calls from the same number are two calls, and the
-        semantic check is not scoped to the recipient, so a per-user fan-out
-        would otherwise reach only the first user. The webhook route never sets it.
+        senders that already deliver exactly once per event: the telephony
+        client (#1650 — two calls from the same number are two calls) and the
+        obligation notifier and digest (#1754 — their ledger is the dedup, and
+        a refused look-alike would be recorded as sent). The webhook route
+        never sets it. Both checks compare only within one recipient.
 
         Returns dict with notification_id, status, delivered_to.
         Raises ValueError on dedup/suppression.
@@ -596,7 +609,9 @@ class NotificationService:
             raise ValueError("Notification suppressed by feedback rule")
 
         # 4. Semantic dedup check
-        if dedup and embedding and await self._is_semantic_duplicate(embedding):
+        if dedup and embedding and await self._is_semantic_duplicate(
+            embedding, target_user_id=target_user_id,
+        ):
             raise ValueError("Semantic duplicate notification suppressed")
 
         # 5. Auto-classify urgency (only a server-vouched technical sender may
@@ -644,6 +659,9 @@ class NotificationService:
             privacy=privacy,
             target_user_id=target_user_id,
         )
+        # What TTS speaks instead of ``message`` (a short form of a long
+        # message). Transient -- not stored; delivery reads it right below.
+        notification.tts_message = tts_message
         self.db.add(notification)
         await self.db.commit()
         await self.db.refresh(notification)

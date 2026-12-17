@@ -149,10 +149,6 @@ spec:
               mountPath: /app/config/agent_roles.yaml
               subPath: agent_roles.yaml
               readOnly: true
-            - name: mcp-config
-              mountPath: /app/config/kg_scopes.yaml
-              subPath: kg_scopes.yaml
-              readOnly: true
           # No livenessProbe here. The worker's real liveness signal is the
           # Redis heartbeat key (`renfield:worker:document:heartbeat`) which
           # the upload endpoint checks before enqueuing. If the Python

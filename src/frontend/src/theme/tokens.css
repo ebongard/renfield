@@ -1,0 +1,43 @@
+/*
+  Design tokens shared by the shell and by plugin pages (#1742).
+
+  The shell's index.css imports this file; a plugin's stylesheet is built
+  against it too (packages/plugin-sdk/theme.css), so a plugin's utilities
+  resolve to the same variables and the same dark-mode variant as the shell's.
+  Token definitions only -- no rules, no component classes. DESIGN.md is the
+  source of truth for the values.
+*/
+
+@custom-variant dark (&:where([class~="dark"], [class~="dark"] *));
+
+@theme {
+  --font-display: 'Cormorant Variable', Georgia, 'Times New Roman', serif;
+  --font-sans: 'DM Sans Variable', system-ui, -apple-system, sans-serif;
+
+  /* Primary: Crimson based on brand #C41E3A */
+  --color-primary-50: #fef2f3;
+  --color-primary-100: #fde6e8;
+  --color-primary-200: #fbd0d5;
+  --color-primary-300: #f7a4ae;
+  --color-primary-400: #f06e7e;
+  --color-primary-500: #e63e54;
+  --color-primary-600: #c41e3a;
+  --color-primary-700: #a5162f;
+  --color-primary-800: #8a162c;
+  --color-primary-900: #76162b;
+
+  /* Accent: Cyan based on brand #00FFD0 */
+  --color-accent-50: #edfff9;
+  --color-accent-100: #d5fff1;
+  --color-accent-200: #aefee4;
+  --color-accent-300: #71fbd0;
+  --color-accent-400: #00ffd0;
+  --color-accent-500: #00e4b8;
+  --color-accent-600: #00ba98;
+  --color-accent-700: #00937c;
+  --color-accent-800: #007464;
+  --color-accent-900: #005f53;
+
+  /* Cream (from logo text) */
+  --color-cream: #f0e6d3;
+}
