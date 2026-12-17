@@ -4493,6 +4493,13 @@ TURN_PRIVACY_ENABLED=false
 und `tool_policy` — noch an keinen Einstiegspunkt und keinen Tool-Pfad
 angeschlossen; der Schalter hat im laufenden System derzeit keine Wirkung.
 
+Handler beider Events sehen den Inhalt des Schritts und müssen mit
+`register_hook(..., local_only=True)` angemeldet werden; ohne die Markierung
+wirft `register_hook` schon beim Laden des Plugins. Die Klassifizierung ist auf
+5 s begrenzt (`CLASSIFY_TIMEOUT_SECONDS`, kein Schalter); läuft sie ab, wird
+der Schritt privat — wie bei einem Hook-Fehler. Entwurf:
+`docs/design/turn-privacy.md`.
+
 ### Digital-Twin-Adapter (privates Plugin `twin_adapter`)
 
 Der Twin-Adapter ist ein PRIVATES Paket (nicht in diesem Repo; wird für den
