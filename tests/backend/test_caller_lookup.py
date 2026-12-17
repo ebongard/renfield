@@ -108,6 +108,11 @@ def enabled(monkeypatch, pg_db_session):
     monkeypatch.setattr(settings, "caller_lookup_enabled", True)
     monkeypatch.setattr(settings, "contact_points_default_region", "DE")
     monkeypatch.setattr(settings, "auth_enabled", True)
+    # The miss path loads the geocoder data on first use; on a loaded test box that
+    # takes longer than the production budget of 0.5 s, the lookup then times out and
+    # returns None. These tests check WHAT is answered, not how fast: a wide budget.
+    # The timeout itself is covered by its own test below.
+    monkeypatch.setattr(settings, "caller_lookup_timeout_s", 30.0)
 
     @asynccontextmanager
     async def _session():
