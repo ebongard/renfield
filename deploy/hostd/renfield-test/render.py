@@ -44,14 +44,14 @@ def write(path, text, mode=0o644):
     os.replace(tmp, path)
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("repo")
     ap.add_argument("run")
     ap.add_argument("--init", action="store_true")
     ap.add_argument("--backend-image")
     ap.add_argument("--frontend-image")
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     src = os.path.join(a.repo, "deploy/hostd/renfield-test")
 
     env = configmap(os.path.join(a.repo, "k8s/configmap.yaml"), "renfield-env")
@@ -68,6 +68,7 @@ def main():
     sx = configmap(os.path.join(a.repo, "k8s/searxng.yaml"), "searxng-settings")["settings.yml"]
     write(os.path.join(a.run, "searxng/settings.yml"), sx)
 
+    os.makedirs(os.path.join(a.run, "config"), exist_ok=True)
     for name in ("mcp_servers.yaml", "agent_roles.yaml"):
         shutil.copyfile(os.path.join(a.repo, "config", name), os.path.join(a.run, "config", name))
     shutil.copyfile(os.path.join(a.repo, "config/mail_accounts.default.yaml"),
