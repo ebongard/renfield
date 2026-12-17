@@ -172,6 +172,69 @@ def test_init_writes_secrets_0600_and_refuses_to_overwrite(render, fake_repo, tm
     assert path.read_bytes() == first
 
 
+def _modes_at_write_time(monkeypatch):
+    """Spy on os.write: record the file mode of the target fd at the moment data lands."""
+    seen: list[int] = []
+    real_write = os.write
+
+    def spy(fd, data):
+        seen.append(stat.S_IMODE(os.fstat(fd).st_mode))
+        return real_write(fd, data)
+
+    monkeypatch.setattr(os, "write", spy)
+    return seen
+
+
+def test_secrets_are_never_readable_by_others_while_written(render, tmp_path, monkeypatch):
+    """secrets.env must carry 0600 BEFORE the first byte lands, not only after a chmod."""
+    old_umask = os.umask(0o022)   # the common default: new files come out 0644
+    try:
+        seen = _modes_at_write_time(monkeypatch)
+        render.write(str(tmp_path / "secrets.env"), "SECRET_KEY=x\n", mode=0o600)
+        assert seen and set(seen) == {0o600}
+
+        # Negative control: the old order (create with the umask, write, chmod afterwards)
+        # is caught by the same spy — the content was on disk with 0644.
+        seen.clear()
+        old = tmp_path / "old.env"
+        # what open(path, "w") does: 0o666 & ~umask
+        fd = os.open(old, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o666)
+        try:
+            os.write(fd, b"SECRET_KEY=x\n")
+        finally:
+            os.close(fd)
+        os.chmod(old, 0o600)
+        assert seen == [0o644]
+    finally:
+        os.umask(old_umask)
+    assert (tmp_path / "secrets.env").read_text() == "SECRET_KEY=x\n"
+    assert stat.S_IMODE(os.stat(tmp_path / "secrets.env").st_mode) == 0o600
+
+
+def test_write_keeps_the_default_mode_and_leaves_no_temp_file(render, tmp_path):
+    render.write(str(tmp_path / "base.env"), "A=1\n")
+    assert stat.S_IMODE(os.stat(tmp_path / "base.env").st_mode) == 0o644
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["base.env"]
+
+
+def test_failed_write_keeps_the_old_file_and_removes_the_temp(render, tmp_path, monkeypatch):
+    target = tmp_path / "secrets.env"
+    render.write(str(target), "OLD=1\n", mode=0o600)
+
+    def boom(fd, data):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "write", boom)
+    with pytest.raises(OSError, match="disk full"):
+        render.write(str(target), "NEW=1\n", mode=0o600)
+    monkeypatch.undo()
+    assert target.read_text() == "OLD=1\n"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["secrets.env"]
+    # Control: the same write without the failure replaces the content.
+    render.write(str(target), "NEW=1\n", mode=0o600)
+    assert target.read_text() == "NEW=1\n"
+
+
 def test_secrets_differ_between_two_installs(render, fake_repo, tmp_path):
     runs = [tmp_path / "a", tmp_path / "b"]
     for run in runs:

@@ -22,6 +22,7 @@ import os
 import secrets
 import shutil
 import sys
+import tempfile
 
 import yaml
 
@@ -36,12 +37,28 @@ def configmap(path, name):
 
 
 def write(path, text, mode=0o644):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w") as f:
-        f.write(text)
-    os.chmod(tmp, mode)
-    os.replace(tmp, path)
+    """Atomically write ``text`` to ``path`` with ``mode``.
+
+    The file carries its final mode BEFORE the first byte lands: mkstemp creates it 0600
+    (independent of the umask) and fchmod sets ``mode`` on the empty file, so secrets.env
+    is never readable by others, not even for the moment between write and rename.
+    """
+    d = os.path.dirname(path)
+    os.makedirs(d, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=d, prefix="." + os.path.basename(path) + ".", suffix=".tmp")
+    try:
+        os.fchmod(fd, mode)
+        data = text.encode()
+        while data:
+            data = data[os.write(fd, data):]
+        os.close(fd)
+        fd = -1
+        os.replace(tmp, path)
+    except BaseException:
+        if fd >= 0:
+            os.close(fd)
+        os.unlink(tmp)
+        raise
 
 
 def main(argv=None):
