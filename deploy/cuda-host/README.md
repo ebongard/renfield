@@ -10,6 +10,7 @@ container definition are in [`docs/GPU_TOPOLOGY.md`](../../docs/GPU_TOPOLOGY.md)
 | `llm-ab.sh` | A/B of the installed image against a candidate, on port 8082, while the unit is stopped |
 | `llm-check.py` | the check `llm-ab.sh` runs: plain chat, one tool call, decode speed (3 runs) |
 | `llm-longctx.sh` | `llama-bench` prefill + decode at 0–128k context, two `full-cuda` images (unit stopped) |
+| `52unattended-upgrades-no-nvidia` | apt.conf snippet that keeps the NVIDIA packages out of unattended-upgrades |
 
 ## Why a systemd unit
 
@@ -77,12 +78,54 @@ unit owns it and recreates it with `--rm`.
 
 ## NVIDIA driver: no unattended upgrades
 
-`52unattended-upgrades-no-nvidia` goes to `/etc/apt/apt.conf.d/`. Without it, unattended-upgrades
-replaces the NVIDIA libraries while the old kernel module stays loaded: every new GPU container
-then fails with "Driver/library version mismatch", and a stop or crash of `llama-server` keeps
-the LLM down until a reboot (2026-12-04). Check with
-`unattended-upgrade --dry-run -d 2>&1 | grep -i nvidia` (the packages show up as blacklisted).
+Without the snippet, unattended-upgrades replaces the NVIDIA libraries while the old kernel module
+stays loaded: every new GPU container then fails with "Driver/library version mismatch", and a
+stop or crash of `llama-server` keeps the LLM down until a reboot (2026-12-04).
 
-Upgrade the driver by hand, in a planned window: `apt-get install --only-upgrade 'nvidia-*' 'libnvidia-*'`,
-then check that `dkms status` lists the new version for the kernel that will boot and that its
-`/boot/initrd.img-<kernel>` exists, then reboot.
+Install (on `gpu-server.local`, needs sudo):
+
+```bash
+sudo install -m 0644 52unattended-upgrades-no-nvidia /etc/apt/apt.conf.d/
+# the NVIDIA packages now show up as blacklisted
+sudo unattended-upgrade --dry-run -d 2>&1 | grep -i nvidia
+```
+
+apt appends list values from several `apt.conf.d` files, so the blacklist of
+`50unattended-upgrades` stays in force. Never `#clear Unattended-Upgrade::Package-Blacklist`
+in a later file — that would wipe this list too.
+
+**What it covers.** unattended-upgrades applies every entry as a Python regex with `re.match`,
+i.e. as a prefix of the package name. The four entries cover:
+
+- driver metas: `nvidia-driver-*` (incl. `-open`), `nvidia-headless-*`;
+- utils: `nvidia-utils-*`, `nvidia-compute-utils-*`;
+- DKMS and kernel parts: `nvidia-dkms-*`, `nvidia-kernel-source-*`, `nvidia-kernel-common-*`,
+  `nvidia-firmware-*`;
+- every userspace library `libnvidia-*`, incl. `libnvidia-compute-*` (libcuda);
+- the X driver `xserver-xorg-video-nvidia-*`;
+- the CUDA-repo meta package `cuda-drivers` / `cuda-drivers-<series>` (a no-op while that repo is
+  not an allowed origin; `cuda-toolkit-*` is not matched);
+- deliberately also the container toolkit (`nvidia-container-toolkit*`, `libnvidia-container*`):
+  it talks to the driver and moves only in the window as well.
+
+**What it deliberately does not cover.** `linux-modules-nvidia-*`, `linux-objects-nvidia-*` and
+`linux-signatures-nvidia-*` (Ubuntu's precompiled modules) are bound to the kernel ABI and must
+move together with `linux-image-*`. Blacklisting them while the kernel still upgrades unattended
+would boot a new kernel without an NVIDIA module. This host uses DKMS, which rebuilds the pinned
+driver version for a new kernel by itself.
+
+**Why a blacklist and not `apt-mark hold`.** A hold also blocks the deliberate manual upgrade and
+has to be lifted and re-set every time. The blacklist stops only the unattended path — the one
+that caused 2026-12-04.
+
+**Manual upgrade (planned window).**
+
+1. See what is pending: `apt list --upgradable 2>/dev/null | grep -iE 'nvidia|cuda-drivers'`
+2. Dry run: `sudo apt-get -s install --only-upgrade 'nvidia-*' 'libnvidia-*' 'xserver-xorg-video-nvidia-*' 'cuda-drivers*'`
+   (`--only-upgrade` restricts the globs to installed packages, so no other driver series is
+   pulled in).
+3. `sudo systemctl stop llama-server`, then the same command without `-s`.
+4. `dkms status` lists the new version for the kernel that will boot, AND
+   `/boot/initrd.img-<that kernel>` exists (a missing initrd means a kernel panic at boot).
+5. Reboot. Afterwards `nvidia-smi` works, `systemctl status llama-server` is active and
+   `curl -fsS http://gpu-server.local:8081/health` answers.
