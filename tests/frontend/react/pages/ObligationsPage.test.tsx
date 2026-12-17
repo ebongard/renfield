@@ -7,7 +7,7 @@ import { screen, waitFor, fireEvent, within } from '@testing-library/react';
 import ObligationsPage from '../../../../src/frontend/src/pages/ObligationsPage';
 import { renderWithRouter, createMockResponse } from '../test-utils';
 import apiClient from '../../../../src/frontend/src/utils/axios';
-import type { DocumentFact } from '../../../../src/frontend/src/api/resources/brain';
+import type { DocumentFact, PluginObligation } from '../../../../src/frontend/src/api/resources/brain';
 
 vi.mock('../../../../src/frontend/src/utils/axios', () => ({
   default: {
@@ -42,8 +42,21 @@ function obligation(id: number, days: number, overrides: Partial<DocumentFact> =
   };
 }
 
-function wire(facts: DocumentFact[]) {
-  mockedGet.mockResolvedValue(createMockResponse(facts));
+const PLUGIN_URL = '/api/atoms/obligations/plugin';
+
+// Every other GET (document obligations, calendar-pref) answers `facts`; the
+// plugin list answers `plugin` — empty unless a test is about it.
+function wire(facts: DocumentFact[], plugin: PluginObligation[] = []) {
+  mockedGet.mockImplementation((url: string) =>
+    Promise.resolve(createMockResponse(url === PLUGIN_URL ? plugin : facts)),
+  );
+}
+
+function pluginObligation(key: string, days: number, overrides: Partial<PluginObligation> = {}): PluginObligation {
+  return {
+    source: 'billing', key, due: isoOffset(days),
+    title: 'Billing deadline', detail: 'Statement must be sent.', ...overrides,
+  };
 }
 
 describe('ObligationsPage', () => {
@@ -80,6 +93,7 @@ describe('ObligationsPage', () => {
   it('calendar-sync selector: lists writable calendars and PUTs the choice', async () => {
     // Branch GET by URL: calendar-pref → pref shape; obligations → facts.
     mockedGet.mockImplementation((url: string) => {
+      if (url === PLUGIN_URL) return Promise.resolve(createMockResponse([]));
       if (url.includes('calendar-pref')) {
         return Promise.resolve(createMockResponse({
           calendar_name: null,
@@ -132,7 +146,8 @@ describe('ObligationsPage', () => {
   it('"Mehr laden" appends the next offset page, then hides when exhausted (D9)', async () => {
     const page1 = Array.from({ length: 200 }, (_, i) => obligation(i + 1, 2));
     const page2 = [obligation(1000, 5)];
-    mockedGet.mockImplementation((_url: string, cfg?: { params?: { offset?: number } }) => {
+    mockedGet.mockImplementation((url: string, cfg?: { params?: { offset?: number } }) => {
+      if (url === PLUGIN_URL) return Promise.resolve(createMockResponse([]));
       const offset = cfg?.params?.offset ?? 0;
       return Promise.resolve(createMockResponse(offset === 0 ? page1 : page2));
     });
@@ -150,5 +165,96 @@ describe('ObligationsPage', () => {
       expect(container.querySelector('#frist-2')?.className).toContain('animate-gentle-pulse'),
     );
     expect(container.querySelector('#frist-1')?.className).not.toContain('animate-gentle-pulse');
+  });
+
+  describe('obligations contributed by plugins (#1748)', () => {
+    it('shows a plugin obligation in its urgency group, next to the document ones', async () => {
+      wire([obligation(1, 2)], [pluginObligation('period:1', 3), pluginObligation('period:2', -4, { title: 'Billing deadline old' })]);
+      renderWithRouter(<ObligationsPage />, { route: '/brain/fristen' });
+
+      const thisWeek = (await screen.findByText('Diese Woche')).closest('section') as HTMLElement;
+      expect(within(thisWeek).getByText('Billing deadline')).toBeInTheDocument();
+      expect(within(thisWeek).getByText('Statement must be sent.')).toBeInTheDocument();
+      expect(within(thisWeek).getByText('Zahlung')).toBeInTheDocument();
+      const overdue = screen.getByText('Überfällig').closest('section') as HTMLElement;
+      expect(within(overdue).getByText('Billing deadline old')).toBeInTheDocument();
+    });
+
+    it('offers no Bestätigen and no source link on a plugin obligation', async () => {
+      wire([], [pluginObligation('period:1', 3)]);
+      renderWithRouter(<ObligationsPage />, { route: '/brain/fristen' });
+      const row = await screen.findByTestId('plugin-obligation');
+      expect(within(row).queryByRole('button')).toBeNull();
+      expect(within(row).queryByRole('link')).toBeNull();
+      // Not the empty state: a plugin obligation alone fills the agenda.
+      expect(screen.queryByText('Keine offenen Pflichten.')).toBeNull();
+    });
+
+    it('renders plugin text as text, never as markup', async () => {
+      wire([], [pluginObligation('period:1', 3, { title: '<img src=x onerror=alert(1)> Billing' })]);
+      const { container } = renderWithRouter(<ObligationsPage />, { route: '/brain/fristen' });
+      expect(await screen.findByText('<img src=x onerror=alert(1)> Billing')).toBeInTheDocument();
+      expect(container.querySelector('img')).toBeNull();
+    });
+
+    it('does not show the empty state while the plugin list is still loading', async () => {
+      let release: (items: PluginObligation[]) => void = () => {};
+      mockedGet.mockImplementation((url: string) => {
+        if (url === PLUGIN_URL) {
+          return new Promise((resolve) => {
+            release = (items) => resolve(createMockResponse(items));
+          });
+        }
+        return Promise.resolve(createMockResponse([]));
+      });
+      renderWithRouter(<ObligationsPage />, { route: '/brain/fristen' });
+      // The document list has answered (empty) — wait for a request that follows it.
+      await screen.findByTestId('export-ics-link');
+      await waitFor(() => expect(mockedGet).toHaveBeenCalledWith(PLUGIN_URL, expect.anything()));
+      expect(screen.queryByText('Keine offenen Pflichten.')).toBeNull();
+
+      release([pluginObligation('period:1', 3)]);
+      expect(await screen.findByTestId('plugin-obligation')).toBeInTheDocument();
+      expect(screen.queryByText('Keine offenen Pflichten.')).toBeNull();
+    });
+
+    it('control: the empty state does appear once both lists answered empty', async () => {
+      wire([], []);
+      renderWithRouter(<ObligationsPage />, { route: '/brain/fristen' });
+      expect(await screen.findByText('Keine offenen Pflichten.')).toBeInTheDocument();
+    });
+
+    it('a failing plugin request leaves the document agenda without the load-error banner', async () => {
+      mockedGet.mockImplementation((url: string) =>
+        url === PLUGIN_URL
+          ? Promise.reject(new Error('plugin list failed'))
+          : Promise.resolve(createMockResponse([obligation(1, 2)])),
+      );
+      renderWithRouter(<ObligationsPage />, { route: '/brain/fristen' });
+      expect(await screen.findByText('Zahlung')).toBeInTheDocument();
+      expect(
+        await screen.findByText('Fristen aus Erweiterungen konnten nicht geladen werden.'),
+      ).toBeInTheDocument();
+      expect(screen.queryByText('Fristen konnten nicht geladen werden.')).toBeNull();
+    });
+
+    it('control: a failing DOCUMENT request does show the load-error banner', async () => {
+      mockedGet.mockImplementation((url: string) =>
+        url === PLUGIN_URL
+          ? Promise.resolve(createMockResponse([]))
+          : Promise.reject(new Error('agenda failed')),
+      );
+      renderWithRouter(<ObligationsPage />, { route: '/brain/fristen' });
+      expect(await screen.findByText('Fristen konnten nicht geladen werden.')).toBeInTheDocument();
+      expect(screen.queryByText('Fristen aus Erweiterungen konnten nicht geladen werden.')).toBeNull();
+    });
+
+    it('control: without plugin obligations the agenda has no plugin row', async () => {
+      wire([obligation(1, 2)]);
+      renderWithRouter(<ObligationsPage />, { route: '/brain/fristen' });
+      await screen.findByText('Diese Woche');
+      expect(screen.queryByTestId('plugin-obligation')).toBeNull();
+      expect(mockedGet).toHaveBeenCalledWith(PLUGIN_URL, expect.anything());
+    });
   });
 });

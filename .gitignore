@@ -176,3 +176,8 @@ bin/prod_url_patterns.private
 # the sources are data/wakeword-models/ and src/satellite/.
 src/backend/wakeword-models/
 src/backend/satellite/
+
+# Real deployment names for bin/anonymize_docs.py — NEVER public.
+bin/docs_anonymize_map.private
+# Names of real people for bin/check_private_names.py — NEVER public.
+bin/private_names.private

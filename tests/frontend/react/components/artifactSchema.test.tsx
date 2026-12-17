@@ -49,7 +49,7 @@ describe('artifactSchema — authoritative shape validation', () => {
   it('accepts a presence_map widget', () => {
     expect(parseArtifact({
       id: 'pm', kind: 'presence_map',
-      data: { rooms: [{ room: 'WZ', users: ['Eduard'] }, { room: 'Küche', users: [] }] },
+      data: { rooms: [{ room: 'WZ', users: ['Konrad'] }, { room: 'Küche', users: [] }] },
     })).not.toBeNull();
     expect(parseArtifact({ id: 'pm', kind: 'presence_map', data: { rooms: 'no' } })).toBeNull();
   });

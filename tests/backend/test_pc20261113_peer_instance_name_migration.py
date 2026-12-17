@@ -129,12 +129,12 @@ async def _pre_migration_tables(conn) -> None:
         " query_text TEXT NOT NULL)"
     )
     await conn.execute(text(
-        "INSERT INTO peer_users (remote_pubkey, remote_display_name) VALUES (:k, 'evdb')"
+        "INSERT INTO peer_users (remote_pubkey, remote_display_name) VALUES (:k, 'kvdm')"
     ), {"k": "ab" * 32})
     await conn.execute(text(
         "INSERT INTO federation_query_log"
         " (peer_user_id, peer_pubkey_snapshot, peer_display_name_snapshot, query_text)"
-        " VALUES (1, :k, 'evdb', 'eine alte Frage')"
+        " VALUES (1, :k, 'kvdm', 'eine alte Frage')"
     ), {"k": "ab" * 32})
     await conn.commit()
 
@@ -171,11 +171,11 @@ async def test_round_trip_keeps_every_row_and_loses_only_what_it_added(schema_co
     # No backfill: NULL is the truth for everything that existed before.
     assert (await conn.execute(text(
         "SELECT remote_display_name, remote_instance_name FROM peer_users"
-    ))).all() == [("evdb", None)]
+    ))).all() == [("kvdm", None)]
     assert (await conn.execute(text(
         "SELECT peer_display_name_snapshot, peer_instance_name_snapshot, query_text"
         " FROM federation_query_log"
-    ))).all() == [("evdb", None, "eine alte Frage")]
+    ))).all() == [("kvdm", None, "eine alte Frage")]
 
     # The far side tells us its name; a query is logged with it.
     await conn.execute(text("UPDATE peer_users SET remote_instance_name = 'Instance B'"))
@@ -183,7 +183,7 @@ async def test_round_trip_keeps_every_row_and_loses_only_what_it_added(schema_co
         "INSERT INTO federation_query_log"
         " (peer_user_id, peer_pubkey_snapshot, peer_display_name_snapshot,"
         "  peer_instance_name_snapshot, query_text)"
-        " VALUES (1, :k, 'evdb', 'Instance B', 'eine neue Frage')"
+        " VALUES (1, :k, 'kvdm', 'Instance B', 'eine neue Frage')"
     ), {"k": "ab" * 32})
     await conn.commit()
 
@@ -196,7 +196,7 @@ async def test_round_trip_keeps_every_row_and_loses_only_what_it_added(schema_co
     assert await _count(conn, "federation_query_log") == 2
     assert (await conn.execute(text(
         "SELECT remote_pubkey, remote_display_name FROM peer_users"
-    ))).all() == [("ab" * 32, "evdb")]
+    ))).all() == [("ab" * 32, "kvdm")]
     assert [r[0] for r in (await conn.execute(text(
         "SELECT query_text FROM federation_query_log ORDER BY id"
     ))).all()] == ["eine alte Frage", "eine neue Frage"]

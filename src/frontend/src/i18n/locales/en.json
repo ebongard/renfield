@@ -92,6 +92,7 @@
     "projects": "Projects",
     "notes": "Notes",
     "meetings": "Meetings",
+    "calls": "Calls",
     "cameras": "Cameras",
     "rooms": "Rooms",
     "speakers": "Speakers",
@@ -318,7 +319,8 @@
       "general": "General",
       "conversation": "Conversation",
       "knowledge": "Knowledge",
-      "routine": "Routine"
+      "routine": "Routine",
+      "reminders": "Reminders"
     },
     "palette": {
       "title": "Actions",
@@ -1259,6 +1261,8 @@
     "permissions": "Permissions",
     "selected": "{{count}} selected",
     "selectAll": "Select all",
+    "pluginCategory": "Extension \"{{plugin}}\"",
+    "pluginCategoryDescription": "Permissions of this extension",
     "clear": "Clear",
     "systemRole": "System Role",
     "systemRoleInfo": "This is a system role. You can modify its permissions but cannot rename or delete it.",
@@ -1578,7 +1582,7 @@
       "satellite": "Satellite",
       "selectSatellite": "Select satellite…",
       "label": "Label",
-      "labelPlaceholder": "e.g. eduard-iphone",
+      "labelPlaceholder": "e.g. konrad-iphone",
       "startPairing": "Start pairing",
       "waiting": "Waiting for phone…",
       "instructions": "On the phone: Settings → Bluetooth → tap “Renfield {{room}}”.",
@@ -1675,7 +1679,44 @@
       "holdBlocks": "threshold of {{value}} dBm reached, but the voice hold blocks the switch for another {{seconds}} s",
       "pinnedNoReading": "{{room}} comes from a voice or login sighting; the device was not heard there. Another room therefore takes over only from {{value}} dBm (floor plus release margin).",
       "legendHold": "After a voice or login sighting the room stays fixed for {{hold}} s, whatever Bluetooth reports.",
-      "legendRelease": "If the device was never heard in that room, another room then needs at least {{value}} dBm."
+      "legendRelease": "If the device was never heard in that room, another room then needs at least {{value}} dBm.",
+      "v2": {
+        "title": "Placement v2 (decides)",
+        "titleShadow": "Placement v2 (shadow, decides nothing)",
+        "legend": "Placement v2 books the room: a receiver must hear the device inside its in-room bound and beat the next room by the required margin. Window {{window}} s.",
+        "noVerdict": "No verdict yet.",
+        "placed": "In room: {{room}}",
+        "kind": {
+          "placed": "Placed",
+          "home_unknown": "Home, room unknown",
+          "absent": "Away",
+          "unavailable": "No receiver reachable"
+        },
+        "reason": {
+          "in_bound_and_margin": "— inside the in-room bound with enough margin",
+          "incumbent_held": "— previous room held (hysteresis)",
+          "no_calibrated_receiver": "— no receiver that hears it is calibrated",
+          "outside_bound": "— no receiver hears it inside its in-room bound",
+          "margin_too_small": "— margin to the next room too small",
+          "no_fresh_reading": "— no fresh reading",
+          "not_heard": "— heard by no receiver",
+          "no_receiver_alive": "— no receiver reports"
+        },
+        "held": "The clock is behind the last report; its verdict is shown.",
+        "margin": "Margin to {{room}}: {{margin}} dB (required {{required}} dB)",
+        "marginCensored": "Margin to {{room}}: at most {{margin}} dB, nothing is heard there (required {{required}} dB)",
+        "colState": "State",
+        "colSmoothed": "Smoothed (dBm)",
+        "colBound": "To in-room bound",
+        "state": {
+          "heard": "heard",
+          "censored": "silent",
+          "offline": "unreachable"
+        },
+        "uncalibrated": "not calibrated",
+        "insideBound": "{{value}} dB above",
+        "belowBound": "{{value}} dB short"
+      }
     },
     "heatmapTitle": "Room Activity Heatmap",
     "heatmapDescription": "How often each room was entered, by time of day (local time). Darker = more often.",
@@ -1702,7 +1743,67 @@
     "dayWed": "Wed",
     "dayThu": "Thu",
     "dayFri": "Fri",
-    "daySat": "Sat"
+    "daySat": "Sat",
+    "tabCalibration": "Calibration",
+    "calibration": {
+      "engineOn": "Placement v2 is running and uses these values",
+      "engineOff": "Placement v2 is off — the values apply once it is switched on",
+      "settingsIgnored": "The JSON settings are set but ignored",
+      "measureTitle": "Guided measurement",
+      "measureText": "Choose the device and the receiver of the room you are in. Put or carry the device the way it usually is in this room and stay in the room for {{seconds}} seconds. Renfield then proposes the in-room bound; nothing is saved until you confirm.",
+      "device": "Device",
+      "receiver": "Receiver",
+      "choose": "Please choose",
+      "start": "Start measurement",
+      "evaluate": "Evaluate",
+      "cancel": "Cancel",
+      "running": "{{seconds}} s left — {{count}} readings from {{room}}",
+      "done": "Done — {{count}} readings",
+      "fewReadings": "at least {{needed}} needed",
+      "proposalTitle": "Proposal for {{satellite}}",
+      "proposalStats": "{{samples}} readings: weakest {{min}}, median {{median}}, strongest {{max}} dBm",
+      "proposalCurrent": "Until now: in-room bound {{bound}} dBm, cutoff {{cutoff}} dBm",
+      "proposalNew": "This receiver is not calibrated yet.",
+      "fieldBound": "In-room bound (dBm)",
+      "fieldCutoff": "Cutoff (dBm)",
+      "fieldOffset": "Offset (dB)",
+      "cutoffHint": "The cutoff is the level below which the satellite reports nothing (usually −80 dBm, the kitchen −100 dBm). It depends on the firmware, not on this measurement.",
+      "colScanner": "BLE scanner",
+      "scannerHearing": "hearing",
+      "scannerSilent": "nothing heard for {{seconds}} s",
+      "scannerStopped": "not running",
+      "scannerUnknown": "does not report (before 1.4.23)",
+      "cutoffStored": "stored: {{value}}",
+      "cutoffFromSatellite": "Reported by the satellite; this value applies.",
+      "save": "Save",
+      "discard": "Discard",
+      "receiversTitle": "Calibrated receivers",
+      "noReceivers": "No receiver is calibrated yet. Without a calibrated receiver nobody is placed in a room.",
+      "actions": "Actions",
+      "remove": "Remove the calibration of {{satellite}}",
+      "confirmRemove": "Remove",
+      "removeHint": "A receiver without calibration keeps people home but places nobody in its room.",
+      "zonesTitle": "Open-plan areas",
+      "zonesText": "Rooms without a wall between them, such as kitchen and dining room, are decided as one area.",
+      "zoneLegend": "Area {{index}}",
+      "zoneName": "Name",
+      "zoneRemove": "Remove area",
+      "zoneAdd": "Add area",
+      "zonesSave": "Save areas",
+      "errors": {
+        "invalid_receiver": "The values are invalid: the in-room bound must be above the cutoff, all values between −127 and +20 dBm.",
+        "invalid_zones": "The areas are invalid: each needs its own name and at least two rooms, and a room belongs to at most one area.",
+        "invalid_satellite": "Invalid receiver.",
+        "unknown_rooms": "Unknown rooms: {{room_ids}}",
+        "not_calibrated": "This receiver is not calibrated.",
+        "not_started": "The measurement has not started yet.",
+        "too_old": "The measurement is older than the {{window_s}} s reading window. Please start again.",
+        "device_not_heard": "There are no readings of this device.",
+        "too_few_readings": "Only {{samples}} readings of this device by this receiver, at least {{needed}} needed. Is the right receiver chosen?",
+        "bound_not_above_cutoff": "The proposed bound {{bound_dbm}} dBm is not above the cutoff {{cutoff_dbm}} dBm — the device is heard too weakly in this room.",
+        "generic": "That did not work. Please try again."
+      }
+    }
   },
   "settings": {
     "title": "Settings",
@@ -1767,6 +1868,20 @@
       "unrouted": "Scan finished, destination still open – its conversation was deleted.",
       "failed": "Scan failed – its conversation was deleted.",
       "interrupted": "Scan interrupted – its conversation was deleted."
+    },
+    "bell": {
+      "label": "Notifications",
+      "labelUnread": "Notifications, {{count}} unread",
+      "markRead": "Mark as read",
+      "markAllRead": "Mark all read",
+      "showMore": "Show more",
+      "showLess": "Show less",
+      "saveAsNote": "Save as note",
+      "savedAsNote": "Saved as note",
+      "empty": "No notifications",
+      "failed": "Could not load notifications",
+      "openCall": "View call",
+      "openDeadlines": "View all deadlines"
     }
   },
   "errors": {
@@ -1779,6 +1894,17 @@
     "validationError": "Validation error",
     "couldNotProcess": "Sorry, there was an error processing your request.",
     "connectionInterrupted": "The connection was interrupted during the response. Please try again."
+  },
+  "plugins": {
+    "loading": "Loading page",
+    "loadFailedTitle": "The page could not be loaded",
+    "loadFailedBody": "This page comes from an extension and cannot be reached right now. Please try again in a moment.",
+    "retry": "Try again",
+    "incompatibleTitle": "Extension not compatible",
+    "incompatibleBody": "The extension \"{{plugin}}\" was built for interface version {{pluginApiVersion}}; this interface provides version {{hostApiVersion}}. The page is therefore not loaded.",
+    "reloadTitle": "Reload required",
+    "reloadBody": "A part of the interface could not be loaded – usually because Renfield was updated while this tab was open. Reload the interface to open the page.",
+    "reload": "Reload the interface"
   },
   "errorBoundary": {
     "title": "Something went wrong",
@@ -2003,6 +2129,7 @@
     "title": "Deadlines",
     "subtitle": "Upcoming obligations from your documents",
     "loadError": "Could not load deadlines.",
+    "pluginLoadError": "Could not load deadlines from extensions.",
     "confirmError": "Could not save confirmation.",
     "exportIcs": "Export (.ics)",
     "calendarSyncLabel": "Calendar sync:",
@@ -2116,6 +2243,39 @@
         "undecidableMore": "{{pairs}} and {{count}} more",
         "undecidable_one": "This cluster holds a pair that may be two different things. Decide it first: {{pairs}}",
         "undecidable_other": "This cluster holds {{count}} pairs that may be two different things. Decide them first: {{pairs}}"
+      }
+    },
+    "descriptionProposals": {
+      "sectionTitle": "Description proposals",
+      "intro": "From a private source: these details are not on the shared entity yet. Only you see them until you approve.",
+      "visibleTo": "Visible to: {{tier}}",
+      "proposedText": "Proposed description",
+      "edit": "Edit",
+      "editLabel": "Edit the description for {{name}}",
+      "resetEdit": "Reset",
+      "proposedTypes": "Proposed types",
+      "typeOn": "{{type}} – will be added",
+      "typeOff": "{{type}} – will not be added",
+      "source": {
+        "turn": "from a conversation",
+        "turnDated": "from a conversation on {{date}}",
+        "document": "from a document",
+        "documentTitled": "from the document “{{title}}”"
+      },
+      "afterApproval": "After approval, everyone who sees this entity sees the text.",
+      "afterApprovalTypes": "After approval, everyone who sees this entity sees the types.",
+      "reject": "Reject",
+      "approve": "Approve",
+      "errors": {
+        "not_found": "This proposal is no longer open.",
+        "description_present": "The entity has a description by now. The text was not applied.",
+        "edit_not_allowed": "This entity is not yours alone. You can only approve the text unchanged, or reject it.",
+        "entity_gone": "The entity no longer exists. The proposal is closed.",
+        "description_generic": "This description says nothing about the person. Please be more specific.",
+        "description_empty": "The description is empty.",
+        "description_too_long": "The description is too long (1000 characters at most).",
+        "nothing_to_apply": "Nothing is selected to apply.",
+        "generic": "The proposal could not be applied."
       }
     },
     "settingsTitle": "Circles & Members",
@@ -2809,6 +2969,96 @@
       "title": "Renfield",
       "body": "New notification",
       "bodyCritical": "New urgent notification"
+    }
+  },
+  "contactPoints": {
+    "title": "Contact details",
+    "empty": "No contact details stored.",
+    "couldNotLoad": "Could not load contact details.",
+    "add": "Add",
+    "remove": "Remove {{value}}",
+    "confirmRemove": "Really remove {{value}}",
+    "cancelRemove": "Cancel",
+    "kindLabel": "Type",
+    "valueLabel": "Number",
+    "valuePlaceholder": "e.g. +49 170 1234567",
+    "labelLabel": "Context",
+    "kind": {
+      "phone": "Phone",
+      "mobile": "Mobile",
+      "fax": "Fax"
+    },
+    "label": {
+      "none": "—",
+      "private": "Private",
+      "work": "Work"
+    },
+    "source": {
+      "manual": "manual",
+      "vcard": "address book",
+      "chat": "from chat",
+      "document": "from document",
+      "email": "from email"
+    },
+    "errors": {
+      "duplicate": "This number is already stored here.",
+      "invalid_number": "That is not a valid phone number.",
+      "not_owner": "Only the owner of this entry can change its contact details."
+    }
+  },
+  "callNumber": {
+    "title": "My phone number for calls",
+    "explain": "Renfield calls you on this number when you ask (“call me and tell me …”). It only counts once you enter the code from the confirmation call. German mobile or landline numbers only.",
+    "current": "Confirmed: {{number}}",
+    "remove": "Remove",
+    "numberLabel": "Phone number",
+    "changeLabel": "Enter a different number",
+    "start": "Confirmation call",
+    "calling": "Renfield is calling now and will tell you a six-digit code.",
+    "startFailed": "The confirmation call could not be started.",
+    "codeLabel": "Code from the call to {{number}}",
+    "confirm": "Confirm",
+    "confirmed": "The number is confirmed.",
+    "wrongCode": "The code is wrong or has expired.",
+    "removed": "The number was removed. Renfield will no longer call you."
+  },
+  "calls": {
+    "title": "Calls",
+    "subtitle": "Calls Renfield answered itself. They are deleted automatically after the retention period.",
+    "empty": "No answered calls yet",
+    "failedToLoad": "Calls could not be loaded",
+    "failedToDelete": "The call could not be deleted",
+    "backToList": "All calls",
+    "notFound": "Call not found",
+    "detailTitle": "Call from {{caller}}",
+    "toLine": "to {{line}}",
+    "unknownCaller": "Unknown",
+    "note": "Note",
+    "name": "Name",
+    "reason": "Reason",
+    "callback": "Call back",
+    "noNote": "The caller left no message.",
+    "unverified": "Stated by the caller, not verified. The number above is the transmitted caller ID.",
+    "transcript": "Transcript",
+    "noTranscript": "No transcript",
+    "speakerCaller": "Caller",
+    "speakerRenfield": "Renfield",
+    "expires": "Deleted automatically on {{date}}.",
+    "delete": "Delete call",
+    "confirmDelete": "Confirm delete",
+    "cancelDelete": "Cancel",
+    "deleteHint": "This call's notification is deleted too.",
+    "endReason": {
+      "done": "Message taken",
+      "max_turns": "Turn limit reached",
+      "max_seconds": "Time limit reached",
+      "no_input": "No answer",
+      "caller_hangup": "Hung up",
+      "error": "Handed to the answering machine",
+      "shutdown": "Handed to the answering machine",
+      "aborted": "Cut off",
+      "connect_failed": "Not answered",
+      "running": "In progress"
     }
   }
 }

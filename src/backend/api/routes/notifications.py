@@ -71,6 +71,38 @@ def _viewer_scope(current_user: User | None) -> tuple[bool, int | None]:
     return True, current_user.id
 
 
+def _bell_scope(current_user: User | None) -> tuple[bool, int | None]:
+    """(restrict_to_viewer, viewer_id) for the bell (#1653): always ONLY the viewer's
+    own notifications -- admins too, so an admin's badge never counts everyone's
+    personal calls. Auth off: the single household sees everything."""
+    if not settings.auth_enabled:
+        return False, None
+    if current_user is None:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    return True, current_user.id
+
+
+def _require_bell() -> None:
+    if not settings.notification_bell_enabled:
+        raise HTTPException(status_code=404, detail="Not found")
+
+
+def _notification_link(n) -> str | None:
+    """The page a notification points to; never taken from sender-controlled text."""
+    data = n.source_data if isinstance(getattr(n, "source_data", None), dict) else {}
+    record = data.get("call_record_id")
+    if n.event_type == "telephony.call_note" and isinstance(record, int) and not isinstance(record, bool):
+        return f"/calls/{record}"
+    # A bundled deadline reminder (#1742): the deadlines view at the document's
+    # next obligation (the view has no document filter; its #frist- anchor
+    # scrolls to and highlights the row). Built from the payload's ids only.
+    facts = data.get("document_fact_ids")
+    if (n.event_type == "obligation.deadline" and isinstance(facts, list) and facts
+            and isinstance(facts[0], int) and not isinstance(facts[0], bool)):
+        return f"/brain/fristen#frist-{facts[0]}"
+    return None
+
+
 def _notification_to_response(n) -> NotificationResponse:
     """Convert DB Notification to response schema."""
     return NotificationResponse(
@@ -88,6 +120,7 @@ def _notification_to_response(n) -> NotificationResponse:
         created_at=n.created_at.isoformat() if n.created_at else "",
         delivered_at=n.delivered_at.isoformat() if n.delivered_at else None,
         acknowledged_at=n.acknowledged_at.isoformat() if n.acknowledged_at else None,
+        link=_notification_link(n),
     )
 
 
@@ -157,10 +190,23 @@ async def list_notifications(
     since: str | None = None,
     limit: int = 50,
     offset: int = 0,
+    mine: bool = False,
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(get_current_user),
 ):
-    """List notifications with optional filters — scoped to the caller."""
+    """List notifications with optional filters — scoped to the caller.
+
+    ``mine=true`` returns what the bell shows (#1653): the notifications addressed
+    to the caller (admins too), newest first, without dismissed ones. The other
+    filters do not apply to it."""
+    if mine:
+        _require_bell()
+        restrict, viewer_id = _bell_scope(current_user)
+        rows = await NotificationService(db).list_bell(viewer_id, restrict, limit=min(limit, 200))
+        return NotificationListResponse(
+            notifications=[_notification_to_response(n) for n in rows],
+            total=len(rows), limit=limit, offset=0,
+        )
     restrict, viewer_id = _viewer_scope(current_user)
     service = NotificationService(db)
 
@@ -188,6 +234,38 @@ async def list_notifications(
         limit=limit,
         offset=offset,
     )
+
+
+@router.get("/unread-count")
+@limiter.limit(settings.api_rate_limit_chat)
+async def unread_count(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = Depends(get_current_user),
+):
+    """The bell badge (#1653): unread notifications addressed to the viewer."""
+    _require_bell()
+    restrict, viewer_id = _bell_scope(current_user)
+    count = await NotificationService(db).count_unread(viewer_id, restrict)
+    return {"count": count}
+
+
+@router.post("/acknowledge-all")
+@limiter.limit(settings.api_rate_limit_chat)
+async def acknowledge_all_notifications(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = Depends(get_current_user),
+):
+    """Mark all read in the bell (#1653) -- only what the bell shows the viewer."""
+    _require_bell()
+    restrict, viewer_id = _bell_scope(current_user)
+    acknowledged = await NotificationService(db).acknowledge_all(
+        acknowledged_by=current_user.username if current_user else None,
+        viewer_id=viewer_id,
+        restrict_to_viewer=restrict,
+    )
+    return {"success": True, "acknowledged": acknowledged}
 
 
 @router.patch("/{notification_id}/acknowledge")

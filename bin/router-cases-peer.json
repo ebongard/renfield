@@ -26,7 +26,7 @@
   {"task": "Frag Alex, wann er nach Hause kommt", "expect_not_rule": true},
   {"task": "ask Sam whether he wants coffee", "expect_not_rule": true, "lang": "en"},
   {"task": "frag mich morgen nochmal", "expect": ["conversation", "general"]},
-  {"task": "erinnere mich in 20 Minuten an die Waschmaschine", "expect": "general"},
+  {"task": "erinnere mich in 20 Minuten an die Waschmaschine", "expect": "reminders"},
   {"task": "frag nicht so viel", "expect": "conversation"},
   {"task": "Welche Dokumente gibt es zum Thema Heizung?", "expect": ["documents", "knowledge"]},
   {"task": "suche nach Rechnungen vom Stromanbieter", "expect": ["documents", "knowledge"]},

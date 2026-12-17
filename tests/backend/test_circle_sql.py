@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import re
 
+import pytest
+
 from models.database import TIER_PUBLIC
 from services.circle_sql import (
     PeerScope,
@@ -231,8 +233,11 @@ class TestPeerScoped:
         direction down so nobody reverses it during a rework."""
         _, params = kg_entities_circles_filter(42, peer=PeerScope(owner_id=1, tier=4))
         assert params["asker_id_peer_tier"] == 4
-        _, weit = kg_entities_circles_filter(42, peer=PeerScope(owner_id=1, tier=0))
-        assert weit["asker_id_peer_tier"] == 0
+        _, weit = kg_entities_circles_filter(42, peer=PeerScope(owner_id=1, tier=1))
+        assert weit["asker_id_peer_tier"] == 1
+        # "self" (0) is never grantable to a peer (test_peer_tier_floor.py).
+        with pytest.raises(ValueError):
+            PeerScope(owner_id=1, tier=0)
 
 
 class TestCirclesFilterParams:

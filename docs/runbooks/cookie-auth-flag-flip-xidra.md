@@ -5,7 +5,8 @@ instance (ns `renfield-xidra`), activating the HttpOnly-cookie + CSRF session
 (PR #1125 / #1116). This is the deferred **Phase 5** of the cookie migration; the
 code is already merged and deployed flag-off (byte-identical) on both instances.
 
-**Scope:** xidra ONLY. The household (`renfield`) is auth-off and stays cookie-off.
+**Scope:** written for xidra (on since 2026-08-25). The household (`renfield`) followed on 2026-11-27 with the same
+steps (namespace `renfield`, origin `https://renfield.local`; git source `k8s/configmap.yaml` in this repo).
 **No image build, no DB migration.** Just a ConfigMap key + a rolling restart.
 **Fully reversible** in ~1 minute (set the flag back to false + rollout).
 
@@ -26,7 +27,7 @@ The backend REFUSES to boot with `AUTH_COOKIE_ENABLED=true` if any of these are
 wrong (`config.py::assert_auth_config_consistency`). Confirm before flipping:
 
 ```bash
-KX="kubectl --context renfield-private -n renfield-xidra"
+KX="kubectl --context my-cluster -n renfield-xidra"
 $KX get cm renfield-env -o jsonpath='{.data.CORS_ORIGINS}{"\n"}'      # MUST NOT be "*"  → expect https://x-ren.local
 $KX get cm renfield-env -o jsonpath='{.data.AUTH_ENABLED}{"\n"}'       # MUST be "true" (deckt auch die WS-Oberfläche ab)
 $KX get cm renfield-env -o jsonpath='{.data.RENFIELD_ENV}{"\n"}'       # "production" → COOKIE_SECURE must stay true
@@ -72,7 +73,7 @@ change, no code review gate needed but keep the audit trail).
 ## 2. Apply the flag (surgical merge-patch — does NOT touch other keys)
 
 ```bash
-KX="kubectl --context renfield-private -n renfield-xidra"
+KX="kubectl --context my-cluster -n renfield-xidra"
 $KX patch cm renfield-env --type merge -p '{"data":{"AUTH_COOKIE_ENABLED":"true"}}'
 $KX get cm renfield-env -o jsonpath='{.data.AUTH_COOKIE_ENABLED}{"\n"}'   # → true
 ```
@@ -134,8 +135,7 @@ real xidra user, confirm end-to-end:
 12. **Reva (if OIDC ever enabled):** dark on xidra today; the `#access_token=`
     fragment path is untouched. No action.
 
-Household regression check (should be untouched): `renfield` still cookie-off,
-chat works, no `Set-Cookie`.
+Household: since 2026-11-27 cookie-on as well — run the same checks against `https://renfield.local`.
 
 ---
 
@@ -144,7 +144,7 @@ chat works, no `Set-Cookie`.
 Confirm the merged git change (step 1) matches the live ConfigMap so a future
 full reconcile doesn't drift:
 ```bash
-diff <(kubectl --context renfield-private -n renfield-xidra get cm renfield-env -o jsonpath='{.data.AUTH_COOKIE_ENABLED}') <(echo -n true)
+diff <(kubectl --context my-cluster -n renfield-xidra get cm renfield-env -o jsonpath='{.data.AUTH_COOKIE_ENABLED}') <(echo -n true)
 ```
 
 ---
@@ -153,7 +153,7 @@ diff <(kubectl --context renfield-private -n renfield-xidra get cm renfield-env 
 
 If anything misbehaves — set the flag back off and roll:
 ```bash
-KX="kubectl --context renfield-private -n renfield-xidra"
+KX="kubectl --context my-cluster -n renfield-xidra"
 $KX patch cm renfield-env --type merge -p '{"data":{"AUTH_COOKIE_ENABLED":"false"}}'
 $KX rollout restart deploy/backend deploy/document-worker
 $KX rollout status deploy/backend --timeout=600s
@@ -178,8 +178,8 @@ resumes writing localStorage tokens). Also revert the git one-liner.
 - **SSO cutover / fragment handler removal** stays deferred (needs Reva `?code=`).
 - **`SECRET_KEY` is untouched** (tri-purpose: JWT + Fernet-at-rest + BLE IRK —
   never rotate/split as part of this).
-- **Household stays cookie-off** (auth-off; cookies are meaningless there and the
-  validator would hard-fail `AUTH_COOKIE_ENABLED=true` + `AUTH_ENABLED=false`).
+- **Household:** auth-on since 2026-09-23, cookie-on since 2026-11-27 (the validator still hard-fails
+  `AUTH_COOKIE_ENABLED=true` + `AUTH_ENABLED=false`).
 
 Design + full context: `docs/design/sso-token-handoff-hardening.md` (§9 cookie
 alternative), CLAUDE.md §"JWT HttpOnly-cookie session + CSRF", `docs/ENVIRONMENT_VARIABLES.md`.

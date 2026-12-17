@@ -1,7 +1,7 @@
 # Web Framework
 fastapi>=0.115.0
 uvicorn[standard]>=0.27.0
-websockets>=12.0
+websockets>=13.0
 python-multipart>=0.0.6
 
 # Datenbank
@@ -85,6 +85,11 @@ zeroconf>=0.131.0
 opencv-python-headless>=4.9.0.80
 pillow>=10.2.0
 
+# PDF output
+# No core module imports it: a staged plugin package brings only its own directory
+# into the image, never its dependencies, so a plugin that writes PDF needs it here.
+fpdf2>=2.9,<3
+
 # Rate Limiting
 slowapi>=0.1.9                # Rate limiting for FastAPI
 
@@ -93,6 +98,7 @@ python-dotenv>=1.0.0
 pydantic>=2.9.0
 pydantic-settings>=2.1.0
 email-validator>=2.1.0
+phonenumbers>=8.13                   # Contact points (#1240): E.164 normalization, offline
 python-jose[cryptography]>=3.3.0,<4     # JWT verify — upper-bound the major (supply-chain: no silent 4.x)
 passlib[bcrypt]>=1.7.4
 bcrypt==4.0.1  # Pin to avoid compatibility issues with passlib

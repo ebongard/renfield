@@ -35,6 +35,7 @@ from ha_glue.utils.config import ha_glue_settings
 from models.websocket_messages import WSErrorCode
 from services.conversation_service import record_asker
 from services.database import AsyncSessionLocal
+from services.intent_registry import intent_registry
 from services.turn_extraction import (
     TurnExtractionSpawn,
     spawn_memory_extraction,
@@ -1105,6 +1106,9 @@ async def satellite_websocket(
                     try:
                         from ha_glue.services.presence_service import get_presence_service
                         presence_svc = get_presence_service()
+                        # A (re)registered satellite may run other firmware now
+                        # (an OTA, a rollback): its next report says what it is.
+                        presence_svc.forget_scanner_status(satellite_id)
                         ble_macs = presence_svc.get_ble_macs()
                         if ble_macs:
                             await websocket.send_json({
@@ -1594,6 +1598,10 @@ async def satellite_websocket(
                             intent = intent_candidate
                             break
 
+                        if not intent_registry.is_offered(intent_name):
+                            logger.warning("🔒 Classified intent was not offered to the classifier — not executed")
+                            continue
+
                         # The filler's window opens with the first action and
                         # closes once the answer text is ready (#1576).
                         if _filler_phrase and _satellite_filler is None:
@@ -1898,6 +1906,7 @@ Gib eine kurze, natürliche Antwort. KEIN JSON, nur Text."""
                         room_id=ble_room_id,
                         devices=ble_devices,
                         room_name=satellite.room if satellite else None,
+                        scanner=data.get("scanner"),
                     )
 
             # Handle OTA update progress

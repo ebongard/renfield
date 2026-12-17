@@ -187,7 +187,7 @@ export default function PairResponderModal({ isOpen, onClose, onPaired }: PairRe
             <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
               {t('circles.pairTierForThem')}
             </label>
-            <TierPicker value={tier} onChange={setTier} disabled={loading} />
+            <TierPicker value={tier} onChange={setTier} disabled={loading} minTier={1} />
           </div>
           <div>
             <label htmlFor="pair-accept-advertised-url" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">

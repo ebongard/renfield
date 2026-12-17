@@ -1,5 +1,10 @@
 # Structured Memory — KG canonicalization + subject attribution
 
+**Status (2026-12-08): as-built description.** Each part sits behind its own flag, all default `false`:
+`MEMORY_KG_BRIDGE_ENABLED`, `KG_RECONCILER_ENABLED`, `KG_CONFLATION_MONITOR_ENABLED`, `GRAPH_EXPANSION_ENABLED` (all on in
+the household, `k8s/configmap.yaml`); `MEMORY_SUBSUME_TO_KG` is off there, and a startup validator refuses it together with
+`AUTH_ENABLED=true`. Household-shared entities (#876, `kg-cross-user-canonicalization.md`) are not built.
+
 Structured Memory lifts personal memory from flat text onto the typed knowledge-graph (KG) substrate: entities are
 canonicalized (one live row per real-world thing, merges leave tombstones), every memory fact is bound to the subject
 it is about, and flat memories are bridged onto canonical entities so "Was weiß ich über X" becomes deterministic.
@@ -368,6 +373,12 @@ persisted — fire-and-forget, so the TTS is never delayed, and every failure is
 
 Memory extraction now binds each fact to a `subject_name`, retrieval carries it, and the injected context is
 subject-tagged (`- [FACT · <name>] …`) so the LLM cannot conflate facts about different people.
+
+The tag alone did not stop the model from reading a tagged name as the USER's (#1692: a dunning letter's
+recipient became the user's name, 25/30 replies on the live agent model). The section therefore names the asker
+from the ACCOUNT (`memory_speaker_line`, never from a memory) and states that a named line is about that person:
+0/30. Rewording without the anchor still left 15/30. When retrieval finds no memory at all, the anchor line is
+injected on its own (2026-12-04: on xidra, where the user had no memories, the agent could not name the user).
 
 Extraction also emits multi-type entities + tastes-as-relations and records `stated_by`.
 

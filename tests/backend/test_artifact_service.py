@@ -201,10 +201,10 @@ def test_device_control_climate_now_controllable():
 @pytest.mark.unit
 def test_presence_map_valid():
     out = validate_artifact({"id": "art_p", "kind": "presence_map", "data": {"rooms": [
-        {"room": "Wohnzimmer", "users": ["Eduard", "Anna"]},
+        {"room": "Wohnzimmer", "users": ["Konrad", "Anna"]},
         {"room": "Küche", "users": []},
     ]}})
-    assert out["data"]["rooms"][0]["users"] == ["Eduard", "Anna"]
+    assert out["data"]["rooms"][0]["users"] == ["Konrad", "Anna"]
     assert out["data"]["rooms"][1]["users"] == []
 
 

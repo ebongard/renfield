@@ -15,6 +15,7 @@ data:
   # combo.
   RENFIELD_ENV: "production"        # auth-on cutover 2026-09-23; arms the insecure-JWT-key boot guard — requires a strong SECRET_KEY in EVERY pod that boots the app (see cutover below)
   AUTH_ENABLED: "true"             # auth-on cutover 2026-09-23 (war: false, single-user LAN); the whole multi-user surface — REST *and* WebSocket — is gated on this
+  AUTH_COOKIE_ENABLED: "true"      # HttpOnly-Sitzung + CSRF (P4 des Cutovers, 2026-11-27; Runbook docs/runbooks/cookie-auth-flag-flip-xidra.md). Zurueck: "false" + Rollout
   # WS_AUTH_ENABLED is RETIRED (was never an independent decision: the validator
   # refused to boot on AUTH_ENABLED=true + WS_AUTH_ENABLED=false, so only
   # both-on/both-off existed). A leftover key that AGREES with AUTH_ENABLED still
@@ -170,7 +171,7 @@ data:
   SEARXNG_API_URL: "http://searxng:8080"            # in-cluster SearXNG pod
   SEARXNG_INSTANCES: "http://searxng:8080"          # consumed by @kevinwatt/mcp-server-searxng
   # LAN-direkt, und das ist Absicht: n8n soll NUR im LAN laufen, nicht im
-  # Internet. Bis 2026-09-13 stand hier `https://n8n.home.bongard.dev/api/v1` —
+  # Internet. Bis 2026-09-13 stand hier `https://n8n.home.example/api/v1` —
   # derselbe Wildcard-A-Record-Rest beim Hoster wie bei Paperless unten: der Name
   # löst auf eine Hostpoint-IP auf (217.26.54.181) und liefert ein
   # *.web.hostpoint.ch-Zertifikat. Aus dem Cluster scheiterte deshalb jeder
@@ -178,7 +179,7 @@ data:
   # MCP-Status meldete trotzdem "healthy" — n8n war monatelang stumm kaputt.
   # Aufgedeckt hat es die Funktionssonde aus #1230 am ersten Tag.
   N8N_API_URL: "http://192.168.1.78:5678/api/v1"
-  # LAN-direct. The DNS name `paperless.home.bongard.dev` points at a
+  # LAN-direct. The DNS name `paperless.home.example` points at a
   # Hostpoint shared-hosting IP (Wildcard A-record leftover) and presents
   # a *.web.hostpoint.ch cert — unusable. Paperless is reachable directly
   # on the cluster subnet.
@@ -472,7 +473,8 @@ data:
   # 21,5-Stunden-Ausfall vom 2026-09-11 hindurch geschwiegen.
   # Leer = wirkungslos. Alarmiert über die Fehlserien-Logik der geplanten
   # Aufgaben (drei Fehlläufe in Folge → EINE Meldung).
-  WATCHDOG_TARGETS: "xidra=http://backend.renfield-xidra.svc.cluster.local:8000/health/ready"
+  # voice-server: ohne STT/TTS ist jeder Sprachdienst stumm (Hänger 2026-12-04 fiel erst Stunden später auf, #1696)
+  WATCHDOG_TARGETS: "xidra=http://backend.renfield-xidra.svc.cluster.local:8000/health/ready,voice-server=http://voice-server-anon.voice:8081/health"
   MEMORY_ENABLED: "true"
   MEMORY_EPISODIC_ENABLED: "true"
   MEMORY_EXTRACTION_ENABLED: "true"
@@ -640,6 +642,19 @@ data:
   ROLE_SURFACING_ENABLED: "true"
   ROOM_HANDOFF_ENABLED: "true"
   SATELLITE_ENROLLMENT_ENABLED: "true"
+  # Telefonie (#1650): Anrufe/AB-Nachrichten per Push vom Telephony-Gateway.
+  # URL, Token und Gateway-Zertifikat liegen im Secret renfield-env-private.
+  TELEPHONY_ENABLED: "true"
+  TELEPHONY_LINE_ALERTS_ENABLED: "true"   # #1680: Admin-Meldung bei abgemeldeter Nummer / fehlendem Gateway
+  TELEPHONY_OUTBOUND_ENABLED: "true"   # #1683: Renfield ruft die eigene, per Code-Anruf bestaetigte Nummer an
+  # Renfield nimmt an (#1696): Angebote des Gateways annehmen und eine Nachricht aufnehmen. Welche Nummern
+  # Angebote bekommen, entscheidet das Gateway (agent.lines + Dialplan-Global); die Leitungen, auf denen
+  # Renfield sofort annimmt (TELEPHONY_AGENT_ANSWER_LINES), stehen im Secret renfield-env-private.
+  TELEPHONY_INBOUND_AGENT_ENABLED: "true"
+  TELEPHONY_AGENT_MODE: "message"
+  TELEPHONY_AGENT_EARLY_STT: "true"   # STT schon in der Pause starten, ~0,45 s je Zug (#1696)
+  TELEPHONY_AGENT_STREAM_REPLY: "true"   # ersten Satz sprechen, während das Modell noch schreibt (#1696)
+  TELEPHONY_AGENT_BARGE_IN: "true"  # Anrufer darf Renfield ins Wort fallen (#1696)
   SCHEDULED_TASKS_ENABLED: "true"
   SCHICHT_A_EXTRACTION_ENABLED: "true"
   # #1162: functional health probe for the search MCP (degraded when too few
@@ -662,6 +677,18 @@ data:
   # of the people the in-app list already reaches. Inert without the VAPID pair + contact address,
   # which live in the renfield-env-private Secret (PUSH_VAPID_*), never here.
   PUSH_NOTIFICATIONS_ENABLED: "true"
+  # Glocke im Header (#1653): eigene Benachrichtigungen mit Badge, live ueber /ws/user.
+  NOTIFICATION_BELL_ENABLED: "true"
+  # Kontaktpunkte (#1240): Telefon/Mobil/Fax an KG-Personen und -Firmen, Wissen-Drawer
+  # + internal.find_contact; Router schickt Telefonfragen dann an general.
+  CONTACT_POINTS_ENABLED: "true"
+  # Stufe 4 (renfield#1240): Nummern des Ausstellers aus neuen Dokumenten (deterministisch).
+  CONTACT_POINTS_FROM_DOCUMENTS_ENABLED: "true"
+  # Anrufer-Aufloesung (renfield#1240): Anrufmeldung nennt den Anrufer aus den Kontaktdaten des Empfaengers.
+  CALLER_LOOKUP_ENABLED: "true"
+  # Text der Nachricht (renfield#1669): Aufnahme vom Gateway, ohne Stimmabdruck verschriftet,
+  # an die Nachricht-Meldung.
+  VOICEMAIL_TRANSCRIPT_ENABLED: "true"
   WISSEN_WORKSPACE_ENABLED: "true"
   PRESENCE_SWITCH_ENTER_MARGIN_DB: "4"
   # Placement v2 in SHADOW (#1549): a second room decision that only logs; nothing reads it.
@@ -670,6 +697,10 @@ data:
   PRESENCE_PLACEMENT_V2_SHADOW_ENABLED: "true"
   PRESENCE_PLACEMENT_V2_RECEIVERS: '{"sat-fitnessraum": {"offset_db": 0, "in_room_dbm": -53.0, "cutoff_dbm": -80}, "sat-wohnzimmer": {"offset_db": 0, "in_room_dbm": -55.0, "cutoff_dbm": -80}, "sat-kinderbad": {"offset_db": 0, "in_room_dbm": -61.0, "cutoff_dbm": -80}, "sat-kueche": {"offset_db": 0, "in_room_dbm": -47.4, "cutoff_dbm": -100}, "sat-esszimmer": {"offset_db": 0, "in_room_dbm": -76.4, "cutoff_dbm": -100}}'
   PRESENCE_PLACEMENT_V2_ZONES: '{"open-plan": [25, 17]}'
+  # Stage 2 (#1551): v2 DRIVES the presence state; the legacy decision does not run.
+  # Switched on by the owner on 2026-11-25 without the voice-check measurement first.
+  # Off again = remove or "false" + rollout restart (the legacy path is unchanged).
+  PRESENCE_PLACEMENT_V2_STATE_ENABLED: "true"
 
   # === §2 meeting transcription — flip ON for the household, 2026-07-17 ===
   # Frontend + backend + voice-server all shipped dark; this turns the feature on.
@@ -693,3 +724,8 @@ data:
   # hier ist Vorbereitung, damit das ERSTE Meeting nicht auf `medium` laeuft —
   # keine Verbesserung eines Bestands.
   MEETING_WHISPER_MODEL: "large-v3-turbo"
+  # Plugin-Seiten (docs/PLUGIN_UI.md): die Oberflaeche laedt die Seite eines
+  # Plugins, das die Instanz ueber PLUGIN_MODULES laedt, zur Laufzeit nach.
+  # Welche Plugins das sind, steht im Secret `renfield-env-private`; ohne
+  # Plugin mit Seite aendert der Schalter nichts. Eingeschaltet 2026-12-15.
+  PLUGIN_UI_ENABLED: "true"

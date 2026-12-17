@@ -46,7 +46,7 @@ capture. Write a `*.reference.json` for a 2-3 minute excerpt (rules above).
 
 The run needs pyannote.audio + faster-whisper + speechbrain + onnxruntime —
 exactly the voice-server stack plus pyannote. Easiest: a one-off container from
-the voice-server image on a GPU box (e.g. cuda.local, which has docker + GPU;
+the voice-server image on a GPU box (e.g. gpu-server.local, which has docker + GPU;
 avoid gpu-3 during the day — it serves live voice).
 
 Export `HF_TOKEN` in your shell first (gated pyannote model — one-time license

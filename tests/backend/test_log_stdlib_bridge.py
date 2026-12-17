@@ -75,6 +75,34 @@ def test_a_stdlib_exception_keeps_its_traceback(bridged):
     assert "RuntimeError" in text
 
 
+@pytest.fixture
+def app_levels():
+    """Restore the package logger levels `_open_app_loggers` sets."""
+    before = {n: logging.getLogger(n).level for n in log_safety.APP_LOGGER_PACKAGES}
+    yield
+    for n, lvl in before.items():
+        logging.getLogger(n).setLevel(lvl)
+
+
+def test_backend_module_info_reaches_the_sink_but_library_info_does_not(bridged, app_levels):
+    # The agent's per-turn timings were INFO on a stdlib logger and never showed (#1696).
+    log_safety._open_app_loggers("INFO")
+    logging.getLogger("services.telephony_fax").info("fax %s sent", "F1")
+    logging.getLogger("services.telephony_fax").debug("noise below the level")
+    logging.getLogger("httpx").info("HTTP Request: GET http://example.test")
+    assert any(line.startswith("INFO|") and "fax F1 sent" in line for line in bridged), bridged
+    assert not any("noise below the level" in line for line in bridged)
+    assert not any("HTTP Request" in line for line in bridged)
+    assert logging.getLogger().getEffectiveLevel() == logging.WARNING
+
+
+def test_worker_debug_level_and_unknown_level_names(app_levels):
+    log_safety._open_app_loggers("debug")
+    assert logging.getLogger("services.x").getEffectiveLevel() == logging.DEBUG
+    log_safety._open_app_loggers("SUCCESS")  # a loguru-only level name
+    assert logging.getLogger("api.routes.x").getEffectiveLevel() == logging.INFO
+
+
 def test_install_log_sink_installs_the_bridge():
     """The entry points call `install_log_sink`; the bridge must come with it."""
     import ast
@@ -85,6 +113,7 @@ def test_install_log_sink_installs_the_bridge():
                   if isinstance(n, ast.FunctionDef) and n.name == "install_log_sink"]
     called = {getattr(c.func, "id", None) for c in ast.walk(install) if isinstance(c, ast.Call)}
     assert "_route_stdlib_logging_into_loguru" in called
+    assert "_open_app_loggers" in called
 
 
 class TestLoggedContent:

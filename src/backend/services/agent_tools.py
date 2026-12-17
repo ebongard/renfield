@@ -204,6 +204,7 @@ class AgentToolRegistry:
             internal_filter: If set, only register these tool names. None = all.
         """
         from services.chat_upload_tool import CHAT_UPLOAD_TOOLS
+        from services.contact_point_tool import FIND_CONTACT_TOOL, SCAN_DOCUMENT_CONTACTS_TOOL
         from services.document_dedupe_tool import FIND_DUPLICATE_DOCUMENTS_TOOL
         from services.kb_maintenance_tool import KB_MAINTENANCE_TOOLS
         from services.knowledge_tool import KNOWLEDGE_TOOL
@@ -220,6 +221,23 @@ class AgentToolRegistry:
             **PAPERLESS_DEDUPE_TOOL, **REMINDER_TOOL,
             **FIND_DUPLICATE_DOCUMENTS_TOOL,
         }
+        # Contact points (#1240): advertised only where the feature is on, so a
+        # dark instance's agent never offers a tool that would only refuse.
+        from utils.config import settings
+
+        if settings.contact_points_enabled:
+            platform_tools.update(FIND_CONTACT_TOOL)
+            platform_tools.update(SCAN_DOCUMENT_CONTACTS_TOOL)
+        # Outbound calls (#1683): only where calls are on, so a dark instance's agent
+        # never offers a tool that would only refuse.
+        from services import telephony_outbound
+
+        if telephony_outbound.enabled():
+            from services.phone_call_tool import PHONE_CALL_TOOL
+            from services.reminder_tool import with_call_option
+
+            platform_tools.update(PHONE_CALL_TOOL)
+            platform_tools["internal.create_reminder"] = with_call_option(platform_tools["internal.create_reminder"])
         # Simba tools only where the Simba MCP is present (per-instance-optional —
         # a Simba-less instance carries no Simba tool artifact).
         if simba_available:

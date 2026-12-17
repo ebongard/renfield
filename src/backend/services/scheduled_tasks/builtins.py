@@ -222,6 +222,32 @@ async def _notification_cleanup_handler(app: FastAPI, params: dict) -> str | Non
     return None
 
 
+async def _telephony_call_cleanup_handler(app: FastAPI, params: dict) -> str | None:
+    # #1696: retention, deliberately NOT gated on TELEPHONY_INBOUND_AGENT_ENABLED --
+    # turning the agent off must not keep the stored calls past their expiry.
+    from services.database import AsyncSessionLocal
+    from services.telephony_calls_store import cleanup_expired, close_orphans
+
+    aborted = await close_orphans()  # a call cut off by a deploy/crash still gets its note
+    async with AsyncSessionLocal() as db_session:
+        deleted = await cleanup_expired(db_session)
+    parts = [f"{aborted} abgebrochene Anrufe gemeldet" if aborted else "", f"{deleted} Anrufe gelöscht" if deleted else ""]
+    return ", ".join(p for p in parts if p) or None
+
+
+async def _kg_description_proposal_retention_handler(app: FastAPI, params: dict) -> str | None:
+    # #1753: retention, deliberately NOT gated on KG_DESCRIPTION_PROPOSALS_ENABLED --
+    # turning the feature off must not keep proposed texts past their deadline.
+    from services.database import AsyncSessionLocal
+    from services.kg_description_proposals import KgDescriptionProposalService
+
+    async with AsyncSessionLocal() as db_session:
+        result = await KgDescriptionProposalService(db_session).sweep()
+    if not (result["superseded"] or result["deleted"]):
+        return None
+    return f"{result['superseded']} Vorschläge erledigt, {result['deleted']} gelöscht"
+
+
 async def _memory_cleanup_handler(app: FastAPI, params: dict) -> str | None:
     if not settings.memory_enabled:
         return "skipped: memory_enabled is off"
@@ -587,7 +613,9 @@ def register_builtin_handlers() -> None:
     register_handler("watchdog", _watchdog_handler)
     # Phase 3 Batch B
     register_handler("notification_cleanup", _notification_cleanup_handler)
+    register_handler("telephony_call_cleanup", _telephony_call_cleanup_handler)
     register_handler("memory_cleanup", _memory_cleanup_handler)
+    register_handler("kg_description_proposal_retention", _kg_description_proposal_retention_handler)
     register_handler("meeting_retention", _meeting_retention_handler)
     register_handler("trajectory_cleanup", _trajectory_cleanup_handler)
     register_handler("routing_trace_cleanup", _routing_trace_cleanup_handler)
@@ -677,6 +705,10 @@ def builtin_task_seeds() -> list[TaskSeed]:
         ),
         # --- Phase 3 Batch B (seeded enabled + in-handler gate → flag controls at runtime) ---
         TaskSeed(name="Benachrichtigungen aufräumen", handler_key="notification_cleanup", interval_seconds=3600, enabled=True),
+        # #1696: angenommene Anrufe (Notiz + Transkript) nach TELEPHONY_AGENT_RETENTION_DAYS löschen.
+        TaskSeed(name="Angenommene Anrufe aufräumen", handler_key="telephony_call_cleanup", interval_seconds=600, enabled=True),
+        # #1753: Beschreibungsvorschläge nach ihren Fristen löschen (Konstanten im Dienst).
+        TaskSeed(name="Beschreibungsvorschläge aufräumen", handler_key="kg_description_proposal_retention", interval_seconds=86400, enabled=True),
         TaskSeed(name="Gedächtnis aufräumen", handler_key="memory_cleanup", interval_seconds=settings.memory_cleanup_interval, enabled=True),
         TaskSeed(name="Meeting-Aufbewahrung", handler_key="meeting_retention", interval_seconds=86400, run_at_boot=True, enabled=True),
         TaskSeed(name="Trajektorien aufräumen", handler_key="trajectory_cleanup", interval_seconds=settings.trajectory_cleanup_interval, run_at_boot=True, enabled=True),

@@ -1,5 +1,10 @@
 # BLE Presence Improvement
 
+**Status (2026-12-08):** Phases 1, 1c and 2 shipped (status block below); Phases 1b and 3 deferred. Placement v2
+(section at the end): stage 1 shadow (`PRESENCE_PLACEMENT_V2_SHADOW_ENABLED`) and stage 2 state
+(`PRESENCE_PLACEMENT_V2_STATE_ENABLED`, `ha_glue/services/presence_placement_state.py`) built, both default `false`,
+both on in the household (`k8s/configmap.yaml`); stage 3 open — the legacy path is still in place. Rule: `.claude/rules/presence-daypart.md`.
+
 Improve household BLE presence (accuracy, latency, reliability), prompted by the
 Esszimmer Orange Pi Zero 3W (Allwinner A733, **Bluetooth 5.4**) being a much
 stronger BT radio than the Pi-Zero fleet — and a good primary anchor.
@@ -503,7 +508,8 @@ This is thin, and the recording itself says where:
     choice: past the deadline no reading a held verdict rests on would count any more.
 
   What this does not catch: a jump FORWARD looks like a long silence, to both decisions.
-- **Stage 2 — the state follows v2:** expiry by deadline (a timer per device, not a sweep inside a
+- **Stage 2 — the state follows v2** (parts A, B and C built, A and B on in the household — see
+  "Stage 2, part A/B/C" below): expiry by deadline (a timer per device, not a sweep inside a
   report; `unavailable` must not fire leave events); `UserPresence` may be "home, room unknown";
   `is_location_uncertain` true for every source whose verdict is not `placed`; voice/auth sightings
   and the hold expressed in v2 terms; one rule for several devices of one person; parameters and
@@ -513,6 +519,147 @@ This is thin, and the recording itself says where:
   `home_unknown` as a possible listener everywhere; `confidence` is computed from the components;
   the kiosk payload gains "home, room unknown"; history and the agent's "where is X" can answer it;
   the legacy path and its settings are removed.
+
+### Stage 2, part A: the state follows v2 (2026-11-25)
+
+Code: `ha_glue/services/presence_placement_state.py` (`PlacementState`, a `PlacementShadow` that books
+instead of comparing), the pure rule `combine_person` in `presence_placement.py`, and the booking in
+`presence_service.py` (`_apply_placement`; room change and absence share `_book_room_change` /
+`_book_absent` with the legacy path). Flag: `PRESENCE_PLACEMENT_V2_STATE_ENABLED`, default off. With it
+on, `_assign_room` and `_cleanup_stale` do not run. Unusable receiver or zone settings leave the legacy
+decision acting, with one ERROR line.
+
+Why now: #1551 was first seen on a synthetic probe. Measured on the household on 2026-11-25, the one
+person with two registered devices had 1 340 BLE room entries in 7 days, and 538 of them returned to the
+room they had left less than 5 minutes before. The cause is in the legacy filter, which is kept per
+person but rebuilt from one device's sightings at a time: each device's pass deletes the rooms only the
+other device is heard in, and a current room with no filtered value switches without a margin.
+
+**One rule for the sources of one person** (owner's decision, 2026-11-25): the source that changed zone
+LAST wins. A device's time moves only when its placed zone becomes a different one. A device that drops to
+`home_unknown` and comes back to the same zone has not moved. A voice/auth sighting is a claim with the
+sighting's time. So a phone lying in one room cannot pull its person there, and after a voice turn
+elsewhere it cannot pull the person back once the hold ends. Only a device that moves after the sighting
+can. That is the old "the last certain sighting stands" rule, now without a dB release margin. Sources that
+name different zones make the person **contested**. The winner's room is booked, but it is uncertain. A
+sighting is decided at once, so the gates never see a voice room as certain while a device places the
+person elsewhere. The price: a stationary device that is misplaced for a moment counts as having "moved"
+and wins until something else moves.
+
+**Home, placed by nothing** (owner's decision): the last room stays booked. Kiosk, history and media
+follow keep showing it, and no leave event fires. `is_location_uncertain` is then true for every person
+whose room is not backed by current evidence: no room at all, contested, or the last placement or sighting
+older than the longer of the voice hold and the v2 freshness window. The privacy gates already count
+uncertain people as possible listeners, so they now do so for every unplaced case, not only for a held
+voice room. Showing "home, room unknown" on the displays is stage 3.
+
+**Expiry** is a deadline with ONE timer (`loop.call_later`), armed for the next moment a verdict can change
+without a report: a reading leaving the freshness window or the deadline, a receiver's sign of life
+running out, a voice hold ending, a voice-only person's deadline. A person is absent when every device is
+`absent` and no voice sighting is younger than the deadline. `unavailable` (no receiver alive) changes
+nothing and fires nothing. `first_arrived` fires at the first ROOM booking while nobody else has a room,
+because people at home without one now exist.
+
+**Confidence** keeps the legacy formula, applied to the vouching receiver's smoothed level, until stage 3
+derives it from the components.
+
+**Switched on in the household on 2026-11-25** by the owner's decision, before the measurement below
+had collected anything (`k8s/configmap.yaml`). The counter then measures v2 while it acts, and the
+legacy decision is no longer checked. Turning it off is one key and a rollout restart.
+
+**Turning it on** was meant to be gated on a measurement: `renfield_presence_voice_check_total{decision, outcome}`
+counts, at every voice/auth sighting, whether each decision had the person in the sighting's zone. The
+shadow records both decisions; v2 is taken per person over the devices with the rule above. The log lines
+alone could not carry this, because they are lost at every deploy. Not part of A: the comparison the other
+way round (legacy as shadow of v2), because the legacy decision mutates the state it decides on. The
+admin live-readings summary still mirrored the legacy switch rule; part B shows the v2 verdict instead.
+
+Parts B (parameters and zones from a table, with a calibration flow) and C (the satellite reports its
+cutoff, the age of its last advert and a BLE sign of life) followed as their own PRs.
+
+### Stage 2, part B: calibration in tables, with a guided measurement (2026-11-26)
+
+Why: in its first 23.6 h acting (from 2026-11-25 11:45 CET) v2 booked 9 room entries and 6 leaves for the
+one tracked person; the legacy decision had booked 158 entries in the 24 h before. Right after the switch
+the phone was heard at about −76 dBm at its best receiver, outside every in-room bound (they lie between
+−76.4 and −47.4 dBm) and 1.3 dB ahead of the runner-up where 10 dB are required. The bounds of the
+labelled walk (2026-11-13) were taken with the phone CARRIED; a phone lying on a table is heard weaker. A bound has to be measured the way the device usually is in the room, and that needs a
+measurement an admin can run without a commit and a deploy.
+
+Code: tables `presence_receivers`, `presence_zones`, `presence_zone_rooms` (migration
+`pc20261125_presence_calibration`), `ha_glue/services/presence_calibration.py`, routes
+`/api/presence/calibration*` (ADMIN), tab "Kalibrierung" on `/admin/presence`.
+
+- **The tables are the source** (owner's decision, 2026-11-26). On a start with BOTH tables empty the JSON
+  settings are copied in once, all or nothing; afterwards they are ignored, and a start that still finds
+  them set says so in one WARNING. "Once" is a marker in `system_settings`
+  (`presence.calibration_in_tables`), set by the seed and by every admin write: an admin who removes
+  every receiver has decided so, and a restart must not bring the JSON numbers back. Until the startup
+  load runs (seconds) the decision uses the JSON numbers it was built with; a load that fails, or finds
+  nothing to use (no settings, a seed refused for an unknown room), leaves them in effect.
+- **A write** is validated by the JSON parser (the same rules, now also: a bound or cutoff outside the
+  range a receiver can report, −127…+20 dBm, is refused) and handed to the running decision
+  (`PlacementShadow.set_calibration`) — no restart. Verdicts and zone times stay; the next decision
+  uses the new numbers. A refusal carries a stable `code` the UI translates.
+- **The guided measurement:** device, the receiver of the room you are in, start. The start time is the
+  SERVER's (the browser clock never enters). After 60 s the backend takes that receiver's readings of
+  that device since the start, from the readings the presence service keeps anyway (the 120 s window) —
+  no second recorder — and proposes their 10th percentile, the rule the labelled walk was scored with
+  (`IN_ROOM_PERCENTILE`, now in `presence_placement.py`). At least 10 readings (`MIN_SAMPLES`, a choice:
+  before part C the satellites repeated their own smoothed value for 20 s). Nothing is saved until the
+  admin confirms; the old values stay visible.
+- **The cutoff is never derived from readings.** It is a property of the satellite's firmware; with every
+  device close, the weakest reading in the window sits far above it. Since part C the satellite reports
+  it; an older satellite keeps the stored value, an uncalibrated one needs it typed in.
+- **The live-readings view** shows the v2 verdict, the margin against the runner-up and every receiver's
+  distance to its bound. While v2 books the state, the legacy room comparison is hidden: it decides
+  nothing then.
+
+Limits, on purpose: the decision object is still BUILT from the JSON settings (`from_settings`), so
+JSON that has become unusable after the seed still switches v2 off at the next start, although the
+tables are fine — once the tables hold the numbers, the JSON keys can simply be removed from the
+ConfigMap. And a write reaches only the process that handled it: the backend runs as ONE replica; a
+second one would learn of a change at its next start.
+
+### Stage 2, part C: the satellite says what a silence means (2026-11-26, satellite 1.4.23)
+
+Measured in the code, not on a walk: three things the decision assumed about a receiver were not true.
+
+- **The cutoff was copied by hand.** The satellite drops every reading below its `ble_rssi_threshold`
+  (fleet −80, Küche and Esszimmer −100); the calibration held the same numbers typed in. Now every BLE
+  cycle carries `scanner.cutoff_dbm`, and **the reported cutoff wins** over the stored one (owner's
+  decision, 2026-11-26: the satellite filters there). `effective_params`; a reported cutoff at or above
+  the stored in-room bound leaves the receiver uncalibrated, with one WARNING.
+- **A reading was dated by its arrival.** In continuous mode the satellite reported the smoothed value
+  of every device heard in its last 20 s, every 3 s: a 19 s old advertisement arrived as new, and the
+  repeats counted as readings. Now each reading carries `age_s` and is dated `arrival − age_s` (no usable
+  age, an older satellite: the arrival); one no younger than the 120 s window is dropped. And a device
+  is reported only after a NEW advertisement — the backend's freshness window does the rest.
+- **The heartbeat was the sign of life.** It proves the process, not the radio: a scanner that stopped
+  hearing kept its receiver "censored" (silence = at or below the cutoff, evidence against that room).
+  A satellite now reports with EVERY BLE cycle, also with no device: mode, running, cutoff, and the age
+  of the last advertisement of ANY device. That advertisement is the sign of life, counted for
+  `SCANNER_ALIVE_S` = 30 s (owner's choice: a house is never that quiet with a working radio; the
+  heartbeat window stays 60 s for older satellites). After it the receiver is `offline`: it says
+  nothing either way. The state driver's timer wakes when that window runs out.
+
+Classic Bluetooth reports carry `transport: "classic"`: their "rssi" is a golden-range offset mapped
+onto −50 dBm (or that −50 itself), presence but no level. The legacy decision uses them as before;
+v2 and the guided measurement never read them — a v2 placement of a Classic-only device is therefore
+not possible (none is registered in the household).
+
+Compatibility: a backend without part C ignores the new fields and the empty reports; a satellite
+before 1.4.23 is judged by its heartbeat and the stored cutoff, as before. A (re)registration drops the
+satellite's last status (`forget_scanner_status`): after an OTA rollback below 1.4.23 a kept status would
+age out and leave a connected receiver offline for good. Roll the backend out first, then the fleet.
+
+Limits, on purpose:
+- The legacy decision changes with the satellite, not with a flag: fewer repeats per device (only new
+  advertisements) and readings dated a few seconds earlier, so it lets go of a room about 20 s sooner.
+  It decides on no instance any more (v2 in the household, presence off on xidra).
+- `SCANNER_ALIVE_S` assumes the fleet's continuous scan every 3 s. A satellite on the periodic default
+  (`scan_interval` 30 s plus a 5 s burst) would read offline for a few seconds of every cycle; none is
+  configured that way.
 
 ### What stage 1 does NOT do
 

@@ -34,7 +34,7 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Collection, Hashable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 
 RoomKey = Hashable
@@ -129,9 +129,35 @@ class Receiver:
     room: RoomKey | None
     # None = uncalibrated: may keep a device "home", can never place it.
     params: ReceiverParams | None = None
-    # Latest evidence that the receiver is running (a heartbeat). A reading is
+    # Latest evidence that the receiver is running: the last advertisement its
+    # scanner heard (satellite >= 1.4.23), else its heartbeat. A reading is
     # evidence of its own; None = nothing known beyond the readings.
     alive_at: float | None = None
+    # How long ``alive_at`` counts; None = ``PlacementConfig.receiver_alive_s``
+    # (the heartbeat's window). A scanner's sign of life uses SCANNER_ALIVE_S.
+    alive_window_s: float | None = None
+
+
+# A scanner that has heard no advertisement of ANY device for this long is not
+# hearing: a silence then says nothing (offline), not "at or below the cutoff".
+# The owner's choice (2026-11-26); a house is never this quiet with a radio on.
+SCANNER_ALIVE_S = 30.0
+
+
+def effective_params(
+    params: ReceiverParams | None, reported_cutoff_dbm: float | None
+) -> ReceiverParams | None:
+    """The receiver's numbers with the cutoff its satellite REPORTS, which
+    wins over the stored one: the satellite filters there (the owner's choice,
+    2026-11-26). A reported cutoff at or above the stored in-room bound makes
+    the bound meaningless, so the receiver counts as uncalibrated (None)."""
+    if params is None or reported_cutoff_dbm is None:
+        return params
+    if not _is_finite(reported_cutoff_dbm) or not params.in_room_dbm > reported_cutoff_dbm:
+        return None
+    if reported_cutoff_dbm == params.cutoff_dbm:
+        return params
+    return replace(params, cutoff_dbm=float(reported_cutoff_dbm))
 
 
 @dataclass(frozen=True)
@@ -355,8 +381,11 @@ def _evidence(
             age_s=age,
         )
 
+    window_s = config.receiver_alive_s
+    if receiver.alive_window_s is not None and _is_finite(receiver.alive_window_s):
+        window_s = receiver.alive_window_s
     signs_of_life = [t for t in (receiver.alive_at, newest) if t is not None and t <= now]
-    alive = bool(signs_of_life) and now - max(signs_of_life) <= config.receiver_alive_s
+    alive = bool(signs_of_life) and now - max(signs_of_life) <= window_s
     if alive:
         # Silent, not far: all that is known is "at or below the cutoff, or
         # deaf". For the margin it stands at the cutoff — the strongest value
@@ -585,7 +614,109 @@ def decide(
 
 
 # ---------------------------------------------------------------------------
-# Configuration (JSON settings; a later stage moves this into a table)
+# One person, several sources (stage 2)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Claim:
+    """One source that places a person in a zone: a device whose verdict is
+    PLACED, or a voice/auth sighting.
+
+    ``since`` is when this source last CHANGED zone — for a device the moment
+    its placed zone became a different one, for a sighting the moment it
+    happened. A device that stays where it lies keeps its old ``since``.
+    """
+
+    source: str          # device key, or "voice"
+    rooms: frozenset     # the zone (what a gate uses)
+    room: RoomKey        # the hint inside it
+    since: float
+
+
+class PersonKind(str, Enum):
+    PLACED = "placed"
+    HOME_UNKNOWN = "home_unknown"
+    ABSENT = "absent"
+    UNAVAILABLE = "unavailable"
+
+
+@dataclass(frozen=True)
+class PersonVerdict:
+    """Where ONE person is, from all of their sources.
+
+    ``contested``: the claims name more than one zone. The winner is still
+    booked (the room must be something), but nothing that decides who can
+    overhear may trust it.
+    """
+
+    kind: PersonKind
+    winner: Claim | None = None
+    contested: bool = False
+
+    @property
+    def rooms(self) -> frozenset:
+        return self.winner.rooms if self.winner is not None else frozenset()
+
+
+def combine_person(
+    device_kinds: Collection[VerdictKind],
+    claims: Sequence[Claim],
+    incumbent_rooms: frozenset | None,
+) -> PersonVerdict:
+    """The one rule for several sources of one person (owner's decision,
+    2026-11-25): the source that changed zone LAST wins. A phone left lying in
+    another room never changes zone, so it cannot pull the person away from the
+    room they were last seen or heard moving into.
+
+    ``device_kinds``: the verdict kind of every tracked device of the person
+    (placed ones included). ``claims``: the placing sources. On a tie in
+    ``since`` the incumbent zone stays; otherwise the order of ``claims``
+    decides, so the result is deterministic.
+
+    Without a claim: HOME_UNKNOWN when any device is heard within the deadline,
+    ABSENT when every device is absent, UNAVAILABLE otherwise (no receiver is
+    alive for at least one device: silence then proves nothing).
+    """
+    if claims:
+        zones = {c.rooms for c in claims}
+
+        def rank(c: Claim) -> tuple[float, int]:
+            return (c.since, 1 if incumbent_rooms is not None and c.rooms == incumbent_rooms else 0)
+
+        winner = max(claims, key=rank)
+        return PersonVerdict(PersonKind.PLACED, winner=winner, contested=len(zones) > 1)
+    kinds = set(device_kinds)
+    if VerdictKind.HOME_UNKNOWN in kinds or VerdictKind.PLACED in kinds:
+        return PersonVerdict(PersonKind.HOME_UNKNOWN)
+    if kinds and kinds <= {VerdictKind.ABSENT}:
+        return PersonVerdict(PersonKind.ABSENT)
+    return PersonVerdict(PersonKind.UNAVAILABLE)
+
+
+# ---------------------------------------------------------------------------
+# Calibration rule (stage 2, part B)
+# ---------------------------------------------------------------------------
+
+
+# The in-room bound proposed from readings taken in the receiver's own room:
+# their 10th percentile. The rule the labelled walk of 2026-11-13 was scored
+# with (``tests/backend/test_presence_placement_replay.py``) — a choice, kept
+# so a calibration is derived the way the replay was.
+IN_ROOM_PERCENTILE = 10.0
+
+
+def percentile(values: Sequence[float], pct: float) -> float:
+    """Linear interpolation between closest ranks. ``values`` must not be empty."""
+    ordered = sorted(values)
+    position = (len(ordered) - 1) * pct / 100.0
+    low = int(position)
+    high = min(low + 1, len(ordered) - 1)
+    return ordered[low] + (ordered[high] - ordered[low]) * (position - low)
+
+
+# ---------------------------------------------------------------------------
+# Configuration (JSON settings; the seed for the tables)
 # ---------------------------------------------------------------------------
 
 
@@ -633,6 +764,14 @@ def parse_receiver_params(raw: str) -> dict[str, ReceiverParams]:
                 f"(expected exactly {list(_RECEIVER_FIELDS)})"
             )
         values = {f: _number(entry[f], f"receiver {satellite_id!r}.{f}") for f in _RECEIVER_FIELDS}
+        for level in ("in_room_dbm", "cutoff_dbm"):
+            # A bound no receiver can report is no bound (the readings
+            # themselves are held to the same range by ``_at_least``).
+            if not RSSI_MIN_DBM <= values[level] <= RSSI_MAX_DBM:
+                raise PlacementConfigError(
+                    f"receiver {satellite_id!r}.{level} must lie within "
+                    f"{RSSI_MIN_DBM:g}..{RSSI_MAX_DBM:g} dBm"
+                )
         if values["in_room_dbm"] <= values["cutoff_dbm"]:
             # Below the cutoff nothing is reported, so such a bound is never
             # reached by a reading — and would be met by silence if misread.
@@ -659,7 +798,7 @@ def parse_zones(raw: str) -> dict[str, frozenset[int]]:
     for name, rooms in data.items():
         if not name.strip():
             raise PlacementConfigError("a zone has an empty name")
-        if not isinstance(rooms, list) or len(rooms) < 2:
+        if not isinstance(rooms, list):
             raise PlacementConfigError(f"zone {name!r} must list at least two room ids")
         for room in rooms:
             if isinstance(room, bool) or not isinstance(room, int):
@@ -669,5 +808,8 @@ def parse_zones(raw: str) -> dict[str, frozenset[int]]:
                     f"room {room} is in two zones: {seen[room]!r} and {name!r}"
                 )
             seen[room] = name
+        if len(set(rooms)) < 2:
+            # Counted as a set: [5, 5] is one room, and one room is no zone.
+            raise PlacementConfigError(f"zone {name!r} must list at least two different room ids")
         out[name] = frozenset(rooms)
     return out

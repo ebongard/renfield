@@ -4,7 +4,7 @@
 > (`/admin/command-center`, `AgentConstellation` / `useCommandCenterModel`, and
 > the `/api/command-center/*` REST feeds) has been **removed**. The **kiosk**
 > (`/kiosk`) is the surviving wall-display surface, and it is now **event-push,
-> not poll** — see [`kiosk-active-subsystem-plan.md`](../../tasks/kiosk-active-subsystem-plan.md)
+> not poll** — see `tasks/kiosk-active-subsystem-plan.md` (a local working file, never part of this repository)
 > and FEATURES.md §Fullscreen-Kiosk. This document is kept as institutional
 > memory: it records *why* the board originally used a 3s poll and *why* that was
 > later reversed (the "no polling" directive), so the next person doesn't

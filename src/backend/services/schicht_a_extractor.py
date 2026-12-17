@@ -23,10 +23,15 @@ hook. Spec: ``tests/eval/schicht_a_fixtures_local/labels.yaml`` (local/gitignore
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
+import secrets
+import time
+from collections import Counter
 from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 from loguru import logger
@@ -41,12 +46,42 @@ from models.database import (
     DOC_FACT_SOURCE_DETERMINISTIC,
     DOC_FACT_SOURCE_LLM,
 )
+from services.fact_grounding import (
+    PART_METER_UNGROUNDED,
+    PART_UNIT_UNGROUNDED,
+    GroundingText,
+    admit,
+)
+from services.meter_facts import (
+    METER_NUMBER_KIND,
+    METER_READING_KIND,
+    assign_sole_meter,
+    clean_language,
+    compose_reading,
+    fold_meter_kind,
+    parse_normalized_reading,
+)
 from services.prompt_manager import prompt_manager
+from services.schicht_a_progress import POLL_INTERVAL_S, ProgressWatch
+from services.schicht_a_stream import STOP_NO_ENTRY, AnswerWatch
+from services.schicht_a_windowing import (
+    MIN_ANSWER_TOKENS,
+    PageWindow,
+    looks_like_table,
+    merge_window_facts,
+    num_ctx_from_show,
+    page_window_plan,
+    slot_context_from_props,
+    split_windows,
+    window_chars_for_context,
+)
 from utils.config import settings
 from utils.llm_client import (
+    FallbackContextTooSmall,
     extract_response_content,
     get_classification_chat_kwargs,
     get_default_client,
+    use_openai_for_tier,
 )
 from utils.log_safety import error_text_without_content
 
@@ -66,12 +101,24 @@ _LEGAL_GATE_KEYWORDS = (
 # suffix/infix ("Anklage", "Beklagte", "Preisrevision", "Verklagen").
 _LEGAL_GATE_RE = re.compile(r"\b(?:" + "|".join(_LEGAL_GATE_KEYWORDS) + r")")
 
-_MAX_DOC_CHARS = 12_000  # prompt budget; field_text beyond this is truncated
-_MAX_OBLIGATIONS = 50    # hard cap on LLM obligations (hostile/garbage JSON guard)
-_MAX_OPEN_FACTS = 60     # hard cap on open LLM key-facts per source (write-amplification guard)
-# Per-doc total cap. Keep >= _MAX_OBLIGATIONS + _MAX_OPEN_FACTS so the store-side
-# slice can't silently drop already-extracted facts from a legitimately rich doc.
-_MAX_FACTS_PER_DOC = 120
+# The window size is derived from the context ONE slot of the model server
+# offers (llama-server /props, Ollama /api/show), minus the prompt and room for
+# the answer (schicht_a_windowing.window_chars_for_context). Only when the server
+# cannot tell is this used -- the size one call was proven with -- and the run
+# counts it (window_size_fallback). Every window is read, one after the other:
+# a long document never holds more than one slot.
+_FALLBACK_WINDOW_CHARS = 12_000
+# How long the server's answer to "what is your context" may take; a slow or
+# absent answer costs the fallback size, never the extraction.
+_CONTEXT_PROBE_TIMEOUT_S = 5.0
+# Below this a window refused by the fail-over is not split further; it takes
+# the emergency path's own handling.
+_MIN_RESPLIT_CHARS = 500
+# No cap on how many facts or obligations a document keeps: a model entry is
+# admitted when the text holds it (services/fact_grounding.py). This bounds only
+# the INPUT of the title prompt (the first facts name issuer, type and date);
+# every fact is stored either way.
+_MAX_TITLE_FACTS = 120
 
 
 def _as_list(value: object) -> list:
@@ -117,6 +164,89 @@ class ExtractedFact(BaseModel):
 class SchichtAResult(BaseModel):
     facts: list[ExtractedFact] = Field(default_factory=list)
     error: str | None = None
+    # How much of the text the LLM pass read (counts only; 0 = not recorded).
+    windows: int = 0
+    failed_windows: int = 0
+    chars: int = 0
+
+
+# ``SchichtAResult.error`` values. PARTIAL: a long text was read in windows and
+# at least one window failed — the facts of the others are in the result.
+ERROR_LLM_FAILED = "llm_extraction_failed"
+ERROR_LLM_PARTIAL = "llm_extraction_partial"
+
+
+@dataclass
+class ExtractionRun:
+    """What the last LLM pass of an extractor did — counts only, no content."""
+    chars: int = 0
+    windows: int = 0
+    window_chars: int = 0
+    # 1 when the server did not state its context and the window size fell
+    # back to _FALLBACK_WINDOW_CHARS.
+    window_size_fallback: int = 0
+    # Windows split again because the primary was down and the fail-over
+    # model's context could not hold them (nothing cut, every piece sent).
+    fallback_resplit_windows: int = 0
+    # Readings without a meter given the document's only meter (assign_sole_meter).
+    reading_meter_inferred: int = 0
+    # 1 when the caller passed no page texts (plain text, an old path): windows
+    # were cut from field_text at the context size instead of one per page.
+    page_info_missing: int = 0
+    pages: int = 0
+    # Windows that produced no answer at all -- once per window, however many
+    # fail-over pieces it was split into.
+    failed_windows: int = 0
+    # Fail-over pieces (fallback_resplit_windows) that failed; their window
+    # counts in failed_windows only when none of its pieces answered.
+    failed_failover_pieces: int = 0
+    # Per failed call, content-free: exception class, where it failed
+    # (STAGE_*), seconds since the call started, seconds since the last
+    # streamed chunk, chunks and characters streamed until then.
+    window_failures: list[dict[str, Any]] = field(default_factory=list)
+    # Per window, content-free (window_meter_stats): page, overlap, meter facts
+    # and the readings whose meter stands only on the previous page.
+    window_stats: list[dict[str, Any]] = field(default_factory=list)
+    # Answers stopped because they streamed far beyond their longest entry
+    # without completing one (schicht_a_stream.STOP_NO_ENTRY); also counted in
+    # stalled_windows.
+    stalled_no_entry: int = 0
+    # Calls the server reported no progress on (schicht_a_progress) and that
+    # were therefore sent once more, fresh.
+    no_progress_retries: int = 0
+    # Calls whose progress could not be told: our slot not identified
+    # (progress_unknown), or no progress source at all -- no llama-server
+    # /slots or /metrics, e.g. the Ollama path (progress_unavailable). Those
+    # keep today's behaviour.
+    progress_unknown: int = 0
+    progress_unavailable: int = 0
+    # Windows whose answer fell into a loop and was stopped (services/
+    # schicht_a_stream.py): everything up to the loop is kept, the window
+    # counts as answered, not as failed.
+    stalled_windows: int = 0
+    document_language: str | None = None
+    duplicates: int = 0
+    # Model entries NOT admitted because the text does not hold them, by
+    # content-free reason (fact_grounding.REASON_*) -> count; and per entry
+    # (reason, category, kind) for a measuring script -- kept in memory only,
+    # never logged (a kind is a model label).
+    dropped_ungrounded: dict[str, int] = field(default_factory=dict)
+    dropped_entries: list[tuple[str, str, str]] = field(default_factory=list)
+    # Meter-reading parts removed from the normalized form because the text
+    # does not hold them (meter_ungrounded / unit_ungrounded) -> count.
+    reading_parts_dropped: dict[str, int] = field(default_factory=dict)
+    readings_without_normalized_form: int = 0
+    # The same number by reason: reading_ambiguous / reading_contradiction /
+    # reading_split_number / reading_several_numbers / reading_malformed_<branch>
+    # (meter_facts.MALFORMED_REASONS) -> count.
+    unreadable_readings: dict[str, int] = field(default_factory=dict)
+    # Notes on readings, content-free: read_with_trailing_text /
+    # read_with_trailing_digits (text behind a read number that is no unit),
+    # read_with_meter_is_unit (`meter` held only a unit, taken as no meter) -> count.
+    reading_notes: dict[str, int] = field(default_factory=dict)
+    # Drifted meter labels folded to the fixed kinds, by suffix class
+    # (start / end / no_role / compound) -> count (meter_facts.fold_meter_kind).
+    kind_folded: dict[str, int] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
@@ -248,13 +378,25 @@ def _window(text: str, start: int, end: int, pad: int = 40) -> str:
 class SchichtAExtractor:
     """Hybrid extractor. One per request; ``llm_client`` injectable for tests."""
 
-    def __init__(self, llm_client: Any = None):
+    def __init__(self, llm_client: Any = None, context_probe: Any = None, progress_source: Any = None):
         self._llm_client = llm_client
+        # Where the call's progress is asked (``slots()``, ``metrics()``,
+        # ``interval``); default: the configured llama-server, None without one.
+        self._progress_source = progress_source if progress_source is not None else _default_progress_source()
+        # async (model) -> context tokens of one server slot, or None. Default:
+        # ask the configured model server (_server_slot_context).
+        self._context_probe = context_probe or _server_slot_context
+        self.last_run = ExtractionRun()
+        self._progress: _CallProgress | None = None    # the current model call
 
-    async def extract(self, field_text: str, *, lang: str = "de") -> SchichtAResult:
+    async def extract(
+        self, field_text: str, *, lang: str = "de", pages: list[str] | None = None,
+    ) -> SchichtAResult:
         """Deterministic identifiers + LLM obligations/universal facts, merged
         and de-duplicated. Never raises — extraction failure returns whatever the
-        deterministic layer found plus ``error`` set."""
+        deterministic layer found plus ``error`` set. ``pages``: ``field_text``
+        page by page (the processor's ``field_pages``) -- one window per page;
+        None = the caller has no page info (counted, ``page_info_missing``)."""
         if not field_text or not field_text.strip():
             return SchichtAResult(facts=[])
 
@@ -262,8 +404,9 @@ class SchichtAExtractor:
         seen_ident = {(f.kind, f.normalized_value or f.value) for f in facts}
 
         error: str | None = None
+        self.last_run = ExtractionRun()
         try:
-            llm_facts = await self._extract_llm(field_text, lang=lang)
+            llm_facts = await self._extract_llm(field_text, lang=lang, pages=pages)
             for f in llm_facts:
                 # Don't let the LLM duplicate an identifier the deterministic
                 # layer already nailed (its normalized form is authoritative).
@@ -275,13 +418,33 @@ class SchichtAExtractor:
                 ) in seen_ident:
                     continue
                 facts.append(f)
+            if self.last_run.failed_windows or self.last_run.failed_failover_pieces:
+                # Not every window answered: the facts in hand are real, the
+                # set is incomplete. The hook stores them on a first extraction
+                # and keeps the prior LLM facts on a re-extraction.
+                error = ERROR_LLM_PARTIAL
         except Exception as e:
             logger.warning(f"Schicht A LLM extraction failed: {e}")
-            error = "llm_extraction_failed"
+            error = ERROR_LLM_FAILED
 
-        return SchichtAResult(facts=facts, error=error)
+        run = self.last_run
+        return SchichtAResult(
+            facts=facts, error=error, windows=run.windows,
+            failed_windows=run.failed_windows, chars=run.chars,
+        )
 
-    async def _extract_llm(self, field_text: str, *, lang: str) -> list[ExtractedFact]:
+    async def _extract_llm(
+        self, field_text: str, *, lang: str, pages: list[str] | None = None,
+    ) -> list[ExtractedFact]:
+        """The LLM facts of the whole text.
+
+        A text that fits one window is ONE call. A longer one is read in
+        overlapping windows -- ALL of it, sequentially -- and the facts of the
+        windows are merged. The window size follows the model server's context
+        (:meth:`_window_chars`). A failing window does not cost the others (it is
+        counted in ``last_run.failed_windows``); only when NO window answers
+        does this raise, as the single call does.
+        """
         model = (
             settings.schicht_a_extraction_model
             or settings.ollama_chat_model
@@ -290,6 +453,250 @@ class SchichtAExtractor:
         if not model:
             raise RuntimeError("No extraction model configured")
 
+        size, fallback = await self._window_chars(model, lang=lang)
+        # One window per PAGE: a model call yields a bounded number of facts
+        # whatever its input length (measured: context-sized windows, every
+        # bill one call, 489 facts against 769), so the page is the unit. A
+        # page longer than the context allows is cut further. Without page
+        # info: paragraph/line cutting at the context size, counted.
+        has_pages = bool(pages) and any(p.strip() for p in pages)
+        plan = (page_window_plan(pages, size=size) if has_pages
+                else [PageWindow(text=w, page=-1, previous=-1, overlap="")
+                      for w in split_windows(field_text, size=size)])
+        windows = [w.text for w in plan]
+        run = self.last_run = ExtractionRun(
+            chars=len(field_text), windows=len(windows), window_chars=size,
+            window_size_fallback=int(fallback), page_info_missing=int(not has_pages),
+            pages=sum(1 for p in pages or [] if p.strip()),
+        )
+        if fallback:
+            logger.warning(
+                f"Schicht A: the model server did not state its context; windows of "
+                f"{size} characters (the fallback size)"
+            )
+
+        payloads: list[dict] = []
+        payload_window: list[int] = []     # the window index of each payload
+        failed: set[int] = set()
+        for number, window in enumerate(windows, start=1):
+            # One after the other: the model server is shared.
+            self._progress = None
+            try:
+                got = await self._window_payloads(window, lang=lang, model=model)
+                payloads.extend(got)
+                payload_window.extend([number - 1] * len(got))
+            except Exception as e:
+                self._record_failure(e, f"window {number}/{len(windows)}")
+                if len(windows) == 1:
+                    raise
+                run.failed_windows += 1
+                failed.add(number - 1)
+        if not payloads:
+            raise ValueError("no window produced a usable answer")
+
+        # The language of the DOCUMENT is decided once — by the first window
+        # that states it — and applies to every window: a later window may be
+        # a bare table that says nothing about its language.
+        run.document_language = next(
+            (lang_ for lang_ in map(_document_language, payloads) if lang_), None
+        )
+        stats: dict[str, int] = {}
+
+        def ground() -> list[list[ExtractedFact]]:
+            # The page texts are the same content as field_text, but Docling's
+            # per-page export may join items differently: ground against both.
+            grounding = GroundingText(
+                field_text + ("\n\n" + "\n\n".join(pages) if has_pages else ""))
+            return [
+                self._admit(
+                    _facts_from_payload(p, document_language=run.document_language, stats=stats),
+                    grounding,
+                )
+                for p in payloads
+            ]
+
+        # Normalizing a long document and searching it for every entry is CPU
+        # work of seconds: in a thread, so the event loop serves other requests.
+        per_window = await asyncio.to_thread(ground)
+        run.window_stats = window_meter_stats(
+            plan, per_window, payload_window, pages if has_pages else None, failed)
+        if run.dropped_ungrounded:
+            logger.info(
+                f"Schicht A: model entries not found in the text and not kept: {run.dropped_ungrounded}"
+            )
+        if run.reading_parts_dropped:
+            logger.info(
+                f"Schicht A: meter-reading parts not found in the text, dropped from the "
+                f"normalized form: {run.reading_parts_dropped}"
+            )
+        # A reading the model gave no meter belongs to the document's only
+        # meter, if it has exactly one (never a guess between two). Before the
+        # merge, so a reading seen with and without its meter is one reading.
+        run.reading_meter_inferred = assign_sole_meter([f for window in per_window for f in window])
+        if run.reading_meter_inferred:
+            logger.info(
+                f"Schicht A: {run.reading_meter_inferred} reading(s) without a meter "
+                f"assigned to the document's only meter"
+            )
+        if len(per_window) == 1:
+            facts = per_window[0]
+        else:
+            facts, merged = merge_window_facts(per_window)
+            run.duplicates = merged.duplicates
+            logger.info(
+                f"Schicht A: {len(windows)} windows ({run.failed_windows} failed), "
+                f"{len(facts)} fact(s) after removing {merged.duplicates} duplicate(s)"
+            )
+        unreadable = {
+            reason: n for reason, n in stats.items() if reason.startswith("reading_")
+        }
+        if unreadable:
+            run.readings_without_normalized_form = sum(unreadable.values())
+            run.unreadable_readings = dict(unreadable)
+            logger.warning(
+                f"Schicht A: meter reading(s) stored without a normalized form: {unreadable} "
+                f"(document language: {run.document_language or 'not stated'})"
+            )
+        run.reading_notes = {
+            note: n for note, n in stats.items() if note.startswith("read_with_")
+        }
+        run.kind_folded = {
+            name.removeprefix("kind_folded_"): n for name, n in stats.items()
+            if name.startswith("kind_folded_")
+        }
+        if run.kind_folded:
+            logger.info(f"Schicht A: drifted meter labels folded to the fixed kinds: {run.kind_folded}")
+        return facts
+
+    def _admit(self, facts: list[ExtractedFact], grounding: GroundingText) -> list[ExtractedFact]:
+        """The facts the text holds (fact_grounding.admit); the rest is counted
+        by reason. A meter reading keeps its number but loses a meter or unit
+        the text does not hold, so it is never tied to a phantom meter."""
+        run = self.last_run
+        kept: list[ExtractedFact] = []
+        for f in facts:
+            reading = (parse_normalized_reading(f.normalized_value)
+                       if f.kind == METER_READING_KIND else None)
+            reason = admit(
+                f, grounding,
+                reading_value=reading["value"] if reading else None,
+                obligation_date=f.obligation_date,
+                amount=f.amount_value,
+            )
+            if reason is not None:
+                run.dropped_ungrounded[reason] = run.dropped_ungrounded.get(reason, 0) + 1
+                run.dropped_entries.append((reason, str(f.category), str(f.kind)))
+                continue
+            if reading is not None:
+                f.normalized_value = self._ground_reading_parts(f.normalized_value, reading, grounding)
+            kept.append(f)
+        return kept
+
+    def _ground_reading_parts(self, normalized: str, reading: dict, grounding: GroundingText) -> str:
+        drop: set[str] = set()
+        for key, part, label in (("meter_id", "meter", PART_METER_UNGROUNDED),
+                                 ("unit", "unit", PART_UNIT_UNGROUNDED)):
+            if reading.get(key) and not grounding.holds(reading[key]):
+                drop.add(part)
+                parts = self.last_run.reading_parts_dropped
+                parts[label] = parts.get(label, 0) + 1
+        if not drop:
+            return normalized
+        return ";".join(p for p in normalized.split(";") if p.partition("=")[0] not in drop)
+
+    async def _window_payloads(self, window: str, *, lang: str, model: str) -> list[dict]:
+        """The answer(s) for one window. Normally one call. When the primary is
+        down and the fail-over model's context is too small for this window
+        (FallbackContextTooSmall -- the emergency path refuses rather than cut
+        the input), the window is split again at fallback size, with the same
+        boundary rules, and every piece is sent: nothing is lost in the
+        emergency path. A failing piece is counted (failed_failover_pieces); the
+        window fails -- and is counted by the caller -- only when no piece answers."""
+        try:
+            return [await self._call_once_more_on_no_progress(window, lang=lang, model=model)]
+        except FallbackContextTooSmall as e:
+            size = min(window_chars_for_context(e.context_tokens, self._prompt_chars(lang)),
+                       len(window) // 2)
+            if size < _MIN_RESPLIT_CHARS:
+                # Nothing smaller to send: the emergency path's own handling.
+                return [await self._call_once_more_on_no_progress(
+                    window, lang=lang, model=model, context_check=False)]
+            self.last_run.fallback_resplit_windows += 1
+            logger.warning(
+                f"Schicht A: the fail-over model's context ({e.context_tokens} tokens) is too "
+                f"small for a window of {len(window)} characters; split into windows of {size}"
+            )
+        payloads: list[dict] = []
+        for piece in split_windows(window, size=size):
+            try:
+                payloads.extend(await self._window_payloads(piece, lang=lang, model=model))
+            except Exception as e:
+                self.last_run.failed_failover_pieces += 1
+                self._record_failure(e, "a fail-over piece")
+        if not payloads:
+            raise ValueError("no fail-over piece produced a usable answer")
+        return payloads
+
+    async def _call_once_more_on_no_progress(
+        self, text_: str, *, lang: str, model: str, context_check: bool = True,
+    ) -> dict:
+        """:meth:`_call_llm`; when the server reported no progress on it, sent
+        ONCE more, fresh (counted) -- the SDK's own silent retries are off for
+        this call. A second standstill fails the window."""
+        try:
+            return await self._call_llm(text_, lang=lang, model=model, context_check=context_check)
+        except NoProgressAbort as e:
+            self.last_run.no_progress_retries += 1
+            logger.warning(f"Schicht A: the model server made no progress on a window ({e.reason}); sent once more")
+            return await self._call_llm(text_, lang=lang, model=model, context_check=context_check)
+
+    def _record_failure(self, exc: Exception, where: str) -> None:
+        """Note WHY a call failed, content-free, on ``last_run.window_failures``
+        and in the log: the exception class, the stage (no chunk yet / mid-
+        stream / parse), seconds since the call started and since the last
+        chunk, chunks and characters streamed."""
+        now = time.monotonic()
+        progress = getattr(self, "_progress", None)
+        failure: dict[str, Any] = {"error": type(exc).__name__, "stage": STAGE_BEFORE_CALL,
+                                   "reason": exc.reason if isinstance(exc, NoProgressAbort) else None,
+                                   "sec": 0, "idle_sec": 0, "chunks": 0, "chars": 0}
+        if progress is not None:
+            failure.update(stage=progress.stage, sec=int(now - progress.started),
+                           idle_sec=int(now - progress.last), chunks=progress.chunks,
+                           chars=progress.chars)
+        self.last_run.window_failures.append(failure)
+        logger.warning(
+            f"Schicht A: {where} failed ({error_text_without_content(exc)}; stage "
+            f"{failure['stage']}, {failure['sec']} s, {failure['idle_sec']} s since the last "
+            f"chunk, {failure['chunks']} chunk(s), {failure['chars']} char(s))"
+        )
+
+    async def _window_chars(self, model: str, *, lang: str) -> tuple[int, bool]:
+        """(window size in characters, whether it is the fallback size)."""
+        try:
+            context = await self._context_probe(model)
+        except Exception:
+            context = None
+        if not context:
+            return _FALLBACK_WINDOW_CHARS, True
+        return window_chars_for_context(context, self._prompt_chars(lang)), False
+
+    @staticmethod
+    def _prompt_chars(lang: str) -> int:
+        """The prompt of one call without the document text."""
+        system = prompt_manager.get(
+            "schicht_a_extraction", "system",
+            default="Extract obligations and facts as JSON.", lang=lang,
+        )
+        user = prompt_manager.get(
+            "schicht_a_extraction", "user", default="{document_text}", lang=lang,
+            document_text="",
+        )
+        return len(system or "") + len(user or "")
+
+    async def _call_llm(self, text_: str, *, lang: str, model: str, context_check: bool = True) -> dict:
+        """One model call over one window; the parsed JSON object. Raises on a
+        failed call and on an answer the parser cannot use."""
         system = prompt_manager.get(
             "schicht_a_extraction", "system",
             default="Extract obligations and facts as JSON.", lang=lang,
@@ -297,9 +704,10 @@ class SchichtAExtractor:
         user = prompt_manager.get(
             "schicht_a_extraction", "user",
             default="{document_text}", lang=lang,
-            document_text=field_text[:_MAX_DOC_CHARS],
+            document_text=text_,
         )
 
+        progress = self._progress = _CallProgress()
         client = self._llm_client or get_default_client()
         classification_kwargs = get_classification_chat_kwargs(model)
         # No num_predict by default (settings value 0) → let the model generate
@@ -309,6 +717,25 @@ class SchichtAExtractor:
         options: dict[str, Any] = {"temperature": 0.1}
         if settings.schicht_a_extraction_num_predict > 0:
             options["num_predict"] = settings.schicht_a_extraction_num_predict
+        # The emergency fail-over (in-cluster Ollama, smaller context) must not
+        # cut this window: opted in, it refuses an oversized prompt and the
+        # caller splits the window (_window_payloads).
+        if context_check and getattr(client, "supports_fallback_context_check", False) is True:
+            classification_kwargs = {**classification_kwargs, "fallback_answer_tokens": MIN_ANSWER_TOKENS}
+        # The progress watch (services/schicht_a_progress.py) decides when a call
+        # is dead, not 600 s of silence: the call carries a seed unique to it
+        # (our slot is found by it), and -- where the client lets this call set
+        # it -- no read timeout and no SDK retries (a timeout must never re-send
+        # the window silently; our own retry is counted).
+        source = self._progress_source
+        seed = secrets.randbelow(2**31 - 1) + 1
+        if source is not None:
+            options["seed"] = seed
+            if getattr(client, "supports_request_options", False) is True:
+                classification_kwargs = {**classification_kwargs, "request_options": _watched_request_options()}
+        # Streamed, so a looping answer can be stopped while it loops instead
+        # of when the server's context is full (see services/schicht_a_stream).
+        # No length cap: a long answer of distinct facts always runs to its end.
         response = await client.chat(
             model=model,
             messages=[
@@ -316,13 +743,243 @@ class SchichtAExtractor:
                 {"role": "user", "content": user},
             ],
             options=options,
+            stream=True,
             **classification_kwargs,
         )
-        raw = extract_response_content(response) or ""
+        if hasattr(response, "message"):
+            # A client that answers whole despite stream=True (no stall stop possible).
+            raw = extract_response_content(response) or ""
+        else:
+            raw, stop = await self._consume(response, progress, source, seed)
+            if stop == STOP_NO_ENTRY:
+                self.last_run.stalled_windows += 1
+                self.last_run.stalled_no_entry += 1
+                logger.warning(
+                    "Schicht A: the answer streamed far beyond its longest entry without "
+                    "completing one and was stopped; the entries before are kept"
+                )
+            elif stop:
+                self.last_run.stalled_windows += 1
+                logger.warning(
+                    "Schicht A: the answer repeated itself and was stopped; "
+                    "the entries before the repetition are kept"
+                )
+        progress.stage = STAGE_PARSE
         payload = _parse_llm_json(raw)
-        if payload is None:
+        if not isinstance(payload, dict):
             raise ValueError("unparseable LLM response")
-        return _facts_from_payload(payload)
+        return payload
+
+
+    async def _consume(
+        self, response: Any, progress: _CallProgress, source: Any, seed: int,
+    ) -> tuple[str, str | None]:
+        """Read the stream; with a progress source, ask the server every
+        ``source.interval`` whether it still works on this call and abort with
+        :class:`NoProgressAbort` when it reports none (schicht_a_progress)."""
+        run = self.last_run
+        if source is None:
+            run.progress_unavailable += 1
+            return await _read_stream(response, progress)
+        watch = ProgressWatch(seed=seed)
+        reader = asyncio.ensure_future(_read_stream(response, progress))
+        try:
+            while True:
+                done, _pending = await asyncio.wait({reader}, timeout=source.interval)
+                if reader in done:
+                    return reader.result()
+                slots, metrics = await source.slots(), await source.metrics()
+                verdict = watch.observe(slots, metrics, chunks=progress.chunks,
+                                        silent_s=time.monotonic() - progress.last)
+                if verdict.abort:
+                    raise NoProgressAbort(verdict.reason or "")
+        finally:
+            if not reader.done():
+                reader.cancel()                 # closes the stream: the server frees the slot
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await reader
+            if not watch.identified and watch.unavailable_polls:
+                run.progress_unavailable += 1
+            elif not watch.identified and watch.unknown_polls:
+                run.progress_unknown += 1
+
+
+class NoProgressAbort(Exception):
+    """The model server reported no progress on this call (content-free reason)."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+# The extraction call under the progress watch: SDK defaults (5 s connect,
+# 600 s write/pool) except the read timeout -- the watch, not silence, decides
+# -- and no SDK retries (they would re-send the same window unseen).
+def _watched_request_options() -> dict[str, Any]:
+    import httpx
+
+    return {"timeout": httpx.Timeout(connect=5.0, read=None, write=600.0, pool=600.0), "max_retries": 0}
+
+
+
+class _HttpProgressSource:
+    """llama-server's own ``/slots`` and ``/metrics``; None on any failure."""
+    interval = POLL_INTERVAL_S
+
+    def __init__(self, base: str) -> None:
+        self.base = base
+
+    async def _get(self, path: str) -> Any:
+        import httpx
+
+        try:
+            async with httpx.AsyncClient(timeout=_CONTEXT_PROBE_TIMEOUT_S) as http:
+                response = await http.get(f"{self.base}{path}")
+                response.raise_for_status()
+                return response
+        except Exception:
+            return None
+
+    async def slots(self) -> Any:
+        response = await self._get("/slots")
+        try:
+            return response.json() if response is not None else None
+        except ValueError:
+            return None
+
+    async def metrics(self) -> Any:
+        response = await self._get("/metrics")
+        return response.text if response is not None else None
+
+
+def _default_progress_source() -> _HttpProgressSource | None:
+    """The configured llama-server (the chat tier on the OpenAI-compatible
+    endpoint), else None: Ollama has no /slots -- today's behaviour, counted."""
+    base = getattr(settings, "llm_openai_base_url", "") or ""
+    if not isinstance(base, str) or not base or use_openai_for_tier("chat") is not True:
+        return None
+    base = base.rstrip("/")
+    return _HttpProgressSource(base[:-3] if base.endswith("/v1") else base)
+
+
+# Where a call failed (ExtractionRun.window_failures): before the call began,
+# before the first streamed chunk (request, queue, prompt processing), after
+# at least one chunk, or on the parse of the complete answer.
+STAGE_BEFORE_CALL = "before_call"
+STAGE_OPEN = "open"
+STAGE_STREAM = "stream"
+STAGE_PARSE = "parse"
+
+
+@dataclass
+class _CallProgress:
+    """How far one model call got -- counts and clocks only."""
+    stage: str = STAGE_OPEN
+    started: float = field(default_factory=lambda: time.monotonic())
+    last: float = field(default_factory=lambda: time.monotonic())
+    chunks: int = 0
+    chars: int = 0
+
+
+def window_meter_stats(
+    plan: list[PageWindow], per_window: list[list[ExtractedFact]], payload_window: list[int],
+    pages: list[str] | None, failed: set[int],
+) -> list[dict[str, Any]]:
+    """Per window, content-free, BEFORE the sole-meter rule: the meters and
+    readings it yielded, readings without a meter, and -- with pages -- readings
+    whose meter stands on the previous page but not on the window's own page
+    (a meter table cut by a page break), whether that meter was in the carried
+    block, and whether the carried block looked like a table."""
+    stats: list[dict[str, Any]] = []
+    grounded: dict[int, GroundingText] = {}
+
+    def text_of(index: int) -> GroundingText | None:
+        if pages is None or index < 0:
+            return None
+        if index not in grounded:
+            grounded[index] = GroundingText(pages[index])
+        return grounded[index]
+
+    for index, window in enumerate(plan):
+        facts = [f for owner, batch in zip(payload_window, per_window, strict=True)
+                 if owner == index for f in batch]
+        meters = {(f.normalized_value or f.value).casefold() for f in facts if f.kind == METER_NUMBER_KIND}
+        readings = [f for f in facts if f.kind == METER_READING_KIND]
+        own, before = text_of(window.page), text_of(window.previous)
+        carried = GroundingText(window.overlap) if window.overlap else None
+        no_meter = prev_only = in_overlap = 0
+        for reading in readings:
+            parsed = parse_normalized_reading(reading.normalized_value) or {}
+            meter = parsed.get("meter_id")
+            if not meter:
+                no_meter += 1
+                continue
+            if own is not None and before is not None and before.holds(meter) and not own.holds(meter):
+                prev_only += 1
+            if carried is not None and carried.holds(meter):
+                in_overlap += 1
+        stats.append({
+            "page": window.page, "overlap_chars": len(window.overlap),
+            "overlap_table": looks_like_table(window.overlap), "failed": int(index in failed),
+            "meters": len(meters), "readings": len(readings), "readings_no_meter": no_meter,
+            "readings_meter_prev_page_only": prev_only, "readings_meter_in_overlap": in_overlap,
+        })
+    return stats
+
+
+async def _server_slot_context(model: str) -> int | None:
+    """The context of one slot of the server this extraction talks to, or None.
+
+    llama-server (the chat tier on the OpenAI-compatible endpoint): ``/props``
+    -- the PRIMARY alone; the emergency fail-over never shrinks it, it splits a
+    window it cannot hold itself (_window_payloads). Ollama: the model's ``num_ctx``
+    from ``/api/show``. Asked once per document, never cached: a server
+    restarted with a smaller context must not get windows cut for the old one."""
+    import httpx
+
+    if use_openai_for_tier("chat") and settings.llm_openai_base_url:
+        base = settings.llm_openai_base_url.rstrip("/")
+        base = base[:-3] if base.endswith("/v1") else base
+        async with httpx.AsyncClient(timeout=_CONTEXT_PROBE_TIMEOUT_S) as http:
+            response = await http.get(f"{base}/props")
+            response.raise_for_status()
+            return slot_context_from_props(response.json()) or None
+
+    base = settings.ollama_url.rstrip("/")
+    async with httpx.AsyncClient(timeout=_CONTEXT_PROBE_TIMEOUT_S) as http:
+        response = await http.post(f"{base}/api/show", json={"model": model})
+        response.raise_for_status()
+        return num_ctx_from_show(response.json()) or None
+
+
+async def _read_stream(stream: Any, progress: _CallProgress | None = None) -> tuple[str, str | None]:
+    """The streamed answer and why it was stopped (``AnswerWatch.stop_reason``:
+    a loop, or no completed entry for far too long), None when it ran to its
+    end. On a stop the stream is closed (the server frees its slot) and the
+    text ends after the last entry kept — the parser's salvage closes it.
+    ``progress`` counts chunks and characters and notes when the last chunk came."""
+    watch = AnswerWatch()
+    try:
+        async for chunk in stream:
+            message = getattr(chunk, "message", None)
+            piece = getattr(message, "content", None) if message is not None else None
+            if progress is not None:
+                progress.stage = STAGE_STREAM
+                progress.chunks += 1
+                progress.last = time.monotonic()
+                progress.chars += len(piece) if isinstance(piece, str) else 0
+            if isinstance(piece, str) and watch.feed(piece):
+                break
+    finally:
+        aclose = getattr(stream, "aclose", None)
+        if aclose is not None:
+            await aclose()
+    return watch.kept_text(), watch.stop_reason
+
+
+def _document_language(payload: Any) -> str | None:
+    """The language the model states for the DOCUMENT (not the prompt language)."""
+    return clean_language(payload.get("document_language")) if isinstance(payload, dict) else None
 
 
 # ---------------------------------------------------------------------------
@@ -348,7 +1005,7 @@ def _facts_to_block(facts: list[Any]) -> str:
     Accepts ExtractedFact or DocumentFact rows (duck-typed on the shared attrs),
     so the same synthesizer serves ingest and the backfill."""
     lines: list[str] = []
-    for f in (facts or [])[:_MAX_FACTS_PER_DOC]:
+    for f in (facts or [])[:_MAX_TITLE_FACTS]:
         kind = getattr(f, "kind", "") or ""
         value = (getattr(f, "value", "") or "")[:120]
         extra = ""
@@ -430,16 +1087,34 @@ async def generate_document_title(
 # ---------------------------------------------------------------------------
 
 
-def _facts_from_payload(payload: dict) -> list[ExtractedFact]:
+def _facts_from_payload(
+    payload: dict,
+    *,
+    document_language: str | None = None,
+    stats: dict[str, int] | None = None,
+) -> list[ExtractedFact]:
     """Map the LLM JSON to facts. Current prompt schema is
     {obligations:[...], facts:[{category,kind,value,amount?,excerpt}, ...]}; the
     legacy {universal_facts:{issuer,total,identifiers}} shape is still mapped as a
     safety net in case the model emits the older shape (the prompt no longer asks
     for it). Tolerant of missing/oddly-typed fields — a malformed entry is skipped,
-    not fatal (recall: keep the good ones)."""
-    facts: list[ExtractedFact] = []
+    not fatal (recall: keep the good ones).
 
-    for ob in _as_list(payload.get("obligations"))[:_MAX_OBLIGATIONS]:
+    ``document_language`` decides how an ambiguous printed meter reading is
+    read; when not given, the payload's own ``document_language`` is used.
+    ``stats`` (optional) collects counts the caller logs: readings left
+    without a normalized form by reason (``reading_<status>``) and notes on
+    readings (``read_with_<note>``). Every entry is mapped -- the extractor
+    admits the result by grounding, not by a count."""
+    facts: list[ExtractedFact] = []
+    language = document_language or _document_language(payload)
+    counts = stats if stats is not None else {}
+
+    def _count(name: str, n: int = 1) -> None:
+        if n > 0:
+            counts[name] = counts.get(name, 0) + n
+
+    for ob in _as_list(payload.get("obligations")):
         if not isinstance(ob, dict):
             continue
         # Bound to the kind column width (String(32)). An unbounded value would
@@ -503,24 +1178,65 @@ def _facts_from_payload(payload: dict) -> list[ExtractedFact]:
     # whitespace-stripped normalized_value for matching), everything else ->
     # UNIVERSAL. `kind` is a free snake_case label; the deliberately open shape
     # lets each document surface its own Eckdaten instead of fixed slots.
-    for f in _as_list(payload.get("facts"))[:_MAX_OPEN_FACTS]:
+    for f in _as_list(payload.get("facts")):
         if not isinstance(f, dict):
             continue
         # .lower() AFTER the 32-char truncation (kind column width — see the
         # obligation loop above for the StringDataRightTruncation rationale).
-        kind = (_clean_str(f.get("kind"), 32) or "").lower()
+        # Read longer than the stored 32 characters so a drifted meter label
+        # (`zaehlerstand_vorjahr_anfangsstand`, 33) is folded before the clip.
+        kind = (_clean_str(f.get("kind"), 64) or "").lower()
         value = _clean_str(f.get("value"), 500)
         if not kind or not value:
             continue
+        # A drifted meter label (`zaehlerstand_neu`) back to its fixed kind,
+        # before grounding, the sole-meter rule and the merge, so its copies
+        # collapse with the fixed-label ones. The suffix's role only where the
+        # model gave none (model wins).
+        kind, suffix_role, suffix_class = fold_meter_kind(kind)
+        kind = kind[:32]
+        model_role = f.get("role")
+        if suffix_class is not None:
+            _count(f"kind_folded_{suffix_class}")
         # _clean_str (not raw .strip()) so a non-str category from a hostile
         # payload can't raise AttributeError and discard the whole batch.
         is_ident = (_clean_str(f.get("category"), 16) or "").lower() in ("identifier", "reference")
+        normalized = re.sub(r"\s+", "", value) if is_ident else None
+        # Meter data has no column of its own: the two fixed kinds carry it by
+        # convention (services/meter_facts.py), so their bucket and normalized
+        # form must not depend on the category the model happened to pick.
+        # Every other kind takes the unchanged path above.
+        if kind == METER_NUMBER_KIND:
+            is_ident = True
+            normalized = re.sub(r"\s+", "", value)
+        elif kind == METER_READING_KIND:
+            is_ident = False
+            # None when the printed value yields no certain number — the fact
+            # is kept verbatim, only the linkable form is missing (and counted).
+            problems: list[str] = []
+            notes: list[str] = []
+            normalized = compose_reading(
+                value,
+                meter=f.get("meter"),
+                unit=f.get("unit"),
+                reading_date=_parse_date(f.get("reading_date")),
+                role=model_role if model_role not in (None, "") else suffix_role,
+                medium=f.get("medium"),
+                hint=f.get("reading"),
+                language=language,
+                problems=problems,
+                notes=notes,
+            )
+            for reason in problems:
+                _count(f"reading_{reason}")
+            for note in notes:
+                _count(f"read_with_{note}")
         amount = f.get("amount") if isinstance(f.get("amount"), dict) else {}
         facts.append(ExtractedFact(
             category=DOC_FACT_CATEGORY_IDENTIFIER if is_ident else DOC_FACT_CATEGORY_UNIVERSAL,
             kind=kind,
             value=value,
-            normalized_value=re.sub(r"\s+", "", value) if is_ident else None,
+            normalized_value=normalized,
             excerpt=_clean_str(f.get("excerpt"), 500),
             amount_value=_parse_amount(amount.get("value")),
             amount_currency=_clean_currency(amount.get("currency")),
@@ -569,6 +1285,11 @@ def _parse_date(value: Any) -> date | None:
     return None
 
 
+# "1,234.56" / "12,345,678.9" as a whole number token: comma groups of three,
+# then a decimal point — not part of a longer run of digits or marks.
+_ENGLISH_GROUPED_AMOUNT_RE = re.compile(r"(?<![\d.,])(-)?(\d{1,3}(?:,\d{3})+\.\d+)(?![\d,])")
+
+
 def _parse_amount(value: Any) -> Decimal | None:
     if value is None:
         return None
@@ -576,6 +1297,14 @@ def _parse_amount(value: Any) -> Decimal | None:
         if isinstance(value, (int, float)):
             return Decimal(str(value))
         s = str(value).strip().replace(" ", "")
+        # ONE case is read differently from the rule below: a number written
+        # the English way, comma groups and a decimal point ("1,234.56"), which
+        # the rule turns into 1.23456. Only the NUMBER decides that — a dot in
+        # what follows it ("12,50 EUR.", "85,00 p.a.") is not a decimal sign,
+        # so every other input takes the rule exactly as before.
+        english = _ENGLISH_GROUPED_AMOUNT_RE.search(s)
+        if english:
+            return Decimal(("-" if english.group(1) else "") + english.group(2).replace(",", ""))
         # German "1.234,56" → "1234.56"; plain "107.10" passes through.
         if "," in s and "." in s:
             s = s.replace(".", "").replace(",", ".")
@@ -755,6 +1484,53 @@ def _warn_no_facts(document_id: int, error: str | None, n_chars: int) -> None:
     )
 
 
+# document_facts column limits (models.database.DocumentFact): a value beyond
+# one fails the INSERT, and the failed flush loses EVERY fact of the document.
+_AMOUNT_LIMIT = Decimal(10) ** 12           # Numeric(14, 2): 12 digits before the point
+_AMOUNT_STEP = Decimal("0.01")
+_STRING_LIMITS = {"category": 16, "kind": 32, "amount_currency": 8, "payment_method": 16, "source": 16}
+# Every text column of the row: Postgres refuses NUL (\x00) in text.
+_STRING_FIELDS = ("category", "kind", "value", "normalized_value", "excerpt",
+                  "amount_currency", "payment_method", "source")
+
+
+def fit_fact_columns(fact: ExtractedFact) -> tuple[ExtractedFact, list[str]]:
+    """The fact as its ``document_facts`` row can hold it, and what had to give.
+
+    An amount Numeric(14,2) cannot hold (an IBAN or a reference read as a sum,
+    or not a finite number) is dropped -- the fact stays, without an amount
+    (``amount_out_of_range``). A string longer than its column is cut to it
+    (``column_clipped``; the extractor already clips, this is the backstop).
+    A NUL character (OCR debris; Postgres refuses it in text) is removed from
+    every string (``nul_stripped``, once per fact).
+    Pure; the returned fact is a copy when anything changed."""
+    update: dict[str, Any] = {}
+    reasons: list[str] = []
+    for name in _STRING_FIELDS:
+        value = getattr(fact, name)
+        if isinstance(value, str) and "\x00" in value:
+            update[name] = value.replace("\x00", "")
+    if update:
+        reasons.append("nul_stripped")
+    amount = fact.amount_value
+    if amount is not None:
+        try:
+            fits = amount.is_finite() and abs(amount.quantize(_AMOUNT_STEP, rounding=ROUND_HALF_UP)) < _AMOUNT_LIMIT
+        except (InvalidOperation, AttributeError):
+            fits = False
+        if not fits:
+            update["amount_value"] = None
+            reasons.append("amount_out_of_range")
+    for name, limit in _STRING_LIMITS.items():
+        value = update.get(name, getattr(fact, name))
+        if isinstance(value, str) and len(value) > limit:
+            update[name] = value[:limit]
+            reasons.append("column_clipped")
+    if not update:
+        return fact, reasons
+    return fact.model_copy(update=update), reasons
+
+
 async def _store_fact(
     db: Any,
     atom_svc: Any,
@@ -765,9 +1541,19 @@ async def _store_fact(
     tier: int,
     tier_overridden: bool,
 ) -> None:
-    """Write one fact row behind its atom (AtomService — never a direct INSERT)."""
+    """Write one fact row behind its atom (AtomService — never a direct INSERT).
+    The fact is fitted to its columns first, so no single fact can fail the
+    flush that carries the whole document's set."""
     from models.database import ATOM_TYPE_DOCUMENT_FACT, DocumentFact
 
+    fact, reasons = fit_fact_columns(fact)
+    for reason in reasons:
+        HOOK_COUNTERS[reason] += 1
+    if reasons:
+        logger.info(
+            f"Schicht A: doc {document_id}: a fact did not fit its columns "
+            f"({', '.join(sorted(set(reasons)))}); stored without that part"
+        )
     atom_id = await atom_svc.create_with_source(
         atom_type=ATOM_TYPE_DOCUMENT_FACT,
         owner_user_id=int(owner_id),
@@ -886,15 +1672,37 @@ async def _refresh_deterministic_facts(
     return kept_llm, len(keep_atom_ids), len(to_add), removed
 
 
+# Content-free counts of the ingest hook since the process started.
+HOOK_COUNTERS: Counter[str] = Counter()
+
+
+async def _document_owner(db: Any, doc: Any, fallback: int | None) -> int | None:
+    """The document's own atom owner (authoritative); else ``fallback`` (the
+    ingesting user)."""
+    from sqlalchemy import select
+
+    from models.database import Atom
+
+    if doc.atom_id:
+        doc_atom = (await db.execute(
+            select(Atom).where(Atom.atom_id == doc.atom_id)
+        )).scalar_one_or_none()
+        if doc_atom is not None:
+            return doc_atom.owner_user_id
+    return fallback
+
+
 async def schicht_a_post_document_ingest_hook(
     chunks: list[str],
     document_id: int | None = None,
     user_id: int | None = None,
     field_text: str = "",
     lang: str | None = None,
+    field_pages: list[str] | None = None,
     **kwargs: Any,
 ) -> None:
     """Extract Schicht A facts from ``field_text`` and store them as atoms.
+    ``field_pages`` (the processor's page texts) gives one window per page.
 
     Registered on ``post_document_ingest`` (api/lifecycle.py). Opt-in via
     ``settings.schicht_a_extraction_enabled``. Best-effort: any failure logs a
@@ -931,12 +1739,16 @@ async def schicht_a_post_document_ingest_hook(
 
     from sqlalchemy import select
 
-    from models.database import Atom, Document, DocumentFact
+    from models.database import Document, DocumentFact
     from services.atom_purge_service import AtomPurgeService
     from services.atom_service import AtomService
     from services.database import AsyncSessionLocal
 
     try:
+        # Read what the extraction needs and give the connection back BEFORE the
+        # model runs: an extraction takes minutes (one call per page), and a
+        # session held across it is a connection idle in a transaction the
+        # whole time -- pool slots and snapshot held, vacuum blocked.
         async with AsyncSessionLocal() as db:
             doc = (await db.execute(
                 select(Document).where(Document.id == document_id)
@@ -944,26 +1756,52 @@ async def schicht_a_post_document_ingest_hook(
             if doc is None:
                 return
 
-            # Owner = the document's own atom owner (authoritative); fall back to
-            # the ingesting user. Without an owner we can't mint atoms — skip.
-            owner_id: int | None = user_id
-            if doc.atom_id:
-                doc_atom = (await db.execute(
-                    select(Atom).where(Atom.atom_id == doc.atom_id)
-                )).scalar_one_or_none()
-                if doc_atom is not None:
-                    owner_id = doc_atom.owner_user_id
+            # Without an owner we can't mint atoms — skip before the model runs.
+            if await _document_owner(db, doc, user_id) is None:
+                logger.warning(
+                    f"Schicht A: no owner for doc {document_id}; skipping fact storage"
+                )
+                return
+            await db.commit()
+        lang = lang or settings.default_language
+
+        result = await SchichtAExtractor().extract(field_text, lang=lang, pages=field_pages)
+
+        # A fresh session for the storage; the document may have been deleted
+        # while the model read it (its facts would then reference nothing).
+        async with AsyncSessionLocal() as db:
+            doc = (await db.execute(
+                select(Document).where(Document.id == document_id)
+            )).scalar_one_or_none()
+            if doc is None:
+                HOOK_COUNTERS["document_deleted_during_extraction"] += 1
+                logger.info(
+                    f"Schicht A: doc {document_id} was deleted during the extraction; "
+                    f"nothing stored"
+                )
+                return
+            # Tier and owner as they are NOW: a document made private while the
+            # model read it must not get facts more visible than itself.
+            owner_id = await _document_owner(db, doc, user_id)
             if owner_id is None:
                 logger.warning(
                     f"Schicht A: no owner for doc {document_id}; skipping fact storage"
                 )
                 return
-
             tier = int(doc.circle_tier or 0)
-            lang = lang or settings.default_language
-
-            result = await SchichtAExtractor().extract(field_text, lang=lang)
-            if result.error:
+            if result.error == ERROR_LLM_PARTIAL:
+                # Some windows of a long text failed (a timeout, the model
+                # server restarting under a deploy); the facts of the others
+                # are in the result (stored on a first extraction, see below).
+                # Counts only — this line is how an incompletely read document
+                # is found again.
+                logger.warning(
+                    f"Schicht A: doc {document_id} NOT fully read "
+                    f"({result.error}): {result.failed_windows} of "
+                    f"{result.windows} window(s) failed; {len(result.facts)} "
+                    f"fact(s) from the windows that answered"
+                )
+            elif result.error:
                 # extract() logs the failure itself, but without the document: the
                 # line could not be tied to the document it cost. Name it here.
                 logger.warning(
@@ -977,12 +1815,9 @@ async def schicht_a_post_document_ingest_hook(
                 _warn_no_facts(document_id, result.error, len(field_text))
                 return
 
-            capped = result.facts[:_MAX_FACTS_PER_DOC]
-            if len(result.facts) > _MAX_FACTS_PER_DOC:
-                logger.warning(
-                    f"Schicht A: doc {document_id} produced {len(result.facts)} "
-                    f"facts; capping at {_MAX_FACTS_PER_DOC}"
-                )
+            # Every fact is stored: the model's entries were admitted by grounding
+            # in the extractor (no count cap -- a cap cost real facts).
+            facts_to_store = result.facts
 
             # Serialize concurrent re-extraction of THIS document. Two overlapping
             # passes each do write-new-then-purge-old and would leave BOTH new sets
@@ -1022,7 +1857,7 @@ async def schicht_a_post_document_ingest_hook(
                 # (early exit above), an empty result keeps everything. A FIRST
                 # extraction has nothing to keep and stores the subset.
                 if result.error and old_atom_ids and not any(
-                    f.source == DOC_FACT_SOURCE_DETERMINISTIC for f in capped
+                    f.source == DOC_FACT_SOURCE_DETERMINISTIC for f in facts_to_store
                 ):
                     logger.warning(
                         f"Schicht A: doc {document_id} re-extraction incomplete and "
@@ -1034,7 +1869,7 @@ async def schicht_a_post_document_ingest_hook(
                     kept_llm, kept_det, added_det, removed_det = (
                         await _refresh_deterministic_facts(
                             db, document_id=document_id, owner_id=int(owner_id),
-                            tier=tier, facts=capped,
+                            tier=tier, facts=facts_to_store,
                         )
                     )
                     logger.warning(
@@ -1044,7 +1879,7 @@ async def schicht_a_post_document_ingest_hook(
                         f"{removed_det} removed"
                     )
                     return
-                if not capped:
+                if not facts_to_store:
                     _warn_no_facts(document_id, result.error, len(field_text))
                     return
 
@@ -1076,7 +1911,7 @@ async def schicht_a_post_document_ingest_hook(
                 atom_svc = AtomService(db)
                 stored = 0
                 carried_over = 0
-                for f in capped:
+                for f in facts_to_store:
                     # If this fact matches a prior per-fact override, carry that tier
                     # + the sticky flag forward; otherwise it follows the doc tier.
                     # An override can never raise a fact ABOVE the document's own
@@ -1118,7 +1953,7 @@ async def schicht_a_post_document_ingest_hook(
             # effort; a miss leaves the metadata title / filename as-is). Outside the
             # re-extract lock — it touches only documents.generated_title, not facts.
             try:
-                title = await generate_document_title(capped, lang=lang)
+                title = await generate_document_title(facts_to_store, lang=lang)
                 if title:
                     doc.generated_title = title
                     await db.commit()
@@ -1158,7 +1993,7 @@ async def schicht_a_post_document_ingest_hook(
                         getattr(f, "normalized_value", None),
                         getattr(f, "value", None),
                     )
-                    for f in capped
+                    for f in facts_to_store
                 ]
                 created = getattr(doc, "created_at", None)
                 ddate = derive_document_date(
@@ -1171,5 +2006,13 @@ async def schicht_a_post_document_ingest_hook(
                     await db.commit()
             except Exception as e:
                 logger.warning(f"Schicht A: document_date derivation failed for doc {document_id}: {error_text_without_content(e)}")
+
+            # #1240 stage 4: the issuer's own numbers, now that the issuer fact is
+            # committed. Dark (CONTACT_POINTS_FROM_DOCUMENTS_ENABLED); best-effort,
+            # own session, never fails the ingest. The early returns above (LLM
+            # outage on a re-extraction) skip it; the backfill catches those up.
+            from services.document_contact_points import contact_points_post_extraction
+
+            await contact_points_post_extraction(document_id, field_text)
     except Exception as e:
         logger.warning(f"Schicht A post_document_ingest hook failed: {error_text_without_content(e)}")

@@ -48,6 +48,7 @@ from api.routes import (
     notes,
     notifications,
     pdf_split,
+    plugin_ui,
     preferences,
     projects,
     roles,
@@ -58,6 +59,7 @@ from api.routes import (
     skills,
     speakers,
     tasks,
+    telephony_calls,
     tool_health,
     trajectories,
     users,
@@ -244,6 +246,8 @@ app.include_router(auth_oauth.router, prefix="/api/auth", tags=["Authentication"
 # callback/registry auth) — opaque 401s; constrain reach at the network layer.
 app.include_router(internal_auth.router, prefix="/api/internal", tags=["Internal"])
 app.include_router(roles.router, prefix="/api/roles", tags=["Roles"])
+# Plugin pages (#1742): manifest + built UI files. 404 unless PLUGIN_UI_ENABLED.
+app.include_router(plugin_ui.router, prefix="/api/plugins", tags=["Plugins"])
 app.include_router(scheduled_tasks.router, prefix="/api/scheduled-tasks", tags=["Scheduled Tasks"])
 app.include_router(users.router, prefix="/api/users", tags=["Users"])
 app.include_router(chat.router, prefix="/api/chat", tags=["Chat"])
@@ -273,6 +277,7 @@ app.include_router(scanner_jobs.router, prefix="/api/scanner", tags=["Scanner Jo
 app.include_router(email_ingest.router, prefix="/api/email-ingest", tags=["Email Ingest"])
 app.include_router(memory.router, prefix="/api/memory", tags=["Memory"])
 app.include_router(preferences.router, prefix="/api/preferences", tags=["Preferences"])
+app.include_router(telephony_calls.router, prefix="/api/telephony/calls", tags=["Telephony"])
 app.include_router(projects.router, prefix="/api/projects", tags=["Projects"])
 app.include_router(notes.router, prefix="/api/notes", tags=["Notes"])
 app.include_router(meetings.router, prefix="/api/meetings", tags=["Meetings"])
@@ -586,6 +591,7 @@ async def reembed_all(
         Notification,
         NotificationSuppression,
     )
+    from services.notification_service import embedding_text as notification_embedding_text
     from utils.llm_client import get_embed_client
 
     BATCH_SIZE = 50
@@ -602,7 +608,7 @@ async def reembed_all(
          lambda r: f"{r.summary} {r.topic or ''} {r.outcome or ''}".strip(),
          "episodic_memories"),
         (IntentCorrection, lambda r: r.message_text, "intent_corrections"),
-        (Notification, lambda r: f"{r.title} {r.message}", "notifications"),
+        (Notification, notification_embedding_text, "notifications"),
         (NotificationSuppression, lambda r: r.event_pattern, "notification_suppressions"),
         (KGEntity, lambda r: r.name, "kg_entities"),
     ]

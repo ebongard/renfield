@@ -30,12 +30,14 @@ Every PKM/second-brain product converges on clinical desk-bound single-user. Eve
 **[FOUNDER FILL-IN: in 2-3 sentences, what specifically convinces you that this gap is real and durable rather than a niche-trap?]**
 
 ### Bet 2 — Reva validates the framework thesis
-Reva (`/Users/evdb/projects.ai/reva`) is an Enterprise Teams chatbot built on top of Renfield as a git submodule. As of 2026-04-26 (PR #177), all 8 features Reva needed from Renfield are landed in `main` and verified on PRD. Reva works. That's a real signal — *the same framework actually does serve both Home and Enterprise* — not a thesis. See `~/.claude/projects/-Users-evdb-projects-ai-renfield/memory/project_reva_compatibility.md` for verification details.
+Reva (`~/projects.ai/reva`) is an Enterprise Teams chatbot built on top of Renfield as a git submodule. As of 2026-04-26 (PR #177), all 8 features Reva needed from Renfield are landed in `main` and verified on PRD. Reva works. That's a real signal — *the same framework actually does serve both Home and Enterprise* — not a thesis. See `~/.claude/projects/-Users-user-projects-ai-renfield/memory/project_reva_compatibility.md` for verification details.
 
 The strategic move from this validation: keep Reva and Renfield genuinely unified in `main` (don't fork) so future feature work in either repo amortizes across both. Cost: Renfield carries a few abstractions (`AgentRole.utterances`, `EpisodicMemory`, `ConversationMemory.team_id`) that Home doesn't strictly need. Worth it because forking would compound forever.
 
 ### Bet 3 — Federation matters even before there's a second peer
 Circles v1 ships peer-to-peer federation infrastructure: pairing handshake, signed query/response, audit trail, tier-reach across instances. As of this writing, **no second Renfield instance has paired with the user's**. The infrastructure exists for a population of 1.
+
+*As of 2026-12-08:* the owner's own two instances (household and the business instance) are paired with each other, live on both sides since 2026-10-28 (`docs/FEDERATION_PAIRING.md`). No instance run by a second operator has paired.
 
 This is the most honest place in the doc. The bet here is that:
 - The cost of building federation *into* the data model from day one is much lower than retrofitting it later (the polymorphic `atom_id` + `circle_tier` columns on every retrieval table, the `circle_resolver` policy evaluator, the per-row tier filter in `circle_sql.py` — all of these would be much harder to add to a system that already has data).
@@ -114,5 +116,5 @@ This doc should be **revised, not appended to.** When the bet shifts, rewrite th
 - `DESIGN.md` — visual + interaction system, household-product aesthetic positioning
 - `docs/CIRCLES.md` — circles v1 user-facing + architectural docs
 - `docs/private/feature-ideen.md` — feature backlog, paths not taken
-- `~/.claude/projects/-Users-evdb-projects-ai-renfield/memory/project_reva_compatibility.md` — Reva integration verified-on-PRD record
+- `~/.claude/projects/-Users-user-projects-ai-renfield/memory/project_reva_compatibility.md` — Reva integration verified-on-PRD record
 - `tasks/audit-findings-plan.md` — completed EMPFEHLUNG audit (E1–E18 closed 2026-04-30)

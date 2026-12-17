@@ -8,7 +8,8 @@ vision LLM.
 
 Today (`services/ollama_service.py::count_people_in_image`, called from the announce
 privacy gate — `ANNOUNCE_CAMERA_OCCUPANCY_CHECK`) the satellite captures a JPEG, base64s
-it to the backend, and a vision **LLM** (`qwen3-vl:8b`) counts the people. That:
+it to the backend, and a vision **LLM** (`qwen3-vl:8b`; as of 2026-12-08 the household's
+`OLLAMA_VISION_MODEL` is the multimodal main model `qwen3.6`) counts the people. That:
 
 - **burns the GPU** for a task the edge NPU is purpose-built for;
 - **sends a room photo off the device** (transient, but it still leaves the satellite);
@@ -143,7 +144,7 @@ docstring in `satellite_occupancy.py`): advertise `has_npu_occupancy`, dispatch
 
 ```python
 # capabilities: add `has_npu_occupancy: bool = False` to SatelliteCapabilities,
-# populate from register (like has_camera at line 220/832).
+# populate from register (like has_camera, satellite_manager.py:95/318 as of 2026-12-08).
 
 self._pending_counts: dict[str, asyncio.Future] = {}          # beside _pending_snapshots
 
@@ -184,6 +185,11 @@ property of the announce gate is untouched.
 
 ## Deploy to the Esszimmer pod (`k8s/satellite-esszimmer.yaml`)
 
+> **As of 2026-12-08:** the Esszimmer satellite no longer runs as a pod — it moved to
+> bare metal via Ansible on 2026-11-06 (#1494) and `k8s/satellite-esszimmer.yaml` is gone.
+> The manifest below describes the old pod; a deploy now goes through the Ansible
+> satellite path (`.claude/rules/satellites.md`).
+
 The pod is already privileged with `hostPath /dev`; a CSI camera adds only the model +
 the sensor nodes (driver is on the HOST — see the camera research for the sensor + its
 device-tree overlay):
@@ -204,7 +210,7 @@ model), set the model path env, done. `MEETING_ENABLED`-style flag: `NPU_OCCUPAN
 - **Runnable now:** CPU reference path (counts people from a JPEG) — the integration
   contract is provable before hardware.
 - **Blocked on hardware:** ACUITY export + on-board VIPLite run (needs the A733 SDK + the
-  board) and the CSI camera (research agent running — sensor choice sets `/dev/videoN`,
-  resolution, FoV; the detector is camera-agnostic so it doesn't block this code).
+  board). The CSI camera itself was brought up on 2026-08-09 (IMX219 on CAM1, `/dev/video0`;
+  `docs/design/a733-satellite-camera.md`).
 - **Not yet wired into prod** — deliberately. This is a `prototypes/` scaffold; the
   integration diff above is the productization PR.

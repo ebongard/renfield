@@ -48,6 +48,14 @@ workers run the same code but serve no `/metrics`, so work done there (document
 ingestion, for example) is not on these dashboards. The MCP servers export
 nothing of their own; what is shown about them is measured from the backend.
 
+The **voice-server** exports its own series (prefix `voice_server_`, #1642).
+It does so on a separate port (`METRICS_PORT`, default 9100) and only with
+`METRICS_ENABLED=true` in its own config; the series are listed in
+`docs/ENVIRONMENT_VARIABLES.md` under "Monitoring". No dashboard here reads
+them yet: `tests/backend/test_grafana_dashboards.py` checks every dashboard in
+this folder against the backend's registry, so a voice dashboard needs its own
+check first.
+
 ## Loading the dashboards
 
 **File provisioning** (dashboards follow the repository):
@@ -73,6 +81,21 @@ the Prometheus data source in the `Data source` drop-down at the top of the
 dashboard.
 
 No Grafana or Prometheus deployment is part of this repository.
+
+**In the production cluster** (since #1616) the collection lives in the cluster
+repository, not here:
+
+- A Prometheus in **agent mode** scrapes the backend of both instances with static
+  targets. It gets one `job` per instance: `renfield` (household) and
+  `renfield-xidra`.
+  - Every series carries `cluster="my-cluster"`.
+  - It needs no rights on the Kubernetes API.
+- It forwards the series by `remote_write` to the central Prometheus of the other
+  cluster, behind a gateway with separate write and read accounts.
+- Grafana runs outside both clusters and reads that Prometheus through the
+  gateway's read account.
+- A new instance, or a backend that moves, means a new target in the agent's
+  config there. Its `job` is what the dashboards' `Job` drop-down lists.
 
 ## How the panels relate to "healthy"
 

@@ -1,5 +1,8 @@
 # Chat message branching (edit-and-fork)
 
+**Status (2026-12-08): SHIPPED** — Phase 1 and Phase 2 (below). `CHAT_BRANCHING_ENABLED` defaults to `false` and is on
+in the household (`k8s/configmap.yaml`). Invariants: `.claude/rules/chat-branching.md`.
+
 Roadmap item 1 of `docs/design/chat-ui-modernization.md` — the heaviest Tier-1
 item. Ships **dark behind `CHAT_BRANCHING_ENABLED`** (default false): the flag
 gates the fork affordances + UI, NOT the schema or the active-path query (those

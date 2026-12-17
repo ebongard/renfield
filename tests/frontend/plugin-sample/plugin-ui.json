@@ -1,0 +1,11 @@
+{
+  "id": "sample",
+  "version": "0.1.0",
+  "entry": "src/index.tsx",
+  "nav": {
+    "label": { "de": "Beispiel-Erweiterung", "en": "Sample extension" },
+    "icon": "puzzle",
+    "section": "main"
+  },
+  "permission": "sample.view"
+}

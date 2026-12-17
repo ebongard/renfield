@@ -68,6 +68,17 @@ case "$args" in
     if [[ "$rev" == "$STUB_IMG_HEAD" ]]; then echo "$rev (head)"; else echo "$rev"; fi
     exit 0 ;;
   *"alembic upgrade head"*) echo "$STUB_IMG_HEAD" > "$STUB_DB"; exit 0 ;;
+  # The plugin half of the gate (#1742). Default: no plugin with a chain; the
+  # plugin cases set STUB_PLUGIN_DESCRIBE and a plugin "database" file.
+  *"plugin_migrations describe"*)
+    [[ "${STUB_PLUGIN_DESCRIBE_FAIL:-0}" == 1 ]] && { echo "Traceback: boom" >&2; exit 1; }
+    printf '%s\n' "${STUB_PLUGIN_DESCRIBE:-RENFIELD_PLUGIN_DESCRIBE_OK plugins=0 chains=0}"; exit 0 ;;
+  *"plugin_migrations current"*)
+    echo "RENFIELD_PLUGIN_DB table=alembic_version_sample revs=$(cat "$STUB_PLUGIN_DB")"
+    echo "RENFIELD_PLUGIN_DB_OK tables=1"; exit 0 ;;
+  *"plugin_migrations upgrade"*)
+    [[ "${STUB_PLUGIN_UPGRADE_FAIL:-0}" == 1 ]] && { echo "RENFIELD_PLUGIN_UPGRADE_FAILED id=sample error=boom"; exit 1; }
+    echo "${STUB_PLUGIN_HEAD:-sample_0002}" > "$STUB_PLUGIN_DB"; echo "RENFIELD_PLUGIN_UPGRADE_OK chains=1"; exit 0 ;;
   *"up -d"*) exit 0 ;;
   *"ps -q backend"*) echo cid; exit 0 ;;
   "inspect -f "*) echo "${STUB_HEALTH:-healthy}"; exit 0 ;;
@@ -216,3 +227,110 @@ def test_prune_keeps_the_rollback_target_on_a_rerun_with_unchanged_tags(instance
     assert proc.returncode == 0, proc.stderr
     removed = [img for line in log.splitlines() if line.startswith("rmi ") for img in line.split()[1:]]
     assert removed == [f"{_REG}/backend:older"]
+
+
+# ---------------------------------------------------------------------------
+# The plugin chains (#1742). The judgement is bin/lib/plugin-migration-gate.sh,
+# the same file bin/deploy-production.sh sources; here the three target steps
+# and their order are what is pinned. The core chain is at its head throughout.
+# ---------------------------------------------------------------------------
+
+_SAMPLE_CHAIN = (
+    "RENFIELD_PLUGIN_CHAIN id=sample table=alembic_version_sample "
+    "heads=sample_0002 known=sample_0001,sample_0002\n"
+    "RENFIELD_PLUGIN_DESCRIBE_OK plugins=1 chains=1"
+)
+
+
+@pytest.fixture
+def plugin_instance(instance, tmp_path):
+    plugin_db = tmp_path / "plugin-db"
+
+    def run(*args, plugin_rev="sample_0002", **env):
+        plugin_db.write_text(plugin_rev)
+        result = instance(*args, STUB_PLUGIN_DESCRIBE=_SAMPLE_CHAIN, STUB_PLUGIN_DB=str(plugin_db), **env)
+        return (*result, plugin_db.read_text().strip())
+
+    return run
+
+
+def test_a_plugin_chain_behind_without_migrate_is_refused_and_env_restored(plugin_instance):
+    proc, log, env, _, plugin_rev = plugin_instance(plugin_rev="sample_0001")
+    assert proc.returncode != 0
+    assert "BEHIND" in proc.stderr and "sample_0002" in proc.stderr
+    assert _ups(log) == 0, "the gate did NOT bite: the instance was restarted anyway"
+    assert "plugin_migrations upgrade" not in log
+    assert plugin_rev == "sample_0001"
+    assert f"RENFIELD_BACKEND_IMAGE={OLD_B}" in env
+
+
+def test_a_plugin_chain_behind_with_migrate_is_upgraded_before_the_restart(plugin_instance):
+    proc, log, env, _, plugin_rev = plugin_instance("--migrate", plugin_rev="sample_0001")
+    assert proc.returncode == 0, proc.stderr
+    lines = log.splitlines()
+    upgrade = next(i for i, line in enumerate(lines) if "plugin_migrations upgrade" in line)
+    up = next(i for i, line in enumerate(lines) if "up -d" in line)
+    assert upgrade < up
+    assert plugin_rev == "sample_0002"
+    assert f"RENFIELD_BACKEND_IMAGE={NEW_B}" in env
+
+
+def test_a_plugin_chain_at_its_head_restarts_without_migrating(plugin_instance):
+    """Control: the same instance with the plugin tables at the head."""
+    proc, log, _, _, _ = plugin_instance()
+    assert proc.returncode == 0, proc.stderr
+    assert "plugin_migrations upgrade" not in log
+    assert _ups(log) == 1
+
+
+def test_a_plugin_upgrade_that_does_not_reach_the_head_is_refused(plugin_instance):
+    """The upgrade "succeeded" but the version table still holds the old
+    revision: asked again without --migrate, the gate refuses."""
+    proc, log, env, _, _ = plugin_instance("--migrate", plugin_rev="sample_0001", STUB_PLUGIN_HEAD="sample_0001")
+    assert proc.returncode != 0
+    assert "after the plugin upgrade" in proc.stderr
+    assert _ups(log) == 0
+    assert f"RENFIELD_BACKEND_IMAGE={OLD_B}" in env
+
+
+def test_a_failed_plugin_upgrade_is_refused(plugin_instance):
+    proc, log, env, _, _ = plugin_instance("--migrate", plugin_rev="sample_0001", STUB_PLUGIN_UPGRADE_FAIL="1")
+    assert proc.returncode != 0
+    assert "plugin migration failed" in proc.stderr
+    assert _ups(log) == 0
+    assert f"RENFIELD_BACKEND_IMAGE={OLD_B}" in env
+
+
+def test_an_unreadable_plugin_probe_never_passes(instance):
+    proc, log, env, _ = instance("--migrate", STUB_PLUGIN_DESCRIBE_FAIL="1")
+    assert proc.returncode != 0
+    assert "cannot be determined" in proc.stderr
+    assert _ups(log) == 0
+    assert f"RENFIELD_BACKEND_IMAGE={OLD_B}" in env
+
+
+def test_a_refusing_image_check_comes_before_the_core_migration(instance):
+    """The image-side plugin check needs no database, so it has to refuse
+    BEFORE `alembic upgrade head`: afterwards "nothing changed" would be false
+    (an upgraded core schema under the old backend)."""
+    proc, log, env, db = instance("--migrate", db_rev="pc_old", STUB_PLUGIN_DESCRIBE_FAIL="1")
+    assert proc.returncode != 0
+    assert "cannot be determined" in proc.stderr
+    assert "alembic upgrade head" not in log, "the core chain was migrated before the image check refused"
+    assert db == "pc_old"
+    assert _ups(log) == 0
+    assert f"RENFIELD_BACKEND_IMAGE={OLD_B}" in env
+    # Control: the same run with a readable image check does migrate the core.
+    proc, log, _, db = instance("--migrate", db_rev="pc_old")
+    assert proc.returncode == 0, proc.stderr
+    assert "alembic upgrade head" in log and db == HEAD
+
+
+def test_no_plugin_chain_asks_the_database_nothing(instance):
+    """An instance without a plugin chain: one question to the image, none to
+    the database, the update runs as before."""
+    proc, log, _, _ = instance()
+    assert proc.returncode == 0, proc.stderr
+    assert "plugin_migrations describe" in log
+    assert "plugin_migrations current" not in log and "plugin_migrations upgrade" not in log
+    assert _ups(log) == 1

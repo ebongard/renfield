@@ -112,7 +112,7 @@ class TestMergeSpeakers:
     async def test_merge_reassigns_embeddings_conversation_and_user(self, maker):
         async with maker() as s:
             src = await _mk_speaker(s, name="Unbekannter Sprecher #A", embeddings=2)
-            tgt = await _mk_speaker(s, name="Eduard", embeddings=1)
+            tgt = await _mk_speaker(s, name="Konrad", embeddings=1)
             cid = await _mk_conv(s, speaker_id=src)
             uid = await _mk_user(s, speaker_id=src)
             await s.commit()

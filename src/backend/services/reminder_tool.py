@@ -74,6 +74,28 @@ REMINDER_TOOL: dict = {
 }
 
 
+# Outbound calls (#1683): the call option is advertised ONLY while calls are on
+# (`agent_tools` swaps the definition), so a dark instance's tool text is unchanged.
+CALL_OPTION_PARAM = (
+    "true when the user wants to be reminded BY PHONE CALL ('ruf mich um 7 an und erinnere mich "
+    "an ...', 'erinnere mich per Anruf'); omit otherwise (optional)"
+)
+
+
+def with_call_option(definition: dict) -> dict:
+    """The create_reminder definition plus ``by_call`` -- only for instances with calls on."""
+    return {
+        **definition,
+        "description": definition["description"]
+        + " With by_call=true the reminder rings the user's own confirmed phone instead.",
+        "parameters": {**definition["parameters"], "by_call": CALL_OPTION_PARAM},
+    }
+
+
+def _wants_call(value) -> bool:
+    return value is True or str(value).strip().lower() in ("true", "1", "yes", "ja")
+
+
 def _disabled() -> dict:
     return {
         "success": False,
@@ -92,6 +114,7 @@ def _describe(reminder) -> dict:
         "message": reminder.message,
         "trigger_at": local.isoformat(timespec="minutes"),
         "room": reminder.room_name,
+        **({"by_call": True} if getattr(reminder, "delivery_channel", None) else {}),
     }
 
 
@@ -99,6 +122,7 @@ async def create_reminder(
     params: dict,
     user_id: int | None = None,
     session_id: str | None = None,
+    user_permissions: list | None = None,
 ) -> dict:
     """Create a reminder for the asking user via the shared ReminderService.
 
@@ -134,6 +158,20 @@ async def create_reminder(
             "action_taken": False,
         }
 
+    channel = None
+    if _wants_call(params.get("by_call")):
+        from services import telephony_outbound
+
+        # Dark instance: the option is not advertised; a stray by_call changes nothing.
+        if telephony_outbound.enabled():
+            from models.database import REMINDER_CHANNEL_CALL
+            from services.phone_call_tool import own_number
+
+            _number, refusal = await own_number(user_id, user_permissions)
+            if refusal:
+                return {"success": False, "message": refusal, "action_taken": False}
+            channel = REMINDER_CHANNEL_CALL
+
     try:
         from services.database import AsyncSessionLocal
         from services.reminder_service import ReminderService, naive_utc_to_local
@@ -145,6 +183,7 @@ async def create_reminder(
                 room=room,
                 user_id=user_id,
                 session_id=session_id,
+                **({"delivery_channel": channel} if channel else {}),
             )
 
         # The row stores naive UTC; the user hears local time (an "um 18:00"
@@ -152,7 +191,9 @@ async def create_reminder(
         local = naive_utc_to_local(reminder.trigger_at)
         return {
             "success": True,
-            "message": f"Reminder set for {local:%Y-%m-%d %H:%M} (local time): {message}",
+            "message": f"Reminder set for {local:%Y-%m-%d %H:%M} (local time)"
+            + (" by phone call" if channel else "")
+            + f": {message}",
             "action_taken": True,
             "data": {
                 "reminder_id": reminder.id,

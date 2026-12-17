@@ -3568,7 +3568,7 @@ class TestAnnounceInRoom:
     async def test_personal_blocked_when_not_alone(self, internal_tools):
         """SAFETY: a personal message is NOT spoken aloud (no TTS) when others
         are present in the room — returns blocked=not_private instead."""
-        occ = [MagicMock(user_name="evdb"), MagicMock(user_name="Jutta")]
+        occ = [MagicMock(user_name="kvdm"), MagicMock(user_name="Greta")]
         with self._patch_deps(occupants=occ) as deps:
             result = await internal_tools._announce_in_room({
                 "text": "Dein Steuerbescheid ist da", "room_name": "Arbeitszimmer",
@@ -3585,10 +3585,10 @@ class TestAnnounceInRoom:
         """A personal message IS announced when the (only) person present is the
         intended recipient."""
         occ = [MagicMock(user_id=2)]
-        with self._patch_deps(occupants=occ, name_to_id={"Eduard": 2}) as deps:
+        with self._patch_deps(occupants=occ, name_to_id={"Konrad": 2}) as deps:
             result = await internal_tools._announce_in_room({
                 "text": "Dein Steuerbescheid ist da", "room_name": "Arbeitszimmer",
-                "privacy": "personal", "for_users": ["Eduard"],
+                "privacy": "personal", "for_users": ["Konrad"],
             })
         assert result["success"] is True
         deps.audio.play_audio.assert_awaited_once()
@@ -3597,10 +3597,10 @@ class TestAnnounceInRoom:
     async def test_personal_blocked_when_room_untracked(self, internal_tools):
         """FAIL-CLOSED: nobody tracked in the room → personal message blocked
         (can't prove the recipient is alone; an untracked bystander may be there)."""
-        with self._patch_deps(occupants=[], name_to_id={"Eduard": 2}) as deps:
+        with self._patch_deps(occupants=[], name_to_id={"Konrad": 2}) as deps:
             result = await internal_tools._announce_in_room({
                 "text": "vertraulich", "room_name": "Arbeitszimmer",
-                "privacy": "personal", "for_users": ["Eduard"],
+                "privacy": "personal", "for_users": ["Konrad"],
             })
         assert result["success"] is False
         assert result.get("blocked") == "not_private"
@@ -3622,7 +3622,7 @@ class TestAnnounceInRoom:
     @pytest.mark.unit
     async def test_public_announced_even_with_others(self, internal_tools):
         """A public message is announced regardless of who else is present."""
-        occ = [MagicMock(user_name="evdb"), MagicMock(user_name="Jutta")]
+        occ = [MagicMock(user_name="kvdm"), MagicMock(user_name="Greta")]
         with self._patch_deps(occupants=occ) as deps:
             result = await internal_tools._announce_in_room({
                 "text": "Das Essen ist fertig", "room_name": "Arbeitszimmer",
@@ -3634,7 +3634,7 @@ class TestAnnounceInRoom:
     @pytest.mark.unit
     async def test_default_privacy_is_public(self, internal_tools):
         """No privacy arg → treated as public (announces with others present)."""
-        occ = [MagicMock(user_name="evdb"), MagicMock(user_name="Jutta")]
+        occ = [MagicMock(user_name="kvdm"), MagicMock(user_name="Greta")]
         with self._patch_deps(occupants=occ) as deps:
             result = await internal_tools._announce_in_room({
                 "text": "Das Essen ist fertig", "room_name": "Arbeitszimmer",
@@ -3656,10 +3656,10 @@ class TestAnnounceInRoom:
     async def test_personal_announced_for_two_recipients_both_present(self, internal_tools):
         """Two intended recipients alone together → personal message IS announced."""
         occ = [MagicMock(user_id=2), MagicMock(user_id=3)]
-        with self._patch_deps(occupants=occ, name_to_id={"Eduard": 2, "Jutta": 3}) as deps:
+        with self._patch_deps(occupants=occ, name_to_id={"Konrad": 2, "Greta": 3}) as deps:
             result = await internal_tools._announce_in_room({
                 "text": "vertraulich", "room_name": "Arbeitszimmer",
-                "privacy": "personal", "for_users": ["Eduard", "Jutta"],
+                "privacy": "personal", "for_users": ["Konrad", "Greta"],
             })
         assert result["success"] is True
         deps.audio.play_audio.assert_awaited_once()
@@ -3668,10 +3668,10 @@ class TestAnnounceInRoom:
     async def test_personal_blocked_when_a_non_recipient_present(self, internal_tools):
         """3 present, message for 2 of them → blocked (the 3rd isn't a recipient)."""
         occ = [MagicMock(user_id=2), MagicMock(user_id=3), MagicMock(user_id=9)]
-        with self._patch_deps(occupants=occ, name_to_id={"Eduard": 2, "Jutta": 3}) as deps:
+        with self._patch_deps(occupants=occ, name_to_id={"Konrad": 2, "Greta": 3}) as deps:
             result = await internal_tools._announce_in_room({
                 "text": "vertraulich", "room_name": "Arbeitszimmer",
-                "privacy": "personal", "for_users": ["Eduard", "Jutta"],
+                "privacy": "personal", "for_users": ["Konrad", "Greta"],
             })
         assert result["success"] is False
         assert result.get("blocked") == "not_private"
@@ -3727,10 +3727,10 @@ class TestAnnounceInRoom:
         """force=true announces a personal message even with non-recipients present
         (used after the recipient consents to 'go ahead')."""
         occ = [MagicMock(user_id=2), MagicMock(user_id=9)]
-        with self._patch_deps(occupants=occ, name_to_id={"Eduard": 2}) as deps:
+        with self._patch_deps(occupants=occ, name_to_id={"Konrad": 2}) as deps:
             result = await internal_tools._announce_in_room({
                 "text": "vertraulich", "room_name": "Arbeitszimmer",
-                "privacy": "personal", "for_users": ["Eduard"], "force": "true",
+                "privacy": "personal", "for_users": ["Konrad"], "force": "true",
             })
         assert result["success"] is True
         deps.audio.play_audio.assert_awaited_once()
@@ -3740,11 +3740,11 @@ class TestAnnounceInRoom:
         """BLE gate passes (only the recipient is tracked) but the room camera
         sees MORE people than tracked → an untracked bystander → blocked."""
         occ = [MagicMock(user_id=2)]
-        with self._patch_deps(occupants=occ, name_to_id={"Eduard": 2},
+        with self._patch_deps(occupants=occ, name_to_id={"Konrad": 2},
                               camera_sat=True, snapshot="IMG_B64", people=2) as deps:
             result = await internal_tools._announce_in_room({
                 "text": "vertraulich", "room_name": "Arbeitszimmer",
-                "privacy": "personal", "for_users": ["Eduard"],
+                "privacy": "personal", "for_users": ["Konrad"],
             })
         assert result["success"] is False
         assert result.get("blocked") == "not_private"
@@ -3755,11 +3755,11 @@ class TestAnnounceInRoom:
     async def test_camera_allows_when_count_matches(self, internal_tools):
         """Camera sees exactly the tracked recipient(s) → announced."""
         occ = [MagicMock(user_id=2)]
-        with self._patch_deps(occupants=occ, name_to_id={"Eduard": 2},
+        with self._patch_deps(occupants=occ, name_to_id={"Konrad": 2},
                               camera_sat=True, snapshot="IMG_B64", people=1) as deps:
             result = await internal_tools._announce_in_room({
                 "text": "vertraulich", "room_name": "Arbeitszimmer",
-                "privacy": "personal", "for_users": ["Eduard"],
+                "privacy": "personal", "for_users": ["Konrad"],
             })
         assert result["success"] is True
         deps.audio.play_audio.assert_awaited_once()
@@ -3769,12 +3769,12 @@ class TestAnnounceInRoom:
         """Snapshot/vision unavailable + default fail-open → BLE decision stands
         (announced)."""
         occ = [MagicMock(user_id=2)]
-        with self._patch_deps(occupants=occ, name_to_id={"Eduard": 2},
+        with self._patch_deps(occupants=occ, name_to_id={"Konrad": 2},
                               camera_sat=True, snapshot=None, people=None,
                               fail_closed=False) as deps:
             result = await internal_tools._announce_in_room({
                 "text": "vertraulich", "room_name": "Arbeitszimmer",
-                "privacy": "personal", "for_users": ["Eduard"],
+                "privacy": "personal", "for_users": ["Konrad"],
             })
         assert result["success"] is True
         deps.audio.play_audio.assert_awaited_once()
@@ -3783,12 +3783,12 @@ class TestAnnounceInRoom:
     async def test_camera_fail_closed_when_snapshot_fails(self, internal_tools):
         """Snapshot/vision unavailable + fail-closed policy → blocked."""
         occ = [MagicMock(user_id=2)]
-        with self._patch_deps(occupants=occ, name_to_id={"Eduard": 2},
+        with self._patch_deps(occupants=occ, name_to_id={"Konrad": 2},
                               camera_sat=True, snapshot=None, people=None,
                               fail_closed=True) as deps:
             result = await internal_tools._announce_in_room({
                 "text": "vertraulich", "room_name": "Arbeitszimmer",
-                "privacy": "personal", "for_users": ["Eduard"],
+                "privacy": "personal", "for_users": ["Konrad"],
             })
         assert result["success"] is False
         assert result.get("blocked") == "not_private"
@@ -3798,11 +3798,11 @@ class TestAnnounceInRoom:
     async def test_no_camera_falls_back_to_ble(self, internal_tools):
         """No camera in the room → BLE gate decides (recipient alone → announced)."""
         occ = [MagicMock(user_id=2)]
-        with self._patch_deps(occupants=occ, name_to_id={"Eduard": 2},
+        with self._patch_deps(occupants=occ, name_to_id={"Konrad": 2},
                               camera_sat=False) as deps:
             result = await internal_tools._announce_in_room({
                 "text": "vertraulich", "room_name": "Arbeitszimmer",
-                "privacy": "personal", "for_users": ["Eduard"],
+                "privacy": "personal", "for_users": ["Konrad"],
             })
         assert result["success"] is True
         deps.audio.play_audio.assert_awaited_once()

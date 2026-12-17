@@ -430,8 +430,9 @@ class TestRoutesDisabled:
     async def test_flag_off_registers_no_route(self, async_client: AsyncClient, app_with_test_db):
         """Byte-identical to before: the paths do not exist."""
         assert settings.push_notifications_enabled is False
-        paths = [getattr(r, "path", "") for r in app_with_test_db.router.routes]
-        assert not [p for p in paths if p.startswith("/api/push")]
+        from utils.route_table import route_is_mounted
+
+        assert not [p for _, p in ROUTES if route_is_mounted(app_with_test_db, p)]
         for method, path in ROUTES:
             resp = await _call(async_client, method, path, _body())
             assert resp.status_code == 404, (method, path, resp.text)

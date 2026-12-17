@@ -625,8 +625,9 @@ class TestMemoryContextFormatting:
         memories_str = "- [PREFERENCE] Mag Jazz-Musik\n- [FACT] Heisst Max"
         result = prompt_manager.get(
             "chat", "memory_context_section", lang="de",
-            memories=memories_str
+            memories=memories_str, speaker_line=""
         )
+        assert "{" not in result
 
         assert "ERINNERUNGEN" in result
         assert "[PREFERENCE] Mag Jazz-Musik" in result
@@ -641,8 +642,9 @@ class TestMemoryContextFormatting:
         memories_str = "- [PREFERENCE] Likes jazz"
         result = prompt_manager.get(
             "chat", "memory_context_section", lang="en",
-            memories=memories_str
+            memories=memories_str, speaker_line=""
         )
+        assert "{" not in result
 
         assert "MEMORIES" in result
         assert "[PREFERENCE] Likes jazz" in result
@@ -1659,7 +1661,7 @@ class TestRetrieveEssential:
         """retrieve_essential() returns memories with importance >= threshold."""
         # High importance fact (should be returned)
         m1 = ConversationMemory(
-            content="Ich wohne in Kleinenbroich",
+            content="Ich wohne in Lindenfeld",
             category="fact",
             user_id=test_user.id,
             importance=1.0,
@@ -1681,7 +1683,7 @@ class TestRetrieveEssential:
             results = await memory_service.retrieve_essential(user_id=test_user.id)
 
         assert len(results) == 1
-        assert results[0]["content"] == "Ich wohne in Kleinenbroich"
+        assert results[0]["content"] == "Ich wohne in Lindenfeld"
         assert results[0]["importance"] == 1.0
         assert results[0]["similarity"] == 1.0
 

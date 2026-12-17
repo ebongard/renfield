@@ -61,7 +61,7 @@ class TestKnowledgeSearch:
         mock_rag = MagicMock()
         mock_rag.search = AsyncMock(return_value=[
             {
-                "chunk": {"content": "Rechnung Am Stirkenbend 20 vom 15.03.2022"},
+                "chunk": {"content": "Rechnung Am Birkenhain 20 vom 15.03.2022"},
                 "document": {"filename": "rechnung_2022_03.pdf"},
                 "similarity": 0.85,
             },
@@ -82,7 +82,7 @@ class TestKnowledgeSearch:
         try:
             with patch("services.database.AsyncSessionLocal", mock_session, create=True), \
                  patch("services.rag_service.RAGService", return_value=mock_rag, create=True):
-                result = await knowledge_search({"query": "Rechnungen 2022 Am Stirkenbend"})
+                result = await knowledge_search({"query": "Rechnungen 2022 Am Birkenhain"})
         finally:
             _teardown_stubs(stubs)
 
@@ -91,7 +91,7 @@ class TestKnowledgeSearch:
         assert "rechnung_2022_03.pdf" in result["data"]["context"]
         assert "nebenkosten_2022.pdf" in result["data"]["context"]
         mock_rag.search.assert_called_once_with(
-            query="Rechnungen 2022 Am Stirkenbend", top_k=None, user_id=None
+            query="Rechnungen 2022 Am Birkenhain", top_k=None, user_id=None
         )
 
     @pytest.mark.unit

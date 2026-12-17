@@ -300,6 +300,14 @@ local sharing (see [`CIRCLES.md`](CIRCLES.md)).
 > instance and granting `4` is the most restrictive choice. Anyone reaching for
 > "0 = least" here opens their brain to the peer. Nearly made that mistake on
 > 2026-10-27; this note is the result.
+>
+> **Since #1689, 0 cannot be granted at all.** Tier 0 ("self") is owner-only;
+> the pairing routes (`ge=MIN_PEER_GRANTED_TIER`), the pairing service (both
+> handshake halves and the row writer), `circle_sql.PeerScope` (fails closed)
+> and the CHECK `ck_peer_users_granted_tier` (`granted_tier BETWEEN 1 AND 4`)
+> each refuse it, and the tier picker in both pairing dialogs starts at 1. The
+> widest grant is **trusted (1)**. `PairingResponse.my_tier_for_you` stays 0–4:
+> it is what the FAR side grants us, never stored here.
 
 A federated peer's queries run **peer-scoped**: the filter keeps
 `(public) OR (this owner AND the tier you granted them)` and **drops** the

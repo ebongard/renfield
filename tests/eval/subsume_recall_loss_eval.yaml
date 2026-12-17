@@ -45,7 +45,7 @@ cases:
 
   - id: feeling-stressed-de
     lang: de
-    user: "Jutta ist gerade ziemlich gestresst."
+    user: "Greta ist gerade ziemlich gestresst."
     assistant: "Ok."
     expect: {loss_expected: true, note: "feeling/mood, no object entity"}
 
@@ -94,7 +94,7 @@ cases:
 
   - id: likes-jazz-de
     lang: de
-    user: "Jutta mag Jazz."
+    user: "Greta mag Jazz."
     assistant: "Schön."
     expect: {loss_expected: false, note: "taste-as-relation, Jazz is a topic entity"}
 

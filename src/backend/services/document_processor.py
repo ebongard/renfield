@@ -18,6 +18,7 @@ from typing import Any
 import aiofiles
 from loguru import logger
 
+from services.schicht_a_windowing import TEXT_LAYER_MARKER
 from utils.config import settings
 from utils.log_safety import logged_content
 
@@ -540,11 +541,24 @@ class DocumentProcessor:
             field_text = docling_text
             if text_layer and tl_usable:
                 field_text = (
-                    f"{docling_text}\n\n===TEXT-LAYER (raw)===\n{text_layer}"
+                    f"{docling_text}{TEXT_LAYER_MARKER}{text_layer}"
                     if docling_text else text_layer
                 )
             elif text_layer and not tl_usable:
                 logger.info(f"Text-layer union skipped for {logged_content(path.name)}: {tl_reason}")
+
+            # The same text page by page, for the Schicht-A extractor (one
+            # window per page). field_text itself is unchanged; None when the
+            # pages cannot be told (the extractor then cuts field_text). Walks
+            # every item of the document -- in the executor, like export_to_text.
+            field_pages = await loop.run_in_executor(
+                None,
+                self._page_texts,
+                doc,
+                dict(_vlm.pages) if (ocr_engine == "vlm_fallback" and _vlm is not None) else None,
+                docling_text,
+                text_layer if (text_layer and tl_usable) else "",
+            )
 
             return {
                 "metadata": metadata,
@@ -553,6 +567,7 @@ class DocumentProcessor:
                 "ocr_engine": ocr_engine,
                 "chunks_dropped_low_quality": dropped,
                 "field_text": field_text,
+                "field_pages": field_pages,
             }
 
         except Exception as e:
@@ -565,6 +580,68 @@ class DocumentProcessor:
             }
 
     _IMAGE_EXTS = ("png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp")
+
+    @classmethod
+    def _page_texts(
+        cls, doc: Any, vlm_pages: dict[int, str] | None, main_text: str, text_layer: str
+    ) -> list[str] | None:
+        """The field text page by page (blocking: walks the whole document)."""
+        if vlm_pages is not None:
+            main_pages = vlm_pages
+        else:
+            main_pages = cls._docling_pages(doc) if doc is not None else {}
+        return cls._field_pages(main_text, main_pages, text_layer)
+
+    @staticmethod
+    def _docling_pages(doc: Any) -> dict[int, str]:
+        """Docling's text per page number, from each item's provenance (as the
+        chunks get their ``page_number``); {} when it cannot be told."""
+        pages: dict[int, list[str]] = {}
+        try:
+            for item, _level in doc.iterate_items():
+                prov = getattr(item, "prov", None)
+                page_no = getattr(prov[0], "page_no", None) if prov else None
+                if not isinstance(page_no, int) or isinstance(page_no, bool):
+                    continue
+                text = getattr(item, "text", None)
+                if not text and hasattr(item, "export_to_markdown"):
+                    try:
+                        text = item.export_to_markdown(doc=doc)
+                    except Exception:
+                        text = None
+                if isinstance(text, str) and text.strip():
+                    pages.setdefault(page_no, []).append(text)
+        except Exception as e:
+            logger.info(f"Docling page texts unavailable: {type(e).__name__}")
+            return {}
+        return {number: "\n\n".join(texts) for number, texts in pages.items()}
+
+    @staticmethod
+    def _field_pages(main_text: str, main_pages: dict[int, str], text_layer: str) -> list[str] | None:
+        """``field_text`` page by page, or None when the pages would not hold
+        all of it: the main text (Docling/OCR/VLM) must be covered by its page
+        texts (letters and digits, 98 %) -- an item without a page would
+        otherwise go unread -- and a text layer is split at pdftotext's form
+        feeds."""
+        from services.schicht_a_windowing import compose_pages
+
+        def letters(text: str) -> int:
+            return sum(1 for ch in text if ch.isalnum())
+
+        if main_text.strip():
+            if not main_pages or letters("".join(main_pages.values())) < 0.98 * letters(main_text):
+                return None
+        else:
+            main_pages = {}
+        layer_pages: dict[int, str] = {}
+        if text_layer:
+            if "\f" not in text_layer.rstrip("\f") and len(main_pages) > 1:
+                return None             # a multi-page document whose layer has no page breaks
+            for number, page in enumerate(text_layer.split("\f"), start=1):
+                if page.strip():
+                    layer_pages[number] = page
+        pages = compose_pages(main_pages, layer_pages)
+        return pages or None
 
     def _page_count(self, file_path: str) -> int | None:
         """Number of pages the VLM fallback would have to read: the PDF page count,

@@ -1,7 +1,7 @@
-# cuda-host — the 5090 host `cuda.local`
+# cuda-host — the 5090 host `gpu-server.local`
 
 The chat and vision LLM of both instances runs outside Kubernetes on the RTX 5090 host
-`cuda.local` (port 8081). This directory holds its host configuration; background and the
+`gpu-server.local` (port 8081). This directory holds its host configuration; background and the
 container definition are in [`docs/GPU_TOPOLOGY.md`](../../docs/GPU_TOPOLOGY.md) §2.
 
 | File | Purpose |
@@ -16,7 +16,7 @@ container definition are in [`docs/GPU_TOPOLOGY.md`](../../docs/GPU_TOPOLOGY.md)
 The container used to be a hand-made `docker run --restart unless-stopped`. At boot dockerd
 started it before the NFS share `/mnt/llm` was mounted; the bind mount of the model file
 failed, the container exited with 127, and dockerd never retried it. The backends' init
-container `wait-for-deps` waits on `cuda.local:8081/health`, so both instances hung in Init.
+container `wait-for-deps` waits on `gpu-server.local:8081/health`, so both instances hung in Init.
 
 The unit fixes that in three ways:
 
@@ -32,7 +32,7 @@ Limit: if the mount itself fails (NFS server unreachable for longer than the fst
 `x-systemd.mount-timeout=180`), systemd reports a *dependency* failure, and `Restart=` does not
 cover that. Then `sudo systemctl start llama-server` once the NFS server is back.
 
-## Install (on `cuda.local`, needs sudo)
+## Install (on `gpu-server.local`, needs sudo)
 
 Check first that no long request is running (`curl -s localhost:8081/slots`, every slot
 `is_processing: false`) — the switch is a short LLM outage for both instances.

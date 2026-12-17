@@ -9,7 +9,7 @@ it inspects each resolved relation candidate before it reaches
 ``save_relation`` and drops the ones that fail a fixed rule set.
 
 Empirically (2026-05-26 incident, relations 88-98) this catches 10 of 11
-garbage relations. The 11th — ``Anna mag Mango`` where Eduard's preference is
+garbage relations. The 11th — ``Anna mag Mango`` where Konrad's preference is
 misattributed to Anna — is an *attribution* error the validator cannot see,
 because "Anna" genuinely appears in the dialog. That class is fixed at the
 prompt layer (speaker-identity binding), not here. See
@@ -25,9 +25,9 @@ Rules (in order):
    either direction (so "Anna" ↔ "Annas" both hold — German inflection). Prefix
    not substring, so "Ada" does not match "Kanada". Grounds on the
    discriminating token rather than every word, because ``resolve_entity`` can
-   canonicalize a spoken "Eduard" into a stored "Eduard van den Bongard" — and
+   canonicalize a spoken "Konrad" into a stored "Konrad van den Musterberg" — and
    we must not drop that real chat-learned fact. Catches the hallucination class
-   (``Hans Filbinger``, ``Kleinenbroich``) which shares no token with a dialog
+   (``Hans Filbinger``, ``Lindenfeld``) which shares no token with a dialog
    that never mentions them.
 3. **Predicate/object-type contract.** A regex-keyed heuristic table (loaded
    from ``prompts/knowledge_graph.yaml``) maps predicate-name patterns to a
@@ -35,7 +35,7 @@ Rules (in order):
    ``wohnt_in`` / ``hat_sitz_in`` → ``place``. A predicate that matches no
    pattern is ALLOWED (open vocabulary is the strategic choice — the heuristic
    must not become a back-door closed enum). Catches type mismatches like
-   ``Anna heißt_auch Kleinenbroich`` (person-predicate → place object).
+   ``Anna heißt_auch Lindenfeld`` (person-predicate → place object).
 4. **Confidence floor.** ``confidence < floor`` → reject. Defense-in-depth
    only: all 11 incident relations were emitted at confidence 1.0, so this
    rule did not catch any of them. It guards a different failure class
@@ -61,7 +61,7 @@ from loguru import logger
 _DEFAULT_CONFIDENCE_FLOOR = 0.5
 
 # Tokeniser for source grounding: split on whitespace + common punctuation so
-# "Annas," and "(Kleinenbroich)" reduce to "annas" / "kleinenbroich".
+# "Annas," and "(Lindenfeld)" reduce to "annas" / "lindenfeld".
 _RE_TOKEN_SPLIT = re.compile(r"[\s.,;:!?()\[\]{}\"'„“”‚‘’/\\—–-]+")
 
 
@@ -98,10 +98,10 @@ def _name_is_grounded(name: str, source_tokens: set[str]) -> bool:
 
     The name we receive is the *resolved* entity's canonical name, which can be
     longer than the surface form actually spoken — ``resolve_entity`` merges a
-    dialog mention "Eduard" into an existing entity stored as "Eduard van den
-    Bongard" via embedding similarity. If we required EVERY word of the
+    dialog mention "Konrad" into an existing entity stored as "Konrad van den
+    Musterberg" via embedding similarity. If we required EVERY word of the
     canonical name to appear, that legitimate relation would be dropped because
-    "van"/"den"/"bongard" aren't in the current short exchange. KG-from-chat is
+    "van"/"den"/"musterberg" aren't in the current short exchange. KG-from-chat is
     a must-have, so we ground on the discriminating token instead:
 
       A name is grounded if AT LEAST ONE of its significant words (length >= 3)
@@ -110,7 +110,7 @@ def _name_is_grounded(name: str, source_tokens: set[str]) -> bool:
       (<3 chars) are considered ungroundable (not grounded).
 
     This still rejects the hallucination class: "Hans Filbinger" and
-    "Kleinenbroich" share NO token with a dialog that never mentions them, so
+    "Lindenfeld" share NO token with a dialog that never mentions them, so
     no word anchors and the relation is dropped. The deliberate trade-off is
     mild over-acceptance (a partly-hallucinated name like "Anna Schmidt" grounds
     on "Anna") — the safe direction when the alternative is silently losing real

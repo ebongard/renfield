@@ -4,7 +4,7 @@ Runs against an auth-on target (e.g. xidra) using credentials from the
 environment ONLY — never hard-coded or on a URL. Skips cleanly on the auth-off
 household (no creds set). Invoke:
 
-    E2E_USERNAME=evdb \
+    E2E_USERNAME=kvdm \
     E2E_PASSWORD="$(kubectl -n renfield-xidra get secret renfield-secrets \
         -o jsonpath='{.data.default-admin-password}' | base64 -d)" \
     E2E_BASE_URL=https://your-instance.example \

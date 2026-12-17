@@ -11,12 +11,12 @@ test_cases:
     expected_answer_contains: []
 
   # -- Verein --
-  - query: "Was steht im Finanzbericht des TV Angermund?"
+  - query: "Was steht im Finanzbericht des TV Lindental?"
     expected_source: null
     expected_answer_contains: []
 
   # -- Allgemein --
-  - query: "Wer ist Erik van den Berg?"
+  - query: "Wer ist Erik Bergmann?"
     expected_source: null
     expected_answer_contains: ["Erik"]
 

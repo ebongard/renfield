@@ -1,6 +1,9 @@
 import type { ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen } from '@testing-library/react';
+import { http, HttpResponse } from 'msw';
+import { server } from '../mocks/server';
+import { BASE_URL } from '../mocks/handlers';
 import Layout from '../../../../src/frontend/src/components/Layout';
 import { renderWithRouter } from '../test-utils';
 import { useAuth } from '../../../../src/frontend/src/context/AuthContext';
@@ -144,5 +147,24 @@ describe('Layout feature flags', () => {
     );
     expect(screen.getByText('Chat')).toBeInTheDocument();
     expect(screen.getByText('Kameras')).toBeInTheDocument();
+  });
+
+  it('shows the calls entry only when telephony_calls_enabled is on', async () => {
+    mockedUseAuth.mockReturnValue(communityAuth);
+    renderWithRouter(<Layout><div>content</div></Layout>);
+    // default mock: flag absent -> no entry
+    expect(screen.queryByRole('link', { name: /Anrufe|Calls/ })).not.toBeInTheDocument();
+  });
+
+  it('links the calls entry to /calls when the agent is on', async () => {
+    server.use(
+      http.get(`${BASE_URL}/api/config/features`, () =>
+        HttpResponse.json({ telephony_calls_enabled: true, chat_starters: [] }),
+      ),
+    );
+    mockedUseAuth.mockReturnValue(communityAuth);
+    renderWithRouter(<Layout><div>content</div></Layout>);
+    const links = await screen.findAllByRole('link', { name: /Anrufe|Calls/ });
+    expect(links[0]).toHaveAttribute('href', '/calls');
   });
 });

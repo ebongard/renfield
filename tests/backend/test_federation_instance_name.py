@@ -436,7 +436,7 @@ class TestAttachment:
 def _row(name: str | None = None, transport_config: Any = None) -> PeerUser:
     return PeerUser(
         id=5, circle_owner_id=1, remote_pubkey="ab" * 32,
-        remote_display_name="evdb", remote_instance_name=name,
+        remote_display_name="kvdm", remote_instance_name=name,
         transport_config=transport_config if transport_config is not None else {},
     )
 
@@ -525,7 +525,7 @@ def _legacy_offer(identity: FederationIdentity, **extra) -> dict[str, Any]:
         "version": 1,
         "initiator_pubkey": identity.public_key_hex(),
         "initiator_user_id": 7,
-        "display_name": "evdb",
+        "display_name": "kvdm",
         "offered_endpoints": [],
         "nonce": "0123456789abcdef" * 2,
         "issued_at": now,
@@ -549,9 +549,9 @@ class TestPairingCarriesTheName:
     @pytest.mark.unit
     def test_an_offer_carries_the_name_outside_the_signed_bytes(self, local_identity, named):
         named("Instance A")
-        offer = PairingService(db=MagicMock()).create_offer(MagicMock(id=1, username="evdb"))
+        offer = PairingService(db=MagicMock()).create_offer(MagicMock(id=1, username="kvdm"))
         assert offer.instance_name == "Instance A"
-        assert offer.display_name == "evdb", "the person's name is not replaced"
+        assert offer.display_name == "kvdm", "the person's name is not replaced"
         # What an instance ONE RELEASE BEHIND does with this offer: parse it
         # with its own model (the two keys fall away) and verify everything
         # but `signature`.
@@ -562,7 +562,7 @@ class TestPairingCarriesTheName:
     def test_an_instance_without_a_name_emits_the_OLD_offer(self, local_identity, nameless):
         """Byte for byte what went into the QR code before: the route
         serialises with `exclude_none`, and no legacy field can be `None`."""
-        offer = PairingService(db=MagicMock()).create_offer(MagicMock(id=1, username="evdb"))
+        offer = PairingService(db=MagicMock()).create_offer(MagicMock(id=1, username="kvdm"))
         assert set(offer.model_dump(exclude_none=True)) == set(_LegacyPairingOffer.model_fields)
 
     @pytest.mark.asyncio
@@ -575,7 +575,7 @@ class TestPairingCarriesTheName:
         )
         kwargs = responder_service._upsert_peer_user.await_args.kwargs
         assert kwargs["remote_instance_name"] == "Instance B"
-        assert kwargs["remote_display_name"] == "evdb"
+        assert kwargs["remote_display_name"] == "kvdm"
 
     @pytest.mark.asyncio
     @pytest.mark.unit
@@ -657,7 +657,7 @@ class TestPairingCarriesTheName:
             unsigned = {
                 "version": 1, "nonce": nonce,
                 "responder_pubkey": far_identity.public_key_hex(),
-                "responder_user_id": 99, "responder_display_name": "evdb",
+                "responder_user_id": 99, "responder_display_name": "kvdm",
                 "accepted_endpoints": [], "my_tier_for_you": 2,
                 "accepted_at": int(time.time()),
             }
@@ -722,7 +722,7 @@ def _db_returning(peers: list) -> MagicMock:
 def _paired_row(asker: FederationIdentity, name: str | None = None) -> PeerUser:
     return PeerUser(
         id=77, circle_owner_id=1, remote_pubkey=asker.public_key_hex(),
-        remote_display_name="evdb", remote_user_id=42, granted_tier=2,
+        remote_display_name="kvdm", remote_user_id=42, granted_tier=2,
         remote_instance_name=name, transport_config={}, revoked_at=None,
     )
 
@@ -746,7 +746,7 @@ class TestResponderLearnsTheName:
         # ... and the audit snapshot of THIS access already carries it.
         pending = await get_pending_store().get(resp.request_id)
         assert pending.peer_instance_name == "Instance B"
-        assert pending.peer_display_name == "evdb"
+        assert pending.peer_display_name == "kvdm"
 
     @pytest.mark.asyncio
     @pytest.mark.unit
@@ -763,7 +763,7 @@ class TestResponderLearnsTheName:
         resp = await responder.handle_initiate(_initiate(far_identity))
         pending = await get_pending_store().get(resp.request_id)
         assert pending.peer_instance_name == ""
-        assert pending.peer_display_name == "evdb"
+        assert pending.peer_display_name == "kvdm"
 
     @pytest.mark.asyncio
     @pytest.mark.unit
@@ -899,7 +899,7 @@ def _client_for(final: dict) -> _Client:
 def asked_peer(far_identity) -> PeerUser:
     return PeerUser(
         id=3, circle_owner_id=1, remote_pubkey=far_identity.public_key_hex(),
-        remote_display_name="evdb", transport_config={"endpoints": ["https://far.test:8000"]},
+        remote_display_name="kvdm", transport_config={"endpoints": ["https://far.test:8000"]},
     )
 
 
@@ -1081,11 +1081,11 @@ async def pairing_rows(db_session, own_session_to_test_db):
     await db_session.flush()
     now = datetime.now(UTC).replace(tzinfo=None)
     active = PeerUser(
-        circle_owner_id=owner.id, remote_pubkey="ab" * 32, remote_display_name="evdb",
+        circle_owner_id=owner.id, remote_pubkey="ab" * 32, remote_display_name="kvdm",
         granted_tier=2, transport_config={}, paired_at=now,
     )
     revoked = PeerUser(
-        circle_owner_id=owner.id, remote_pubkey="cd" * 32, remote_display_name="evdb",
+        circle_owner_id=owner.id, remote_pubkey="cd" * 32, remote_display_name="kvdm",
         granted_tier=2, transport_config={}, paired_at=now, revoked_at=now,
     )
     db_session.add_all([active, revoked])
@@ -1223,7 +1223,7 @@ class TestRememberOnPostgres:
         svc = PairingService(db=db_session)
         common = dict(
             owner_user_id=active.circle_owner_id, remote_pubkey=active.remote_pubkey,
-            remote_display_name="evdb", remote_user_id=None, granted_tier=2,
+            remote_display_name="kvdm", remote_user_id=None, granted_tier=2,
             transport_config={},
         )
         await svc._upsert_peer_user(**common, remote_instance_name="Instance B")

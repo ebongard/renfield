@@ -82,8 +82,8 @@ def test_confidence_floor_logic() -> None:
     assert 0 < floor <= 1
 
     # Sample speaker_info shapes
-    high_conf = {"speaker_id": 1, "speaker_name": "Eduard", "speaker_confidence": 0.85}
-    low_conf = {"speaker_id": 1, "speaker_name": "Eduard", "speaker_confidence": 0.30}
+    high_conf = {"speaker_id": 1, "speaker_name": "Konrad", "speaker_confidence": 0.85}
+    low_conf = {"speaker_id": 1, "speaker_name": "Konrad", "speaker_confidence": 0.30}
     no_match = {"speaker_id": None, "speaker_name": None, "speaker_confidence": 0.0}
 
     # The chat_handler gate has 4 conditions: user_id is None,

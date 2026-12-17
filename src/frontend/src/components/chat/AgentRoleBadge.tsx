@@ -17,7 +17,7 @@ import { useChatContext } from '../../pages/ChatPage/context/ChatContext';
 // id so a newly-added role still renders (just unlocalized) instead of breaking.
 const KNOWN_ROLES = new Set([
   'smart_home', 'media', 'documents', 'research', 'presence',
-  'workflow', 'general', 'conversation', 'knowledge', 'routine',
+  'workflow', 'general', 'conversation', 'knowledge', 'routine', 'reminders',
 ]);
 
 /** Localized display name for an agent role id (raw id if unknown). */

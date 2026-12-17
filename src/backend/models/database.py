@@ -1335,6 +1335,10 @@ class User(Base):
     media_follow_enabled = Column(Boolean, default=True, nullable=False, server_default="true")
     personality_style = Column(String(20), default="freundlich", nullable=False, server_default="freundlich")
     personality_prompt = Column(Text, nullable=True)  # Free-text personality fine-tuning
+    # Telephony Phase 4 (#1683): the user's OWN number Renfield may call ("ruf mich an"),
+    # E.164, set only after a code call to it was confirmed; NULL = no calls.
+    call_number = Column(String(20), nullable=True)
+    call_number_verified_at = Column(DateTime, nullable=True)
 
     # Cold-start counter for the Paperless LLM-metadata confirm flow.
     # Increments on each successful upload that went through the confirm
@@ -1556,6 +1560,82 @@ class Notification(Base):
     target_user = relationship("User", foreign_keys=[target_user_id])
 
 
+VOICEMAIL_PENDING = "pending"
+VOICEMAIL_DONE = "done"
+VOICEMAIL_FAILED = "failed"
+
+
+class TelephonyVoicemail(Base):
+    """A transcript job for one voicemail (#1669, docs/design/voicemail-transcript.md).
+
+    ``recording`` is the gateway's opaque basename, never a path. The transcript
+    itself is NOT stored here -- it lives only in the voicemail notification rows.
+    ``call_id`` is unique: a replayed event (gateway restart) makes no second job."""
+    __tablename__ = "telephony_voicemails"
+
+    id = Column(Integer, primary_key=True)
+    call_id = Column(String(64), nullable=False, unique=True)
+    recording = Column(String(64), nullable=False)
+    # server_default = the migration's, so a fresh install (create_all) builds the same table.
+    status = Column(String(16), nullable=False, default=VOICEMAIL_PENDING, server_default=VOICEMAIL_PENDING)
+    attempts = Column(Integer, nullable=False, default=0, server_default="0")
+    next_attempt_at = Column(DateTime, nullable=False, default=_utcnow, server_default=sa_text("now()"))
+    created_at = Column(DateTime, nullable=False, default=_utcnow, server_default=sa_text("now()"))
+    updated_at = Column(DateTime, nullable=False, default=_utcnow, onupdate=_utcnow, server_default=sa_text("now()"))
+
+    __table_args__ = (Index("ix_telephony_voicemails_due", "status", "next_attempt_at"),)
+
+
+class TelephonyFax(Base):
+    """A filing job for one received fax (#1677, Telefonie Phase 3).
+
+    ``fax`` is the gateway's opaque basename (``GET /v1/faxes/<fax>``), never a
+    path. ``caller``/``did``/``pages`` are kept for the owner's notification once
+    the fax is filed; the PDF itself lives in the document pipeline, never here.
+    ``call_id`` is unique: a replayed event (gateway restart) makes no second job.
+    Statuses: the ``VOICEMAIL_*`` constants (pending / done / failed)."""
+    __tablename__ = "telephony_faxes"
+
+    id = Column(Integer, primary_key=True)
+    call_id = Column(String(64), nullable=False, unique=True)
+    fax = Column(String(64), nullable=False)
+    caller = Column(String(32), nullable=True)
+    did = Column(String(32), nullable=True)
+    pages = Column(Integer, nullable=False, default=0, server_default="0")
+    document_id = Column(Integer, nullable=True)  # the filed Document, for reference only
+    status = Column(String(16), nullable=False, default=VOICEMAIL_PENDING, server_default=VOICEMAIL_PENDING)
+    attempts = Column(Integer, nullable=False, default=0, server_default="0")
+    next_attempt_at = Column(DateTime, nullable=False, default=_utcnow, server_default=sa_text("now()"))
+    created_at = Column(DateTime, nullable=False, default=_utcnow, server_default=sa_text("now()"))
+    updated_at = Column(DateTime, nullable=False, default=_utcnow, onupdate=_utcnow, server_default=sa_text("now()"))
+
+    __table_args__ = (Index("ix_telephony_faxes_due", "status", "next_attempt_at"),)
+
+
+class TelephonyCall(Base):
+    """A call Renfield answered itself (#1696, Telefonie Phase 5).
+
+    ``note`` = {name, reason, callback} as the caller stated it (cleaned, unverified);
+    ``transcript`` = [{"s": "caller" | "renfield", "t": text}, ...]. Third-party words:
+    never embedded, never in memory/KG/RAG, shown only on the call page and in the
+    confidential notification. Deleted at ``expires_at`` (TELEPHONY_AGENT_RETENTION_DAYS).
+    No audio, no voiceprint is ever stored. ``call_id`` is unique: one row per call."""
+    __tablename__ = "telephony_calls"
+
+    id = Column(Integer, primary_key=True)
+    call_id = Column(String(64), nullable=False, unique=True)
+    line = Column(String(32), nullable=True)      # the called number (E.164)
+    caller = Column(String(32), nullable=True)    # the caller's number (E.164) or "anonymous"
+    started_at = Column(DateTime, nullable=False, default=_utcnow, server_default=sa_text("now()"))
+    ended_at = Column(DateTime, nullable=True)
+    end_reason = Column(String(24), nullable=True)
+    note = Column(JSON, nullable=True)
+    transcript = Column(JSON, nullable=False, default=list, server_default=sa_text("'[]'::json"))
+    expires_at = Column(DateTime, nullable=False)
+
+    __table_args__ = (Index("ix_telephony_calls_expires_at", "expires_at"),)
+
+
 class NotificationSuppression(Base):
     """
     Feedback learning: a user suppresses similar notifications.
@@ -1584,6 +1664,7 @@ class NotificationSuppression(Base):
 # Reminder Status Constants
 REMINDER_PENDING = "pending"
 REMINDER_FIRED = "fired"
+REMINDER_CHANNEL_CALL = "call"  # reminders.delivery_channel: ring the owner's confirmed number (#1683)
 REMINDER_CANCELLED = "cancelled"
 
 
@@ -1606,6 +1687,8 @@ class Reminder(Base):
     # The notification this reminder produced when it fired. SET NULL: the
     # hourly cleanup deletes it once expired, the reminder stays (#1585).
     notification_id = Column(Integer, ForeignKey("notifications.id", ondelete="SET NULL"), nullable=True)
+    # NULL = notification (as always); "call" = ring the owner, notification as fallback (#1683).
+    delivery_channel = Column(String(20), nullable=True)
     created_at = Column(DateTime, default=_utcnow)
     fired_at = Column(DateTime, nullable=True)
 
@@ -2482,6 +2565,10 @@ class KGRelation(Base):
     # incident relations recompute their tier in the same transaction).
     atom_id = Column(String(36), ForeignKey("atoms.atom_id", ondelete="CASCADE"), nullable=True)
     circle_tier = Column(Integer, nullable=False, default=0)
+    # #1625: tier of the most private document that asserted this edge (NULL = no
+    # document source). circle_tier = LEAST(subject, object, tier_cap); it only
+    # goes down. The rule lives in services/kg_edge_tier.py.
+    tier_cap = Column(Integer, nullable=True)
 
     # --- Structured Memory (Phase 0): provenance ---
     # Who ASSERTED this fact (the authenticated speaker at extraction time),
@@ -2554,6 +2641,72 @@ KG_MERGE_REASON_NAME_IDENTIFIER = "name_identifier"  # names differ only in a di
 KG_MERGE_WEAK_REASONS = frozenset({KG_MERGE_REASON_NAME_TYPO, KG_MERGE_REASON_NAME_IDENTIFIER})
 
 
+# --- Contact points (#1240) -------------------------------------------------
+# A phone/mobile/fax number (later mail, web, postal) is an ATTRIBUTE of a person
+# or organization, never a KG node: a shared switchboard or family landline as a
+# node would pull strangers together in graph expansion (docs/design/kg-contact-points.md §3).
+CONTACT_POINT_KIND_PHONE = "phone"
+CONTACT_POINT_KIND_MOBILE = "mobile"
+CONTACT_POINT_KIND_FAX = "fax"
+CONTACT_POINT_KINDS = (CONTACT_POINT_KIND_PHONE, CONTACT_POINT_KIND_MOBILE, CONTACT_POINT_KIND_FAX)
+CONTACT_POINT_PHONE_KINDS = CONTACT_POINT_KINDS  # all v1 kinds normalize to E.164
+CONTACT_POINT_LABELS = ("private", "work")
+CONTACT_POINT_SOURCE_MANUAL = "manual"
+CONTACT_POINT_SOURCE_TYPES = (CONTACT_POINT_SOURCE_MANUAL, "vcard", "chat", "document", "email")
+
+
+class KGEntityContactPoint(Base):
+    """A way to reach a KG entity: one normalized value with provenance (#1240).
+
+    Tier: ``circle_tier = LEAST(entity tier, source_tier)`` -- one rule, one place
+    (``services/contact_point_tier.py``). ``source_tier`` is the tier of the source
+    the value came from. For an automatic source (document, vCard, chat) it only
+    ever goes DOWN (a document made more private lowers it, a more open one does not
+    lift it); only a value the owner entered by hand may be opened again. Never an atom of its own: explicit grants
+    act on the entity (``contact_points_circles_filter``).
+
+    ``valid_to`` NULL = still valid. A value ends only when a source says so (an
+    explicit replacement, a vCard re-import without it, a merge collision, a
+    soft-deleted entity) -- a second number alone never ends the first.
+    """
+    __tablename__ = "kg_entity_contact_points"
+
+    id = Column(Integer, primary_key=True)
+    entity_id = Column(Integer, ForeignKey("kg_entities.id", ondelete="CASCADE"), nullable=False, index=True)
+    # Same rule as kg_entities.user_id: a user who still holds data is not deleted.
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
+    kind = Column(String(16), nullable=False)
+    label = Column(String(16), nullable=True)
+    value = Column(Text, nullable=False)          # verbatim, as in the source
+    normalized = Column(Text, nullable=False)     # E.164 for phone kinds
+    source_type = Column(String(16), nullable=False, default=CONTACT_POINT_SOURCE_MANUAL)
+    source_ref = Column(Text, nullable=True)      # message id, vCard UID, ...
+    # Real FK so a re-extracted or deleted document takes its values along (A2).
+    document_id = Column(Integer, ForeignKey("documents.id", ondelete="CASCADE"), nullable=True, index=True)
+    confidence = Column(Float, nullable=True)
+    source_tier = Column(Integer, nullable=False, default=0, server_default="0")
+    circle_tier = Column(Integer, nullable=False, default=0, server_default="0")
+    valid_from = Column(DateTime, nullable=True)
+    valid_to = Column(DateTime, nullable=True)
+    superseded_by_id = Column(
+        Integer, ForeignKey("kg_entity_contact_points.id", ondelete="SET NULL"), nullable=True,
+    )
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=_utcnow, nullable=False, server_default=sa_text("now()"))
+
+    __table_args__ = (
+        # One live value per (entity, kind, normalized); ended rows may repeat.
+        Index(
+            "uq_contact_points_live", "entity_id", "kind", "normalized", unique=True,
+            postgresql_where=sa_text("valid_to IS NULL"),
+        ),
+        # Reverse lookup: "whose number is this?"
+        Index("idx_contact_points_normalized", "normalized"),
+    )
+
+    entity = relationship("KGEntity", foreign_keys=[entity_id])
+
+
 class KgMergeProposal(Base):
     """A reconciler-proposed entity merge awaiting owner review (D3).
 
@@ -2593,6 +2746,70 @@ class KgMergeProposal(Base):
 
     loser = relationship("KGEntity", foreign_keys=[loser_entity_id])
     winner = relationship("KGEntity", foreign_keys=[winner_entity_id])
+
+
+# kg_description_proposals.status. A closed row (anything but pending) never
+# carries the proposed text any more.
+KG_DESCRIPTION_PROPOSAL_PENDING = "pending"
+KG_DESCRIPTION_PROPOSAL_APPROVED = "approved"
+KG_DESCRIPTION_PROPOSAL_REJECTED = "rejected"
+KG_DESCRIPTION_PROPOSAL_SUPERSEDED = "superseded"
+KG_DESCRIPTION_SOURCE_TURN = "turn"
+KG_DESCRIPTION_SOURCE_DOCUMENT = "document"
+
+
+class KgDescriptionProposal(Base):
+    """A description / extra types a private source suggested for a shared entity (#1753).
+
+    ``resolve_entity`` does not put content from a source onto an entity that is
+    readable more widely than the source (#1747). The candidate lands here
+    instead, visible to the OWNER OF THE SOURCE only, who approves (optionally
+    edited) or rejects it on /brain/review.
+
+    Deliberately NOT an atom: no ``circle_tier``, no embedding, no ``atom_id``.
+    That keeps the row out of ``circle_sql``, the polymorphic store, graph
+    expansion, federation and the reconciler by construction. Every source
+    reference is a real FK with ON DELETE CASCADE: deleting the conversation or
+    the document deletes the text drawn from it.
+    """
+    __tablename__ = "kg_description_proposals"
+
+    id = Column(Integer, primary_key=True)
+    # Owner of the SOURCE (not of the entity, which may be ownerless).
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    entity_id = Column(Integer, ForeignKey("kg_entities.id", ondelete="CASCADE"), nullable=False)
+    status = Column(String(20), nullable=False, default=KG_DESCRIPTION_PROPOSAL_PENDING,
+                    server_default=KG_DESCRIPTION_PROPOSAL_PENDING)
+    # NULL on every closing transition.
+    proposed_description = Column(Text, nullable=True)
+    # Only types the entity did not carry at capture time.
+    proposed_types = Column(JSON().with_variant(JSONB(), "postgresql"), nullable=False,
+                            default=list, server_default="[]")
+    source_kind = Column(String(16), nullable=False)
+    document_id = Column(Integer, ForeignKey("documents.id", ondelete="CASCADE"), nullable=True)
+    conversation_id = Column(Integer, ForeignKey("conversations.id", ondelete="CASCADE"), nullable=True)
+    # Keyed digests of what the owner rejected for this entity (never the text).
+    rejected_digests = Column(JSON().with_variant(JSONB(), "postgresql"), nullable=False,
+                              default=list, server_default="[]")
+    source_tier = Column(Integer, nullable=False, default=0, server_default="0")
+    entity_tier_at_capture = Column(Integer, nullable=False, default=0, server_default="0")
+    created_at = Column(DateTime, nullable=False, default=_utcnow, server_default=sa_text("now()"))
+    updated_at = Column(DateTime, nullable=False, default=_utcnow, server_default=sa_text("now()"))
+    resolved_at = Column(DateTime, nullable=True)
+    resolved_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+
+    __table_args__ = (
+        Index("ix_kg_description_proposals_user_status", "user_id", "status"),
+        # The FK columns are indexed: each is the lookup side of an ON DELETE CASCADE.
+        Index("ix_kg_description_proposals_entity_id", "entity_id"),
+        Index("ix_kg_description_proposals_document_id", "document_id"),
+        Index("ix_kg_description_proposals_conversation_id", "conversation_id"),
+        # One open proposal per (source owner, entity).
+        Index(
+            "uq_kg_description_proposals_pending", "user_id", "entity_id",
+            unique=True, postgresql_where=sa_text("status = 'pending'"),
+        ),
+    )
 
 
 class PdfSplitProposal(Base):
@@ -2909,6 +3126,12 @@ TIER_TRUSTED = 1
 TIER_HOUSEHOLD = 2
 TIER_EXTENDED = 3
 TIER_PUBLIC = 4
+
+# The lowest tier a federation pairing may grant. Tier 0 ("self") is owner-only:
+# granting it to another instance would open everything the owner keeps for
+# themselves. Enforced in the pairing routes, the pairing service, the
+# ``peer_users`` CHECK constraint and ``circle_sql.PeerScope``.
+MIN_PEER_GRANTED_TIER = TIER_TRUSTED
 
 # Atom type discriminators — one per source table the polymorphic registry
 # wraps. Keep in sync with PolymorphicAtomStore source dispatch.
@@ -3257,6 +3480,39 @@ class ObligationAcknowledgement(Base):
     )
 
 
+class ObligationPluginReminder(Base):
+    """Notified-ledger for obligations a PLUGIN contributes (#1748).
+
+    A plugin obligation has no ``document_facts`` row, so it cannot use
+    ``obligation_acknowledgements`` (keyed on the fact id, NOT NULL, FK). Its
+    identity is ``(source, item_key)`` as the plugin states it; the deadline
+    notifier writes one row per ``(user, source, item_key, milestone)`` so a
+    lead-time bucket fires once, restart-safe.
+
+    There is no ``confirmed`` row shape here: a plugin obligation ends when
+    the plugin stops returning it, and the notifier then removes its rows
+    (only for a source whose handler answered completely) — the core keeps no
+    record of an obligation that no longer exists.
+    """
+    __tablename__ = "obligation_plugin_reminders"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    source = Column(String(32), nullable=False)
+    item_key = Column(String(128), nullable=False)
+    milestone = Column(String(16), nullable=False)  # 14d|7d|3d|1d|due|overdue
+    created_at = Column(DateTime, default=_utcnow)
+
+    __table_args__ = (
+        # Leads with user_id: the idempotency key AND the per-user read of the
+        # notifier AND the index the users-FK cascade needs.
+        UniqueConstraint(
+            "user_id", "source", "item_key", "milestone",
+            name="uq_obligation_plugin_reminder",
+        ),
+    )
+
+
 class ObligationDigestLog(Base):
     """Per-(user, ISO-week) sent-marker for the weekly obligation digest.
 
@@ -3532,7 +3788,8 @@ class PeerUser(Base):
     #: (`granted_tier <= atom.circle_tier`). 0 would open everything, 4 only
     #: public rows. The default is therefore 4, the narrowest tier -- a peer
     #: that comes into existence through a gap without an explicit grant sees
-    #: nothing.
+    #: nothing. 0 is refused outright (``MIN_PEER_GRANTED_TIER``, CHECK
+    #: ``ck_peer_users_granted_tier``): self stays the owner's.
     granted_tier = Column(Integer, nullable=False, server_default="4", default=4)
 
     # {endpoint_url, transport, tls_fingerprint, relay_via}
@@ -3548,6 +3805,9 @@ class PeerUser(Base):
         Index("uq_peer_users_owner_pubkey", "circle_owner_id", "remote_pubkey", unique=True),
         # Verify-signature lookups pivot on remote_pubkey across all owners.
         Index("idx_peer_users_pubkey", "remote_pubkey"),
+        # Never "self" (tier 0) to another instance. Same name and expression
+        # as in `pc20261130_peer_tier_floor`.
+        CheckConstraint("granted_tier BETWEEN 1 AND 4", name="ck_peer_users_granted_tier"),
     )
 
     owner = relationship("User", foreign_keys=[circle_owner_id])

@@ -148,10 +148,10 @@ class TestSecretsAndDatabaseUrl:
         """Test: Alle Secret-Felder existieren in den Settings-Klassen.
 
         Core platform secrets live on ``Settings``; integration secrets
-        (Home Assistant, Jellyfin) moved to ``HaGlueSettings`` when the
-        ha_glue boundary was extracted. ``openweather_api_key`` /
-        ``newsapi_key`` were removed entirely (those integrations are now
-        configured via MCP servers, not platform Settings fields).
+        (Home Assistant) moved to ``HaGlueSettings`` when the ha_glue boundary
+        was extracted. ``newsapi_key``, the Jellyfin fields and the n8n fields
+        were removed entirely (those integrations are configured via MCP
+        servers, not Settings fields).
         """
         from ha_glue.utils.config import HaGlueSettings
         from utils.config import Settings
@@ -165,7 +165,10 @@ class TestSecretsAndDatabaseUrl:
 
         # Integration secrets on the ha_glue settings boundary
         assert "home_assistant_token" in HaGlueSettings.model_fields
-        assert "jellyfin_api_key" in HaGlueSettings.model_fields
+        # Jellyfin and n8n carry no settings field: their MCP servers read the
+        # environment through config/mcp_servers.yaml.
+        assert "jellyfin_api_key" not in HaGlueSettings.model_fields
+        assert "n8n_api_key" not in Settings.model_fields
 
     @pytest.mark.unit
     def test_postgres_password_from_env(self):

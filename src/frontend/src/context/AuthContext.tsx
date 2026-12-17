@@ -6,6 +6,7 @@
  */
 import { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
 import apiClient, { PASSWORD_CHANGE_REQUIRED_EVENT } from '../utils/axios';
+import { queryClient } from '../api/queryClient';
 import {
   notePushSessionUser,
   releasePushOnLogout,
@@ -56,6 +57,24 @@ export interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+/**
+ * True when a failed auth call says nothing about the session: no response
+ * (network), a 5xx (503 = the backend cannot verify right now, e.g. Redis down),
+ * 429 or 408. Only an answer the server RULED on (401, 403, any other 4xx) ends
+ * the session — dropping it on an outage logged every user out (#1797).
+ */
+export function isTransientAuthFailure(error: unknown): boolean {
+  const status =
+    error && typeof error === 'object' && 'response' in error
+      ? (error as { response?: { status?: number } }).response?.status
+      : undefined;
+  if (status === undefined) return true;
+  return status >= 500 || status === 429 || status === 408;
+}
+
+/** Outcome of a refresh attempt: only `rejected` means the session is over. */
+type RefreshOutcome = 'refreshed' | 'rejected' | 'unavailable';
+
 interface AuthProviderProps {
   children: ReactNode;
 }
@@ -76,6 +95,25 @@ export function AuthProvider({ children }: AuthProviderProps) {
   // on, "logged in?" is discovered via /me (the cookie isn't JS-readable) and
   // refresh relies on the HttpOnly refresh cookie; off → legacy localStorage gates.
   const cookieAuthRef = useRef(false);
+
+  // Cached query data belongs to the account it was loaded for (#1744). Every
+  // way a session ends or changes hands goes through `applyUser`, which empties
+  // the cache whenever the identity moves AWAY from a signed-in user: sign-out,
+  // an expired session, another account on the same tab. The first sign-in and
+  // a re-read of the same user keep it.
+  //
+  // Emptied BEFORE the state changes, not in an effect: `clear()` tells no
+  // observer, so a component that stays mounted across a direct user change
+  // would otherwise render, and stay attached to, the previous account's data.
+  const signedInIdRef = useRef<number | null>(null);
+  const applyUser = useCallback((next: AuthUser | null) => {
+    const nextId = next?.id ?? null;
+    if (signedInIdRef.current !== null && signedInIdRef.current !== nextId) {
+      queryClient.clear();
+    }
+    signedInIdRef.current = nextId;
+    setUser(next);
+  }, []);
 
   // Get stored tokens
   const getAccessToken = useCallback(() => localStorage.getItem(ACCESS_TOKEN_KEY), []);
@@ -132,12 +170,12 @@ export function AuthProvider({ children }: AuthProviderProps) {
   }, [features]);
 
   // Refresh access token
-  const refreshAccessToken = useCallback(async (): Promise<boolean> => {
+  const tryRefresh = useCallback(async (): Promise<RefreshOutcome> => {
     const refreshToken = getRefreshToken();
     // Cookie mode: no localStorage refresh token, but the HttpOnly refresh cookie
     // rides the request (backend dual-reads). Legacy mode: bail early without a
     // token (byte-identical to before).
-    if (!refreshToken && !cookieAuthRef.current) return false;
+    if (!refreshToken && !cookieAuthRef.current) return 'rejected';
 
     try {
       // No body in cookie mode (send undefined, NOT {}): a present `{}` would
@@ -147,19 +185,26 @@ export function AuthProvider({ children }: AuthProviderProps) {
         refreshToken ? { refresh_token: refreshToken } : undefined
       );
       setTokens(response.data.access_token, response.data.refresh_token);
-      return true;
-    } catch {
+      return 'refreshed';
+    } catch (error: unknown) {
+      // Not refreshed, but the session is only over when the server said so.
+      if (isTransientAuthFailure(error)) return 'unavailable';
       clearTokens();
-      setUser(null);
+      applyUser(null);
       // The session is over; its provider marker must not steer the IdP logout
       // of whoever signs in next on this browser.
       clearLoginProvider();
       // Web Push (#79): a session that ends without a logout gives the
       // device's subscription back as well -- see `releasePushOnSessionEnd`.
       releasePushOnSessionEnd();
-      return false;
+      return 'rejected';
     }
-  }, [getRefreshToken, setTokens, clearTokens]);
+  }, [getRefreshToken, setTokens, clearTokens, applyUser]);
+
+  const refreshAccessToken = useCallback(
+    async (): Promise<boolean> => (await tryRefresh()) === 'refreshed',
+    [tryRefresh],
+  );
 
   // Fetch current user info
   const fetchUser = useCallback(async (): Promise<AuthUser | null> => {
@@ -168,7 +213,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     // the token-present short-circuit (no wasted /me on the logged-out login page).
     const token = getAccessToken();
     if (!token && !cookieAuthRef.current) {
-      setUser(null);
+      applyUser(null);
       // The token is gone (cleared elsewhere, another tab): no session, so no
       // subscription either.
       releasePushOnSessionEnd();
@@ -179,27 +224,29 @@ export function AuthProvider({ children }: AuthProviderProps) {
       // No explicit Authorization header: the axios interceptor attaches the
       // localStorage Bearer if present, else the cookie carries auth.
       const response = await apiClient.get('/api/auth/me');
-      setUser(response.data);
+      applyUser(response.data);
       // A subscription another account made in this browser is released.
       if (typeof response.data?.id === 'number') notePushSessionUser(response.data.id);
       return response.data;
     } catch (error: unknown) {
+      // Outage, not a verdict: keep whatever session state we have (#1797).
+      if (isTransientAuthFailure(error)) return null;
       // Token might be expired, try to refresh
-      if (error && typeof error === 'object' && 'response' in error) {
-        const axiosError = error as { response?: { status?: number } };
-        if (axiosError.response?.status === 401) {
-          const refreshed = await refreshAccessToken();
-          if (refreshed) {
-            return fetchUser();
-          }
+      const axiosError = error as { response?: { status?: number } };
+      if (axiosError.response?.status === 401) {
+        const outcome = await tryRefresh();
+        if (outcome === 'refreshed') {
+          return fetchUser();
         }
+        // The refresh could not run: the session may well be valid.
+        if (outcome === 'unavailable') return null;
       }
       clearTokens();
-      setUser(null);
+      applyUser(null);
       releasePushOnSessionEnd();
       return null;
     }
-  }, [getAccessToken, clearTokens, refreshAccessToken]);
+  }, [getAccessToken, clearTokens, tryRefresh, applyUser]);
 
   // Login
   const login = useCallback(async (username: string, password: string): Promise<LoginResponse> => {
@@ -257,7 +304,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     // too, AFTER renfield's own revoke (navigating away earlier would abort it).
     // The IdP asks the person to confirm; no token travels in that URL.
     const idpLogoutUrl = takeIdpLogoutUrl(ssoProvidersRef.current);
-    setUser(null);
+    applyUser(null);
     const authHeaders = accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined;
     const revokeSession = () => {
       void apiClient
@@ -284,7 +331,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     } else {
       revokeSession();
     }
-  }, [clearTokens, getAccessToken, getRefreshToken]);
+  }, [clearTokens, getAccessToken, getRefreshToken, applyUser]);
 
   // Change password
   const changePassword = useCallback(async (currentPassword: string, newPassword: string): Promise<{ message: string }> => {
@@ -312,7 +359,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   // ProtectedRoute sends them to the change-password screen.
   //
   // Only while auth is ON. With auth off the provider installs a pseudo-admin
-  // user, and `fetchUser()` wouldshort-circuit to setUser(null) — every
+  // user, and `fetchUser()` wouldshort-circuit to applyUser(null) — every
   // permission-gated affordance would vanish until a page reload, for an event
   // that on an auth-off instance can only be a false positive anyway.
   //
@@ -353,7 +400,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
           await fetchUser();
         } else {
           // Auth disabled - create a pseudo-admin user for UI purposes
-          setUser({
+          applyUser({
             id: 0,
             username: 'anonymous',
             role: { id: 0, name: 'Admin', permissions: ['admin'], created_at: '', updated_at: '' },
@@ -372,7 +419,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     };
 
     checkAuthStatus();
-  }, [fetchUser]);
+  }, [fetchUser, applyUser]);
 
   // Setup axios interceptor for auth header
   // NOTE: the request interceptor that attaches the access token now lives at

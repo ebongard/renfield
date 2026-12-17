@@ -1,8 +1,8 @@
 # Browser voice on auth-on instances (xidra)
 
-Status: **code + infra prepared, `FEATURE_VOICE` NOT flipped** (2026-09-15,
-branch `feat/xidra-browser-voice`). The flag flip is the last rollout step and a
-separate, explicit decision.
+Status: **LIVE on xidra since 2026-11-27** (`FEATURE_VOICE=true`, #1669). Prepared 2026-09-15
+(branch `feat/xidra-browser-voice`); the flag flip came with the voicemail transcript, which needs
+the BACKEND path too (step 6). Open: the browser E2E with a real user (step 5).
 
 ## What the path looks like
 
@@ -60,15 +60,15 @@ only the wake-word controls were), so xidra shows no mic until the flag flips.
    printed, only `shasum -a 256 | cut -c1-12`:
    ```bash
    # a) registry row xidra.verify_secret (ns voice)
-   kubectl --context renfield-private -n voice get secret voice-registry-auth -o json \
+   kubectl --context my-cluster -n voice get secret voice-registry-auth -o json \
      | jq -r '.data.AUTH_CLIENTS | @base64d | fromjson
               | (if type=="array" then (.[] | select(.id=="xidra")) else .xidra end) | .verify_secret' \
      | tr -d '\n' | shasum -a 256 | cut -c1-12
    # b) the backend's Secret (the source of the env var in k8s/backend.yaml)
-   kubectl --context renfield-private -n renfield-xidra get secret renfield-secrets -o json \
+   kubectl --context my-cluster -n renfield-xidra get secret renfield-secrets -o json \
      | jq -r '.data["internal-auth-verify-secret"] | @base64d' | tr -d '\n' | shasum -a 256 | cut -c1-12
    # c) what the RUNNING backend actually loaded
-   kubectl --context renfield-private -n renfield-xidra exec deploy/backend -c backend -- \
+   kubectl --context my-cluster -n renfield-xidra exec deploy/backend -c backend -- \
      sh -c 'printf %s "$INTERNAL_AUTH_VERIFY_SECRET"' | shasum -a 256 | cut -c1-12
    ```
    The env entry must also be present in x-ren `k8s/backend.yaml` (it was live
@@ -77,23 +77,32 @@ only the wake-word controls were), so xidra shows no mic until the flag flips.
 2. **Renfield release** containing this branch (backend + frontend image) on
    xidra. Harmless while `FEATURE_VOICE=false`: `voice_client_id` is served but
    unused, the mic is hidden, the speaker gate is inert without voice turns.
-3. **xidra ConfigMap** (`x-ren`, `k8s/renfield-env.configmap.yaml` — the live one;
-   `k8s/configmap.yaml` carries the same keys): `VOICE_BROWSER_CLIENT_ID=xidra`,
+3. **xidra ConfigMap** (`x-ren`, `k8s/configmap.yaml` — the one the kustomization applies and
+   the live state matches; `k8s/renfield-env.configmap.yaml` is a stale copy, never apply it, see
+   `docs/runbooks/cookie-auth-flag-flip-xidra.md`): `VOICE_BROWSER_CLIENT_ID=xidra`,
    `SPEAKER_RECOGNITION_ENABLED=false`, `SPEAKER_AUTO_ENROLL=false`,
    `SPEAKER_CONTINUOUS_LEARNING=false`, `SPEAKER_VOCAB_CAPTURE_ENABLED=false`;
    `FEATURE_VOICE` stays `false`. Backend rollout.
 4. **IngressRoute** (`private_k8s/voice-server/41-xidra-browser-ingressroute.yaml`)
    + the updated netpol comment. Verify with the no-credential checks below.
-5. **(Separate decision)** `FEATURE_VOICE=true` on xidra + backend rollout, then a
-   browser E2E with a real user (mic prompt → transcript → answer → TTS).
+5. ✅ **2026-11-27:** `FEATURE_VOICE=true` on xidra + backend rollout. Still open: a browser E2E
+   with a real user (mic prompt → transcript → answer → TTS).
+6. ✅ **2026-11-27, backend → voice-server** (STT/TTS/meetings, voicemail transcript #1669):
+   `VOICE_SERVER_URL=http://voice-server.voice:8080` (the MAIN listener, not the anonymous `:8081`)
+   and `VOICE_CLIENT_ID=xidra`; `VOICE_SERVER_AUTH_ENABLED` stays at its default `true`. The backend
+   mints its own service JWT (`sub="service:…"`, `scope:"voice"`); the registry row `xidra` verifies
+   it at this backend's `/api/internal/auth/verify`, which accepts service subjects. Checked before
+   the flip, from the xidra backend pod: `/health` 200; the verify-secret three-way check (step 1);
+   STT with `embed=false` → `embedded:false`; a bogus token → 401.
 
-Rollback: delete the IngressRoute (route gone → 404), revert the ConfigMap keys;
-the code is inert without `FEATURE_VOICE`.
+Rollback: delete the IngressRoute (route gone → 404), revert the ConfigMap keys
+(`FEATURE_VOICE`, and for the backend path `VOICE_SERVER_URL=""` + drop `VOICE_CLIENT_ID`), then
+restart backend + workers; the browser code is inert without `FEATURE_VOICE`.
 
 ## No-credential E2E checks (after step 4, before the flag)
 
 ```bash
-LB=192.168.1.230
+LB=192.0.2.230
 # TLS: the right certificate by SNI
 echo | openssl s_client -connect $LB:443 -servername x-ren.local 2>/dev/null \
   | openssl x509 -noout -subject -ext subjectAltName
@@ -116,7 +125,7 @@ curl -sk -i -m 5 --http1.1 --resolve x-ren.local:443:$LB \
 curl -sk -o /dev/null -w 'app=%{http_code}\n' --resolve x-ren.local:443:$LB https://x-ren.local/
 curl -sk -w '\n' --resolve x-ren.local:443:$LB https://x-ren.local/api/auth/status | jq '.features.voice'
 # Verify endpoint reachable from the voice pod (opaque 401 expected)
-kubectl --context renfield-private -n voice exec deploy/voice-server -- \
+kubectl --context my-cluster -n voice exec deploy/voice-server -- \
   curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/json' \
   -d '{"token":"probe"}' http://backend.renfield-xidra:8000/api/internal/auth/verify
 ```
@@ -134,6 +143,8 @@ orphaned `renfield/voice-server` Ingress from #1119 was removed and replaced by 
 so the primary port cannot work); the household route is versioned as
 `private_k8s/voice-server/42-household-browser-ingressroute.yaml`, sibling of this
 runbook's `41-xidra-browser-ingressroute.yaml`.
+
+> **As of 2026-12-08:** the household instance runs with authentication on (cutover 2026-09-23, cookie session since 2026-11-27, `k8s/configmap.yaml`). The paragraph above describes the state when this document was written.
 
 ## Background moved from CLAUDE.md (2026-09-20)
 

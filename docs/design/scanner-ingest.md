@@ -4,6 +4,8 @@
 in the separate `ebongard/renfield-mcp-scanner` repository; scan-job model with
 return channel + exactly-once delivery shipped in #1243/#1246 (`.claude/rules/scanner.md`).
 Not yet verified end-to-end with real paper against a live instance. Phases 4–5 open.
+*(Correction 2026-12-08: Phase 5, the physical button, is built in `renfield-mcp-scanner` (`button.py`) and OFF by
+default (`SCANNER_BUTTON_WATCH`) — see §Phase 5 and `scanner-button-destination-and-delivery.md`. Only Phase 4 is open.)*
 Design investigated + decided 2026-09-08.
 **Switches:** `SCANNER_MCP_ENABLED` (the MCP server, per instance) + `SCANNER_INGEST_CLIENT_IDS`
 (which ingest credentials may file scans; empty = none) — there is no `SCANNER_INGEST_ENABLED` flag.

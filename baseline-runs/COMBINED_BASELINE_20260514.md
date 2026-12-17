@@ -1,7 +1,7 @@
 # Phase 0 v1 Baseline — Complete Report (2026-05-14)
 
-**All 8 categories** measured against the .159 Renfield WIP branch
-(`feat/paperless-ui-edit-sweeper`) talking to `cuda.local:11434`
+**All 8 categories** measured against the build box Renfield WIP branch
+(`feat/paperless-ui-edit-sweeper`) talking to `gpu-server.local:11434`
 (qwen3.6:latest, ~36B Q4_K_M MoE on RTX 5090).
 
 150 turns total, ~13 min wall time across two passes.
@@ -42,12 +42,12 @@ Across 150 LLM-firing turns:
 | p95 | 7.37s |
 | p99 | 14.46s |
 
-Dominated by qwen3.6:latest inference on cuda.local (RTX 5090, Q4_K_M).
+Dominated by qwen3.6:latest inference on gpu-server.local (RTX 5090, Q4_K_M).
 
 ## Why the gaps are so large — what they mean for v2
 
 **dedup at 91.3% duplicate rate, cross-session-stale at 0% UPDATE detection.**
-The .159 WIP branch has `memory_contradiction_resolution = False` in
+The build box WIP branch has `memory_contradiction_resolution = False` in
 config — disabling v1's per-fact retrieve-top-K + LLM-resolve loop, the
 only mechanism that catches a duplicate or stale fact. What's left is
 just the fast-path dedup check (cosine ≥ 0.9), which caught 2/23 in

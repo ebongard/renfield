@@ -1,5 +1,7 @@
 # Der Scanner war nie kaputt
 
+> **Stand 2026-12-08:** Die beschriebene Scan-Strecke ist gebaut (Phasen 0–3, Auftragsmodell mit Rückkanal, Knopf als Vorgabe aus); der aktuelle Stand steht in [`docs/design/scanner-ingest.md`](../design/scanner-ingest.md) und [`.claude/rules/scanner.md`](../../.claude/rules/scanner.md).
+
 *Werkstattbericht — Dokumentenerfassung · ScanSnap S1500 · SANE · MCP*
 
 Nach einem Betriebssystem-Update nahm der Dokumentenscanner keine Seite mehr an.

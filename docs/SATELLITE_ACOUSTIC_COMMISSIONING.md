@@ -192,7 +192,7 @@ is the `Wake word '<model>' detected` line. Do NOT grep for `session:`: satellit
 re-registrations also carry a `DB session:` line, which inflates the count.
 
 ```bash
-kubectl --context renfield-private -n renfield logs deploy/backend --since=8h --tail=80000 \
+kubectl --context my-cluster -n renfield logs deploy/backend --since=8h --tail=80000 \
   | grep "Wake word '" | grep -oE "detected by sat-[a-z]+" | sort | uniq -c
 ```
 
@@ -204,9 +204,9 @@ contained no triggering audio at all. Verify with the pod's own log rather than
 assuming:
 
 ```bash
-kubectl --context renfield-private -n renfield get pods -o json \
+kubectl --context my-cluster -n renfield get pods -o json \
   | python3 -c "import json,sys; print([p['status']['startTime'] for p in json.load(sys.stdin)['items'] if p['metadata']['name'].startswith('backend-')])"
-kubectl --context renfield-private -n renfield logs deploy/backend --tail=100000 | head -1
+kubectl --context my-cluster -n renfield logs deploy/backend --tail=100000 | head -1
 ```
 
 The pod's `startTime` is UTC; if the first log line carries the same clock, the
@@ -309,7 +309,7 @@ blinks, solid magenta on the XVF3800 — a colour outside the selectable
 `vad_floor` gets none. Watch it per room:
 
 ```bash
-kubectl --context renfield-private -n renfield logs deploy/backend --since=12h \
+kubectl --context my-cluster -n renfield logs deploy/backend --since=12h \
   | grep "Empty voice turn (satellite)" | grep -oE "room=[^ ]+ kind=[a-z_]+" \
   | sort | uniq -c | sort -rn
 ```

@@ -51,6 +51,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.database import (
+    MIN_PEER_GRANTED_TIER,
+    TIER_PUBLIC,
     Circle,
     PeerUser,
     User,
@@ -297,6 +299,15 @@ def _first_https_url(endpoints: list[Any] | None) -> str | None:
 # =============================================================================
 
 
+def _refuse_ungrantable_tier(tier: int) -> None:
+    """A pairing grants tier 1..4. Tier 0 ("self") is owner-only and never
+    goes to another instance (``MIN_PEER_GRANTED_TIER``)."""
+    if not (MIN_PEER_GRANTED_TIER <= int(tier) <= TIER_PUBLIC):
+        raise PairingError(
+            f"Tier must be between {MIN_PEER_GRANTED_TIER} and {TIER_PUBLIC}"
+        )
+
+
 class PairingService:
     """
     One per AsyncSession (request scope). The federation identity is
@@ -364,8 +375,7 @@ class PairingService:
         """
         self._verify_offer(offer)
 
-        if not (0 <= my_tier_for_you <= 4):
-            raise PairingError("Tier must be between 0 and 4")
+        _refuse_ungrantable_tier(my_tier_for_you)
 
         await _refuse_unacceptable_endpoints(offer.offered_endpoints)
 
@@ -446,13 +456,11 @@ class PairingService:
 
         # Non-mutating as well, so it stands before the nonce is consumed.
         await _refuse_unacceptable_endpoints(response.accepted_endpoints)
+        _refuse_ungrantable_tier(their_tier_for_me)
 
         # Only now consume the nonce (single-use, user-bound).
         if not _pop_cached_nonce(response.nonce, current_user.id):
             raise PairingError("Handshake nonce expired, unknown, or issued to a different user")
-
-        if not (0 <= their_tier_for_me <= 4):
-            raise PairingError("Tier must be between 0 and 4")
 
         # F5e — TOFU-capture the responder's TLS fingerprint.
         transport_config = await _with_tofu_fingerprint(response.accepted_endpoints)
@@ -518,6 +526,9 @@ class PairingService:
         transport_config: dict[str, Any],
         remote_instance_name: str | None = None,
     ) -> PeerUser:
+        # The one writer of `granted_tier` re-checks: no path reaches the row
+        # with "self" (tier 0), whatever the caller validated.
+        _refuse_ungrantable_tier(granted_tier)
         # 🛑 A second ACTIVE pairing with the same far side under a
         # DIFFERENT local account must not come into being. The uniqueness index
         # `(circle_owner_id, remote_pubkey)` permits it, but the responder finds

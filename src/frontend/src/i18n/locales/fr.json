@@ -92,6 +92,7 @@
     "projects": "Projets",
     "notes": "Notes",
     "meetings": "Réunions",
+    "calls": "Appels",
     "cameras": "Caméras",
     "rooms": "Pièces",
     "speakers": "Locuteurs",
@@ -319,7 +320,8 @@
       "general": "Général",
       "conversation": "Conversation",
       "knowledge": "Connaissances",
-      "routine": "Routine"
+      "routine": "Routine",
+      "reminders": "Rappels"
     },
     "palette": {
       "title": "Actions",
@@ -1264,6 +1266,8 @@
     "permissions": "Autorisations",
     "selected": "Sélection\u00a0: {{count}}",
     "selectAll": "Tout sélectionner",
+    "pluginCategory": "Extension «\u00a0{{plugin}}\u00a0»",
+    "pluginCategoryDescription": "Autorisations de cette extension",
     "clear": "Effacer",
     "systemRole": "Rôle système",
     "systemRoleInfo": "Il s'agit d'un rôle système. Vous pouvez modifier ses autorisations, mais pas le renommer ni le supprimer.",
@@ -1585,7 +1589,7 @@
       "satellite": "Satellite",
       "selectSatellite": "Sélectionner un satellite…",
       "label": "Libellé",
-      "labelPlaceholder": "p. ex. eduard-iphone",
+      "labelPlaceholder": "p. ex. konrad-iphone",
       "startPairing": "Démarrer l'appairage",
       "waiting": "En attente du téléphone…",
       "instructions": "Sur le téléphone\u00a0: Réglages → Bluetooth → touchez «\u00a0Renfield {{room}}\u00a0».",
@@ -1637,6 +1641,7 @@
     "minutesAgo": "il y a {{count}} min",
     "autoRefresh": "Actualisation automatique",
     "tabLive": "En direct",
+    "tabCalibration": "Étalonnage",
     "tabAnalytics": "Analyses",
     "tabReadings": "Mesures",
     "readings": {
@@ -1682,7 +1687,44 @@
       "holdBlocks": "seuil de {{value}} dBm atteint, mais le maintien vocal bloque le changement pendant encore {{seconds}} s",
       "pinnedNoReading": "{{room}} provient d'une détection par la voix ou par connexion, l'appareil n'y a pas été détecté. Une autre pièce ne prend donc le relais qu'à partir de {{value}} dBm (seuil plus marge de libération).",
       "legendHold": "Après une détection par la voix ou par connexion, la pièce reste fixée pendant {{hold}} s, quoi que signale le Bluetooth.",
-      "legendRelease": "Si l'appareil n'a jamais été détecté dans cette pièce, une autre pièce doit ensuite atteindre au moins {{value}} dBm."
+      "legendRelease": "Si l'appareil n'a jamais été détecté dans cette pièce, une autre pièce doit ensuite atteindre au moins {{value}} dBm.",
+      "v2": {
+        "title": "Placement v2 (décide)",
+        "titleShadow": "Placement v2 (ombre, ne décide rien)",
+        "legend": "Le placement v2 attribue la pièce : un récepteur doit entendre l’appareil à l’intérieur de sa limite de pièce et dépasser la pièce suivante de l’écart requis. Fenêtre {{window}} s.",
+        "noVerdict": "Pas encore de verdict.",
+        "placed": "Dans la pièce : {{room}}",
+        "kind": {
+          "placed": "Placé",
+          "home_unknown": "À la maison, pièce inconnue",
+          "absent": "Absent",
+          "unavailable": "Aucun récepteur joignable"
+        },
+        "reason": {
+          "in_bound_and_margin": "— dans la limite de pièce, avec un écart suffisant",
+          "incumbent_held": "— pièce précédente conservée (hystérésis)",
+          "no_calibrated_receiver": "— aucun récepteur qui l’entend n’est étalonné",
+          "outside_bound": "— aucun récepteur ne l’entend dans sa limite de pièce",
+          "margin_too_small": "— écart avec la pièce suivante trop faible",
+          "no_fresh_reading": "— aucune mesure récente",
+          "not_heard": "— entendu par aucun récepteur",
+          "no_receiver_alive": "— aucun récepteur ne se manifeste"
+        },
+        "held": "L’horloge est en retard sur le dernier rapport ; son verdict est affiché.",
+        "margin": "Écart avec {{room}} : {{margin}} dB (requis {{required}} dB)",
+        "marginCensored": "Écart avec {{room}} : au plus {{margin}} dB, rien n’y est entendu (requis {{required}} dB)",
+        "colState": "État",
+        "colSmoothed": "Lissé (dBm)",
+        "colBound": "Par rapport à la limite",
+        "state": {
+          "heard": "entendu",
+          "censored": "silencieux",
+          "offline": "injoignable"
+        },
+        "uncalibrated": "non étalonné",
+        "insideBound": "{{value}} dB au-dessus",
+        "belowBound": "il manque {{value}} dB"
+      }
     },
     "heatmapTitle": "Carte de chaleur de l'activité par pièce",
     "heatmapDescription": "Fréquence d'entrée dans chaque pièce selon l'heure de la journée (heure locale). Plus foncé = plus fréquent.",
@@ -1709,7 +1751,66 @@
     "dayWed": "mer.",
     "dayThu": "jeu.",
     "dayFri": "ven.",
-    "daySat": "sam."
+    "daySat": "sam.",
+    "calibration": {
+      "engineOn": "Le placement v2 fonctionne et utilise ces valeurs",
+      "engineOff": "Le placement v2 est désactivé — les valeurs s’appliquent dès qu’il est activé",
+      "settingsIgnored": "Les paramètres JSON sont définis mais ignorés",
+      "measureTitle": "Mesure guidée",
+      "measureText": "Choisissez l’appareil et le récepteur de la pièce où vous vous trouvez. Posez ou portez l’appareil comme il l’est habituellement dans cette pièce et restez-y {{seconds}} secondes. Renfield propose ensuite la limite de pièce ; rien n’est enregistré avant votre confirmation.",
+      "device": "Appareil",
+      "receiver": "Récepteur",
+      "choose": "Veuillez choisir",
+      "start": "Démarrer la mesure",
+      "evaluate": "Évaluer",
+      "cancel": "Annuler",
+      "running": "Encore {{seconds}} s — {{count}} mesures de {{room}}",
+      "done": "Terminé — {{count}} mesures",
+      "fewReadings": "au moins {{needed}} nécessaires",
+      "proposalTitle": "Proposition pour {{satellite}}",
+      "proposalStats": "{{samples}} mesures : la plus faible {{min}}, médiane {{median}}, la plus forte {{max}} dBm",
+      "proposalCurrent": "Jusqu’ici : limite de pièce {{bound}} dBm, seuil de coupure {{cutoff}} dBm",
+      "proposalNew": "Ce récepteur n’est pas encore étalonné.",
+      "fieldBound": "Limite de pièce (dBm)",
+      "fieldCutoff": "Seuil de coupure (dBm)",
+      "fieldOffset": "Décalage (dB)",
+      "cutoffHint": "Le seuil de coupure est le niveau sous lequel le satellite ne signale plus rien (généralement −80 dBm, la cuisine −100 dBm). Il dépend du micrologiciel, pas de cette mesure.",
+      "colScanner": "Scanner BLE",
+      "scannerHearing": "à l’écoute",
+      "scannerSilent": "rien entendu depuis {{seconds}} s",
+      "scannerStopped": "arrêté",
+      "scannerUnknown": "ne signale rien (avant 1.4.23)",
+      "cutoffStored": "enregistré\u00a0: {{value}}",
+      "cutoffFromSatellite": "Signalé par le satellite\u00a0; cette valeur s’applique.",
+      "save": "Enregistrer",
+      "discard": "Abandonner",
+      "receiversTitle": "Récepteurs étalonnés",
+      "noReceivers": "Aucun récepteur n’est encore étalonné. Sans récepteur étalonné, personne n’est placé dans une pièce.",
+      "actions": "Actions",
+      "remove": "Supprimer l’étalonnage de {{satellite}}",
+      "confirmRemove": "Supprimer",
+      "removeHint": "Un récepteur sans étalonnage garde les personnes à la maison, mais ne place personne dans sa pièce.",
+      "zonesTitle": "Espaces ouverts",
+      "zonesText": "Les pièces sans mur entre elles, comme la cuisine et la salle à manger, sont décidées comme un seul espace.",
+      "zoneLegend": "Espace {{index}}",
+      "zoneName": "Nom",
+      "zoneRemove": "Supprimer l’espace",
+      "zoneAdd": "Ajouter un espace",
+      "zonesSave": "Enregistrer les espaces",
+      "errors": {
+        "invalid_receiver": "Les valeurs sont invalides : la limite de pièce doit être au-dessus du seuil de coupure, toutes les valeurs entre −127 et +20 dBm.",
+        "invalid_zones": "Les espaces sont invalides : chacun a besoin d’un nom propre et d’au moins deux pièces, une pièce appartient à un seul espace au plus.",
+        "invalid_satellite": "Récepteur invalide.",
+        "unknown_rooms": "Pièces inconnues : {{room_ids}}",
+        "not_calibrated": "Ce récepteur n’est pas étalonné.",
+        "not_started": "La mesure n’a pas encore commencé.",
+        "too_old": "La mesure est plus ancienne que la fenêtre de {{window_s}} s. Veuillez recommencer.",
+        "device_not_heard": "Il n’y a aucune mesure de cet appareil.",
+        "too_few_readings": "Seulement {{samples}} mesures de cet appareil par ce récepteur, au moins {{needed}} nécessaires. Le bon récepteur est-il choisi ?",
+        "bound_not_above_cutoff": "La limite proposée {{bound_dbm}} dBm n’est pas au-dessus du seuil de coupure {{cutoff_dbm}} dBm — l’appareil est entendu trop faiblement dans cette pièce.",
+        "generic": "Cela n’a pas fonctionné. Veuillez réessayer."
+      }
+    }
   },
   "settings": {
     "title": "Paramètres",
@@ -1763,6 +1864,20 @@
     "critical": "Critique",
     "info": "Information",
     "low": "Faible",
+    "bell": {
+      "label": "Notifications",
+      "labelUnread": "Notifications, {{count}} non lues",
+      "markRead": "Marquer comme lue",
+      "markAllRead": "Tout marquer comme lu",
+      "showMore": "Afficher plus",
+      "showLess": "Afficher moins",
+      "saveAsNote": "Enregistrer comme note",
+      "savedAsNote": "Enregistré comme note",
+      "empty": "Aucune notification",
+      "failed": "Impossible de charger les notifications",
+      "openCall": "Voir l'appel",
+      "openDeadlines": "Voir toutes les échéances"
+    },
     "scanJob": {
       "done": "Numérisation terminée – détails dans le chat.",
       "unrouted": "Numérisation terminée, destination encore à définir – détails dans le chat.",
@@ -1786,6 +1901,17 @@
     "validationError": "Erreur de validation",
     "couldNotProcess": "Désolé, une erreur s'est produite lors du traitement de votre demande.",
     "connectionInterrupted": "La connexion a été interrompue pendant la réponse. Veuillez réessayer."
+  },
+  "plugins": {
+    "loading": "Chargement de la page",
+    "loadFailedTitle": "Impossible de charger la page",
+    "loadFailedBody": "Cette page provient d'une extension et n'est pas joignable pour le moment. Veuillez réessayer dans un instant.",
+    "retry": "Réessayer",
+    "incompatibleTitle": "Extension incompatible",
+    "incompatibleBody": "L'extension « {{plugin}} » a été conçue pour la version {{pluginApiVersion}} de l'interface ; cette interface fournit la version {{hostApiVersion}}. La page n'est donc pas chargée.",
+    "reloadTitle": "Rechargement nécessaire",
+    "reloadBody": "Une partie de l'interface n'a pas pu être chargée – le plus souvent parce que Renfield a été mis à jour pendant que cet onglet était ouvert. Rechargez l'interface pour ouvrir la page.",
+    "reload": "Recharger l'interface"
   },
   "errorBoundary": {
     "title": "Une erreur s'est produite",
@@ -2010,6 +2136,7 @@
     "title": "Échéances",
     "subtitle": "Obligations à venir issues de vos documents",
     "loadError": "Impossible de charger les échéances.",
+    "pluginLoadError": "Impossible de charger les échéances des extensions.",
     "confirmError": "Impossible d'enregistrer la confirmation.",
     "exportIcs": "Exporter (.ics)",
     "calendarSyncLabel": "Synchronisation du calendrier\u00a0:",
@@ -2130,6 +2257,39 @@
         "undecidable_one": "Ce groupe contient {{count}} paire qui pourrait désigner deux choses différentes. Tranchez-la d'abord\u00a0: {{pairs}}",
         "undecidable_many": "Ce groupe contient {{count}} de paires qui pourraient désigner deux choses différentes. Tranchez-les d'abord\u00a0: {{pairs}}",
         "undecidable_other": "Ce groupe contient {{count}} paires qui pourraient désigner deux choses différentes. Tranchez-les d'abord\u00a0: {{pairs}}"
+      }
+    },
+    "descriptionProposals": {
+      "sectionTitle": "Propositions de description",
+      "intro": "D'une source privée\u00a0: ces informations ne figurent pas encore sur l'entité partagée. Vous seul les voyez jusqu'à votre validation.",
+      "visibleTo": "Visible par\u00a0: {{tier}}",
+      "proposedText": "Description proposée",
+      "edit": "Modifier",
+      "editLabel": "Modifier la description de {{name}}",
+      "resetEdit": "Réinitialiser",
+      "proposedTypes": "Types proposés",
+      "typeOn": "{{type}} – sera ajouté",
+      "typeOff": "{{type}} – ne sera pas ajouté",
+      "source": {
+        "turn": "d'une conversation",
+        "turnDated": "d'une conversation du {{date}}",
+        "document": "d'un document",
+        "documentTitled": "du document «\u00a0{{title}}\u00a0»"
+      },
+      "afterApproval": "Après validation, toutes les personnes qui voient cette entité voient le texte.",
+      "afterApprovalTypes": "Après validation, toutes les personnes qui voient cette entité voient les types.",
+      "reject": "Refuser",
+      "approve": "Valider",
+      "errors": {
+        "not_found": "Cette proposition n'est plus ouverte.",
+        "description_present": "L'entité a désormais une description. Le texte n'a pas été appliqué.",
+        "edit_not_allowed": "Cette entité n'est pas seulement la vôtre. Vous pouvez seulement approuver le texte tel quel ou le refuser.",
+        "entity_gone": "L'entité n'existe plus. La proposition est close.",
+        "description_generic": "Cette description ne dit rien de la personne. Merci de préciser.",
+        "description_empty": "La description est vide.",
+        "description_too_long": "La description est trop longue (1000 caractères au plus).",
+        "nothing_to_apply": "Rien n'est sélectionné pour être appliqué.",
+        "generic": "La proposition n'a pas pu être appliquée."
       }
     },
     "settingsTitle": "Cercles et membres",
@@ -2835,5 +2995,56 @@
       "body": "Nouvelle notification",
       "bodyCritical": "Nouvelle notification urgente"
     }
+  },
+  "contactPoints": {
+    "title": "Coordonnées",
+    "empty": "Aucune coordonnée enregistrée.",
+    "couldNotLoad": "Impossible de charger les coordonnées.",
+    "add": "Ajouter",
+    "remove": "Supprimer {{value}}",
+    "confirmRemove": "Vraiment supprimer {{value}}",
+    "cancelRemove": "Annuler",
+    "kindLabel": "Type",
+    "valueLabel": "Numéro",
+    "valuePlaceholder": "p. ex. +49 170 1234567",
+    "labelLabel": "Contexte",
+    "kind": {
+      "phone": "Téléphone",
+      "mobile": "Portable",
+      "fax": "Télécopie"
+    },
+    "label": {
+      "none": "—",
+      "private": "Privé",
+      "work": "Professionnel"
+    },
+    "source": {
+      "manual": "manuel",
+      "vcard": "carnet d’adresses",
+      "chat": "depuis le chat",
+      "document": "depuis un document",
+      "email": "depuis un e-mail"
+    },
+    "errors": {
+      "duplicate": "Ce numéro est déjà enregistré ici.",
+      "invalid_number": "Ce n’est pas un numéro de téléphone valide.",
+      "not_owner": "Seul le propriétaire de cette entrée peut modifier ses coordonnées."
+    }
+  },
+  "callNumber": {
+    "title": "Mon numéro pour les appels",
+    "explain": "Renfield t’appelle sur ce numéro quand tu le demandes (« appelle-moi et dis-moi … »). Il n’est valable qu’après avoir saisi le code de l’appel de confirmation. Uniquement des numéros allemands (mobile ou fixe).",
+    "current": "Confirmé : {{number}}",
+    "remove": "Supprimer",
+    "numberLabel": "Numéro de téléphone",
+    "changeLabel": "Saisir un autre numéro",
+    "start": "Appel de confirmation",
+    "calling": "Renfield t’appelle maintenant et te donne un code à six chiffres.",
+    "startFailed": "L’appel de confirmation n’a pas pu être lancé.",
+    "codeLabel": "Code de l’appel au {{number}}",
+    "confirm": "Confirmer",
+    "confirmed": "Le numéro est confirmé.",
+    "wrongCode": "Le code est faux ou a expiré.",
+    "removed": "Le numéro a été supprimé. Renfield ne t’appellera plus."
   }
 }

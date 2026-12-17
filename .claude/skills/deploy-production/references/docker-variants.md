@@ -47,7 +47,7 @@ docker restart renfield-nginx
 ## GPU Setup (other servers)
 
 1. Install NVIDIA Container Toolkit
-2. Use `docker-compose.prod.yml`
+2. Use `docker-compose.prod.yml` plus `-f docker-compose.gpu.yml` (switches the backend to `Dockerfile.gpu`)
 3. `Dockerfile.gpu` includes Node.js 20 for MCP stdio servers (`npx`)
 
 ## General Notes

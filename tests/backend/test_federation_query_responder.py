@@ -582,6 +582,43 @@ class TestBackgroundTaskSession:
         assert pending_after.answered_at is not None  # set on failure per fix
 
 
+class TestASelfTierPairingFailsClosed:
+    """#1689: a fallback record at tier 0 ("self") is never answered.
+
+    The floor holds on every write path, but a row from before the migration
+    (or any future writer) must still end FAILED with nothing retrieved --
+    never fall back to a wider scope.
+    """
+
+    @pytest.mark.asyncio
+    @pytest.mark.unit
+    async def test_tier_zero_ends_failed_without_a_retrieval(
+        self, responder_identity, asker_identity, monkeypatch,
+    ):
+        from services import federation_query_responder as fqr
+        from services.polymorphic_atom_store import PolymorphicAtomStore
+
+        pending = _PendingRequest(
+            request_id="bg-test-self", asker_pubkey=asker_identity.public_key_hex(),
+            peer_user_id=1, asker_local_user_id=None, max_visible_tier=0,
+            query="q", initiated_at=time.time(), peer_owner_id=1, mapped=False,
+        )
+        await get_pending_store().put(pending)
+        monkeypatch.setattr(fqr, "AsyncSessionLocal", _SessionSeeingAnActivePairing)
+        query = AsyncMock(return_value=[])
+        monkeypatch.setattr(PolymorphicAtomStore, "query", query)
+
+        responder = FederationQueryResponder(db=MagicMock())
+        responder._synthesize = AsyncMock(return_value="never reached")
+        await responder._run_query(pending.request_id)
+
+        query.assert_not_awaited()
+        responder._synthesize.assert_not_awaited()
+        after = await get_pending_store().get(pending.request_id)
+        assert after.status == STATUS_FAILED
+        assert after.retrieved_count is None
+
+
 class TestTheRetrievalStepIsBounded:
     """🛑 The timing chain was asserted in prose only. Each source of the
     fan-out has a deadline, but graph expansion runs after it with none, and

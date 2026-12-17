@@ -1,0 +1,19 @@
+{
+  // Compiles the host contract type test (hostContract.ts). Unlike a plugin's
+  // own project this one includes the shell's sources, so it carries the
+  // shell's compiler settings and ambient types.
+  "extends": "../../../../src/frontend/tsconfig.json",
+  "compilerOptions": {
+    "baseUrl": ".",
+    "typeRoots": ["../../../../src/frontend/node_modules/@types"],
+    "types": [],
+    "paths": {
+      "*": [
+        "../../../../src/frontend/node_modules/@types/*",
+        "../../../../src/frontend/node_modules/*"
+      ]
+    }
+  },
+  "include": ["hostContract.ts", "../../../../src/frontend/src/vite-env.d.ts", "../../../../src/frontend/src/types/**/*.d.ts"],
+  "references": []
+}

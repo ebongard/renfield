@@ -92,6 +92,7 @@
     "projects": "Projekte",
     "notes": "Notizen",
     "meetings": "Besprechungen",
+    "calls": "Anrufe",
     "cameras": "Kameras",
     "rooms": "Räume",
     "speakers": "Sprecher",
@@ -318,7 +319,8 @@
       "general": "Allgemein",
       "conversation": "Konversation",
       "knowledge": "Wissen",
-      "routine": "Routine"
+      "routine": "Routine",
+      "reminders": "Erinnerungen"
     },
     "palette": {
       "title": "Aktionen",
@@ -1259,6 +1261,8 @@
     "permissions": "Berechtigungen",
     "selected": "{{count}} ausgewählt",
     "selectAll": "Alle auswählen",
+    "pluginCategory": "Erweiterung „{{plugin}}“",
+    "pluginCategoryDescription": "Berechtigungen dieser Erweiterung",
     "clear": "Leeren",
     "systemRole": "Systemrolle",
     "systemRoleInfo": "Dies ist eine Systemrolle. Du kannst Berechtigungen ändern, aber nicht umbenennen oder löschen.",
@@ -1578,7 +1582,7 @@
       "satellite": "Satellit",
       "selectSatellite": "Satellit wählen…",
       "label": "Bezeichnung",
-      "labelPlaceholder": "z. B. eduard-iphone",
+      "labelPlaceholder": "z. B. konrad-iphone",
       "startPairing": "Kopplung starten",
       "waiting": "Warte auf Telefon…",
       "instructions": "Am Telefon: Einstellungen → Bluetooth → „Renfield {{room}}“ antippen.",
@@ -1675,7 +1679,44 @@
       "holdBlocks": "Schwelle von {{value}} dBm erreicht, doch der Sprach-Halt sperrt den Wechsel noch {{seconds}} s",
       "pinnedNoReading": "{{room}} stammt aus einer Sprach- oder Anmeldesichtung, das Gerät wurde dort nicht gehört. Ein anderer Raum übernimmt daher erst ab {{value}} dBm (Schwelle plus Lösemarge).",
       "legendHold": "Nach einer Sprach- oder Anmeldesichtung bleibt der Raum {{hold}} s lang fest, gleich was Bluetooth meldet.",
-      "legendRelease": "Wurde das Gerät in diesem Raum nie gehört, braucht ein anderer Raum danach mindestens {{value}} dBm."
+      "legendRelease": "Wurde das Gerät in diesem Raum nie gehört, braucht ein anderer Raum danach mindestens {{value}} dBm.",
+      "v2": {
+        "title": "Platzierung v2 (entscheidet)",
+        "titleShadow": "Platzierung v2 (Schatten, entscheidet nicht)",
+        "legend": "Platzierung v2 bucht den Raum: Ein Empfänger muss das Gerät innerhalb seiner Raumgrenze hören und den nächsten Raum um den nötigen Abstand übertreffen. Fenster {{window}} s.",
+        "noVerdict": "Noch kein Urteil.",
+        "placed": "Im Raum: {{room}}",
+        "kind": {
+          "placed": "Platziert",
+          "home_unknown": "Zu Hause, Raum unbekannt",
+          "absent": "Abwesend",
+          "unavailable": "Kein Empfänger erreichbar"
+        },
+        "reason": {
+          "in_bound_and_margin": "— innerhalb der Raumgrenze und mit genug Abstand",
+          "incumbent_held": "— bisheriger Raum gehalten (Hysterese)",
+          "no_calibrated_receiver": "— kein Empfänger, der es hört, ist kalibriert",
+          "outside_bound": "— kein Empfänger hört es innerhalb seiner Raumgrenze",
+          "margin_too_small": "— Abstand zum nächsten Raum zu klein",
+          "no_fresh_reading": "— kein frischer Messwert",
+          "not_heard": "— von keinem Empfänger gehört",
+          "no_receiver_alive": "— kein Empfänger meldet sich"
+        },
+        "held": "Die Uhr liegt hinter dem letzten Bericht; gezeigt wird dessen Urteil.",
+        "margin": "Abstand zu {{room}}: {{margin}} dB (nötig {{required}} dB)",
+        "marginCensored": "Abstand zu {{room}}: höchstens {{margin}} dB, dort wird nichts gehört (nötig {{required}} dB)",
+        "colState": "Zustand",
+        "colSmoothed": "Geglättet (dBm)",
+        "colBound": "Zur Raumgrenze",
+        "state": {
+          "heard": "gehört",
+          "censored": "still",
+          "offline": "nicht erreichbar"
+        },
+        "uncalibrated": "nicht kalibriert",
+        "insideBound": "{{value}} dB darüber",
+        "belowBound": "{{value}} dB fehlen"
+      }
     },
     "heatmapTitle": "Raum-Aktivitäts-Heatmap",
     "heatmapDescription": "Wie oft ein Raum zu welcher Tageszeit betreten wurde (lokale Zeit). Dunkler = häufiger.",
@@ -1702,7 +1743,67 @@
     "dayWed": "Mi",
     "dayThu": "Do",
     "dayFri": "Fr",
-    "daySat": "Sa"
+    "daySat": "Sa",
+    "tabCalibration": "Kalibrierung",
+    "calibration": {
+      "engineOn": "Platzierung v2 läuft und nutzt diese Werte",
+      "engineOff": "Platzierung v2 ist aus — die Werte gelten erst, wenn sie eingeschaltet wird",
+      "settingsIgnored": "Die JSON-Einstellungen sind gesetzt, werden aber ignoriert",
+      "measureTitle": "Geführte Messung",
+      "measureText": "Wählen Sie das Gerät und den Empfänger des Raums, in dem Sie gerade sind. Legen oder tragen Sie das Gerät so, wie es in diesem Raum üblicherweise liegt, und bleiben Sie {{seconds}} Sekunden im Raum. Danach schlägt Renfield die Raumgrenze vor; gespeichert wird erst, wenn Sie bestätigen.",
+      "device": "Gerät",
+      "receiver": "Empfänger",
+      "choose": "Bitte wählen",
+      "start": "Messung starten",
+      "evaluate": "Auswerten",
+      "cancel": "Abbrechen",
+      "running": "Noch {{seconds}} s — {{count}} Messwerte von {{room}}",
+      "done": "Fertig — {{count}} Messwerte",
+      "fewReadings": "mindestens {{needed}} nötig",
+      "proposalTitle": "Vorschlag für {{satellite}}",
+      "proposalStats": "{{samples}} Messwerte: schwächster {{min}}, Median {{median}}, stärkster {{max}} dBm",
+      "proposalCurrent": "Bisher: Raumgrenze {{bound}} dBm, Schnittgrenze {{cutoff}} dBm",
+      "proposalNew": "Dieser Empfänger ist noch nicht kalibriert.",
+      "fieldBound": "Raumgrenze (dBm)",
+      "fieldCutoff": "Schnittgrenze (dBm)",
+      "fieldOffset": "Versatz (dB)",
+      "cutoffHint": "Die Schnittgrenze ist der Pegel, unter dem der Satellit nichts mehr meldet (meist −80 dBm, die Küche −100 dBm). Sie hängt von der Firmware ab, nicht von dieser Messung.",
+      "colScanner": "BLE-Scanner",
+      "scannerHearing": "hört",
+      "scannerSilent": "seit {{seconds}} s nichts gehört",
+      "scannerStopped": "läuft nicht",
+      "scannerUnknown": "meldet nichts (vor 1.4.23)",
+      "cutoffStored": "gespeichert: {{value}}",
+      "cutoffFromSatellite": "Vom Satelliten gemeldet; dieser Wert gilt.",
+      "save": "Speichern",
+      "discard": "Verwerfen",
+      "receiversTitle": "Kalibrierte Empfänger",
+      "noReceivers": "Noch kein Empfänger ist kalibriert. Ohne kalibrierten Empfänger wird niemand einem Raum zugeordnet.",
+      "actions": "Aktionen",
+      "remove": "Kalibrierung von {{satellite}} entfernen",
+      "confirmRemove": "Wirklich entfernen",
+      "removeHint": "Ein Empfänger ohne Kalibrierung hält Personen zu Hause, ordnet aber niemanden seinem Raum zu.",
+      "zonesTitle": "Offene Bereiche",
+      "zonesText": "Räume ohne Wand dazwischen, etwa Küche und Esszimmer, werden als ein Bereich entschieden.",
+      "zoneLegend": "Bereich {{index}}",
+      "zoneName": "Name",
+      "zoneRemove": "Bereich entfernen",
+      "zoneAdd": "Bereich hinzufügen",
+      "zonesSave": "Bereiche speichern",
+      "errors": {
+        "invalid_receiver": "Die Werte sind ungültig: Die Raumgrenze muss über der Schnittgrenze liegen, alle Werte zwischen −127 und +20 dBm.",
+        "invalid_zones": "Die Bereiche sind ungültig: Jeder braucht einen eigenen Namen und mindestens zwei Räume, ein Raum gehört zu höchstens einem Bereich.",
+        "invalid_satellite": "Ungültiger Empfänger.",
+        "unknown_rooms": "Unbekannte Räume: {{room_ids}}",
+        "not_calibrated": "Dieser Empfänger ist nicht kalibriert.",
+        "not_started": "Die Messung hat noch nicht begonnen.",
+        "too_old": "Die Messung ist älter als das Messfenster von {{window_s}} s. Bitte neu starten.",
+        "device_not_heard": "Von diesem Gerät gibt es keine Messwerte.",
+        "too_few_readings": "Nur {{samples}} Messwerte dieses Geräts von diesem Empfänger, mindestens {{needed}} nötig. Ist der richtige Empfänger gewählt?",
+        "bound_not_above_cutoff": "Die vorgeschlagene Raumgrenze {{bound_dbm}} dBm liegt nicht über der Schnittgrenze {{cutoff_dbm}} dBm — das Gerät wird in diesem Raum zu schwach gehört.",
+        "generic": "Das hat nicht geklappt. Bitte erneut versuchen."
+      }
+    }
   },
   "settings": {
     "title": "Einstellungen",
@@ -1767,6 +1868,20 @@
       "unrouted": "Scan abgeschlossen, Ziel noch offen – die zugehörige Konversation wurde gelöscht.",
       "failed": "Scan fehlgeschlagen – die zugehörige Konversation wurde gelöscht.",
       "interrupted": "Scan unterbrochen – die zugehörige Konversation wurde gelöscht."
+    },
+    "bell": {
+      "label": "Benachrichtigungen",
+      "labelUnread": "Benachrichtigungen, {{count}} ungelesen",
+      "markRead": "Als gelesen markieren",
+      "markAllRead": "Alle gelesen",
+      "showMore": "Mehr anzeigen",
+      "showLess": "Weniger anzeigen",
+      "saveAsNote": "Als Notiz speichern",
+      "savedAsNote": "Als Notiz gespeichert",
+      "empty": "Keine Benachrichtigungen",
+      "failed": "Benachrichtigungen konnten nicht geladen werden",
+      "openCall": "Gespräch ansehen",
+      "openDeadlines": "Alle Fristen ansehen"
     }
   },
   "errors": {
@@ -1779,6 +1894,17 @@
     "validationError": "Validierungsfehler",
     "couldNotProcess": "Entschuldigung, es gab einen Fehler bei der Verarbeitung deiner Anfrage.",
     "connectionInterrupted": "Die Verbindung wurde während der Antwort unterbrochen. Bitte versuche es erneut."
+  },
+  "plugins": {
+    "loading": "Seite wird geladen",
+    "loadFailedTitle": "Seite konnte nicht geladen werden",
+    "loadFailedBody": "Diese Seite stammt von einer Erweiterung und ist gerade nicht erreichbar. Bitte versuche es gleich noch einmal.",
+    "retry": "Erneut versuchen",
+    "incompatibleTitle": "Erweiterung nicht kompatibel",
+    "incompatibleBody": "Die Erweiterung „{{plugin}}“ wurde für die Schnittstellenversion {{pluginApiVersion}} gebaut, diese Oberfläche bietet Version {{hostApiVersion}}. Die Seite wird deshalb nicht geladen.",
+    "reloadTitle": "Neu laden erforderlich",
+    "reloadBody": "Ein Teil der Oberfläche konnte nicht geladen werden – meist, weil Renfield aktualisiert wurde, während dieser Tab geöffnet war. Lade die Oberfläche neu, um die Seite zu öffnen.",
+    "reload": "Oberfläche neu laden"
   },
   "errorBoundary": {
     "title": "Etwas ist schiefgelaufen",
@@ -2003,6 +2129,7 @@
     "title": "Fristen",
     "subtitle": "Anstehende Pflichten aus deinen Dokumenten",
     "loadError": "Fristen konnten nicht geladen werden.",
+    "pluginLoadError": "Fristen aus Erweiterungen konnten nicht geladen werden.",
     "confirmError": "Bestätigung konnte nicht gespeichert werden.",
     "exportIcs": "Export (.ics)",
     "calendarSyncLabel": "Kalender-Sync:",
@@ -2116,6 +2243,39 @@
         "undecidableMore": "{{pairs}} und {{count}} weitere",
         "undecidable_one": "Dieses Cluster enthält ein Paar, das zwei verschiedene Dinge sein könnte. Entscheide es zuerst: {{pairs}}",
         "undecidable_other": "Dieses Cluster enthält {{count}} Paare, die zwei verschiedene Dinge sein könnten. Entscheide sie zuerst: {{pairs}}"
+      }
+    },
+    "descriptionProposals": {
+      "sectionTitle": "Beschreibungs-Vorschläge",
+      "intro": "Aus einer privaten Quelle: Diese Angaben stehen noch nicht an der geteilten Entität. Nur du siehst sie, bis du sie freigibst.",
+      "visibleTo": "Sichtbar für: {{tier}}",
+      "proposedText": "Vorgeschlagene Beschreibung",
+      "edit": "Bearbeiten",
+      "editLabel": "Beschreibung für {{name}} bearbeiten",
+      "resetEdit": "Zurücksetzen",
+      "proposedTypes": "Vorgeschlagene Arten",
+      "typeOn": "{{type}} – wird übernommen",
+      "typeOff": "{{type}} – wird nicht übernommen",
+      "source": {
+        "turn": "aus einem Gespräch",
+        "turnDated": "aus einem Gespräch vom {{date}}",
+        "document": "aus einem Dokument",
+        "documentTitled": "aus dem Dokument „{{title}}“"
+      },
+      "afterApproval": "Nach Freigabe sehen alle, die diese Entität sehen, den Text.",
+      "afterApprovalTypes": "Nach Freigabe sehen alle, die diese Entität sehen, die Arten.",
+      "reject": "Ablehnen",
+      "approve": "Freigeben",
+      "errors": {
+        "not_found": "Dieser Vorschlag ist nicht mehr offen.",
+        "description_present": "Die Entität hat inzwischen eine Beschreibung. Der Text wurde nicht übernommen.",
+        "edit_not_allowed": "Dieser Eintrag gehört nicht dir allein. Du kannst den Text nur unverändert freigeben oder ablehnen.",
+        "entity_gone": "Die Entität gibt es nicht mehr. Der Vorschlag ist erledigt.",
+        "description_generic": "Diese Beschreibung sagt nichts über die Person aus. Bitte genauer fassen.",
+        "description_empty": "Die Beschreibung ist leer.",
+        "description_too_long": "Die Beschreibung ist zu lang (höchstens 1000 Zeichen).",
+        "nothing_to_apply": "Es ist nichts zur Übernahme ausgewählt.",
+        "generic": "Der Vorschlag konnte nicht übernommen werden."
       }
     },
     "settingsTitle": "Kreise & Mitglieder",
@@ -2809,6 +2969,96 @@
       "title": "Renfield",
       "body": "Neue Benachrichtigung",
       "bodyCritical": "Neue dringende Benachrichtigung"
+    }
+  },
+  "contactPoints": {
+    "title": "Kontaktdaten",
+    "empty": "Keine Kontaktdaten gespeichert.",
+    "couldNotLoad": "Kontaktdaten konnten nicht geladen werden.",
+    "add": "Hinzufügen",
+    "remove": "{{value}} entfernen",
+    "confirmRemove": "{{value}} wirklich entfernen",
+    "cancelRemove": "Abbrechen",
+    "kindLabel": "Art",
+    "valueLabel": "Nummer",
+    "valuePlaceholder": "z. B. 0170 1234567",
+    "labelLabel": "Bereich",
+    "kind": {
+      "phone": "Telefon",
+      "mobile": "Mobil",
+      "fax": "Fax"
+    },
+    "label": {
+      "none": "—",
+      "private": "Privat",
+      "work": "Geschäftlich"
+    },
+    "source": {
+      "manual": "manuell",
+      "vcard": "Adressbuch",
+      "chat": "aus dem Chat",
+      "document": "aus Dokument",
+      "email": "aus E-Mail"
+    },
+    "errors": {
+      "duplicate": "Diese Nummer ist hier schon gespeichert.",
+      "invalid_number": "Das ist keine gültige Telefonnummer.",
+      "not_owner": "Nur der Eigentümer dieses Eintrags kann Kontaktdaten ändern."
+    }
+  },
+  "callNumber": {
+    "title": "Meine Telefonnummer für Anrufe",
+    "explain": "Renfield ruft dich auf dieser Nummer an, wenn du darum bittest („Ruf mich an und sag mir …“). Sie gilt erst, wenn du den Code aus dem Bestätigungsanruf eingibst. Nur deutsche Mobil- oder Festnetznummern.",
+    "current": "Bestätigt: {{number}}",
+    "remove": "Entfernen",
+    "numberLabel": "Telefonnummer",
+    "changeLabel": "Andere Nummer eintragen",
+    "start": "Bestätigungsanruf",
+    "calling": "Renfield ruft jetzt an und nennt dir einen sechsstelligen Code.",
+    "startFailed": "Der Bestätigungsanruf konnte nicht gestartet werden.",
+    "codeLabel": "Code aus dem Anruf an {{number}}",
+    "confirm": "Bestätigen",
+    "confirmed": "Die Nummer ist bestätigt.",
+    "wrongCode": "Der Code stimmt nicht oder ist abgelaufen.",
+    "removed": "Die Nummer ist entfernt. Renfield ruft dich nicht mehr an."
+  },
+  "calls": {
+    "title": "Anrufe",
+    "subtitle": "Anrufe, die Renfield selbst angenommen hat. Sie werden nach Ablauf der Aufbewahrungsfrist automatisch gelöscht.",
+    "empty": "Noch keine angenommenen Anrufe",
+    "failedToLoad": "Anrufe konnten nicht geladen werden",
+    "failedToDelete": "Der Anruf konnte nicht gelöscht werden",
+    "backToList": "Alle Anrufe",
+    "notFound": "Anruf nicht gefunden",
+    "detailTitle": "Anruf von {{caller}}",
+    "toLine": "an {{line}}",
+    "unknownCaller": "Unbekannt",
+    "note": "Notiz",
+    "name": "Name",
+    "reason": "Anliegen",
+    "callback": "Rückruf",
+    "noNote": "Der Anrufer hat keine Nachricht hinterlassen.",
+    "unverified": "Vom Anrufer genannt, nicht geprüft. Die Rufnummer oben ist die übermittelte Nummer.",
+    "transcript": "Mitschrift",
+    "noTranscript": "Keine Mitschrift",
+    "speakerCaller": "Anrufer",
+    "speakerRenfield": "Renfield",
+    "expires": "Wird am {{date}} automatisch gelöscht.",
+    "delete": "Anruf löschen",
+    "confirmDelete": "Löschen bestätigen",
+    "cancelDelete": "Abbrechen",
+    "deleteHint": "Die Benachrichtigung zu diesem Anruf wird mit gelöscht.",
+    "endReason": {
+      "done": "Nachricht aufgenommen",
+      "max_turns": "Gesprächsgrenze erreicht",
+      "max_seconds": "Zeitgrenze erreicht",
+      "no_input": "Keine Antwort",
+      "caller_hangup": "Aufgelegt",
+      "error": "An den Anrufbeantworter übergeben",
+      "shutdown": "An den Anrufbeantworter übergeben",
+      "aborted": "Abgebrochen",
+      "connect_failed": "Nicht angenommen",
+      "running": "Läuft"
     }
   }
 }

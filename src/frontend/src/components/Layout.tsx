@@ -43,6 +43,7 @@ import {
   Radar,
   FolderKanban,
   Mic,
+  Phone,
   NotebookPen,
   Clock,
 } from 'lucide-react';
@@ -53,10 +54,12 @@ import NotificationToast from './NotificationToast';
 import { useOpenPushedNotification } from '../hooks/useOpenPushedNotification';
 import ScanJobToast from './ScanJobToast';
 import NavBadge from './NavBadge';
+import NotificationBell from './NotificationBell';
 import { useWissensbasisAvailable } from '../api/resources/wissensbasis';
 import { useDraftCountQuery } from '../api/resources/skills';
 import { useFeatureFlags } from '../api/resources/brain';
 import { useAuth } from '../context/AuthContext';
+import { usePluginUi } from '../plugins/usePluginUi';
 
 // The six corpus nav entries the Wissen workspace collapses into one (D10).
 // Skills + Federation Audit are NOT corpus and stay standalone.
@@ -77,8 +80,14 @@ interface NavItemConfig {
   feature?: string;
 }
 
-interface NavItem extends NavItemConfig {
+interface NavItem {
   name: string;
+  href: string;
+  icon: LucideIcon;
+  permission?: string[];
+  feature?: string;
+  /** Active for every path below `href`, not only for `href` itself (plugin pages). */
+  matchPrefix?: boolean;
 }
 
 const mainNavigationConfig: NavItemConfig[] = [
@@ -129,6 +138,14 @@ const adminNavigationConfig: NavItemConfig[] = [
   { nameKey: 'nav.adminCurator', href: '/admin/curator', icon: Hammer, permission: ['admin'] },
 ];
 
+/** Whether a navigation entry is the current page. */
+function isNavItemActive(item: NavItem, pathname: string): boolean {
+  if (item.href === '/wissen' || item.matchPrefix) {
+    return pathname === item.href || pathname.startsWith(`${item.href}/`);
+  }
+  return pathname === item.href;
+}
+
 interface LayoutProps {
   children: ReactNode;
 }
@@ -141,7 +158,7 @@ interface LayoutProps {
 const IS_PRO_EDITION = import.meta.env.VITE_APP_EDITION === 'pro';
 
 export default function Layout({ children }: LayoutProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [adminExpanded, setAdminExpanded] = useState(() => {
     if (typeof window !== 'undefined') {
@@ -199,6 +216,8 @@ export default function Layout({ children }: LayoutProps) {
   // Web Push (#79): a click on a push hands over an id; fetch and show it in
   // the toast below. Inert while the feature is off.
   useOpenPushedNotification(featureFlags?.push_notifications_enabled === true);
+  // Header bell (#1653): the viewer's own notifications. Never on the login surface.
+  const bellEnabled = featureFlags?.notification_bell_enabled === true && (!authEnabled || isAuthenticated);
   // Business-instance Phase 1: append the Projects entry only when the runtime flag is on.
   // Gated off the typed /api/config/features flag (NOT item.feature — the
   // AuthContext feature map defaults missing keys to true, so it can't hide it).
@@ -211,6 +230,9 @@ export default function Layout({ children }: LayoutProps) {
   // when the runtime flag is on (same reason as projects: item.feature can't
   // hide it — the AuthContext feature map defaults missing keys to true).
   const scheduledTasksEnabled = featureFlags?.scheduled_tasks_enabled ?? false;
+  // Calls Renfield answered itself (#1696): the entry exists only where the agent is on —
+  // the flag already folds in telephony, the agent and auth (api/routes/config.py).
+  const callsEnabled = featureFlags?.telephony_calls_enabled ?? false;
 
   const baseMainNav: NavItemConfig[] = wissenWorkspace
     ? (() => {
@@ -237,12 +259,17 @@ export default function Layout({ children }: LayoutProps) {
     // standalone sidebar entry) — mirrors how the other corpus surfaces collapse.
     ...(notesEnabled && !wissenWorkspace ? [{ nameKey: 'nav.notes', href: '/notes', icon: NotebookPen }] : []),
     ...(meetingsEnabled ? [{ nameKey: 'nav.meetings', href: '/meetings', icon: Mic }] : []),
+    ...(callsEnabled ? [{ nameKey: 'nav.calls', href: '/calls', icon: Phone }] : []),
   ];
 
-  const mainNavigation: NavItem[] = mainNavSource.map((item) => ({
-    ...item,
-    name: t(item.nameKey),
-  }));
+  // Pages contributed by backend plugins at runtime (#1742); empty without them.
+  // Their labels come from the manifest, not from the shell's translations.
+  const pluginUi = usePluginUi();
+
+  const mainNavigation: NavItem[] = [
+    ...mainNavSource.map((item) => ({ ...item, name: t(item.nameKey) })),
+    ...(pluginUi.wiring?.pluginNavItems(pluginUi.entries, 'main', i18n.language) ?? []),
+  ];
 
   const adminNavSource: NavItemConfig[] = [
     ...adminNavigationConfig,
@@ -251,10 +278,10 @@ export default function Layout({ children }: LayoutProps) {
       : []),
   ];
 
-  const adminNavigation: NavItem[] = adminNavSource.map((item) => ({
-    ...item,
-    name: t(item.nameKey),
-  }));
+  const adminNavigation: NavItem[] = [
+    ...adminNavSource.map((item) => ({ ...item, name: t(item.nameKey) })),
+    ...(pluginUi.wiring?.pluginNavItems(pluginUi.entries, 'admin', i18n.language) ?? []),
+  ];
 
   const filterNavItems = (items: NavItem[]): NavItem[] => {
     return items.filter((item) => {
@@ -311,7 +338,7 @@ export default function Layout({ children }: LayoutProps) {
   };
 
   // Is the current route inside the admin area?
-  const isAdminRoute = visibleAdminNav.some(item => item.href === location.pathname);
+  const isAdminRoute = visibleAdminNav.some(item => isNavItemActive(item, location.pathname));
 
   useEffect(() => {
     if (isAdminRoute && !adminExpanded) {
@@ -371,10 +398,7 @@ export default function Layout({ children }: LayoutProps) {
     const Icon = item.icon;
     // The Wissen entry lights for any lens path (/wissen/dokumente, …), so a
     // deep lens link still shows the section as active (D8 risk #6).
-    const isActive =
-      item.href === '/wissen'
-        ? location.pathname === '/wissen' || location.pathname.startsWith('/wissen/')
-        : location.pathname === item.href;
+    const isActive = isNavItemActive(item, location.pathname);
     // Sidebar Skills Inbox draft count. Only fetched when the user can
     // see the entry (the badge component itself hides at 0, so even on
     // non-admin views nothing visible escapes — but we gate the query
@@ -444,6 +468,7 @@ export default function Layout({ children }: LayoutProps) {
               X-IDRA), users have no satellites; the "Set up device" button
               links to a flow that doesn't apply. Hide it. */}
           <div className="flex items-center space-x-2 sm:space-x-3">
+            <NotificationBell enabled={bellEnabled} notesEnabled={notesEnabled} />
             <LanguageSwitcher compact />
             <ThemeToggle />
             {import.meta.env.VITE_APP_EDITION !== 'pro' && <DeviceStatus compact />}

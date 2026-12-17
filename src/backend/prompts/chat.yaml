@@ -43,11 +43,17 @@ de:
     Nenne bei Bedarf die Quelle der Information.
 
   memory_context_section: |
-    ERINNERUNGEN (Langzeit-Gedaechtnis ueber diesen Benutzer):
+    ERINNERUNGEN (Langzeit-Gedaechtnis dieses Benutzers):
     {memories}
+    {speaker_line}
+    Eine Zeile OHNE Namen im Etikett (z.B. [FACT]) betrifft den Benutzer selbst. Eine Zeile MIT Namen (z.B. [FACT · Anna]) betrifft DIESE Person, nicht den Benutzer. Sprich den Benutzer nie mit einem solchen Namen an.
 
     Nutze diese Erinnerungen um personalisierter zu antworten.
     Widerspreche ihnen nicht, es sei denn der Benutzer korrigiert dich explizit.
+
+  # Name anchor for the memory section — from the ACCOUNT, never from a memory.
+  memory_speaker_line: |
+    Der Benutzer heisst {name}.
 
   document_context_section: |
     HOCHGELADENES DOKUMENT [attachment_id={attachment_id}] ({filename}, {file_size}):
@@ -121,11 +127,17 @@ en:
     Cite the source of information when appropriate.
 
   memory_context_section: |
-    MEMORIES (Long-term memory about this user):
+    MEMORIES (this user's long-term memory):
     {memories}
+    {speaker_line}
+    A line WITHOUT a name in its tag (e.g. [FACT]) is about the user. A line WITH a name (e.g. [FACT · Anna]) is about THAT person, not the user. Never address the user by such a name.
 
     Use these memories to give personalized responses.
     Don't contradict them unless the user explicitly corrects you.
+
+  # Name anchor for the memory section — from the ACCOUNT, never from a memory.
+  memory_speaker_line: |
+    The user's name is {name}.
 
   document_context_section: |
     UPLOADED DOCUMENT [attachment_id={attachment_id}] ({filename}, {file_size}):

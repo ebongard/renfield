@@ -1,6 +1,8 @@
 # Speaker Enrollment Redesign — controlled enrollment over ambient auto-enroll
 
 **Status:** Phases 0–3 BUILT (dark by default), 2026-07-06. Phase 4 (upstream capture / XVF3800) still research.
+*(2026-12-08: Phase 3 `SPEAKER_CONTROLLED_ENROLLMENT_ENABLED` is on in the household, `k8s/configmap.yaml`; Phase 0
+`SPEAKER_QUALITY_GATING_ENABLED` is not set there and stays at its default `false`.)*
 **Successor:** what controlled enrollment structurally cannot fix (short-turn text-independent matching, wakeword-speaker ≠ command-speaker) is designed in [`voice-identity-wakeword-verification.md`](voice-identity-wakeword-verification.md) (reviewed 2026-07-06).
 **Trigger:** prod investigation found speaker recognition operating near its noise floor (38 fragmented "Unbekannter Sprecher", self-reinforcing profile pollution). See the measured evidence below.
 

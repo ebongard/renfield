@@ -5,6 +5,38 @@ version without a section here. Pushed digests live in `RELEASES.md`.
 
 ## [Unreleased]
 
+## [0.3.13] — 2026-11-26
+
+- **`/api/voice/stt` and `/api/voice/stt-opus` take `embed=false`.** With it the
+  speaker model never runs: no voiceprint is computed, not merely left out of
+  the reply. New response field `embedded` (true only when an embedding was
+  computed and returned; also false when the embed failed). A client that must
+  not create a voiceprint (a phone caller's voice on the answering machine)
+  checks `embedded` and refuses the result otherwise, so an older server that
+  ignores the form field is caught. Default unchanged (field absent = embed),
+  so satellites and voice turns behave as before. Parsed STRICTLY: true/1/yes/on
+  or false/0/no/off; anything else, an EMPTY value included, is a 422 — a plain
+  `bool = Form(True)` would read `embed=` as missing and embed after all.
+  Only the REST endpoints: `/ws/voice` and the meeting path still embed as
+  before (they serve household voices). (renfield #1669)
+
+## [0.3.12] — 2026-11-24
+
+- **Prometheus metrics, dark by default.** `METRICS_ENABLED=true` serves them on
+  their own port `METRICS_PORT` (default 9100), never on the API port 8080. The
+  external Ingress routes all of 8080, so a `/metrics` route there would leave
+  the cluster. The series:
+  - STT duration by pass (`partial`/`final`), TTS duration per sentence by
+    voice, and speaker-embedding duration, each by outcome (`ok`/`error`/`cancelled`).
+  - Open `/ws/voice` sessions and capacity rejects.
+  - A ready gauge per component (`stt`, `speaker`; `meeting` only with
+    `MEETING_ENABLED`).
+
+  Labels are content-free, and every bounded combination is primed at 0. A
+  failure inside the metric code never reaches a voice turn. The
+  `prometheus-client` dependency was already listed but unused until now.
+  (renfield #1642)
+
 ## [0.3.11] — 2026-11-22
 
 - **`final_transcript` says why the utterance ended.** New field `end_reason`:
@@ -178,5 +210,5 @@ version without a section here. Pushed digests live in `RELEASES.md`.
 
 ## [0.1.5] — 2026-05 (retroactive)
 
-- Baseline STT/TTS/speaker image as deployed for Reva on cuda.local
+- Baseline STT/TTS/speaker image as deployed for Reva on gpu-server.local
   (`AUTH_MODE=callback`).

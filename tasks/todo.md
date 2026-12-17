@@ -271,11 +271,11 @@ INSTANZNAME selbst — „x-idra" steht nirgends, weil:
 |---|---|
 | `peer_users` | trägt **keine** entfernte `INSTANCE_ID` — nur `display_name`, `pubkey`, `remote_user_id` |
 | `pairing_service` | das Angebot führt `INSTANCE_ID` **nicht** mit |
-| `remote_display_name` | ist `evdb`, also der **Personen**name der Gegenseite, nicht der Instanzname |
+| `remote_display_name` | ist `kvdm`, also der **Personen**name der Gegenseite, nicht der Instanzname |
 
 Daraus folgt eine Begriffslücke durch das ganze System: Scan-Ziele heißen nach der INSTANZ
 (`xidra`), die Instanzgrenze sagt „liegt in xidra", die Kopplung ist nach der PERSON benannt
-(`evdb`) — und nichts verbindet beides.
+(`kvdm`) — und nichts verbindet beides.
 
 ## Die Arbeit
 1. `INSTANCE_ID` in das Paarungsangebot und die Antwort (beide signiert — das Feld geht

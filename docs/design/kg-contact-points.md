@@ -1,7 +1,10 @@
 # Kontaktpunkte — Telefon, Mobil, Fax, Mail, Web an Personen und Firmen
 
 **Issue:** [#1240](https://github.com/ebongard/renfield/issues/1240)
-**Status:** Review-Entscheidungen getroffen 2026-09-13 (§11) — **kein Go zum Bauen**; Stufe 1 braucht ein ausdrückliches Go
+**Status:** Stufe 1 gebaut 2026-11-26 (§13), dunkel hinter `CONTACT_POINTS_ENABLED`. Stufe 4 (Dokumente) vorgezogen
+und gebaut 2026-11-26 (§14), dunkel hinter `CONTACT_POINTS_FROM_DOCUMENTS_ENABLED`. Stufen 2 und 3 offen.
+*(2026-12-08: beide Schalter — Vorgabe `false` — sind im Haushalt an, `k8s/configmap.yaml`. Stufe 2 (vCard-Import) und
+Stufe 3 (Chat-Extraktion) weiter nicht gebaut.)*
 **Datum:** 2026-09-13
 **Autor:** Claude Opus 5
 **Bezug:** #875 / PR #1213 (Gültigkeitsintervalle auf `kg_relations`)
@@ -252,3 +255,128 @@ Offen bleibt allein das **Go für Stufe 1**.
 - **R5 — Löschpflicht.** Wird eine Person gelöscht (Entität), müssen ihre Kontaktpunkte mit
   (`ON DELETE CASCADE` greift nur bei hartem Löschen; der Soft-Delete über `is_active` braucht eine
   ausdrückliche Kaskade).
+
+## 13. Stufe 1 — wie gebaut (2026-11-26)
+
+Gebaut: Tabelle `kg_entity_contact_points` (Migration `pc20261126_kg_contact_points`), Modell
+`KGEntityContactPoint`, `contact_points_circles_filter`, Tier-Regel `services/contact_point_tier.py`,
+Normalisierung + Dienst `services/contact_points.py`, REST unter `/api/knowledge-graph`
+(`GET|POST /entities/{id}/contact-points`, `PATCH|DELETE /contact-points/{id}`, `GET /contact-points/lookup`),
+Agent-Tool `internal.find_contact`, Abschnitt „Kontaktdaten" im Wissen-Drawer. v1 kennt nur
+`phone` / `mobile` / `fax`; `email` / `web` folgen mit ihren Quellen.
+
+Abweichungen von §4–§7, aus der Architektur-Review vom 2026-11-26:
+
+| # | Entwurf | gebaut | Grund |
+|---|---|---|---|
+| A1 | `circle_tier = LEAST(Entität, Quelle)`, Kaskade „für `kg_node`" | zusätzlich Spalte `source_tier`; die Kaskade läuft bei JEDER Tier-Änderung der Entität (mit und ohne Atom, Merge) UND bei der eines Dokuments; `source_tier` geht nur runter | Ohne Dokument-Kaskade bliebe ein privater gestelltes Dokument mit offeneren Nummern zurück |
+| A2 | `source_ref TEXT` | dazu echter FK `document_id` (ON DELETE CASCADE) | Löschen und Neuauswerten eines Dokuments sonst mit Waisen |
+| A3 | Merge nicht erwähnt | `reparent_contact_points` in `merge_entities`: umhängen, Kollision endet beim Verlierer (`superseded_by_id`), niedrigere `source_tier` bleibt | Sonst blieben Nummern am Grabstein hängen |
+| A7 | R5: Soft-Delete braucht ausdrückliche Kaskade | `delete_entity` löscht die Kontaktpunkte | Die Nummern einer gelöschten Person dienen nichts mehr |
+| — | Schreibrecht offen | `KG_MANAGE` + Entität sichtbar + Eigentümer (Admin: jede) | Schreiben ist eigentümergebunden wie überall in Circles |
+
+Nachgezogen aus `/review` (2026-11-26):
+
+| # | Befund | gebaut |
+|---|---|---|
+| R1 | Ein Grant an der Entität öffnete auch eine Nummer, die der Eigentümer privater gestellt hatte | `grant_guard_expr`: der Grant-Zweig gilt nur für `source_tier >= Entitäts-Tier` |
+| R2 | PATCH konnte `source_tier` einer automatischen Quelle anheben | nur `manual` darf wieder geöffnet werden; sonst höchstens die gespeicherte Stufe |
+| R3 | `internal.find_contact` ohne Rechteprüfung, REST verlangt `KG_VIEW` | `user_permissions` injiziert; identifiziert ohne `kg.view` = abgelehnt |
+| R4 | `cleanup_invalid_entities` ließ die Nummern stehen (R5) | löscht sie mit |
+| R5 | Jeder `IntegrityError` hieß „duplicate" | nur `uq_contact_points_live`, sonst echter Fehler |
+| R6 | Bearbeiten/Löschen für jeden sichtbar, Löschen ohne Rückfrage | `editable` in der Liste, Bedienelemente nur für Eigentümer/Admin, Löschen mit Bestätigung, 403 als `not_owner` übersetzt |
+| R7 | Modell ohne `server_default`, `user_id` mit CASCADE | an die Migration angeglichen; `user_id` ohne Löschregel wie `kg_entities.user_id` |
+
+| R8 | Telefonfragen erreichten das Werkzeug nicht: der Router schickte sie meist zu `conversation` | bei eingeschaltetem Flag ein Satz an der Rolle mit dem Werkzeug (`CONTACT_LOOKUP_ROUTE`, heute `general`); Flag aus = Router-Prompt unverändert |
+
+Gemessen 2026-11-26 (`bin/measure-router.py --cases bin/router-cases-contact.json`, `qwen3:8b`, 20 Fälle × 3,
+nur die Klassifikationsschicht; der semantische Schnellpfad davor ist nicht gemessen):
+
+| | Flag aus | Flag an |
+|---|---|---|
+| Telefonfragen → `general` | 9/30 (21× `conversation`) | 30/30 |
+| alle Fälle (je Variante) | 39/60 | 57/60 |
+
+Verschoben hat sich eine Kontrolle: „Wie hoch war die letzte Stromrechnung laut Dokument?" geht bei eingeschaltetem
+Flag zu `general` statt `knowledge`. Das ist vertretbar, weil `general` auch `internal.knowledge_search` hat.
+„Was steht im Mietvertrag …" ging umgekehrt von `general` zu `knowledge`. Warum `knowledge` nicht die Zielrolle ist:
+Die Rolle hat keine Agent-Schleife, kann also kein Werkzeug rufen, und §9 hält die Nummern aus dem allgemeinen
+RAG-Kontext heraus.
+
+Für die Stufen 2–4 gilt zusätzlich (noch nicht gebaut): Zuordnung über eine **Zählabfrage** statt
+`resolve_entity` (A4, das `.first()` über Tiers und die `mention_count`-Erhöhung), eine Adressbuch-Karte mit einer
+anderswo schon vorhandenen Nummer nur bei verwandtem Namen (A5), und für Dokumente nur Briefkopf/Fußzeile, nie
+„bestätigt", keine Nummer mehrerer Aussteller (A6). Hergang: `docs/design/caller-lookup.md` §6 (Branch
+`docs/caller-lookup-design`).
+
+
+## 14. Stufe 4 — Dokumente, vorgezogen und gebaut (2026-11-26)
+
+**Reihenfolge geändert** (Entscheidung des Eigentümers): erst was schon im System liegt (Dokumente), dann die
+Anrufer-Auflösung (`docs/design/caller-lookup.md`), danach erst der Import (vCard, Sync).
+
+`services/document_contact_points.py`, deterministisch, kein LLM. Eine Nummer zählt nur, wenn:
+
+1. ein Stichwort direkt davor steht, auf derselben Zeile (`Tel`, `Tel.-Nr.`, `Telefon(nummer)`, `Rufnummer`, `Fon`,
+   `Fax(nummer)`, `Telefax`, `Mobil(nummer)`, `Handy`, `Hotline`; `T`/`F`/`M` nur mit `:`/`.` oder direkt vor
+   `+`/`0`). Zwei oder mehr Leerzeichen beenden die Nummer (Spaltenlayout); alle Lücken im Muster sind begrenzt,
+   sonst läuft es bei langen Leerzeichenfolgen polynomiell. Ein Klammerzusatz zählt nur als WORT
+   („Tel. (Zentrale):“), eine Vorwahl in Klammern gehört zur Nummer. Die Nummer endet am Zeilenende — sonst
+   verschluckt sie die Postleitzahl der nächsten Zeile;
+2. `normalize_phone` sie annimmt;
+3. sie höchstens `ISSUER_WINDOW` (300) Zeichen vom Namen des Ausstellers steht (mit und ohne Rechtsform, nur als
+   ganze Wörter: „Bau“ trifft nicht „Baumarkt“);
+4. sie nicht im Empfängerblock steht (`party`-Fakt `empf*`/`recipient*`/`adressat*`);
+5. **genau eine** lebende Person/Firma DESSELBEN Eigentümers den Namen oder Alias des Ausstellers trägt
+   (Zählabfrage, A4). Keine oder mehrere: übersprungen, nie geraten, **nie neu angelegt**.
+
+**Abweichung von A6 (Briefkopf/Fußzeile):** Der gespeicherte Text hat keine verlässliche Seitengeometrie —
+gemessen 2026-11-26 trugen 1131 von 2947 Textstücken im Haushalt (562 von 4145 bei xidra) keine Seitenangabe, und
+Anfang/Ende eines Stücks sagt nichts über oben/unten auf der Seite. Ersatz ist Regel 3: der Block des Ausstellers.
+Ein Inkassobüro schreibt seine Nummer zu seinem Namen, nicht zu dem des Mandanten. Grenze: hält das LLM den
+Mandanten für den Aussteller, greift Regel 3 nicht — dann bleibt die Mehrdeutigkeitssperre.
+
+**Mehrdeutigkeit wird beim LESEN entschieden** (`contact_points.DOCUMENT_AMBIGUITY_SQL`): ein Dokumentwert ist
+unsichtbar, solange dieselbe Nummer bei einer ANDEREN lebenden Entität desselben Eigentümers live ist (gleich
+welcher Quelle). Die Zeilen bleiben als Beleg; wird die Nummer eindeutig, ist der Wert wieder da — unabhängig von
+der Reihenfolge der Dokumente. Zwei Eigentümer mit derselben Firma sperren sich nicht gegenseitig.
+Ein Dokumentwert sortiert nach jedem anderen; ein schon vorhandener Wert (Hand, anderes Dokument) wird nicht
+überschrieben. Ein späteres, offeneres Dokument hebt die Stufe NICHT: ein vom Eigentümer gesenkter Wert sähe genauso
+aus und muss einen Neu-Ingest überleben.
+
+**Bearbeitungen des Eigentümers überleben den Neu-Ingest** (Review 2026-11-26): ein Sync lässt einen noch
+abgeleiteten Wert unberührt (gesenkte Stufe, Label), entfernt nur, was dieses Dokument nicht mehr liefert, und fügt
+mit `ON CONFLICT DO NOTHING` ein (gleichzeitiger Ingest + Nachlauf scheitern nicht aneinander). Löscht der
+Eigentümer einen Dokumentwert, wird er BEENDET statt gelöscht (`valid_to`, ohne `superseded_by_id`) — diese Zeile
+ist der Grabstein, den jeder weitere Sync achtet. Ein Handwert wird weiterhin gelöscht.
+
+Tier = `LEAST(Entität, Dokument)` des Dokuments, aus dem der Wert ZUERST kam; die `kb_document`-Kaskade senkt mit.
+`document_id` = FK, löschen nimmt mit.
+Ein Wert hängt je Entität und Nummer an EINEM Dokument (der eindeutige Index): wird genau dieses gelöscht,
+verschwindet der Wert, bis ein Nachlauf ihn aus einem anderen Dokument wiederfindet.
+
+Einstieg: am Ende des Schicht-A-Hooks (der Aussteller-Fakt ist dann committet), eigene Sitzung, best-effort.
+Die frühen Rückgaben des Hooks (LLM-Ausfall bei einer Neu-Extraktion) überspringen ihn; der Nachlauf holt nach.
+Nachlauf: `bin/backfill_document_contact_points.py` über die gespeicherten Textstücke (nur oberste Ebene), im
+Chat für die eigenen Dokumente `internal.scan_document_contacts` („Durchsuche meine Dokumente nach
+Telefonnummern“, `kg.manage`) — dieselbe Funktion `scan_documents`.
+
+**Probelauf 2026-11-26** (nur Zahlen, zurückgerollt):
+
+| | Haushalt | xidra |
+|---|---|---|
+| Dokumente mit Aussteller | 346 | 551 |
+| davon mit Nummer im Ausstellerblock | 49 | 121 |
+| Nummern gefunden | 69 | 174 |
+| angehängt | 20 | 147 |
+| Aussteller-Name bei mehreren Entitäten | 35 | 6 |
+| Aussteller nicht im Graphen | 14 | 21 |
+
+(Nach den Review-Korrekturen: Ausstellername nur als ganze Wörter, Spaltenlücke beendet die Nummer. Der erste Lauf
+hatte 84/180 Nummern gefunden — die Differenz sind Treffer im Wortinneren und verschluckte Nachbarspalten.)
+
+Im Haushalt scheitern die meisten an doppelten Entitäten desselben Namens (offene Merge-Vorschläge). Ein
+Zusammenführen in der Review-Liste und ein zweiter Nachlauf holt sie herein.
+
+**Mail-Absender:** nicht Teil dieser Stufe. Der E-Mail-Ingest liefert nur die Anhänge (die als Dokumente
+hier ohnehin durchlaufen); der Mailtext mit der Signatur kommt nie im Backend an. Eigenes Ticket.

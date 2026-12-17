@@ -2,6 +2,8 @@
 
 ## Status: Phase 1 Active, Phase 2 Planned
 
+> **As of 2026-12-08:** superseded in the code. The AC108 is captured natively (4ch/S32_LE) through an `arecord` subprocess (`audio.use_arecord: true`) — PyAudio and onnxruntime in one process crash the AC108 driver — and converted to mono S16_LE in `audio/capture.py`. The mono channel comes from `audio.combine` (`beamform` | `select` | `passthrough`) and `audio.select_channel` (AC108 legacy default: ch1, ch0 is the silent reference) in `config.py`, not from the `format_bits`/`native_channels` fields or the `BeamformerDAS4Mic` class sketched below, which do not exist.
+
 ## Background
 
 The ReSpeaker 4-Mic Array uses the AC108 quad-channel ADC codec. Hardware constraints:

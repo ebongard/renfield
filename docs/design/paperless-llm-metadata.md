@@ -1,7 +1,7 @@
 # LLM-driven Paperless Metadata Extraction
 
 **Status:** SHIPPED — PR 1 (`renfield-mcp-paperless` #5), PR 2 (`paperless_metadata_extractor.py`, `PaperlessExtractionExample`), PR 3 (`paperless_example_retriever.py`), PR 4 (`paperless_ui_edit_sweeper.py` incl. the abandoned-confirm sweep; the `superseded` re-edit filter is still deferred, see the module docstring), PR 5 (#662, interactive confirm card). Vision-first extraction ("PR 2b") not built — text-only via Docling. kNN tier + Redis-pubsub taxonomy cache stay deferred by design (see Open questions 4, Appendix). Revision 3.2 (2026-04-22).
-**Owner:** evdb
+**Owner:** project owner
 **Related:** [`services/chat_upload_tool.py`](../../src/backend/services/chat_upload_tool.py),
 [`renfield-mcp-paperless/server.py`](https://github.com/ebongard/renfield-mcp-paperless/blob/main/renfield_mcp_paperless/server.py),
 [v2.1.0 release notes](../../CHANGELOG.md#v210--2026-04-22)
@@ -895,7 +895,7 @@ leaked across sessions is inert.
 
 PR 2 cannot merge without an eval baseline. Sourcing + format + runner:
 
-**Sourcing.** The owner (evdb) provides ~20 of their own archived
+**Sourcing.** The owner provides ~20 of their own archived
 Paperless documents — real user data, no privacy-sharing concern. Mix:
 
 - 5× Rechnung (mix of image-scan and native-PDF)

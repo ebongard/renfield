@@ -1,7 +1,7 @@
 # Lane D — Extract-pipeline retrieval threshold
 
 **Status:** decision landed 2026-05-15. Variant B (`threshold=0.0`) shipped as production default.
-**Reference data:** `tests/eval/lane_d_run/memory_v1_baseline_*.{json,md}` on the `.159` build box (also: today's `lane_c_run/memory_v1_baseline_20260515-065901.*` as the threshold-0.7 baseline).
+**Reference data:** `tests/eval/lane_d_run/memory_v1_baseline_*.{json,md}` on the build box (also: today's `lane_c_run/memory_v1_baseline_20260515-065901.*` as the threshold-0.7 baseline).
 **Eng plan section this closes:** *Cross-session UPDATE detection* gate in `docs/architecture/memory-architecture-plan.md`.
 
 ## What the bug was
@@ -35,7 +35,7 @@ Probe data falsified H1 + H2 and confirmed H3:
 
 ## A/B experiment
 
-To decide *how* to fix the threshold-drift bug we ran two variants against the full 150-turn corpus on the same DB/LLM (Qwen3.6-A3B on `cuda.local:8081`):
+To decide *how* to fix the threshold-drift bug we ran two variants against the full 150-turn corpus on the same DB/LLM (Qwen3.6-A3B on `gpu-server.local:8081`):
 
 - **Variant B — `threshold=0.0`** in the extract path only. Chat retrieval keeps 0.7. The LLM gets top-K candidates regardless of similarity; the drift check rejects bad target_ids.
 - **Variant C — `threshold=0.0` + score-aware prompt.** Same threshold change as B, plus: each candidate is rendered with `sim=X.XX`, and the system prompt explains the bands ("≥0.7 same topic, 0.4–0.7 weigh carefully, <0.4 ignore"). Hypothesis: giving the LLM the similarity number lets it filter noise without losing the wider candidate net.
@@ -95,17 +95,17 @@ Lane C's two-stage recency-aware retrieval still lives in `services/memory_retri
 To re-run the experiment against the same corpus:
 
 ```bash
-# Drop + recreate baseline DB on .159 (schema clone from prod renfield):
-ssh 192.168.1.159 'docker exec renfield-postgres bash -c \
+# Drop + recreate baseline DB on the build box (schema clone from prod renfield):
+ssh 192.0.2.159 'docker exec renfield-postgres bash -c \
   "psql -U renfield -d postgres -c \"DROP DATABASE IF EXISTS renfield_baseline;\" && \
    psql -U renfield -d postgres -c \"CREATE DATABASE renfield_baseline OWNER renfield;\" && \
    psql -U renfield -d renfield_baseline -c \"CREATE EXTENSION IF NOT EXISTS vector;\" && \
    pg_dump -U renfield --schema-only renfield | psql -U renfield -d renfield_baseline -q"'
 
 # Run corpus:
-ssh 192.168.1.159 'docker exec -d \
+ssh 192.0.2.159 'docker exec -d \
   -e BASELINE_DATABASE_URL="postgresql+asyncpg://renfield:changeme_secure_password@postgres:5432/renfield_baseline" \
-  -e LLM_OPENAI_BASE_URL="http://cuda.local:8081/v1" \
+  -e LLM_OPENAI_BASE_URL="http://gpu-server.local:8081/v1" \
   -e LLM_OPENAI_API_KEY="baseline-stub" \
   -e LLM_OPENAI_FOR_MEMORY="true" \
   -e MEMORY_EXTRACTION_RETRIEVE_K=20 \
@@ -115,7 +115,7 @@ ssh 192.168.1.159 'docker exec -d \
    > /tests/eval/lane_d_run/run-$(date +%H%M%S).log 2>&1"'
 
 # Wait for the run (~75 min) then read the report:
-ssh 192.168.1.159 'cat /opt/renfield/tests/eval/lane_d_run/memory_v1_baseline_<TS>.md'
+ssh 192.0.2.159 'cat /opt/renfield/tests/eval/lane_d_run/memory_v1_baseline_<TS>.md'
 ```
 
 The runner's `ensure_baseline_users` (from PR #582) seeds the 155 namespaced users; cleanup via `DELETE FROM users WHERE id >= 2_000_000_000` if you want to wipe the test set without dropping the DB.

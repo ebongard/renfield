@@ -22,6 +22,7 @@ from models.websocket_messages import WSChatMessage, WSErrorCode
 from services.conversation_service import ConversationNotOwnedError, record_asker
 from services.database import AsyncSessionLocal
 from services.input_guard import detect_injection
+from services.intent_registry import intent_registry
 from services.turn_extraction import (
     # Re-exported under their historical private names: these two coroutines
     # used to live here, and moved to services/turn_extraction.py so the
@@ -561,6 +562,24 @@ def _collect_tool_artifacts(tool_results: list) -> list:
     return artifacts
 
 
+def _note_agent_step(step, outcomes: list, aborted_tools: set, tool_results: list) -> None:
+    """What one step of the agent loop adds to the verdict on the turn.
+
+    🛑 The abort reason is read from ANY step. The loop sets it on the `error`
+    step that announces the abort; read only from `tool_result` steps -- as it
+    was -- it was never seen, and `_failed_agent_actions` got an empty set in
+    every turn.
+    """
+    if step.abort_reason and step.tool:
+        # The loop stopped ITSELF -- the repetitions before that are its own,
+        # not the tool's.
+        aborted_tools.add(step.tool)
+    if step.step_type == "tool_result":
+        outcomes.append((step.tool, step.success))
+        if step.success and step.data:
+            tool_results.append((step.tool, step.data))
+
+
 def _failed_agent_actions(outcomes: list, aborted_tools: set | None = None) -> list:
     """Which ACTIONS of this agent turn ended in failure.
 
@@ -947,6 +966,26 @@ def _format_memory_line(m: dict) -> str:
     return f"- [{tag}] {neutralize_delimiters(m.get('content', ''))}"
 
 
+async def _memory_speaker_name(db, user_id: int | None) -> str | None:
+    """The asker's name from the ACCOUNT, to anchor the memory section.
+
+    Without it the model has no name for the user but the ones in subject-tagged
+    lines, and a fact about somebody else ("[FACT · <name>] Name ist <name>",
+    extracted from a dunning letter) became the user's name (2026-11-30). Never
+    taken from a memory. Sanitised like the KG speaker clause: the profile name is
+    user-controlled and lands in the prompt. None when unknown — no line, no guess.
+    """
+    if user_id is None:
+        return None
+    from models.database import User
+    from services.knowledge_graph_service import KnowledgeGraphService
+
+    user = await db.get(User, user_id)
+    if user is None:
+        return None
+    return KnowledgeGraphService._resolve_speaker_name(user)
+
+
 async def _retrieve_memory_context(content: str, user_id: int | None, lang: str) -> str:
     """Retrieve relevant memories and format as prompt section."""
     from utils.hooks import run_hooks
@@ -972,14 +1011,22 @@ async def _retrieve_memory_context(content: str, user_id: int | None, lang: str)
                     if m["id"] not in seen_ids:
                         combined.append(m)
 
+                speaker = await _memory_speaker_name(db, user_id)
+                speaker_line = (
+                    prompt_manager.get("chat", "memory_speaker_line", lang=lang, name=speaker).strip()
+                    if speaker else ""
+                )
                 if combined:
                     lines = [_format_memory_line(m) for m in combined]
                     memories_str = "\n".join(lines)
-
                     sections.append(prompt_manager.get(
                         "chat", "memory_context_section", lang=lang,
-                        memories=memories_str
+                        memories=memories_str, speaker_line=speaker_line,
                     ))
+                elif speaker_line:
+                    # No memories (yet) — the account name still goes in: without it "Wie heiße ich?"
+                    # had no answer on an instance where the user had no memories (xidra, 2026-12-01).
+                    sections.append(speaker_line)
         except Exception as e:
             logger.warning(f"Memory retrieval failed: {error_text_without_content(e)}")
 
@@ -1371,8 +1418,11 @@ async def websocket_endpoint(
                             _u = (await _db.execute(
                                 _select(_User).options(_sel(_User.role)).where(_User.id == int(da_user_id))
                             )).scalar_one_or_none()
-                            if _u:
-                                da_perms = _u.get_permissions()
+                            # Gone or disabled: no permissions, not "no
+                            # permission model" (None passes the gate below).
+                            da_perms = _u.get_permissions() if _u and _u.is_active else []
+                    if da_perms is None and settings.auth_enabled:
+                        da_perms = []  # auth on and nobody behind the frame
                     if da_perms is not None and not has_permission(da_perms, Permission.HA_CONTROL):
                         await websocket.send_json({
                             "type": "device_action_result",
@@ -2373,14 +2423,8 @@ async def websocket_endpoint(
                                 deferred_paperless_confirm = step.data
                             else:
                                 await websocket.send_json(step_to_ws_message(step))
-                            if step.step_type == "tool_result":
-                                agent_tool_outcomes.append((step.tool, step.success))
-                                if step.abort_reason and step.tool:
-                                    # The loop stopped ITSELF -- the repetitions
-                                    # before that are its own, not the tool's.
-                                    agent_aborted_tools.add(step.tool)
-                                if step.success and step.data:
-                                    agent_tool_results.append((step.tool, step.data))
+                            _note_agent_step(
+                                step, agent_tool_outcomes, agent_aborted_tools, agent_tool_results)
                             if step.step_type in ("tool_call", "tool_result"):
                                 agent_steps_count += 1
 
@@ -2595,14 +2639,8 @@ async def websocket_endpoint(
 
                         ws_msg = step_to_ws_message(step)
                         await websocket.send_json(ws_msg)
-                        if step.step_type == "tool_result":
-                            agent_tool_outcomes.append((step.tool, step.success))
-                            if step.abort_reason and step.tool:
-                                # The loop stopped ITSELF -- the repetitions
-                                # before that are its own, not the tool's.
-                                agent_aborted_tools.add(step.tool)
-                            if step.success and step.data:
-                                agent_tool_results.append((step.tool, step.data))
+                        _note_agent_step(
+                            step, agent_tool_outcomes, agent_aborted_tools, agent_tool_results)
                         if step.step_type in ("tool_call", "tool_result"):
                             agent_steps_count += 1
                         # Track last media room from agent tool call parameters
@@ -2661,6 +2699,10 @@ async def websocket_endpoint(
                         intent = intent_candidate
                         intent_used = intent_candidate
                         break
+
+                    if not intent_registry.is_offered(intent_name):
+                        logger.warning("🔒 Classified intent was not offered to the classifier — not executed")
+                        continue
 
                     executor = ActionExecutor(mcp_manager=mcp_mgr, session_id=msg_session_id)
                     candidate_result = await executor.execute(

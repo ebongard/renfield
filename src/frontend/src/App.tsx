@@ -8,6 +8,8 @@ import ProtectedRoute, { AdminRoute } from './components/ProtectedRoute';
 import RedirectPreserving from './components/RedirectPreserving';
 import { useFeatureFlags } from './api/resources/brain';
 import { useUserEvents } from './hooks/useUserEvents';
+import { usePluginUi } from './plugins/usePluginUi';
+import { pluginPendingRoute } from './plugins/PluginPending';
 import ChatPage from './pages/ChatPage';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
@@ -27,6 +29,7 @@ const ScheduledTasksPage = lazy(() => import('./pages/ScheduledTasksPage'));
 const AuthCallback = lazy(() => import('./pages/AuthCallback'));
 const MeetingsPage = lazy(() => import('./pages/MeetingsPage'));
 const MeetingDetailPage = lazy(() => import('./pages/MeetingDetailPage'));
+const CallsPage = lazy(() => import('./pages/CallsPage'));
 const CameraPage = lazy(() => import('./pages/CameraPage'));
 const HomeAssistantPage = lazy(() => import('./pages/HomeAssistantPage'));
 const SpeakersPage = lazy(() => import('./pages/SpeakersPage'));
@@ -81,6 +84,8 @@ function AppRoutes() {
   // §2 meeting transcription: the /meetings surface is gated by a runtime flag
   // (/api/config/features). Off (the default on both instances) => route absent.
   const meetingsEnabled = featureFlags?.meeting_transcription_enabled ?? false;
+  // #1696: calls Renfield answered itself; reached from the call-note notification.
+  const callsEnabled = featureFlags?.telephony_calls_enabled ?? false;
 
   // Per-user live event socket (/ws/user): content-free "refetch" push so KB
   // surfaces reflect server-side changes without polling/reload. Connect only
@@ -89,6 +94,11 @@ function AppRoutes() {
   useUserEvents({
     enabled: (featureFlags?.user_events_enabled ?? false) && (!authEnabled || isAuthenticated),
   });
+
+  // Pages contributed by backend plugins at runtime (#1742). Empty unless the
+  // backend announces plugin UI support; then one route per manifest entry,
+  // and until the manifest is there a spinner or retry notice on /plugins/*.
+  const pluginUi = usePluginUi();
 
   return (
     <Routes>
@@ -157,6 +167,20 @@ function AppRoutes() {
               <Route path="/notes" element={
                 <ProtectedRoute>
                   <NotesPage />
+                </ProtectedRoute>
+              } />
+            )}
+            {callsEnabled && (
+              <Route path="/calls" element={
+                <ProtectedRoute>
+                  <CallsPage />
+                </ProtectedRoute>
+              } />
+            )}
+            {callsEnabled && (
+              <Route path="/calls/:id" element={
+                <ProtectedRoute>
+                  <CallsPage />
                 </ProtectedRoute>
               } />
             )}
@@ -396,6 +420,8 @@ function AppRoutes() {
                 <AdminCuratorPage />
               </AdminRoute>
             } />
+            {pluginUi.wiring?.pluginRoutes(pluginUi.entries)}
+            {pluginPendingRoute(pluginUi.pending, pluginUi.retry)}
           </Routes>
         </Layout>
       } />

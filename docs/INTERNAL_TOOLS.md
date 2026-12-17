@@ -8,8 +8,7 @@ This page is the reference for the platform-core tools (moved out of `CLAUDE.md`
 code are in `.claude/rules/internal-tools.md`.
 
 Related docs: `docs/FEATURES.md` (user-facing description, incl. "Duplikate selbst finden und löschen
-(`internal.paperless_dedupe`)" and "Duplikat-Erkennung"), `docs/FOLDER_INGEST.md` (`internal.ingest_file`),
-`docs/design/scheduled-tasks.md` (the autonomous dedupe built-ins), `docs/MESSAGE_RELAY.md` (the announce tools),
+(`internal.paperless_dedupe`)" and "Duplikat-Erkennung"), `docs/design/scheduled-tasks.md` (the autonomous dedupe built-ins), `docs/MESSAGE_RELAY.md` (the announce tools),
 `docs/ENVIRONMENT_VARIABLES.md` (all flags named here).
 
 ## Index
@@ -22,8 +21,9 @@ Source paths are relative to `src/backend/`.
 | `internal.list_my_memories` | Enumerate the asker's own memories without the vector threshold | `services/memory_list_tool.py` | own memories only |
 | `internal.create_reminder` | Create a time-based reminder | `services/reminder_tool.py` | re-asserts `settings.proactive_reminders_enabled` (H4) |
 | `internal.list_reminders` / `internal.cancel_reminder` | List / cancel the asker's own pending reminders by voice (#264) | `services/reminder_tool.py` | own reminders only (admins too); H4 like create |
+| `internal.phone_call` | Call the asker on their OWN confirmed number and speak a message (#1683) | `services/phone_call_tool.py` | `TELEPHONY_OUTBOUND_ENABLED` (registered only while on, H4); `telephony.call`; unidentified turn DENIED |
 | `internal.forward_attachment_to_paperless` | Forward a chat attachment to Paperless from server-stored bytes | `services/chat_upload_tool.py` | — |
-| `internal.ingest_file` | Interactive folder-ingest of a file on a watched share | `services/folder_ingest_tool.py` | `FOLDER_INGEST_ENABLED` |
+| `internal.paperless_commit_upload` | Second half of the cold-start confirm flow: finalise the upload after the user's answer | `services/paperless_commit_tool.py` | pending row session-scoped; under auth also the uploader's |
 | `internal.render_table` / `internal.render_list` | Gen-UI: render an answer as a typed `table`/`list` widget | `services/widget_tools.py` | `ARTIFACTS_TYPED_ENABLED` (widget emit) |
 | `internal.weather_widget` | Gen-UI: weather MCP → `weather` artifact | `services/widget_tools.py` | `WEATHER_ENABLED` |
 | `internal.device_controls` | Gen-UI INTERACTIVE: `device_control` widget from fresh HA states | `ha_glue/services/internal_tools.py` | interactions gated on `HA_CONTROL` |
@@ -33,13 +33,33 @@ Source paths are relative to `src/backend/`.
 | `internal.list_chunkless_documents` | List chunkless docs by name, REPAIRABLE vs UNINDEXABLE | `services/kb_maintenance_tool.py` | — |
 | `internal.list_unfiled_documents` | Paperless filing status by name | `services/kb_maintenance_tool.py` | owner-scoped when auth is on |
 | `internal.refile_to_paperless` | Re-file `failed` documents to Paperless | `services/kb_maintenance_tool.py` | `Permission.RAG_MANAGE` |
+| `internal.reextract_paperless_metadata` | Gap-fill Paperless metadata of filed documents from the stored text | `services/paperless_reextract_tool.py` | `Permission.RAG_MANAGE` |
+| `internal.system_health` | Read-only self-diagnosis: config↔state, Paperless backlog, MCP fleet, subsystems, worker, DB/Redis, failing scheduled tasks | `services/system_health_tool.py` | `Permission.ADMIN` |
 | `internal.paperless_dedupe` | Destructive: find + delete duplicate Paperless documents | `services/paperless_dedupe_tool.py` | `Permission.ADMIN` |
 | `internal.find_duplicate_documents` | KB near-duplicate detection, propose-only | `services/document_dedupe_tool.py` | `DOCUMENT_DEDUPE_ENABLED` (dark) |
+| `internal.find_contact` | Phone/mobile/fax of a KG person or organization, or whose number it is (read-only) | `services/contact_point_tool.py` | `CONTACT_POINTS_ENABLED` (dark) |
+| `internal.scan_document_contacts` | Write: add the issuers' numbers from the asker's own documents to the KG (counts only) | `services/contact_point_tool.py` | `CONTACT_POINTS_ENABLED` + `Permission.KG_MANAGE`, unidentified turn denied |
+
+The ha_glue tools in `InternalToolService.TOOLS` (registered through the `register_tools` hook): `resolve_room_player`,
+`play_in_room`, `get_user_location`, `announce_in_room`, `broadcast_announcement`, `get_all_presence`, `media_control`,
+`play_album_on_dlna`, `play_video_on_dlna`, `play_from_server`, `play_radio`, `save_radio_favorite`,
+`list_radio_favorites`, `remove_radio_favorite`, `bluetooth_scan`, `device_controls`, `presence_map`,
+`smart_home_overview`, `presence_history` (all `internal.*`); `internal.device_action` is in `_HANDLERS` only.
 
 `AUTH_ENABLED=false` skips every permission gate, and with auth on an authenticated low-privilege user is always
 refused. An UNIDENTIFIED turn (`user_permissions=None` — a device/satellite token or an unrecognized voice) is handled
-per tool: the `RAG_MANAGE` maintenance tools and the `HA_CONTROL` announce tools ALLOW it (so spoken commands keep
-working), while `internal.paperless_dedupe` (`ADMIN`, bulk archive delete) and the `device_action` frame DENY it.
+per tool: the `HA_CONTROL` tools (announce, broadcast, `device_action` through the tool hook) ALLOW it (so spoken
+commands keep working). Every `ADMIN` / `RAG_MANAGE` tool DENIES it — an unidentified person is not an administrator
+(`services/tool_gate.lacks()`): `system_health`, `reindex_documents`, `refile_to_paperless`,
+`reextract_paperless_metadata`, `paperless_dedupe`; so does the `device_action` frame. Tools that read the caller's
+own data (`list_my_memories`, `list_chunkless_documents`, an attachment without a session) refuse a
+turn without a user under auth instead of falling back to an owner; so do `list_unfiled_documents` and
+`find_duplicate_documents`. Known asymmetry: a non-admin lists only their OWN chunkless documents, while
+`reindex_documents` (`RAG_MANAGE`) still acts on all of them.
+On the paths without the agent loop (device socket, satellite, REST chat, the legacy path in the chat) the intent
+name is model output: those paths execute an intent only if it was offered to the classifier
+(`intent_registry.is_offered`: the intent registry or `mcp.*`). On `/ws/device` each turn runs with the user of the
+handshake token and that user's role permissions; under auth a turn without an active user runs no tool.
 (The former CLAUDE.md claimed "`None` allowed" for `paperless_dedupe` too; the code — `paperless_dedupe_tool.py`,
 "an unidentified turn is DENIED" — says otherwise, and the code is right.)
 
@@ -83,7 +103,15 @@ Source: `services/reminder_tool.py`
   checker will never fire).
 - Closes the #1146 gap where the chat agent had no create path and hallucinated a confirmation (the only prior caller
   was `POST /api/reminders`).
-- Routed via the `general` role.
+- Routed via the `reminders` role (with `list_reminders`, `cancel_reminder`, `phone_call`; the router sends
+  „erinnere mich …“ and „ruf mich um 7 an …“ there) and the `general` fallback (null = all).
+- **By call (#1683, part 2):** only while `TELEPHONY_OUTBOUND_ENABLED` the definition carries `by_call`
+  (`reminder_tool.with_call_option`, swapped in by `agent_tools`; dark = byte-identical text, a stray `by_call` is
+  ignored). `by_call=true` passes the same gate as `internal.phone_call` (`phone_call_tool.own_number`: auth, identified
+  turn, `telephony.call`, confirmed number) or is refused, and stores `reminders.delivery_channel="call"`. At FIRING
+  time `reminder_service._fire_by_call` re-checks that gate and rings („Hier ist Renfield. Erinnerung: …“, purpose
+  `reminder`); any doubt (flag, role, number, rate, lock, gateway) = the ordinary notification. A placed call keeps its
+  claim (never a second ring); not answered → notice „Erinnerung (Anruf nicht angenommen)“ via `call_result`.
 - Confirms the firing time in LOCAL time (`reminder_service.naive_utc_to_local`); the row stores naive UTC. Before
   #264 the confirmation printed the stored UTC, so "um 18:00" came back as "16:00" for a CEST user.
 
@@ -102,8 +130,25 @@ Source: `services/reminder_tool.py` (#264)
   the asker's OWN pending list — one ownership rule for both paths. More than one hit cancels nothing and returns
   the candidates; the agent asks which one.
 - Times are local, like the create confirmation. Both re-assert `settings.proactive_reminders_enabled` (H4).
-- Routed via the `general` role (`internal_tools: null`); the role description names listing and cancelling.
+- Routed via the `reminders` role (with `create_reminder` and `phone_call`) and the `general` fallback
+  (`internal_tools: null`).
 - Not yet: named timers ("Nudel-Timer" as a name, not a text match) — the open rest of #264.
+
+### `internal.phone_call`
+
+„Ruf mich an und sag mir …“ (#1683, Telefonie Phase 4). Rings NOW; a later time is `internal.create_reminder` with
+`by_call` (both in role `reminders`, the router sends „ruf mich an“ there; `general` sees it too as the
+fallback). Deliberately NOT in `presence`: „ruf alle zum Essen“ is one word away and this rings a real phone
+(measured with `bin/measure-router.py --cases bin/router-cases-reminders.json`). 🛑 The cases must include the BARE „ruf mich an“ / „ruf mich bitte an“ / „kannst du mich anrufen?“: #1683 measured only „ruf mich an und sag mir …“, and moving `phone_call` out of `presence` left the bare forms in `presence` 10/10 without a call (#1694; fixed by naming them in the `reminders` description and an exception in `presence`, 90–96/105 → 105/105 on both instances). Rings `users.call_number` of the injected `user_id` --
+the number is never a tool argument and is set only after a code call to it was confirmed
+(`/api/preferences/call-number`). Piper speaks „Hier ist Renfield. <message>“ (8 kHz WAV, repeated when short,
+≤ 58 s), sent as gateway command `place_call`; `call_result` other than `answered` falls back to a personal
+notification with the message. Refused: auth off, `user_id`/`user_permissions` None, no `telephony.call`
+(Admin + Familie by default), no confirmed number, over `TELEPHONY_CALL_PER_HOUR` (Redis, code calls included),
+a call of the same user still running (lock, released by its `call_result`). Code call: 6 digits, attempts counted
+atomically (5), at most 3 code calls per target number and day. The fallback notice is never spoken (`tts=False`)
+and the pending entry is deleted only after it went out.
+The gateway enforces its own limits (German targets only, fixed sender, one call at a time, per hour/day).
 
 ### `internal.forward_attachment_to_paperless`
 
@@ -111,16 +156,6 @@ Source: `services/chat_upload_tool.py`
 
 - Forwards a chat-attached file to Paperless using real server-stored bytes — prevents the LLM from handling base64
   payloads it can't actually see.
-
-### `internal.ingest_file`
-
-Source: `services/folder_ingest_tool.py`
-
-- Interactive folder-ingest: the agent points at a file `path` on a watched share.
-- Pulls the bytes through the filesystem MCP (`mcp.files.read_file`, `truncate=False` — no 128 KB cap corruption) and
-  runs them through the same `folder_ingest.ingest_document` bridge as the REST push (dedup / owner+tier / Paperless
-  filing identical — the async reconciler files it).
-- Gated by `FOLDER_INGEST_ENABLED`. See `docs/FOLDER_INGEST.md`.
 
 ### `internal.render_table` / `internal.render_list`
 
@@ -180,8 +215,8 @@ Source: `services/kb_maintenance_tool.py`
   chunks but lost them out-of-band REPAIRABLE.
 - Reports `skipped_unindexable`; `force=true` reindexes them anyway.
 - Filters unindexable in SQL so the cap applies to repairable docs (no cap-starvation).
-- **Gated on `Permission.RAG_MANAGE`** when auth is on (auth-off / `user_permissions=None` allowed; an authenticated
-  low-privilege user is refused).
+- **Gated on `Permission.RAG_MANAGE`** when auth is on (auth off allowed; an authenticated low-privilege user and an
+  unidentified turn are refused).
 - Backs "Dokumente ohne Chunks neu indexieren".
 
 ### `internal.list_chunkless_documents`
@@ -271,6 +306,42 @@ Gate: **`Permission.ADMIN`**, fail-closed: with auth on an unidentified turn (`u
 
 Backs "finde und lösche die Duplikate in Paperless" / "räum die doppelten Dokumente auf".
 
+### `internal.find_contact`
+
+Source: `services/contact_point_tool.py` (#1240, `CONTACT_POINTS_ENABLED`, dark; design `docs/design/kg-contact-points.md`).
+
+- `name`: the contact points of the entities with that exact name or alias (case-insensitive), optional `kind`
+  (`phone` / `mobile` / `fax`). `number`: reverse lookup, "whose number is this?" (normalized to E.164).
+- Read-only. Circle-filtered for the injected `user_id`, through BOTH `contact_points_circles_filter` and the entity
+  filter: a value is never more visible than its entity or its source. A `user_id` in the arguments is ignored.
+- Permission gate like the REST read: with auth on, an identified user without `kg.view` is refused
+  (`user_permissions` injected by `action_executor`); an unidentified turn (`None`) reaches public values only.
+- Role: `general` (`internal_tools: null`) carries it; `knowledge` has no agent loop (RAG path) and cannot call it.
+  While the flag is on, `AgentRouter._build_role_descriptions` appends one sentence (`CONTACT_LOOKUP_ROUTE`) to the
+  role that can run the tool (`contact_lookup_role_name`), so a phone question is routed there; flag off = the router
+  prompt byte for byte as before. Measured 2026-11-26 (`bin/measure-router.py --cases bin/router-cases-contact.json`,
+  `qwen3:8b`): phone questions to `general` 3/10 → 10/10, controls 39/60 → 57/60.
+- Registered only while the flag is on (a dark instance's agent never offers it); the handler re-checks the flag (H4).
+- Contact points never enter the general RAG context, only an answer that asks for them.
+
+### `internal.scan_document_contacts`
+
+Source: `services/contact_point_tool.py` → `services/document_contact_points.scan_documents` (#1240 stage 4).
+
+- Backs "durchsuche meine Dokumente nach Telefonnummern" / "ergänze die Kontaktdaten aus den Dokumenten" — the same
+  deterministic derivation as the ingest hook and `bin/backfill_document_contact_points.py`, over the stored chunk
+  text of the asker's OWN documents (document atom owner = injected `user_id`; auth off = all documents). Idempotent;
+  owner edits and removals survive (design §14).
+- A WRITE: with auth on it needs `kg.manage` AND an identified user — an unidentified turn (`user_permissions=None`)
+  is DENIED. Needs only `CONTACT_POINTS_ENABLED`, not the ingest flag.
+- Answers with COUNTS only (added, already known, unresolved because the name is on several entities or missing,
+  failed) — never a number, a name or a title. All documents failed = `success: false`.
+- Time budget `SCAN_TIME_BUDGET_S` (60 s): the turn waits for it, so it stops between documents and reports
+  `remaining`; idempotent, a second run finishes.
+- Routing: the same `CONTACT_LOOKUP_ROUTE` sentence names it. Measured 2026-11-26 (`qwen3:8b`, 26 cases × 3, flag
+  on): the five scan phrasings 15/15 → `general` without a pairing; with a pairing the English one went to
+  `documents` 2/3. Controls 78/78 (no pairing).
+
 ### `internal.find_duplicate_documents`
 
 Source: `services/document_dedupe_tool.py`. User-facing description: `docs/FEATURES.md`, "Duplikat-Erkennung".
@@ -330,12 +401,13 @@ Identifier pass:
 Dispatch for these tools is a special case in `services/action_executor.py` that injects dependencies the generic
 `intent.startswith("internal.")` hook path cannot provide:
 
-- `mcp_manager`, `session_id`, and the authenticated `user_id` for `knowledge_search` / `list_my_memories` / `ingest_file` /
+- `mcp_manager`, `session_id`, and the authenticated `user_id` for `knowledge_search` / `list_my_memories` /
   `ingest_status` / `reindex_documents` / `list_chunkless_documents` / `list_unfiled_documents` /
-  `refile_to_paperless` / `find_duplicate_documents` / `create_reminder`;
+  `refile_to_paperless` / `find_duplicate_documents` / `find_contact` / `create_reminder`;
 - `session_id` for `create_reminder`;
 - `user_permissions` for `reindex_documents`'s + `refile_to_paperless`'s `RAG_MANAGE` gate,
-  `list_unfiled_documents`'s owner-scope admin check, and `paperless_dedupe`'s `ADMIN` gate;
+  `list_unfiled_documents`'s owner-scope admin check, `paperless_dedupe`'s and `system_health`'s `ADMIN` gate,
+  `reextract_paperless_metadata`'s `RAG_MANAGE` gate and the `find_contact` / `scan_document_contacts` gates;
 - `mcp_manager` for `weather_widget` / `paperless_dedupe`.
 
 **Identity never comes from the parameter dict.** For every `internal.*` / `knowledge.*` intent the executor drops

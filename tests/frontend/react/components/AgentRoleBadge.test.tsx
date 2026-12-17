@@ -54,5 +54,6 @@ describe('AgentRoleBadge', () => {
     const t = (k: string) => k; // identity translator
     expect(roleLabel(t, 'totally_new_role')).toBe('totally_new_role');
     expect(roleLabel(t, 'media')).toBe('chat.roles.media');
+    expect(roleLabel(t, 'reminders')).toBe('chat.roles.reminders'); // #1683
   });
 });

@@ -116,7 +116,14 @@ class ActionExecutor:
             from services.reminder_tool import create_reminder
             return await create_reminder(
                 parameters, user_id=user_id, session_id=self.session_id,
+                user_permissions=user_permissions,
             )
+
+        # Call the asker on their OWN confirmed number (#1683). user_id + permissions
+        # are injected here; the handler fails closed on an unidentified turn.
+        if intent == "internal.phone_call":
+            from services.phone_call_tool import phone_call
+            return await phone_call(parameters, user_id=user_id, user_permissions=user_permissions)
 
         # List / cancel the asker's own pending reminders (#264). Owner-scoped on
         # the injected user_id, admins included — never on an LLM-supplied id.
@@ -161,6 +168,24 @@ class ActionExecutor:
                 user_id=user_id, user_permissions=user_permissions,
             )
 
+        # Read-only: contact points (#1240) by name or reverse by number. user_id
+        # scopes the circle filter -- never taken from the LLM's arguments;
+        # user_permissions gates it on KG_VIEW like the REST read.
+        if intent == "internal.find_contact":
+            from services.contact_point_tool import find_contact
+            return await find_contact(
+                parameters, user_id=user_id, user_permissions=user_permissions,
+            )
+
+        # Write: re-derive contact points from the asker's own documents (#1240).
+        # user_id scopes it to their documents; user_permissions gates it on
+        # KG_MANAGE (an unidentified turn is refused).
+        if intent == "internal.scan_document_contacts":
+            from services.contact_point_tool import scan_document_contacts
+            return await scan_document_contacts(
+                parameters, user_id=user_id, user_permissions=user_permissions,
+            )
+
         # KB near-duplicate detection: find documents that byte-hash dedup misses
         # (different bytes, same document) via a shared identifier. Proposes pairs
         # for owner review — never deletes. user_id scopes the scan to the caller's
@@ -172,7 +197,9 @@ class ActionExecutor:
         # Read-only: list completed docs that have no chunks, BY NAME.
         if intent == "internal.list_chunkless_documents":
             from services.kb_maintenance_tool import list_chunkless_documents
-            return await list_chunkless_documents(parameters, user_id=user_id)
+            return await list_chunkless_documents(
+                parameters, user_id=user_id, user_permissions=user_permissions
+            )
 
         # Read-only: Paperless filing status BY NAME — list unfiled/failed docs, or
         # (with a query) check whether a specific document is in Paperless.
@@ -245,19 +272,6 @@ class ActionExecutor:
                 user_id=user_id,
             )
 
-        # Platform-owned internal tool: interactive folder-ingest. The agent
-        # passes a file ``path`` on a watched share; the tool pulls the bytes
-        # through the filesystem MCP (truncate=False) and runs them through the
-        # same ingest bridge as the REST push path. mcp_manager + the
-        # authenticated user_id (the file's owner) are injected here.
-        if intent == "internal.ingest_file":
-            from services.folder_ingest_tool import ingest_file
-            return await ingest_file(
-                parameters,
-                mcp_manager=self.mcp_manager,
-                user_id=user_id,
-            )
-
         # Paperless commit (second half of the two-tool confirm flow).
         # Reads a pending-confirm row created by forward_attachment_to_paperless
         # during the cold-start window (first N uploads) and finalises the
@@ -276,7 +290,7 @@ class ActionExecutor:
         # widget from data it computed, or a weather widget from the Open-Meteo
         # MCP. Each returns data={"artifacts": [...]}, which the chat handler
         # collects from the tool result and emits. weather_widget needs the MCP
-        # manager (injected here, like ingest_file); the render tools are pure
+        # manager (injected here); the render tools are pure
         # validation.
         if intent == "internal.render_table":
             from services.widget_tools import render_table

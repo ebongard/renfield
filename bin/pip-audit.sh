@@ -22,8 +22,9 @@
 # Exits non-zero if any NON-accepted advisory is found.
 set -euo pipefail
 
-BUILD_HOST="${RENFIELD_BUILD_HOST:-evdb@192.168.1.159}"
-REGISTRY="${RENFIELD_REGISTRY:-registry.treehouse.x-idra.de/renfield}"
+# Both required: the real hosts stay out of the repo.
+REGISTRY="${RENFIELD_REGISTRY:?set RENFIELD_REGISTRY, e.g. export RENFIELD_REGISTRY=your-registry.example/renfield}"
+BUILD_HOST="${RENFIELD_BUILD_HOST:?set RENFIELD_BUILD_HOST, e.g. export RENFIELD_BUILD_HOST=user@build-box.example}"
 IMAGE="${1:-$REGISTRY/backend:latest}"
 
 # --- Accepted advisories (reviewed, no real exposure) -----------------------
