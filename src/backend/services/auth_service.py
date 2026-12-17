@@ -541,6 +541,12 @@ async def get_optional_user(
         # and optional auth.
         if exc.status_code == status.HTTP_403_FORBIDDEN and exc.detail == "password_change_required":
             raise
+        # The revocation store is down (#1797): the token is neither valid nor
+        # invalid. Downgrading to anonymous would answer 401 "authentication
+        # required" on optional-auth routes — the outage would read as "logged
+        # out" again. Pass the 503 through.
+        if exc.status_code == status.HTTP_503_SERVICE_UNAVAILABLE:
+            raise
         return None
 
 

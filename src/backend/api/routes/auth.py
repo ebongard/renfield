@@ -904,9 +904,25 @@ def _usable_sso_providers() -> list[SsoProviderEntry]:
     return entries
 
 
+async def _status_user(
+    token: str = Depends(oauth2_scheme),
+    db: AsyncSession = Depends(get_db),
+    request: Request = None,
+) -> User | None:
+    """``get_optional_user``, but an unreachable revocation store reads as
+    anonymous: ``/status`` must answer during an outage — the frontend needs
+    ``auth_enabled`` and the feature flags to render at all (#1797)."""
+    try:
+        return await get_optional_user(token, db, request)
+    except HTTPException as exc:
+        if exc.status_code == status.HTTP_503_SERVICE_UNAVAILABLE:
+            return None
+        raise
+
+
 @router.get("/status", response_model=AuthStatusResponse)
 async def get_auth_status(
-    user: User | None = Depends(get_optional_user)
+    user: User | None = Depends(_status_user)
 ):
     """
     Get authentication status and settings.

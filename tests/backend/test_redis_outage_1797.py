@@ -98,6 +98,37 @@ class TestRevocationOutageAnswers503:
             got = await get_current_user(token=tok, db=db_session, request=None)
         assert got.id == user.id
 
+    async def test_optional_auth_passes_the_503_through(self, db_session):
+        """Optional-auth routes must not downgrade an unverifiable token to
+        anonymous — they would answer 401 "authentication required"."""
+        from services.auth_service import get_optional_user
+
+        user = await _mk_user(db_session, "outage-optional")
+        tok = create_access_token({"sub": str(user.id)}, token_epoch=0)
+        with patch("services.token_blacklist.token_blacklist.is_blacklisted", new=_UNAVAILABLE):
+            with pytest.raises(HTTPException) as exc:
+                await get_optional_user(token=tok, db=db_session, request=None)
+        assert exc.value.status_code == 503
+
+    async def test_optional_auth_still_anonymous_for_a_bad_token(self, db_session):
+        """Negative control: an invalid token stays anonymous, as before."""
+        from services.auth_service import get_optional_user
+
+        assert await get_optional_user(token="not-a-jwt", db=db_session, request=None) is None
+
+    async def test_auth_status_stays_reachable_during_the_outage(self, db_session):
+        """/auth/status must answer (anonymous) — the SPA cannot render without it."""
+        from api.routes.auth import _status_user
+
+        user = await _mk_user(db_session, "outage-status")
+        tok = create_access_token({"sub": str(user.id)}, token_epoch=0)
+        with patch("services.token_blacklist.token_blacklist.is_blacklisted", new=_UNAVAILABLE):
+            assert await _status_user(token=tok, db=db_session, request=None) is None
+        with patch("services.token_blacklist.token_blacklist.is_blacklisted",
+                   new=AsyncMock(return_value=False)):
+            got = await _status_user(token=tok, db=db_session, request=None)
+        assert got.id == user.id
+
     async def test_refresh_answers_503_and_does_not_spend_the_token(self, db_session):
         """The refresh token is NOT blacklisted while the check cannot run, so the
         same token still refreshes once Redis is back."""
