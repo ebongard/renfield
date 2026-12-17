@@ -3,17 +3,16 @@
 # Supply-chain audit (#684) — run pip-audit against a BUILT backend image (what
 # actually ships), on the .159 build box.
 #
-# Posture (chosen 2026-08-24): the backend deliberately keeps >=-version ranges
-# for its PyPI deps — a rebuild floats them up to the latest fix (verified: the
-# 2026-08-24 image was already on the patched pyjwt/pillow/starlette/multipart/
-# etc.). The mutable-git-ref supply-chain hole from #684 is separately closed:
-# the renfield-mcp-* packages are pinned to immutable archive/<sha> tarballs
-# (requirements.txt). The full `pip-compile --generate-hashes` lockfile was
-# deliberately NOT adopted — it would freeze versions and forfeit the auto-
-# patching, a poor trade for a self-hosted LAN deploy with heavy ML deps.
-# THIS SCRIPT is the safety net that makes the ranges honest: it catches when a
-# build lands on a version carrying a KNOWN advisory, so the operator reviews
-# before shipping. Run it as part of every release. See docs/SECURITY.md.
+# Posture (since #1788, 2026-12): every build installs under the generated
+# src/backend/constraints.lock.txt, so a rebuild reproduces the tested set
+# instead of floating the >= ranges (the 2026-08-24 "auto-patching ranges"
+# posture cost two outages). Patches arrive through a deliberate refresh:
+# bin/refresh-backend-lock.sh runs THIS SCRIPT on the candidate image and
+# writes no lock while it reports an advisory. A NEW finding against the
+# locked set is answered by `bin/refresh-backend-lock.sh --upgrade` (or a
+# raised floor + --keep), not by waiting for the next rebuild. The
+# renfield-mcp-* packages stay pinned to immutable archive/<sha> tarballs
+# (#684). Run it as part of every release. See docs/SECURITY.md.
 #
 # Usage:
 #   bin/pip-audit.sh                 # audit the current :latest backend image
@@ -57,7 +56,8 @@ IMAGE="${1:-$REGISTRY/backend:latest}"
 #     it, no package outside accelerate/transformers imports it, and transformers
 #     4.57.6 never calls either sink. Local-vector (AV:L) and needs an attacker
 #     crafted checkpoint dir; renfield only loads docling's own model artifacts.
-#     Lift once a release containing the fix ships (it then floats in on rebuild).
+#     Lift once a release containing the fix ships (bring it in with
+#     bin/refresh-backend-lock.sh --upgrade).
 #   ecdsa 0.19.x (PYSEC-2026-1325): renfield signs+verifies JWTs with HS256
 #     (HMAC) only — auth_service.ALGORITHM = "HS256" — so the ECDSA side-channel
 #     is never exercised. ecdsa is a transitive dep of python-jose.
