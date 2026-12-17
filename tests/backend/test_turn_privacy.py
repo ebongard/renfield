@@ -553,3 +553,257 @@ class TestLogAndStateEdges:
             logger.remove(sink)
         assert turn.is_private_turn and calls == [1]
         assert any("source=classifier_error" in line for line in lines)
+
+
+# --- tester edges: every fail-closed source, cancellation, registry identity ---
+
+
+async def _private_source_of(**overrides) -> tuple[TurnContext, list[str]]:
+    lines, sink = _capture_info()
+    try:
+        turn = await _open(**overrides)
+    finally:
+        logger.remove(sink)
+    return turn, [line for line in lines if "turn marked private" in line]
+
+
+class TestFailClosedSources:
+    """Each private outcome names its own source; a normal outcome logs none."""
+
+    @pytest.mark.parametrize(
+        ("answer", "source"),
+        [
+            ("private", "classifier"),
+            (TurnPrivacy.PRIVATE, "classifier"),
+            ({"verdict": "normal"}, "classifier_malformed"),
+        ],
+    )
+    async def test_private_outcome_logs_its_source(self, flag_on, answer, source):
+        async def classifier(**_):
+            return answer
+
+        register_hook("classify_turn", classifier, local_only=True)
+        turn, marks = await _private_source_of()
+        assert turn.is_private_turn
+        assert len(marks) == 1 and f"source={source}," in marks[0]
+
+    async def test_control_normal_outcome_logs_no_private_mark(self, flag_on):
+        async def classifier(**_):
+            return "normal"
+
+        register_hook("classify_turn", classifier, local_only=True)
+        turn, marks = await _private_source_of()
+        assert turn.state is TurnPrivacy.NORMAL
+        assert marks == []
+
+    @pytest.mark.parametrize(
+        "answer",
+        [1, 0, True, False, ["normal"], "PRIVATE", "Normal", "normal ", b"normal", 0.5],
+    )
+    async def test_any_unrecognised_answer_is_private(self, flag_on, answer):
+        async def classifier(**_):
+            return answer
+
+        register_hook("classify_turn", classifier, local_only=True)
+        turn, marks = await _private_source_of()
+        assert turn.is_private_turn
+        assert "source=classifier_malformed," in marks[0]
+
+    async def test_control_exact_lowercase_answer_is_recognised(self, flag_on):
+        async def classifier(**_):
+            return "normal"
+
+        register_hook("classify_turn", classifier, local_only=True)
+        assert (await _open()).state is TurnPrivacy.NORMAL
+
+    async def test_handler_raising_timeout_error_is_an_error_not_a_timeout(
+        self, flag_on,
+    ):
+        # A TimeoutError raised INSIDE a handler is caught by
+        # run_hooks_with_errors; it must not be mistaken for the round bound.
+        async def classifier(**_):
+            raise TimeoutError("upstream slow")
+
+        register_hook("classify_turn", classifier, local_only=True)
+        turn, marks = await _private_source_of()
+        assert turn.is_private_turn
+        assert "source=classifier_error," in marks[0]
+        assert "classifier_timeout" not in marks[0]
+
+
+class TestTimeoutDiscardsPartialAnswers:
+    async def test_normal_then_hanging_classifier_is_private(self, flag_on, monkeypatch):
+        monkeypatch.setattr(turn_privacy, "CLASSIFY_TIMEOUT_SECONDS", 0.05)
+
+        async def quick_normal(**_):
+            return "normal"
+
+        async def hangs(**_):
+            await asyncio.sleep(5)
+            return "normal"
+
+        register_hook("classify_turn", quick_normal, local_only=True)
+        register_hook("classify_turn", hangs, local_only=True)
+        turn, marks = await _private_source_of()
+        # The finished "normal" answer must not survive a timed-out round.
+        assert turn.is_private_turn
+        assert "source=classifier_timeout," in marks[0]
+
+    async def test_control_normal_then_quick_classifier_is_normal(self, flag_on, monkeypatch):
+        monkeypatch.setattr(turn_privacy, "CLASSIFY_TIMEOUT_SECONDS", 0.5)
+
+        async def quick_normal(**_):
+            return "normal"
+
+        async def quick_abstain(**_):
+            await asyncio.sleep(0.01)
+            return None
+
+        register_hook("classify_turn", quick_normal, local_only=True)
+        register_hook("classify_turn", quick_abstain, local_only=True)
+        turn, marks = await _private_source_of()
+        assert turn.state is TurnPrivacy.NORMAL
+        assert marks == []
+
+
+class TestOuterCancellation:
+    async def test_cancelling_the_turn_propagates_and_is_not_a_timeout(self, flag_on):
+        started = asyncio.Event()
+
+        async def hangs(**_):
+            started.set()
+            await asyncio.sleep(5)
+
+        register_hook("classify_turn", hangs, local_only=True)
+        lines, sink = _capture_info()
+        try:
+            task = asyncio.create_task(_open())
+            await asyncio.wait_for(started.wait(), timeout=1)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        finally:
+            logger.remove(sink)
+        # A cancelled turn is not swallowed into "private by timeout".
+        assert not any("classifier_timeout" in line for line in lines)
+
+    async def test_control_bound_expiry_is_converted_not_propagated(
+        self, flag_on, monkeypatch,
+    ):
+        monkeypatch.setattr(turn_privacy, "CLASSIFY_TIMEOUT_SECONDS", 0.01)
+
+        async def hangs(**_):
+            await asyncio.sleep(5)
+
+        register_hook("classify_turn", hangs, local_only=True)
+        turn = await _open()  # returns instead of raising
+        assert turn.is_private_turn
+
+
+class TestFlagOffTouchesNoHookMachinery:
+    async def test_flag_off_never_enters_the_hook_runner(self, flag_off, monkeypatch):
+        calls = []
+
+        async def runner(*args, **kwargs):
+            calls.append((args, kwargs))
+            return [], []
+
+        monkeypatch.setattr(turn_privacy, "run_hooks_with_errors", runner)
+        turn = await _open()
+        assert calls == []
+        assert turn.state is TurnPrivacy.UNKNOWN
+
+    async def test_control_flag_on_enters_the_hook_runner_once(self, flag_on, monkeypatch):
+        calls = []
+
+        async def runner(*args, **kwargs):
+            calls.append((args, kwargs))
+            return [], []
+
+        monkeypatch.setattr(turn_privacy, "run_hooks_with_errors", runner)
+        turn = await _open(message="invented text")
+        assert len(calls) == 1
+        assert calls[0][0] == ("classify_turn",)
+        assert calls[0][1]["message"] == "invented text"
+        assert turn.state is TurnPrivacy.UNKNOWN
+
+    def test_setting_defaults_to_off(self):
+        from utils.config import Settings
+
+        assert Settings.model_fields["turn_privacy_enabled"].default is False
+
+    def test_control_env_switches_it_on(self, monkeypatch):
+        from utils.config import Settings
+
+        monkeypatch.setenv("TURN_PRIVACY_ENABLED", "true")
+        assert Settings().turn_privacy_enabled is True
+        monkeypatch.setenv("TURN_PRIVACY_ENABLED", "false")
+        assert Settings().turn_privacy_enabled is False
+
+
+class TestLocalOnlyIdentity:
+    def test_stale_mark_under_a_reused_id_is_not_trusted(self):
+        async def registered(**_):
+            return None
+
+        async def other(**_):
+            return None
+
+        register_hook("retrieve_context", registered)
+        # Simulate id reuse: a mark under the same key that points at a
+        # DIFFERENT function object must not vouch for the registered one.
+        hooks._hook_local_only[("retrieve_context", id(registered))] = other
+        assert not is_local_only("retrieve_context", registered)
+
+    def test_control_mark_pointing_at_the_function_itself_is_trusted(self):
+        async def registered(**_):
+            return None
+
+        register_hook("retrieve_context", registered)
+        hooks._hook_local_only[("retrieve_context", id(registered))] = registered
+        assert is_local_only("retrieve_context", registered)
+
+    def test_query_for_an_event_without_handlers_is_false_and_side_effect_free(self):
+        assert not is_local_only("post_message", _noop)
+        assert not is_local_only("no_such_event", _noop)
+        assert "post_message" not in hooks._hooks
+        assert "no_such_event" not in hooks._hooks
+
+    def test_duplicate_registration_last_unmarked_drops_the_mark(self):
+        register_hook("retrieve_context", _noop, local_only=True)
+        register_hook("retrieve_context", _noop)
+        # Fail-closed: the latest registration said "not local".
+        assert not is_local_only("retrieve_context", _noop)
+
+    def test_control_duplicate_registration_last_marked_keeps_the_mark(self):
+        register_hook("retrieve_context", _noop)
+        register_hook("retrieve_context", _noop, local_only=True)
+        assert is_local_only("retrieve_context", _noop)
+
+    def test_priority_and_mark_coexist(self):
+        async def late(**_):
+            return None
+
+        async def early(**_):
+            return None
+
+        register_hook("classify_turn", late, priority=10, local_only=True)
+        register_hook("classify_turn", early, local_only=True)
+        assert hooks.get_hook_handlers("classify_turn") == [early, late]
+        assert is_local_only("classify_turn", late)
+        assert is_local_only("classify_turn", early)
+
+    def test_refused_registration_leaves_no_mark_or_priority(self):
+        with pytest.raises(ValueError):
+            register_hook("tool_policy", _noop, priority=7)
+        assert ("tool_policy", id(_noop)) not in hooks._hook_priorities
+        assert ("tool_policy", id(_noop)) not in hooks._hook_local_only
+        assert not hooks.has_hook("tool_policy")
+
+    @pytest.mark.parametrize("event", ["classify_turn", "tool_policy"])
+    def test_dedicated_path_is_no_bypass_of_the_local_only_rule(self, event):
+        # _register_dedicated_hook skips register_hook's checks; it must
+        # refuse every event that has no dedicated registration.
+        with pytest.raises(ValueError, match="no dedicated registration"):
+            _register_dedicated_hook(event, _noop)
+        assert not hooks.is_hook_registered(event, _noop)

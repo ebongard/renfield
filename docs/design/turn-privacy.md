@@ -100,7 +100,11 @@ kurzer Code, nie Inhalt.
 ## 7. Tests
 
 `tests/backend/test_turn_privacy.py`: Übergänge, Schalter, Klassifizierung, Registrierungsregel,
-`clear_hooks`, Zeitgrenze, Protokollhygiene — jede Verhaltensprüfung mit Gegenprobe. Von Hand geprüfte
-Mutationen (nicht eingecheckt): Registrierungsregel entfernt, `wait_for` ohne Grenze, Markierungen beim
-`clear_hooks` nicht geleert, eigener Registrierungsweg mit Markierung, Kanal roh protokolliert — jede lässt
-mindestens einen Test scheitern.
+`clear_hooks`, Zeitgrenze, Protokollhygiene, die Quelle jedes privaten Ausgangs, ein Abbruch der Runde von
+außen (wird weitergereicht, nicht zu „privat durch Zeitgrenze"), die Identitätsprüfung der Markierung —
+jede Verhaltensprüfung mit Gegenprobe. Von Hand geprüfte Mutationen (nicht eingecheckt):
+Registrierungsregel entfernt, `wait_for` ohne Grenze, Markierungen beim `clear_hooks` nicht geleert,
+eigener Registrierungsweg mit Markierung, Kanal roh protokolliert, Identitätsprüfung durch reine
+Schlüsselprüfung ersetzt, `CancelledError` mit abgefangen, Markierung bei erneuter Registrierung nicht
+entfernt — jede lässt mindestens einen Test scheitern. Abdeckung: `services/turn_privacy.py` und
+`utils/hooks.py` je 100 %.
