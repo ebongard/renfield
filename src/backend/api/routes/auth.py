@@ -507,15 +507,17 @@ async def refresh_token(
     # blacklist it now so it can never be replayed. NB: decode_token() only
     # validates signature/exp and does NOT consult the blacklist (that check lives
     # in get_current_user, for access tokens), so /refresh must do it explicitly.
-    # is_blacklisted() fails CLOSED — a Redis outage rejects refresh (re-login)
-    # rather than silently honoring a possibly-revoked token. Without this a
+    # The check fails CLOSED — a Redis outage rejects the refresh with 503 (try
+    # again, session kept; #1797) rather than silently honoring a possibly-revoked
+    # token. Without this a
     # stolen refresh token stayed valid its full 30-day life, revocable only by
     # rotating SECRET_KEY.
     old_jti = payload.get("jti")
     old_exp = payload.get("exp")
     if old_jti:
+        from services.auth_service import revocation_status_or_503
         from services.token_blacklist import token_blacklist
-        if await token_blacklist.is_blacklisted(old_jti):
+        if await revocation_status_or_503(token_blacklist, old_jti):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Refresh token already used or revoked",

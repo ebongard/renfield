@@ -95,7 +95,7 @@ async def verify_token(
     # without dragging the auth + Redis + DB stack into scope.
     from services.auth_service import decode_token, get_user_by_id
     from services.database import AsyncSessionLocal
-    from services.token_blacklist import token_blacklist
+    from services.token_blacklist import RevocationCheckUnavailable, token_blacklist
 
     payload = decode_token(request.token)
     if not payload or payload.get("type") != "access":
@@ -108,8 +108,18 @@ async def verify_token(
         raise _unauthorized()
 
     jti = payload.get("jti")
-    if jti and await token_blacklist.is_blacklisted(jti):
-        raise _unauthorized()
+    if jti:
+        try:
+            revoked = await token_blacklist.is_blacklisted(jti)
+        except RevocationCheckUnavailable:
+            # Store down → 503: still a rejection for the voice-server (it accepts
+            # only 200), but not a 401 that reads as "token revoked" (#1797).
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="revocation check unavailable",
+            ) from None
+        if revoked:
+            raise _unauthorized()
 
     sub = payload.get("sub")
     if not sub:

@@ -3227,12 +3227,20 @@ API_RATE_LIMIT_INGEST=1200/minute     # folder-/email-ingest PUSH-Routen (token-
 
 # Storage-Backend des Rate-Limiters (slowapi/limits-URI)
 API_RATE_LIMIT_STORAGE_URI=memory://  # per-Pod; für per-Cluster: ${REDIS_URL}
+API_RATE_LIMIT_STORAGE_TIMEOUT_SECONDS=0.5  # Socket-Zeitgrenze einer Redis-Ablage (Verbinden + Lesen)
 ```
 
 **`API_RATE_LIMIT_STORAGE_URI`** (Default `memory://`): Zähler sind standardmäßig
 pro Pod. Ein Multi-Replica-Deployment zählt zu niedrig (jeder Pod limitiert
 eigenständig) — auf die Redis-URL setzen (z. B. `redis://redis:6379`) für
 geteiltes **per-Cluster**-Limiting, sobald mehr als ein Backend-Pod läuft.
+
+**Redis-Ausfall (#1797):** Ist die Redis-Ablage nicht erreichbar, zählt der
+Limiter pro Pod im Speicher weiter und prüft Redis mit wachsendem Abstand erneut;
+eine Anfrage endet dabei nie in einer 500. slowapi prüft die Limits synchron auf
+der Event-Loop — **`API_RATE_LIMIT_STORAGE_TIMEOUT_SECONDS`** (Default `0.5`)
+begrenzt, wie lange eine solche Prüfung alle Anfragen anhält. Gilt nur für eine
+Redis-URI.
 
 ### Account Lockout (Login)
 

@@ -198,16 +198,27 @@ describe('AuthContext: a session that ends without a logout releases Web Push', 
     await waitFor(() => expect(browser.subscription).toBeNull());
   });
 
-  it('/auth/me fails for another reason and the session is dropped: the same', async () => {
+  it('/auth/me refuses for another reason (403) and the session is dropped: the same', async () => {
     const browser = subscribed();
     localStorage.setItem(ACCESS_TOKEN_KEY, 'token');
-    backend({ me: 500 });
+    backend({ me: 403 });
 
     const { result } = await mounted();
 
     expect(localStorage.getItem(ACCESS_TOKEN_KEY)).toBeNull();
     expect(result.current.isAuthenticated).toBe(false);
     await waitFor(() => expect(browser.subscription).toBeNull());
+  });
+
+  it('/auth/me fails with a server error (outage, #1797): session and subscription stay', async () => {
+    const browser = subscribed();
+    localStorage.setItem(ACCESS_TOKEN_KEY, 'token');
+    backend({ me: 500 });
+
+    await mounted();
+
+    expect(localStorage.getItem(ACCESS_TOKEN_KEY)).toBe('token');
+    expect(browser.subscription).not.toBeNull();
   });
 
   it('the token is simply gone (cleared elsewhere): the same', async () => {

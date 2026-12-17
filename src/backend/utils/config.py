@@ -1953,6 +1953,11 @@ class Settings(BaseSettings):
     # limit holds across replicas — required once the multi-user clone runs >1
     # backend pod (#693). limits accepts "redis://host:port/db".
     api_rate_limit_storage_uri: str = "memory://"
+    # Socket timeout (connect + read) for a Redis limiter storage. slowapi checks
+    # limits SYNCHRONOUSLY on the event loop, so this bounds how long one check can
+    # stall every request when Redis is unreachable; after the first failure the
+    # limiter counts in memory per pod until Redis answers again (#1797).
+    api_rate_limit_storage_timeout_seconds: float = Field(default=0.5, gt=0)
 
     # Account lockout — throttle credential-stuffing beyond the per-IP rate
     # limit by locking a USERNAME after repeated failures (#693). Keyed on the

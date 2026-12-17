@@ -345,12 +345,22 @@ async def authenticate_websocket(
         # Revoked (logged-out) token must not open a WS either (audit review):
         # logout blacklists the jti, and get_current_user rejects it on REST — the
         # WS surface must match, else a "logged-out" session keeps a live socket.
-        # is_blacklisted fails CLOSED (rejects on Redis outage), same as REST.
+        # An unreachable revocation store rejects too (fail CLOSED, like REST's
+        # 503); the client reconnects once the store is back (#1797).
+        from services.token_blacklist import RevocationCheckUnavailable
         from services.token_blacklist import token_blacklist as _blacklist
         _jti = payload.get("jti")
-        if _jti and await _blacklist.is_blacklisted(_jti):
-            logger.debug(f"WebSocket JWT auth: user_id={user_id_int} token revoked — rejecting")
-            return None
+        if _jti:
+            try:
+                revoked = await _blacklist.is_blacklisted(_jti)
+            except RevocationCheckUnavailable:
+                logger.warning(
+                    f"WebSocket JWT auth: user_id={user_id_int} revocation store unreachable — rejecting"
+                )
+                return None
+            if revoked:
+                logger.debug(f"WebSocket JWT auth: user_id={user_id_int} token revoked — rejecting")
+                return None
         # Session-revocation epoch (security audit H3/H4): a token minted before
         # the user's token_epoch was bumped (password change) can't (re)connect.
         if int(payload.get("epoch", 0) or 0) < int(getattr(user, "token_epoch", 0) or 0):

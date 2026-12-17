@@ -94,6 +94,9 @@ and to the provider. A provider never invents a `state`; it only builds the URL 
   (all five auth deps). Keep the dual read: the Bearer path and the voice-server (`internal_auth.verify`) rely on it.
 - Issuers: `_set_auth_cookies` on login/refresh/change-password/sso-exchange, `_clear_auth_cookies` on logout; the JSON
   body stays. Refresh dual-reads (cookie → body). Rotation/reuse-detection/blacklist/`token_epoch` key on the JWT.
+- 🛑 Revocation store down = **503, never 401** (#1797): `is_blacklisted` RAISES `RevocationCheckUnavailable` (never returns
+  True/False on an error); a new caller rejects (fail closed) via `revocation_status_or_503`. The SPA drops a session only
+  on 401/403/other 4xx (`isTransientAuthFailure`) — a 401 on an outage logged every user out.
 - `CSRFMiddleware` (`main.py`, inner of CORS): `X-CSRF-Token` == the `renfield_csrf` cookie, constant-time, enforced
   **ONLY on cookie-authed mutating requests**. A Bearer request (no auth cookie) is structurally immune → exempt; that
   covers first login, the refresh bootstrap and `/api/internal/*` (exempt by prefix).
