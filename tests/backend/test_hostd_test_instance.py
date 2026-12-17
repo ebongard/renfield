@@ -235,6 +235,44 @@ def test_failed_write_keeps_the_old_file_and_removes_the_temp(render, tmp_path, 
     assert target.read_text() == "NEW=1\n"
 
 
+def test_failed_rename_removes_the_temp_and_closes_the_fd_once(render, tmp_path, monkeypatch):
+    """A failure AFTER the fd is closed (the rename) must not close it a second time.
+
+    A second close would hit whatever file reused that descriptor number meanwhile.
+    """
+    target = tmp_path / "secrets.env"
+    render.write(str(target), "OLD=1\n", mode=0o600)
+
+    closed = []
+    real_close = os.close
+
+    def close_spy(fd):
+        closed.append(fd)
+        return real_close(fd)
+
+    def no_rename(src, dst):
+        raise OSError("rename refused")
+
+    monkeypatch.setattr(os, "close", close_spy)
+    monkeypatch.setattr(os, "replace", no_rename)
+    with pytest.raises(OSError, match="rename refused"):
+        render.write(str(target), "NEW=1\n", mode=0o600)
+    monkeypatch.undo()
+
+    assert len(closed) == 1, f"temp fd closed {len(closed)} times"
+    assert target.read_text() == "OLD=1\n"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["secrets.env"]
+    # Negative control: the spy sees a double close when one happens.
+    closed.clear()
+    monkeypatch.setattr(os, "close", close_spy)
+    fd = os.open(target, os.O_RDONLY)
+    os.close(fd)
+    with pytest.raises(OSError):
+        os.close(fd)
+    monkeypatch.undo()
+    assert closed == [fd, fd]
+
+
 def test_secrets_differ_between_two_installs(render, fake_repo, tmp_path):
     runs = [tmp_path / "a", tmp_path / "b"]
     for run in runs:
