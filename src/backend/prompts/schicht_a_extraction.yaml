@@ -18,9 +18,12 @@
 # plus extra keys on the reading (meter, reading_date, unit, role, medium,
 # reading) — the mapping folds them into `normalized_value`, see
 # services/meter_facts.py. The block is conditional on the document stating a
-# meter. The answer also states `document_language` (the language of the
-# DOCUMENT, not of this prompt): it decides how an ambiguous printed number
-# such as 12.345 is read.
+# meter. Consumption stays an ordinary fact under the label convention
+# verbrauch_<medium>, with _alt / _neu per meter on a meter exchange and _gesamt
+# for a printed total (never the compound gesamtverbrauch, which the model
+# misspelled as gesamterbrauch in 4 of 4 fixture reps). The answer also states
+# `document_language` (the language of the DOCUMENT, not of this prompt): it
+# decides how an ambiguous printed number such as 12.345 is read.
 #
 # A text longer than one window (12,000 characters) is sent in several
 # overlapping windows, one call each — the prompt is the same for every window.
@@ -84,6 +87,7 @@ de:
     - Genau diese Labels: "zaehlerstand" fuer JEDEN Stand, auch Anfangs- und Endstand — KEINE
       Varianten wie zaehlerstand_neu, zaehlerstand_start; "zaehlernummer" auch bei altem/neuem
       Zaehler und jedem Medium. Ein Fakt je Zaehler, ein Fakt je Stand.
+    - Verbrauch: "kind" verbrauch_<medium> (strom|gas|wasser|waerme); beim Zaehlerwechsel je Zaehler verbrauch_<medium>_alt und verbrauch_<medium>_neu, eine gedruckte Summe als verbrauch_<medium>_gesamt; die Staende bleiben "zaehlerstand" mit "meter".
 
     Sprache des Dokuments:
     - Gib im JSON-Objekt zusaetzlich "document_language" an: die Sprache des
@@ -163,6 +167,7 @@ en:
     - Exactly these labels: "zaehlerstand" for EVERY reading, also the start and the end reading —
       NO variants such as zaehlerstand_neu, zaehlerstand_start; "zaehlernummer" also for an old/new
       meter and every medium. One fact per meter, one fact per reading.
+    - Consumption: "kind" verbrauch_<medium> (strom|gas|wasser|waerme); on a meter exchange one per meter as verbrauch_<medium>_alt and verbrauch_<medium>_neu, a printed total as verbrauch_<medium>_gesamt; the readings stay "zaehlerstand" with "meter".
 
     Language of the document:
     - Also state "document_language" in the JSON object: the language of the

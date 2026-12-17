@@ -21,7 +21,8 @@ merge), reads the result with the real `parse_meter_facts`, and prints
     lang        the document language the model stated (expected in brackets)
     calls       model calls of the run (= windows) and their total seconds
     keep        NON-meter fact families found / expected (the fixture's `keep`:
-                consumption per medium, unit and base price where printed,
+                consumption per medium and per meter on a meter exchange,
+                unit and base price where printed,
                 total amount, date, issuer), and in brackets how many the OLD
                 prompt found in its run -- what the meter block must not cost
 

@@ -304,11 +304,13 @@
       "id": "zaehlerwechsel",
       "keep": [
         {"family": "consumption total", "label": ["verbrauch", "used", "usage", "consumption"], "value": ["5.360,8"]},
+        {"family": "consumption old meter", "label": ["verbrauch", "used", "usage", "consumption"], "value": ["2.720,5"]},
+        {"family": "consumption new meter", "label": ["verbrauch", "used", "usage", "consumption"], "value": ["2.640,3"]},
         {"family": "total amount", "label": ["betrag", "kosten", "summe", "total", "charges"], "value": ["1.930,22"]},
         {"family": "invoice date", "label": ["datum", "date", "vom", "erstellt"], "value": ["20.01.2025", "2025-01-20"]},
         {"family": "issuer", "label": [], "value": ["Stadtwerke Beispielstadt"]}
       ],
-      "about": "Meter exchange within the period: old and new number, four readings, the new one starts at 0,0",
+      "about": "Meter exchange within the period: old and new number, four readings, the new one starts at 0,0, consumption per meter and the printed total",
       "prompt_lang": "de",
       "expect": {
         "document_language": "de",
