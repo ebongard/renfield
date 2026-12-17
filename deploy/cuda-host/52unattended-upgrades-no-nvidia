@@ -1,0 +1,15 @@
+// Keep the NVIDIA driver out of unattended-upgrades on cuda.local.
+//
+// An unattended upgrade replaces the userspace libraries but leaves the old
+// kernel module loaded until the next reboot. From then on every NEW GPU
+// container fails ("Driver/library version mismatch"); only the already
+// running llama-server keeps working. One stop or crash and the LLM for both
+// instances stays down until a reboot (2026-12-04, 580.178 -> 580.196).
+//
+// Upgrade the driver by hand, together with a planned reboot (README).
+// Install: /etc/apt/apt.conf.d/52unattended-upgrades-no-nvidia
+Unattended-Upgrade::Package-Blacklist {
+    "nvidia-";
+    "libnvidia-";
+    "xserver-xorg-video-nvidia-";
+};
