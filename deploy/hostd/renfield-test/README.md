@@ -28,7 +28,10 @@ project, never the household VM.
 so the test instance runs the production settings. `overrides.env` (committed) makes it
 the test instance; `secrets.env` (generated on the box) carries the secrets. Compose reads
 them in that order; the later file wins. Change a setting for the test box ONLY in
-`overrides.env` — `base.env` is overwritten on every render.
+`overrides.env` — `base.env` is overwritten on every render. Values are written unquoted,
+so `render.py` refuses (and names the key of) any ConfigMap value that Compose's
+`env_file` parser would change: a `$`, a newline, a whitespace-preceded `#` (inline
+comment), leading or trailing whitespace, or a leading quote or backslash.
 
 **Adding a production flag:** every new `*_ENABLED` key in `k8s/configmap.yaml` lands on the
 test box too. `tests/backend/test_hostd_test_instance.py` fails until it is classified —

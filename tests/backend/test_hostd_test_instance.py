@@ -134,8 +134,14 @@ def test_render_into_a_fresh_directory_creates_config(render, fake_repo, tmp_pat
     assert (run / "config" / "mcp_servers.yaml").is_file()
 
 
-@pytest.mark.parametrize("bad", ["a$b", "line1\nline2"])
-def test_value_with_dollar_or_newline_is_refused(render, fake_repo, tmp_path, bad):
+@pytest.mark.parametrize("bad", [
+    "a$b", "line1\nline2", "a\rb",
+    "foo #bar", "foo\t#bar",           # inline comment: Compose strips from ' #'
+    " lead", "trail ", "\ttab",        # surrounding whitespace is trimmed
+    '"quoted"', "'single'", "`tick`",  # quotes are removed / double quotes unescaped
+    "\\back",
+])
+def test_value_env_file_would_change_is_refused(render, fake_repo, tmp_path, bad):
     cm = fake_repo / "k8s" / "configmap.yaml"
     cm.write_text(yaml.safe_dump_all([_configmap_doc("renfield-env", {"SOME_PATTERN": bad})]))
     with pytest.raises(SystemExit) as exc:
@@ -147,6 +153,24 @@ def test_value_with_dollar_or_newline_is_refused(render, fake_repo, tmp_path, ba
     _place_kg_scopes(run)
     render.main(_init_args(fake_repo, run))
     assert "SOME_PATTERN=ab" in (run / "base.env").read_text()
+
+
+@pytest.mark.parametrize("good", [
+    "foo#bar",                    # '#' without whitespace before it is not a comment
+    "http://h:1/p#frag",
+    "a b",                        # inner whitespace survives
+    "it's", 'say "hi"', "a\\b",   # quote / backslash not in front stays literal
+    "",
+])
+def test_value_env_file_carries_unchanged_is_rendered(render, fake_repo, tmp_path, good):
+    """Negative control for the refusal above: near-miss values must still render verbatim."""
+    (fake_repo / "k8s" / "configmap.yaml").write_text(
+        yaml.safe_dump_all([_configmap_doc("renfield-env", {"SOME_PATTERN": good})]))
+    run = tmp_path / "run"
+    _place_kg_scopes(run)
+    render.main(_init_args(fake_repo, run))
+    assert f"SOME_PATTERN={good}\n" in (run / "base.env").read_text()
+    assert render.env_file_problem(good) is None
 
 
 def test_init_writes_secrets_0600_and_refuses_to_overwrite(render, fake_repo, tmp_path):
@@ -329,7 +353,8 @@ def test_render_as_a_script_reads_sys_argv(fake_repo, tmp_path, monkeypatch, cap
 
 
 def test_render_runs_against_the_real_repo(render, tmp_path, capsys):
-    """A '$' or multi-line value landing in the prod ConfigMap fails here, not on the box."""
+    """A prod ConfigMap value env_file would alter ('$', newline, ' #', surrounding
+    whitespace, leading quote) fails here, not on the box."""
     run = tmp_path / "run"
     _place_kg_scopes(run)
     render.main(_init_args(ROOT, run))
