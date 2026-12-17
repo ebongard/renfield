@@ -15,7 +15,11 @@
 #      stack's network, with exactly the environment compose gave the dev
 #      container (its env MINUS the env of its image: DATABASE_URL, REDIS_URL,
 #      secrets -- never PATH/PYTHON_* of the old image). The dev container
-#      itself is only inspected, never touched.
+#      itself is only inspected, never touched. Of its mounts it gets exactly
+#      the secret files (/run/secrets/*: SECRET_KEY & co., read by the
+#      settings) and the model caches (Hugging Face, whisper, piper), all
+#      READ-ONLY -- never --volumes-from, which would also lay the box
+#      checkout over /app and the dev /tests over the tree under test.
 #   2. lock parity of the image against the TREE's constraints.lock.txt. Drift
 #      -> exit 3 (unless allow_drift=1: the lock refresh tests a new set).
 #   3. installs requirements-test.txt constrained by the image's OWN set, then
@@ -89,8 +93,23 @@ if [[ -z "$network" ]]; then
   echo "ERROR: $DEV_CONTAINER is on no network." >&2
   exit 2
 fi
+# The secret files and model caches of the dev container, read-only. One
+# "type|name|source|destination" line per mount; anything else is ignored.
+MODEL_CACHES=" /root/.cache/huggingface /root/.cache/whisper /root/.local/share/piper "
+mount_args=()
+while IFS='|' read -r m_type m_name m_source m_dest; do
+  [[ -n "$m_dest" ]] || continue
+  case "$m_dest" in
+    /run/secrets/*) ;;
+    *) [[ "$MODEL_CACHES" == *" $m_dest "* ]] || continue ;;
+  esac
+  if [[ "$m_type" == volume ]]; then m_from="$m_name"; else m_from="$m_source"; fi
+  [[ -n "$m_from" ]] && mount_args+=(-v "$m_from:$m_dest:ro")
+done < <(docker inspect --format '{{range .Mounts}}{{.Type}}|{{.Name}}|{{.Source}}|{{.Destination}}{{println}}{{end}}' "$DEV_CONTAINER")
+
 echo "image:    $IMAGE"
 echo "network:  $network   env: $(wc -l < "$ENV_FILE" | tr -d ' ') variables from $DEV_CONTAINER (not shown)"
+echo "mounts:   $(( ${#mount_args[@]} / 2 )) read-only (secret files + model caches of $DEV_CONTAINER)"
 echo "database: renfield_test_$SUFFIX${WORKERS:+ (x$WORKERS workers)}"
 
 # --- 2. lock parity: is this the set the tree's lock describes? ---------------
@@ -132,6 +151,7 @@ exec sh /work/bin/run-backend-tests.sh /work "$@"'
 run_args=(--rm --name "$NAME" --network "$network" --env-file "$ENV_FILE"
   -e PYTHONDONTWRITEBYTECODE=1 -e "RENFIELD_TEST_DB_SUFFIX=$SUFFIX")
 [[ -n "$WORKERS" ]] && run_args+=(-e "RENFIELD_TEST_WORKERS=$WORKERS")
+[[ ${#mount_args[@]} -gt 0 ]] && run_args+=("${mount_args[@]}")
 run_args+=(-v "$WORK:/work" --entrypoint sh "$IMAGE" -c "$inner" sh "$@")
 
 # In the background + wait: a signal then reaches the trap at once, and the

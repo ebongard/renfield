@@ -181,6 +181,19 @@ case "$*" in
     exit 0 ;;
   "image inspect --format {{range .Config.Env}}"*)
     printf 'PATH=/old/bin\nPYTHON_VERSION=3.11.1\nLANG=C.UTF-8\n'; exit 0 ;;
+  "inspect --format {{range .Mounts}}"*)
+    # The dev container's mounts: secrets and caches must come through,
+    # the box checkout, the dev tests and the data volumes must not.
+    printf '%s\n' \
+      "bind||/opt/box/secrets/secret_key|/run/secrets/secret_key" \
+      "bind||/opt/box/secrets/postgres_password|/run/secrets/postgres_password" \
+      "volume|box_huggingface_cache|/var/lib/docker/volumes/box_huggingface_cache/_data|/root/.cache/huggingface" \
+      "volume|box_whisper_models|/var/lib/docker/volumes/box_whisper_models/_data|/root/.cache/whisper" \
+      "bind||/opt/box/src/backend|/app" \
+      "bind||/opt/box/tests|/tests" \
+      "volume|box_rag_uploads|/var/lib/docker/volumes/box_rag_uploads/_data|/app/data/uploads" \
+      "bind||/opt/box/config/mcp_servers.yaml|/app/config/mcp_servers.yaml"
+    exit 0 ;;
   "inspect --format {{range \$k, \$v := .NetworkSettings.Networks}}"*)
     echo "renfield_renfield-network"; exit 0 ;;
   *"dependency_lock.py check /work/src/backend/constraints.lock.txt"*)
@@ -325,3 +338,25 @@ def test_a_bad_suffix_is_refused_on_the_box_too(box):
     proc, calls, _ = box(suffix="x_prod")
     assert proc.returncode == 2
     assert calls == []
+
+
+def test_exactly_the_secret_files_and_model_caches_come_through_read_only(box):
+    proc, calls, _ = box()
+    assert proc.returncode == 0, proc.stderr
+    run = _suite_call(calls)
+    for mount in ("-v /opt/box/secrets/secret_key:/run/secrets/secret_key:ro",
+                  "-v /opt/box/secrets/postgres_password:/run/secrets/postgres_password:ro",
+                  "-v box_huggingface_cache:/root/.cache/huggingface:ro",
+                  "-v box_whisper_models:/root/.cache/whisper:ro"):
+        assert mount in run, mount
+    assert "mounts:   4 read-only" in proc.stdout
+
+
+def test_the_box_checkout_dev_tests_and_data_volumes_stay_out(box):
+    """Negative control of the test above: the same mount list also carries
+    what --volumes-from would bring -- none of it may reach the container."""
+    proc, calls, _ = box()
+    assert proc.returncode == 0, proc.stderr
+    run = _suite_call(calls)
+    for forbidden in ("/opt/box/src/backend", "/opt/box/tests", "box_rag_uploads", "mcp_servers.yaml", ":/app "):
+        assert forbidden not in run, forbidden

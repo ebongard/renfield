@@ -285,4 +285,13 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    # A process of its own: give it the sink that prints no variable values,
+    # like every entry point. Optional -- the module logs nothing itself, and
+    # an image (or a bare interpreter) without the sink runs it unchanged.
+    try:
+        from utils.log_safety import install_log_sink
+
+        install_log_sink("WARNING")
+    except ImportError:
+        pass
     sys.exit(main())
