@@ -7,9 +7,9 @@ nichts schaltet von selbst. Host D wird regelmäßig ausgeschaltet; umgeschaltet
 
 ## Was wohin geht
 
-| Teil | Ausfall von | Schlüssel in `renfield-env` | Ziel auf Host D (`gpu-ct`, 192.168.1.137) |
+| Teil | Ausfall von | Schlüssel in `renfield-env` | Ziel auf Host D (`gpu-ct`, 192.0.2.137) |
 |---|---|---|---|
-| `llm` | 5090 (`cuda.local:8081`): Chat, Agent, Gedächtnis, Vision | `LLM_OPENAI_BASE_URL`, `OLLAMA_VISION_URL` | `llama-server` auf der V100, `:8081/v1` |
+| `llm` | 5090 (`gpu-server.local:8081`): Chat, Agent, Gedächtnis, Vision | `LLM_OPENAI_BASE_URL`, `OLLAMA_VISION_URL` | `llama-server` auf der V100, `:8081/v1` |
 | `ollama` | 5070 Ti (Cluster-Ollama): Intent, Router, Embeddings, Chat-Fallback | `OLLAMA_URL`, `OLLAMA_EMBED_URL`, `AGENT_ROUTER_URL`, `LLM_OPENAI_EMBED_BASE_URL` | Ollama 0.30.8 auf der 4060 Ti, `:11434` |
 | `voice` | 5060 Ti (voice-server): STT, TTS, Sprecher, Meetings | `VOICE_SERVER_URL` | voice-server auf der 4060 Ti, `:8091` (anonym) |
 
@@ -25,10 +25,12 @@ leer: xidra hat Voice aus, und der Fallback schaltet es dort nicht ein.
    Host-D-Zeilen müssen `OK` zeigen.
 3. **Umschalten, nur den ausgefallenen Teil:**
    `bin/gpu-failover.sh to-hostd llm` (oder `ollama`, `voice`, `all`; `--instance household|xidra|both`,
-   Vorgabe `both`; `--dry-run` zeigt nur an). Ist ein Endpunkt auf Host D nicht gesund, ändert
-   das Skript **nichts**. Sonst setzt es die Schlüssel, markiert die ConfigMap
+   Vorgabe `both`; `--dry-run` zeigt nur an). Ist ein Endpunkt auf Host D nicht gesund oder
+   findet das Skript in einer Instanz kein Backend-/Worker-Deployment (falscher Kontext, fehlende
+   Rechte), ändert es **nichts**, in keiner Instanz: geprüft wird alles, bevor die erste umschaltet.
+   Sonst setzt es die Schlüssel, markiert die ConfigMap
    (`renfield.io/gpu-failover`) und startet Backend und Worker neu. Der Init-Container wartet
-   dabei bis zu 30 s auf `cuda.local` (`WAIT_CUDA_MAX_SECONDS`) und läuft dann weiter.
+   dabei bis zu 30 s auf `gpu-server.local` (`WAIT_CUDA_MAX_SECONDS`) und läuft dann weiter.
 4. **Zurück, sobald die Produktion wieder gesund ist:** `bin/gpu-failover.sh to-prod <teil>`. Das
    Skript setzt die Werte **aus git** zurück und verweigert das, solange der Produktionsendpunkt
    nicht antwortet (`--force` überstimmt). Danach muss `status` „GPU keys = git" zeigen; die
@@ -44,7 +46,7 @@ Deshalb während des Fallbacks nicht deployen, oder danach `to-hostd` erneut aus
 
 `bin/gpu-failover.sh status` zuerst. Zeigt eine Instanz „DIFFERS FROM GIT“, läuft ein Fallback:
 dann `to-prod`, sonst verliert die Produktion mit dem Ausschalten ihre GPU-Schicht. Danach
-`ssh root@192.168.1.49 poweroff` (Proxmox fährt beide Container sauber herunter). Host-Seite
+`ssh root@192.0.2.49 poweroff` (Proxmox fährt beide Container sauber herunter). Host-Seite
 (NIC-Pinning, DHCP-Zuweisungen, Einschalten): `private_k8s/docs/hostd-gpu-testsystem.md`.
 
 ## Grenzen
@@ -55,12 +57,12 @@ dann `to-prod`, sonst verliert die Produktion mit dem Ausschalten ihre GPU-Schic
   Backend (Satelliten, App). Die IngressRoutes für `wss://…/ws/voice`
   (`private_k8s/voice-server/41-/42-*`) zeigen weiter auf den Cluster-Dienst.
 - **Nicht abgedeckt:** Reva (`ollama.test.local`, `voice.test.local`) und der Twin
-  (`TWIN_OLLAMA_URL=cuda.local:11434`) haben eigene Konfigurationen.
+  (`TWIN_OLLAMA_URL=gpu-server.local:11434`) haben eigene Konfigurationen.
 - **Ollama-Version:** Host D ist auf 0.30.8 gepinnt (geteilter Modellspeicher nur lesend, §6),
   der Cluster läuft mit `:latest` (2026-11-23: 0.35.1). Neue Modelle zieht nur der Cluster-Pod;
   was dort nicht im Speicher liegt, fehlt auch auf Host D.
 - **Feste Adresse:** Die Ziele sind IP-Adressen (Pods lösen kein mDNS auf). gpu-ct
-  (192.168.1.137) und die Testinstanz (192.168.1.51) haben deshalb seit 2026-11-23 eine feste
+  (192.0.2.137) und die Testinstanz (192.0.2.51) haben deshalb seit 2026-11-23 eine feste
   DHCP-Zuweisung auf der OPNsense (ISC-DHCP, LAN, Hostnamen `gpu-ct` und `renfield-test`). Wer
   einen Container neu anlegt, bekommt eine neue MAC und muss die Zuweisung nachziehen. Sonst zeigt
   der Fallback ins Leere, und das Skript bricht schon am Probe-Schritt ab.

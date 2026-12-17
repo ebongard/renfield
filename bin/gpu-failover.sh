@@ -12,6 +12,8 @@
 #           LLM_OPENAI_EMBED_BASE_URL                       cluster Ollama    -> Host D :11434 (4060 Ti)
 #   voice   VOICE_SERVER_URL                                voice-server-anon -> Host D :8091 (4060 Ti)
 #
+# Before ANY instance is changed, every instance must have backend/worker deployments to
+#   restart (wrong context or RBAC -> "nothing changed", rc 1) and pass its probe.
 # to-hostd: probes the Host D endpoints FROM INSIDE a backend pod of the instance (the path the
 #   backend will take) and aborts if one is not healthy; then patches the keys in the live
 #   ConfigMap, marks it (annotation renfield.io/gpu-failover) and restarts backend + workers.
@@ -129,18 +131,27 @@ health_urls() {  # <part> <side: hostd|prod> <instance>
   echo "${urls[@]:-}"
 }
 
-restart() {
-  local ns="$1" w present=()
+# The backend + worker deployments that exist in <ns>, as "deploy/<name> ...". Looked up
+# ONCE per instance, before anything is probed or patched: a ConfigMap patch without a
+# restart leaves the pods on the old endpoint while the mark claims a failover.
+workloads_in() {
+  local ns="$1" w out=""
   for w in "${WORKLOADS[@]}"; do
-    kc -n "$ns" get deploy "$w" >/dev/null 2>&1 && present+=("deploy/$w")
+    if kc -n "$ns" get deploy "$w" >/dev/null 2>&1; then out+="${out:+ }deploy/$w"; fi
   done
+  printf '%s' "$out"
+}
+
+restart() {  # <ns> <workloads: "deploy/a deploy/b"> — never empty, see workloads_in
+  local ns="$1" w
+  local present; read -r -a present <<<"$2"
   if (( DRY_RUN )); then echo "  [dry-run] rollout restart ${present[*]}"; return; fi
   kc -n "$ns" rollout restart "${present[@]}"
   for w in "${present[@]}"; do kc -n "$ns" rollout status "$w" --timeout=300s; done
 }
 
-switch() {  # <instance> <target: hostd|prod>
-  local inst="$1" target="$2" ns file k v cur patch="" changed=0
+switch() {  # <instance> <target: hostd|prod> <workloads>
+  local inst="$1" target="$2" wl="$3" ns file k v cur patch="" changed=0
   ns=$(ns_of "$inst"); file=$(git_cm "$inst")
   echo "== $inst ($ns): $PART -> $target"
   for k in $(keys_of "$PART"); do
@@ -153,7 +164,7 @@ switch() {  # <instance> <target: hostd|prod>
     patch+="${patch:+,}\"$k\":\"$v\""; changed=1
   done
   (( changed )) || { echo "  nothing to change"; return; }
-  if (( DRY_RUN )); then echo "  [dry-run] patch configmap renfield-env"; restart "$ns"; return; fi
+  if (( DRY_RUN )); then echo "  [dry-run] patch configmap renfield-env"; restart "$ns" "$wl"; return; fi
   kc -n "$ns" patch configmap renfield-env --type merge -p "{\"data\":{$patch}}" >/dev/null
   # The mark names what is still on Host D; it disappears once every key equals git.
   local left; left=$(drift "$inst" | cut -d= -f1 | tr '\n' ' ' | sed 's/ $//')
@@ -162,7 +173,7 @@ switch() {  # <instance> <target: hostd|prod>
   else
     kc -n "$ns" annotate configmap renfield-env --overwrite "$ANNOTATION=on Host D since $(date -u +%FT%TZ): $left" >/dev/null
   fi
-  restart "$ns"
+  restart "$ns" "$wl"
 }
 
 drift() {  # the managed keys whose live value differs from git, one "KEY live" per line
@@ -179,19 +190,33 @@ if [[ "$ACTION" == status ]]; then
     echo "== $inst ($ns)  mark: $(kc -n "$ns" get configmap renfield-env -o "jsonpath={.metadata.annotations.renfield\.io/gpu-failover}" || true)"
     d=$(drift "$inst")
     if [[ -z "$d" ]]; then echo "  GPU keys = git (production tier)"; else echo "$d" | sed 's/^/  DIFFERS FROM GIT: /'; fi
-    echo "  production endpoints:"; probe "$ns" $(health_urls all prod "$inst") | sed 's/^/    /' || true
-    echo "  Host D endpoints:";     probe "$ns" $(health_urls all hostd "$inst") | sed 's/^/    /' || true
+    for side in prod hostd; do
+      if [[ $side == prod ]]; then echo "  production endpoints:"; else echo "  Host D endpoints:"; fi
+      read -r -a probe_urls <<<"$(health_urls all "$side" "$inst")"
+      if (( ${#probe_urls[@]} )); then probe "$ns" "${probe_urls[@]}" | sed 's/^/    /' || true; fi
+    done
   done
   exit 0
 fi
 
+# Phase 1, before ANY instance is changed: every instance has workloads to restart and
+# every endpoint it would switch to is healthy. All or nothing.
+for inst in $(instances); do
+  ns=$(ns_of "$inst")
+  wl=$(workloads_in "$ns")
+  if [[ -z "$wl" ]]; then
+    echo "ERROR: no backend/worker deployment found in $ns (context $CTX) — nothing changed" >&2
+    exit 1
+  fi
+  printf -v "WL_$inst" '%s' "$wl"
+done
 for inst in $(instances); do
   ns=$(ns_of "$inst")
   if [[ "$ACTION" == to-hostd ]]; then side=hostd; else side=prod; fi
-  urls=$(health_urls "$PART" "$side" "$inst")
-  if [[ -n "$urls" ]]; then
+  read -r -a probe_urls <<<"$(health_urls "$PART" "$side" "$inst")"
+  if (( ${#probe_urls[@]} )); then
     echo "== $inst: probing $side endpoints from deploy/backend"
-    if ! probe "$ns" $urls | sed 's/^/  /'; then
+    if ! probe "$ns" "${probe_urls[@]}" | sed 's/^/  /'; then
       if [[ "$ACTION" == to-prod && $FORCE == 1 ]]; then
         echo "  production endpoint not healthy — continuing because of --force"
       else
@@ -201,7 +226,9 @@ for inst in $(instances); do
     fi
   fi
 done
+# Phase 2: switch.
 for inst in $(instances); do
-  if [[ "$ACTION" == to-hostd ]]; then switch "$inst" hostd; else switch "$inst" prod; fi
+  wl_var="WL_$inst"
+  if [[ "$ACTION" == to-hostd ]]; then switch "$inst" hostd "${!wl_var}"; else switch "$inst" prod "${!wl_var}"; fi
 done
 echo "done. Check: bin/gpu-failover.sh status"
