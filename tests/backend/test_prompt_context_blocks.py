@@ -9,7 +9,9 @@ standalone occurrence restored 10/10 summaries.
 
 Three things are held here:
 - every block-valued placeholder of every prompt catalogue stands alone on its line;
-- the rule in agent.yaml names the memory block in words and the block appears once;
+- the rule in agent.yaml names the memory block in words and the block appears once, in de
+  and en, and for it/fr the block follows the same language fallback as the agent prompt so
+  the heading the rule names is the heading the block carries;
 - "Wie heiße ich?" without memories still carries the name into the agent prompt, under a
   heading, and nothing bare follows the tool result.
 """
@@ -123,17 +125,90 @@ def _first_line_after_tool_result(prompt: str) -> str:
     return next(ln.strip() for ln in tail.splitlines() if ln.strip())
 
 
+def _list_memories_rule(prompt: str) -> str | None:
+    """The agent rule line that sends broad "about me" questions to internal.list_my_memories."""
+    return next((ln for ln in prompt.splitlines() if "internal.list_my_memories" in ln), None)
+
+
 class TestAgentRuleNamesTheBlockInWords:
     pytestmark = pytest.mark.asyncio
 
-    async def test_memory_block_appears_once_and_not_inside_the_rule(self):
-        block = "ERINNERUNGEN (Test):\n- [FACT] SENTINEL-7f3a"
-        prompt = await _agent_prompt("Was weißt du über mich?", block)
+    @pytest.mark.parametrize("lang,question,block_heading,words", [
+        ("de", "Was weißt du über mich?", "ERINNERUNGEN (Test):", "Erinnerungsblock (ERINNERUNGEN)"),
+        ("en", "What do you know about me?", "MEMORIES (test):", "memory block (MEMORIES)"),
+    ])
+    async def test_memory_block_appears_once_and_not_inside_the_rule(self, lang, question,
+                                                                     block_heading, words):
+        block = f"{block_heading}\n- [FACT] SENTINEL-7f3a"
+        prompt = await _agent_prompt(question, block, lang=lang)
         assert prompt.count("SENTINEL-7f3a") == 1
-        rule = next(ln for ln in prompt.splitlines() if "internal.list_my_memories" in ln)
+        rule = _list_memories_rule(prompt)
+        assert rule is not None, f"{lang}: the agent prompt carries no list_my_memories rule"
         assert "SENTINEL-7f3a" not in rule
-        assert "Erinnerungsblock" in rule
+        assert words in rule
         assert "{memory_context}" not in rule
+
+    async def test_negative_control_a_prompt_without_the_rule_is_caught(self):
+        # The en agent prompt as it was before #1799's follow-up: every line except the rule.
+        prompt = await _agent_prompt("What do you know about me?", "MEMORIES (test):\n- x", lang="en")
+        without = "\n".join(ln for ln in prompt.splitlines() if "internal.list_my_memories" not in ln)
+        assert _list_memories_rule(without) is None
+
+
+# --- Italian and French turns (#1799) -------------------------------------------------------
+# The prompt catalogues carry de and en only; an it/fr turn falls back to the default language
+# for EVERY prompt, the agent prompt included. The memory block must follow the same chain:
+# the agent rule names its heading in words, so a heading translated on its own would leave the
+# rule pointing at a block that is not in the prompt.
+
+def _memory_heading(pm, lang: str) -> str:
+    """The heading word the memory block opens with, e.g. ``ERINNERUNGEN``."""
+    first = pm.get("chat", "memory_context_section", lang=lang).strip().splitlines()[0]
+    return first.split(" (")[0]
+
+
+def _rule_names_the_memory_heading(pm, lang: str) -> bool:
+    rule = _list_memories_rule(pm.get("agent", "agent_prompt", lang=lang)) or ""
+    return f"({_memory_heading(pm, lang)})" in rule
+
+
+MEMORY_KEYS = ("memory_context_section", "memory_speaker_line", "memory_speaker_section")
+
+
+class TestItalianAndFrenchTurns:
+    @pytest.mark.unit
+    @pytest.mark.parametrize("lang", ["de", "en", "it", "fr"])
+    def test_the_rule_names_the_heading_the_block_carries(self, lang):
+        from services.prompt_manager import prompt_manager
+
+        assert _rule_names_the_memory_heading(prompt_manager, lang), (
+            f"{lang}: memory heading {_memory_heading(prompt_manager, lang)!r} is not named in the "
+            "list_my_memories rule of the same language")
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("lang", ["it", "fr"])
+    def test_memory_keys_follow_the_default_language_like_the_agent_prompt(self, lang):
+        from services.prompt_manager import prompt_manager
+
+        default = prompt_manager.default_language
+        for key in MEMORY_KEYS:
+            assert prompt_manager.get("chat", key, lang=lang) == prompt_manager.get("chat", key, lang=default)
+        assert (prompt_manager.get("agent", "agent_prompt", lang=lang)
+                == prompt_manager.get("agent", "agent_prompt", lang=default))
+
+    @pytest.mark.unit
+    def test_negative_control_a_lone_italian_heading_breaks_the_rule(self, tmp_path):
+        # The tempting fix: translate only the memory keys. The detector must catch it.
+        from services.prompt_manager import PromptManager
+
+        (tmp_path / "agent.yaml").write_text((PROMPTS_DIR / "agent.yaml").read_text(encoding="utf-8"),
+                                             encoding="utf-8")
+        chat = yaml.safe_load((PROMPTS_DIR / "chat.yaml").read_text(encoding="utf-8"))
+        chat["it"] = {"memory_context_section": "RICORDI (memoria a lungo termine):\n{memories}\n"}
+        (tmp_path / "chat.yaml").write_text(yaml.safe_dump(chat, allow_unicode=True), encoding="utf-8")
+        pm = PromptManager(prompts_dir=str(tmp_path), default_lang="de")
+        assert _rule_names_the_memory_heading(pm, "de")
+        assert not _rule_names_the_memory_heading(pm, "it")
 
 
 def _session_with_user(user):
@@ -174,6 +249,20 @@ class TestWhatIsMyNameWithoutMemories:
         assert anchor in lines, "#1692/#1707: the account name must reach the prompt"
         assert lines[lines.index(anchor) - 1] == heading
         # what follows the tool result is the heading, never the bare name
+        assert _first_line_after_tool_result(prompt) == heading
+
+    @pytest.mark.parametrize("lang,question", [("it", "Come mi chiamo?"), ("fr", "Comment je m'appelle ?")])
+    async def test_it_fr_turn_gets_the_default_language_block_under_its_heading(self, lang, question):
+        from services.prompt_manager import prompt_manager
+
+        default = prompt_manager.default_language
+        heading = prompt_manager.get("chat", "memory_speaker_section", lang=default,
+                                     speaker_line="").strip()
+        anchor = prompt_manager.get("chat", "memory_speaker_line", lang=default, name="Lena Brandt").strip()
+        prompt = await _agent_prompt(question, await _memory_context(question, lang), lang=lang)
+        lines = [ln.strip() for ln in prompt.splitlines()]
+        assert anchor in lines
+        assert lines[lines.index(anchor) - 1] == heading
         assert _first_line_after_tool_result(prompt) == heading
 
     async def test_negative_control_the_bare_line_is_what_follows_the_tool_result(self):

@@ -388,9 +388,17 @@ removing only the standalone occurrence restored 10/10 summaries. The line now s
 (`chat.memory_speaker_section`: "BENUTZER (aus dem Benutzerkonto):" / "USER (from the user account):"). With
 memories nothing changed — the anchor stays inside `memory_context_section`. At the same time the
 `list_my_memories` rule in `agent.yaml` (de) stopped substituting `{memory_context}` into its sentence (which
-rendered the whole block a second time, mid-rule) and names "den Erinnerungsblock" in words.
+rendered the whole block a second time, mid-rule) and names "den Erinnerungsblock" in words. The en agent prompt
+had no counterpart to that rule at all; it now names "the automatically injected memory block (MEMORIES)".
 `tests/backend/test_prompt_context_blocks.py` holds the class: every block-valued placeholder of every prompt
 catalogue stands alone on its line.
+
+Italian and French turns get the memory keys in the default language (de unless `DEFAULT_LANGUAGE=en`), on
+purpose. The prompt catalogues carry only `de` and `en` (`prompt_manager.SUPPORTED_LANGUAGES`); an it/fr turn
+falls back for EVERY prompt, the agent prompt included. The rule names the block's heading in words
+("ERINNERUNGEN" / "MEMORIES"), so translating only the memory keys would leave the German rule pointing at a
+"RICORDI" block that is not in the prompt. it/fr memory headings come with an it/fr agent prompt or not at all;
+the test pins, for de/en/it/fr, that the heading the rule names is the heading the block carries.
 
 A synthetic replay (invented ticket list, 284 total, 100 shown; invented user; no memories; qwen3.6,
 temperature 0.1, 10 runs per cell) did NOT reproduce Reva's direction — it showed the opposite flip, which

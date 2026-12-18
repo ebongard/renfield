@@ -24,6 +24,8 @@ name (`_asks_for_own_name`, biased towards a hit), then under `memory_speaker_se
 Anywhere else the name changed the answer — greeting by name, list length in a data-set direction (reva#379).
 🛑 No instruction next to the anchor ("nur zur Zuordnung", "nicht mit Namen ansprechen"): it broke the anchor
 (other name 5/5) or the name question (refused). Design + A/B numbers: `docs/design/structured-memory.md`.
+🛑 The `list_my_memories` rule (agent.yaml, de AND en) names the block heading in words. No it/fr variant of the
+memory keys alone: it/fr fall back to the default language for every prompt, so the heading must too.
 
 ## Memory→KG bridge (`MEMORY_KG_BRIDGE_ENABLED`, dark; off = byte-identical)
 - `ConversationMemoryService._bridge_subject_entity` runs in the **BACKGROUND** extraction path, never the sync turn.

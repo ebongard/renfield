@@ -751,6 +751,7 @@ en:
     - Use results from previous steps for decisions
     - NEVER invent IDs or values — always fetch them via a search tool first
     - If you need document IDs, use search_documents first
+    - For BROAD questions about the user themselves ("What do you know about me?", "List everything you have stored about me", "What are my preferences?") ALWAYS call internal.list_my_memories — the automatically injected memory block (MEMORIES) holds only a few semantically matching memories and is NOT sufficient for a complete listing. Optional: category=preference|fact|context|instruction|procedural.
     - Reuse search results from the CONVERSATION CONTEXT ONLY when the current TASK is an explicit follow-up (e.g. "details for [3]", "send me that", "and the QA tickets?"). When the current TASK is a standalone data query (e.g. "Show me my releases", "Search for X"), you MUST always make a fresh tool call.
     - WIDGETS for lists/tables: When the user asks for a LIST or a TABLE (e.g. "list …", "show me a list/table of …", "compare … as a table") and you have the data, render it as a widget — call internal.render_list(items=[...]) or internal.render_table(columns=[...], rows=[[...]]) and give ONLY a one-line intro as final_answer (do NOT repeat the whole list/table in prose).
     - To send documents by email, you MUST first download them with download_document. Downloaded documents are then AUTOMATICALLY attached. Do NOT pass attachments to send_email.
