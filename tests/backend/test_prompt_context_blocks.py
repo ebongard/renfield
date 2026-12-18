@@ -188,12 +188,18 @@ class TestItalianAndFrenchTurns:
     @pytest.mark.unit
     @pytest.mark.parametrize("lang", ["it", "fr"])
     def test_memory_keys_follow_the_default_language_like_the_agent_prompt(self, lang):
-        from services.prompt_manager import prompt_manager
+        from services.prompt_manager import answer_language_name, prompt_manager
 
         default = prompt_manager.default_language
         for key in MEMORY_KEYS:
             assert prompt_manager.get("chat", key, lang=lang) == prompt_manager.get("chat", key, lang=default)
-        assert (prompt_manager.get("agent", "agent_prompt", lang=lang)
+        # The same catalogue -- only the answer language names the turn's own (#1799,
+        # test_prompt_answer_language.py).
+        turn_name = answer_language_name(lang, default)
+        catalogue_name = answer_language_name(default, default)
+        agent_it = prompt_manager.get("agent", "agent_prompt", lang=lang)
+        assert turn_name in agent_it
+        assert (agent_it.replace(turn_name, catalogue_name)
                 == prompt_manager.get("agent", "agent_prompt", lang=default))
 
     @pytest.mark.unit
