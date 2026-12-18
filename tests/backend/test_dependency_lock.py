@@ -343,3 +343,94 @@ def test_the_module_runs_piped_into_a_bare_interpreter(tmp_path):
     # This interpreter's set is not that lock: drift, with the closing line.
     assert proc.returncode == 1, proc.stderr
     assert proc.stdout.strip().splitlines()[-1].startswith("RENFIELD_LOCK_CHECK result=drift ")
+
+
+# --- edge cases (tester, #1788) ---------------------------------------------------
+
+
+def test_a_distribution_without_a_name_is_skipped(tmp_path):
+    """A dist-info without METADATA (a half-removed install) names nothing and
+    must neither crash the probe nor enter the lock."""
+    nameless = tmp_path / "x" / "ghost-1.0.dist-info"
+    nameless.mkdir(parents=True)
+    dists = [importlib.metadata.PathDistribution(nameless), _dist(tmp_path / "y", "real", "2")]
+    assert dl.installed(dists) == {"real": "2"}
+
+
+def test_check_allow_unlocked_says_how_many_it_let_through(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(dl, "installed", lambda: {"a": "1", "pytest": "8", "xdist": "3"})
+    assert dl.main(["check", str(_lock_file(tmp_path, {"a": "1"})), "--allow-unlocked"]) == 0
+    assert "(not locked, allowed here: 2 distributions)" in capsys.readouterr().out
+
+
+def test_check_allow_unlocked_is_silent_when_nothing_is_unlocked(tmp_path, monkeypatch, capsys):
+    """Control: no note without unlocked distributions."""
+    monkeypatch.setattr(dl, "installed", lambda: {"a": "1"})
+    assert dl.main(["check", str(_lock_file(tmp_path, {"a": "1"})), "--allow-unlocked"]) == 0
+    assert "allowed here" not in capsys.readouterr().out
+
+
+def test_a_header_only_lock_makes_every_installed_package_drift(tmp_path, monkeypatch, capsys):
+    """The lock `refresh --upgrade` stages: header, no entries. An image built
+    with it can never pass the deploy's parity check by accident."""
+    lock = tmp_path / "lock.txt"
+    lock.write_text(dl.render({}, "staged"))
+    monkeypatch.setattr(dl, "installed", lambda: {"a": "1", "b": "2"})
+    assert dl.main(["check", str(lock)]) == 1
+    assert _last_line(capsys.readouterr().out) == "RENFIELD_LOCK_CHECK result=drift moved=0 unlocked=2"
+    # ... and validate refuses to accept it as a lock to commit.
+    assert dl.main(["validate", str(lock)]) == 2
+
+
+@pytest.mark.parametrize("line", ["foo==1!2.0", "foo==2.0.post1.dev3", "foo==0.0.0+local.7", "a.b-c_d==1"])
+def test_parse_accepts_every_pep_440_form_pip_freezes(line):
+    assert len(dl.parse(line + "\n")) == 1
+
+
+@pytest.mark.parametrize("line", ["-foo==1", "_foo==1", ".foo==1", "foo==", "foo===1", "foo==1 ; python_version>'3'"])
+def test_parse_refuses_malformed_names_and_versions(line):
+    with pytest.raises(dl.LockError, match="line 1"):
+        dl.parse(line + "\n")
+
+
+def test_compare_is_on_normalized_names_through_parse(tmp_path):
+    """A lock written as `Foo_Bar==1` matches an installed `foo-bar 1`."""
+    assert dl.compare({"foo-bar": "1"}, dl.parse("Foo_Bar==1\n")).is_parity
+
+
+def _run_as_file(tmp_path: Path, *args: str, pythonpath: str | None = None):
+    """``python <path>/dependency_lock.py ...`` -- how run-backend-tests.sh and
+    the in-image run call it (the ``__main__`` block, with or without the
+    project's log sink importable)."""
+    import os
+    import subprocess
+    import sys
+
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    if pythonpath:
+        env["PYTHONPATH"] = pythonpath
+    return subprocess.run([sys.executable, dl.__file__, *args], capture_output=True, text=True,
+                          cwd=tmp_path, env=env, timeout=60)
+
+
+@pytest.mark.parametrize("with_project", [False, True])
+def test_the_file_runs_as_a_script_with_and_without_the_log_sink(tmp_path, with_project):
+    backend = str(Path(dl.__file__).resolve().parents[1]) if with_project else None
+    have = dl.installed()
+    lock = tmp_path / "lock.txt"
+    lock.write_text(dl.render(have, "t"))
+    proc = _run_as_file(tmp_path, "check", str(lock), pythonpath=backend)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip().splitlines()[-1] == "RENFIELD_LOCK_CHECK result=parity moved=0 unlocked=0"
+    # Control: one moved package in the same lock is drift, exit 1.
+    name = sorted(have)[0]
+    lock.write_text(dl.render({**have, name: have[name] + ".999"}, "t"))
+    proc = _run_as_file(tmp_path, "check", str(lock), pythonpath=backend)
+    assert proc.returncode == 1, proc.stderr
+    assert proc.stdout.strip().splitlines()[-1] == "RENFIELD_LOCK_CHECK result=drift moved=1 unlocked=0"
+
+
+def test_an_unknown_command_is_a_usage_error():
+    with pytest.raises(SystemExit) as exc:
+        dl.main(["thaw"])
+    assert exc.value.code == 2
