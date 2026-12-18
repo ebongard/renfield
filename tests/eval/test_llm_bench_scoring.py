@@ -9,6 +9,7 @@ No model is called: the pure scoring functions run on hand-written answers.
 import argparse
 import asyncio
 import importlib.util
+import inspect
 import json
 import sys
 from pathlib import Path
@@ -277,9 +278,14 @@ class TestExtractionJob:
     def test_a_fault_before_any_call_is_named_not_swallowed(self, monkeypatch):
         from services import schicht_a_extractor as S
 
-        async def _no_model(self, text, lang="de"):
+        # The stub carries the real signature, so a caller that passes what the
+        # extractor takes (``pages`` since #1796) reaches the fault under test
+        # instead of a TypeError the stub invented.
+        async def _no_model(self, field_text, *, lang, pages=None):
             raise RuntimeError("No extraction model configured")
 
+        real = inspect.signature(S.SchichtAExtractor._extract_llm)
+        assert inspect.signature(_no_model).parameters.keys() == real.parameters.keys()
         monkeypatch.setattr(S.SchichtAExtractor, "_extract_llm", _no_model)
         record = self._docfacts("{}")
         assert record["outcome"] == Q.ERROR and record["raised"] is True
