@@ -68,11 +68,41 @@ class TestRetrieveMemoryContext:
         # xidra, 2026-12-01: no memories -> no section -> "Wie heiße ich?" had no answer.
         user = SimpleNamespace(first_name="Max", last_name="Mustermann", username="maxm")
         out = await _render(user, 2, memories=[])
-        assert out.strip() == "Der Benutzer heisst Max Mustermann."
+        assert "Der Benutzer heisst Max Mustermann." in out
         assert "ERINNERUNGEN" not in out
+
+    @pytest.mark.parametrize("lang,heading,anchor", [
+        ("de", "BENUTZER (aus dem Benutzerkonto):", "Der Benutzer heisst Max Mustermann."),
+        ("en", "USER (from the user account):", "The user's name is Max Mustermann."),
+    ])
+    async def test_name_without_memory_is_never_bare(self, lang, heading, anchor):
+        # reva#379 / #1799: a BARE name line after the last tool result turned short agent
+        # summaries into long numbered lists. The anchor stays, under its own heading.
+        user = SimpleNamespace(first_name="Max", last_name="Mustermann", username="maxm")
+        out = await _render(user, 2, lang=lang, memories=[])
+        lines = [ln for ln in out.splitlines() if ln.strip()]
+        assert lines == [heading, anchor], lines
+        # negative control: the shape #1707 shipped, the bare line, is what this refuses
+        assert out.strip() != anchor
 
     async def test_nothing_without_memories_and_without_a_user(self):
         assert (await _render(None, None, memories=[])).strip() == ""
+
+    async def test_with_memories_the_section_is_unchanged(self):
+        # Only the no-memory path changed in #1799: with memories the block is exactly the
+        # catalogue section, with the anchor inside it and no second heading.
+        from services.prompt_manager import prompt_manager
+
+        user = SimpleNamespace(first_name="Max", last_name="Mustermann", username="maxm")
+        out = await _render(user, 2)
+        expected = prompt_manager.get(
+            "chat", "memory_context_section", lang="de",
+            memories="- [FACT · Carlos Ruiz] Name ist Carlos Ruiz",
+            speaker_line="Der Benutzer heisst Max Mustermann.",
+        )
+        assert out == expected
+        assert "BENUTZER (aus dem Benutzerkonto)" not in out
+        assert out.count("Der Benutzer heisst Max Mustermann.") == 1
 
     async def test_account_name_anchors_the_section(self):
         user = SimpleNamespace(first_name="Max", last_name="Mustermann", username="maxm")
@@ -98,3 +128,42 @@ class TestRetrieveMemoryContext:
         assert "heisst" not in out
         assert "{speaker_line}" not in out
         assert "[FACT · Carlos Ruiz]" in out
+
+
+async def _render_with(user, *, essential, semantic, hooks, retrieve_error=None, hook_error=None):
+    from api.websocket import chat_handler
+
+    svc = MagicMock()
+    svc.retrieve_essential = AsyncMock(return_value=essential, side_effect=retrieve_error)
+    svc.retrieve = AsyncMock(return_value=semantic)
+    with patch.object(chat_handler, "AsyncSessionLocal", _session_with_user(user)), \
+         patch("services.conversation_memory_service.ConversationMemoryService", return_value=svc), \
+         patch.object(chat_handler.settings, "memory_enabled", True), \
+         patch("utils.hooks.run_hooks", AsyncMock(return_value=hooks, side_effect=hook_error)):
+        return await chat_handler._retrieve_memory_context("Hallo", 2, "de")
+
+
+class TestRetrieveMemoryContextAssembly:
+    pytestmark = pytest.mark.asyncio
+
+    async def test_semantic_hits_are_deduplicated_against_essential(self):
+        user = SimpleNamespace(first_name="Max", last_name="", username="maxm")
+        mine = {"id": 7, "category": "preference", "content": "trinkt Tee", "subject_name": None}
+        out = await _render_with(user, essential=[OTHER], semantic=[OTHER, mine], hooks=[])
+        assert out.count("Name ist Carlos Ruiz") == 1
+        assert "- [PREFERENCE] trinkt Tee" in out
+
+    async def test_hook_context_follows_the_headed_name_block(self):
+        user = SimpleNamespace(first_name="Max", last_name="", username="maxm")
+        out = await _render_with(user, essential=[], semantic=[], hooks=["WISSENSGRAPH:\n- a", "  ", None])
+        blocks = [b.strip() for b in out.split("\n\n") if b.strip()]
+        assert blocks == [
+            "BENUTZER (aus dem Benutzerkonto):\nDer Benutzer heisst Max.",
+            "WISSENSGRAPH:\n- a",
+        ]
+
+    async def test_failures_degrade_to_an_empty_context(self):
+        user = SimpleNamespace(first_name="Max", last_name="", username="maxm")
+        out = await _render_with(user, essential=[], semantic=[], hooks=[],
+                                 retrieve_error=RuntimeError("db down"), hook_error=RuntimeError("hook"))
+        assert out == ""
