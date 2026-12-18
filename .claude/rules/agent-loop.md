@@ -174,7 +174,8 @@ nicht mehr aus: Ergebnis `success=True` mit `background_job_already_started` aus
 ## Formtreue einer Antwort ist modellabhängig — was ein neueres Modell aufdeckte
 - 🛑 **Ein Kontextblock steht als BLOCK im Prompt: eigene Zeile, eigene Überschrift (#1799).** Was hinter
   `{history_prompt}` folgt, steht direkt nach dem letzten `</tool_result>`; eine nackte Zeile dort kippte die
-  Antwortform (reva#379, Namensanker ohne Erinnerungen). Kein Block-Platzhalter mitten in einem Satz — eine Regel
+  Antwortform (reva#379, Namensanker ohne Erinnerungen — seit #1801 steht er dort nur noch bei einer Frage nach dem
+  eigenen Namen, `memory-extraction.md`). Kein Block-Platzhalter mitten in einem Satz — eine Regel
   nennt den Block in Worten. `test_prompt_context_blocks.py` prüft alle Kataloge.
 - **`{"actions": [...]}` ohne `action` läuft seit #1725 ohne Nachfrage durch den Parallelzweig** — erst nachdem
   der die Riegel des Einzelpfads bekam (Abschnitt unten). Alle sieben `agent_prompt*`-Varianten lehren die Form in

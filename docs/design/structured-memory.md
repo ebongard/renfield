@@ -408,6 +408,56 @@ confirms the line as a FORM switch but not the list effect itself. "Welche Ticke
 Moving the whole memory block above the task (also tried) changed the form more than the bare line did (9/10
 one-paragraph summary instead of the list) and was not taken.
 
+### The name only when the turn needs it (#1801, reported as reva#379)
+
+Reva re-measured after #1800 (qwen3.6, 20 runs per variant, a real request shape): before #1707 median
+3 414 characters, bare line 542, headed block 573 — and every answer opened with "Hallo <Vorname>,". A morning
+capture had gone the other way (~20× longer). The name's mere presence changed the answer shape, in a direction
+set by the data. So the account name now goes in only where it is needed:
+
+- **memories present → always**, the disambiguation of #1692;
+- **no memories → only for a question about the user's own name** (`chat_handler._asks_for_own_name`), under the
+  `memory_speaker_section` heading of #1799;
+- everything else gets no name at all.
+
+The decision is two signals in one message — a first-person word and a naming word, de/en/it/fr — and is
+deliberately biased towards a hit: a false hit ("Wie heißt mein Zahnarzt?") restores the pre-#1801 state, a miss
+leaves the name unknown on an account without memories. The signals checked first did not work: the role router has
+no "about me" class, nothing in the code handled a name question, and embedding similarity to the anchor line
+(qwen3-embedding, cosine) could not separate "Wie heiße ich?" (0.52) from "Hallo" (0.53) or "Wie heißt meine Frau?"
+(0.53).
+
+Measured A/B (synthetic: invented user, tickets 284 total / 100 shown, invoices, memories; real
+`_retrieve_memory_context` + `AgentService._build_agent_prompt`; qwen3.6, temperature 0.1, top_p 0.2, 10–12 runs
+per cell). "long" = answer over 2 000 characters (the 100-item list instead of a short one):
+
+| case | baseline (pre-#1707) | main (#1800) | (2) instruction only |
+|---|---|---|---|
+| 100/284 tickets, "Welche … offen?" | 6/11 long, greet 0 | 9/11 long, greet 11/11 | 11/11 long, greet 0 |
+| 100/284 invoices | 10/12 long, greet 0 | 9/12 long, greet 12/12 | 8/11 long, greet 0 |
+| 100/284 tickets, "Wie steht es …?" | median 468 chars | 408, greet 11/11 | 611 |
+| 4 tickets / 3 invoices | greet 0 | greet 11/11 each | greet 0 |
+| "Wie heiße ich?", no memories | 0/11 correct | 11/11 | 11/11 |
+
+Option (1), and (3) on these cases, renders byte-identical prompts to the baseline for every data turn and to main
+for the name question (checked by diffing the rendered requests) — it IS the baseline there, which neither the
+heading nor an instruction achieved. The instruction of option (2) ("dient nur der Zuordnung: nicht mit Namen
+begrüßen, ansprechen, Form nicht ändern") removed the greeting but not the shape shift, and next to the anchor it
+broke the anchor itself: with memories "Wie heiße ich?" became the other person's name 5/5, and a shorter
+no-greeting sentence made the model refuse to say the name ("ich soll dich nicht mit Namen ansprechen"). No
+instruction stands next to the name.
+
+The same measurement showed that the **#1692 case was no longer at zero on qwen3.6**: with "[FACT · Carlos Ruiz]
+Name ist Carlos Ruiz" among the memories, "Wie heiße ich?" got the other name 10/10 with tools listed in the agent
+prompt and 3–4/10 without (main, two rounds). The section therefore names the anchor BEFORE the memory lines and
+says a named line is about that person "auch wenn dort 'Name ist …' steht": 0/10 and 0/10 in two rounds; "Auf wen
+ist die Mahnung ausgestellt, und ist das mein Name?" stays 10/10 correct. The clause alone, the clause plus "(aus
+dem Benutzerkonto)", or the new last line alone each left 10/10 confusions with tools; the anchor order was only
+measured together with the clause. The last line of the section, "Nutze diese Erinnerungen um
+personalisierter zu antworten", was what brought the greeting into memory turns (4-ticket answer: 10/10 "Hallo
+<Vorname>,"); "Nutze diese Erinnerungen, wo sie zur Frage passen" — 0/10, with the long-list share unchanged
+(8/10 against 9/10). A reply to "Hallo, wie geht's?" still greets by name, as before #1707.
+
 Extraction also emits multi-type entities + tastes-as-relations and records `stated_by`.
 
 KG-extraction eval: `bin/run_kg_extraction_eval.py` + `tests/eval/kg_extraction_eval.yaml`.

@@ -17,10 +17,13 @@ people cannot conflate. Do not drop the tag from the context builder. `subject_n
 🛑 The tag alone does not stop the model from taking a tagged name as the USER's: the section names the asker from
 the ACCOUNT (`memory_speaker_line`, `chat_handler._memory_speaker_name`, sanitised) and says a named line is about
 that person. 2026-11-30 a dunning letter's recipient became the user's name — old header 25/30 replies, wording
-alone still 15/30, wording + anchor 0/30 (live agent model). Never derive the anchor from a memory. With NO memory the
-anchor still goes in (xidra 2026-12-01: no memories → no name → "Wie heiße ich?" unanswerable) — 🛑 but never BARE:
-under its own heading `memory_speaker_section` (#1799). In the agent prompt the block follows the last
-`</tool_result>`; a lone name line there flipped the answer FORM (reva#379). Design: `docs/design/structured-memory.md`.
+alone still 15/30, wording + anchor 0/30 (live agent model). Never derive the anchor from a memory.
+🛑 The name goes in ONLY when the turn needs it (#1801): with memories always, and BEFORE the memory lines (after
+them qwen3.6 took the named line again, 10/10 with tools); without memories only for a question about the user's own
+name (`_asks_for_own_name`, biased towards a hit), then under `memory_speaker_section` (#1799), never bare.
+Anywhere else the name changed the answer — greeting by name, list length in a data-set direction (reva#379).
+🛑 No instruction next to the anchor ("nur zur Zuordnung", "nicht mit Namen ansprechen"): it broke the anchor
+(other name 5/5) or the name question (refused). Design + A/B numbers: `docs/design/structured-memory.md`.
 🛑 The `list_my_memories` rule (agent.yaml, de AND en) names the block heading in words. No it/fr variant of the
 memory keys alone: it/fr fall back to the default language for every prompt, so the heading must too.
 

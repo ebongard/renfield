@@ -632,7 +632,7 @@ class TestMemoryContextFormatting:
         assert "ERINNERUNGEN" in result
         assert "[PREFERENCE] Mag Jazz-Musik" in result
         assert "[FACT] Heisst Max" in result
-        assert "personalisierter" in result
+        assert "wo sie zur Frage passen" in result
 
     @pytest.mark.unit
     def test_memory_context_section_english(self):
@@ -648,7 +648,7 @@ class TestMemoryContextFormatting:
 
         assert "MEMORIES" in result
         assert "[PREFERENCE] Likes jazz" in result
-        assert "personalized" in result
+        assert "where they fit the question" in result
 
     @pytest.mark.unit
     def test_memory_bullet_formatting(self):

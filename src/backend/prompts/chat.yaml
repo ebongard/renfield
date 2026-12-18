@@ -46,21 +46,25 @@ de:
   # (#1799). Do not add it/fr variants of the memory keys alone: the agent rule for
   # internal.list_my_memories names this heading in words, and the agent prompt has no it/fr
   # variant either — a translated heading would leave the rule pointing at a block that is not there.
+  # The name anchor stands BEFORE the memory lines (#1801): after them, qwen3.6 still took a
+  # "[FACT · <name>] Name ist <name>" line for the user's name (10/10 with tools listed).
+  # "personalisierter" invited a greeting by name on every answer.
   memory_context_section: |
     ERINNERUNGEN (Langzeit-Gedaechtnis dieses Benutzers):
-    {memories}
     {speaker_line}
-    Eine Zeile OHNE Namen im Etikett (z.B. [FACT]) betrifft den Benutzer selbst. Eine Zeile MIT Namen (z.B. [FACT · Anna]) betrifft DIESE Person, nicht den Benutzer. Sprich den Benutzer nie mit einem solchen Namen an.
+    {memories}
+    Eine Zeile OHNE Namen im Etikett (z.B. [FACT]) betrifft den Benutzer selbst. Eine Zeile MIT Namen (z.B. [FACT · Anna]) betrifft DIESE Person, nicht den Benutzer, auch wenn dort "Name ist ..." steht. Sprich den Benutzer nie mit einem solchen Namen an.
 
-    Nutze diese Erinnerungen um personalisierter zu antworten.
+    Nutze diese Erinnerungen, wo sie zur Frage passen.
     Widerspreche ihnen nicht, es sei denn der Benutzer korrigiert dich explizit.
 
   # Name anchor for the memory section — from the ACCOUNT, never from a memory.
   memory_speaker_line: |
     Der Benutzer heisst {name}.
 
-  # Without any memory the name anchor still needs a HEADED block of its own (#1799):
-  # a bare name line after a tool result turned short agent answers into long lists (reva#379).
+  # Without any memory the name goes in only for a question about the user's own name (#1801),
+  # and then as a HEADED block of its own (#1799): a bare name line after a tool result changed
+  # the answer form (reva#379).
   memory_speaker_section: |
     BENUTZER (aus dem Benutzerkonto):
     {speaker_line}
@@ -136,21 +140,21 @@ en:
     Reference the sources in your answer using [Source N].
     Cite the source of information when appropriate.
 
+  # Name anchor BEFORE the memory lines, no "personalized" — see the de block (#1801).
   memory_context_section: |
     MEMORIES (this user's long-term memory):
-    {memories}
     {speaker_line}
-    A line WITHOUT a name in its tag (e.g. [FACT]) is about the user. A line WITH a name (e.g. [FACT · Anna]) is about THAT person, not the user. Never address the user by such a name.
+    {memories}
+    A line WITHOUT a name in its tag (e.g. [FACT]) is about the user. A line WITH a name (e.g. [FACT · Anna]) is about THAT person, not the user, even when it says "Name is ...". Never address the user by such a name.
 
-    Use these memories to give personalized responses.
+    Use these memories where they fit the question.
     Don't contradict them unless the user explicitly corrects you.
 
   # Name anchor for the memory section — from the ACCOUNT, never from a memory.
   memory_speaker_line: |
     The user's name is {name}.
 
-  # Without any memory the name anchor still needs a HEADED block of its own (#1799):
-  # a bare name line after a tool result turned short agent answers into long lists (reva#379).
+  # Without memories only for a question about the user's own name (#1801), headed (#1799).
   memory_speaker_section: |
     USER (from the user account):
     {speaker_line}
