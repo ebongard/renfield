@@ -35,6 +35,7 @@ BLOCK_PLACEHOLDERS = frozenset({
     "examples", "correction_examples", "role_descriptions", "speaker_line", "memories",
     "history_lines", "documents", "document_text", "personality_instructions",
     "existing_memories", "learned_examples", "sub_results", "results",
+    "intent_types", "text", "pages", "facts", "transcript", "content", "tool_list",
 })
 
 _PLACEHOLDER = re.compile(r"(?<!\{)\{([a-z_]+)\}(?!\})")
