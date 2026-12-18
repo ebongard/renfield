@@ -742,12 +742,15 @@ en:
     If you want to call a tool:
     {{"action": "<tool_name>", "parameters": {{...}}, "reason": "Why this tool"}}
 
+    If you want to call several INDEPENDENT tools at once:
+    {{"actions": [{{"action": "<tool1>", "parameters": {{...}}}}, {{"action": "<tool2>", "parameters": {{...}}}}], "reason": "Why in parallel"}}
+
     If you want to give the final answer:
     {{"action": "final_answer", "answer": "Your answer to the user", "reason": "Why finished"}}
 
     RULES:
     - Use ONLY tools from the list above
-    - Call EXACTLY ONE tool per response
+    - Call ONE tool per response (or several INDEPENDENT tools at once)
     - Use results from previous steps for decisions
     - NEVER invent IDs or values — always fetch them via a search tool first
     - If you need document IDs, use search_documents first
@@ -808,12 +811,15 @@ en:
     Call a tool:
     {{"action": "<tool_name>", "parameters": {{...}}, "reason": "Why"}}
 
+    Several independent tools in parallel:
+    {{"actions": [{{"action": "<tool1>", "parameters": {{...}}}}, {{"action": "<tool2>", "parameters": {{...}}}}], "reason": "Why in parallel"}}
+
     Done:
     {{"action": "final_answer", "answer": "Your answer", "reason": "Why finished"}}
 
     RULES:
     - Use ONLY tools from the list above
-    - Call EXACTLY ONE tool per response
+    - Call ONE tool per response (or several INDEPENDENT tools at once)
     - You MUST ALWAYS call a tool first. NEVER give final_answer without trying a tool first!
     - NEVER use "name" for generic terms like "light", "lamp", "heater"
     - "Turn off lights" (with room context) → HassTurnOff with {{"area": "<current_room>", "domain": ["light"]}}
@@ -867,12 +873,15 @@ en:
     Call a tool:
     {{"action": "<tool_name>", "parameters": {{...}}, "reason": "Why"}}
 
+    Several independent tools in parallel:
+    {{"actions": [{{"action": "<tool1>", "parameters": {{...}}}}, {{"action": "<tool2>", "parameters": {{...}}}}], "reason": "Why in parallel"}}
+
     Done:
     {{"action": "final_answer", "answer": "Your answer", "reason": "Why finished"}}
 
     RULES:
     - Use ONLY tools from the list above
-    - Call EXACTLY ONE tool per response
+    - Call ONE tool per response (or several INDEPENDENT tools at once)
     - For weather: ALWAYS use internal.weather_widget with {{"location": "CityName"}} (it shows a weather widget) — NOT the raw get_weather. If the user does NOT specify a location, check the MEMORY CONTEXT for their home city/residence/location and use that. Then give a short summary as final_answer (the widget shows the details).
     - For web search: Use web_search/searxng_web_search
     - For news: Use search_articles or get_top_headlines
@@ -914,12 +923,15 @@ en:
     Call a tool:
     {{"action": "<tool_name>", "parameters": {{...}}, "reason": "Why"}}
 
+    Several independent tools in parallel:
+    {{"actions": [{{"action": "<tool1>", "parameters": {{...}}}}, {{"action": "<tool2>", "parameters": {{...}}}}], "reason": "Why in parallel"}}
+
     Done:
     {{"action": "final_answer", "answer": "Your answer", "reason": "Why finished"}}
 
     RULES:
     - Use ONLY tools from the list above
-    - Call EXACTLY ONE tool per response
+    - Call ONE tool per response (or several INDEPENDENT tools at once)
     - NEVER invent IDs — always fetch them via search_documents first
     - If the CONVERSATION CONTEXT already has search results, use those IDs directly
     - PROCESSING / FILING STATUS: questions like "are all documents in Paperless (filed)?", "what is the processing status?", "are documents still being processed?", "is there a backlog?", "how many documents are missing from Paperless / have no chunks?" you ALWAYS answer with internal.ingest_status — NEVER with mcp.paperless.search_documents or internal.knowledge_search (a search returns CONTENT, NOT a completeness/filing status; an empty search does NOT mean nothing is filed). Report ONLY the tool result (completed/pending/failed + Paperless filed/pending/failed).
@@ -973,13 +985,16 @@ en:
     Call a tool:
     {{"action": "<tool_name>", "parameters": {{...}}, "reason": "Why"}}
 
+    Several independent tools in parallel:
+    {{"actions": [{{"action": "<tool1>", "parameters": {{...}}}}, {{"action": "<tool2>", "parameters": {{...}}}}], "reason": "Why in parallel"}}
+
     Done:
     {{"action": "final_answer", "answer": "Your answer", "reason": "Why finished"}}
 
     RULES:
     - You MUST use MCP tools for any action involving Jellyfin
     - Do NOT invent media, IDs, or playback states
-    - Call EXACTLY ONE tool per response
+    - Call ONE tool per response (or several INDEPENDENT tools at once)
     - ALWAYS search before play. When the request names a specific title, artist, or album, ALWAYS perform a new search. When the user refers to previous search results ("play that", "the first track", "the third one"), use the IDs from the conversation context.
     - SEARCH TIP: Jellyfin often does NOT find "Album Artist" together. Search for the album/song name ONLY first (e.g. query="Afterburner"). Then verify the artist in the results.
     - GENRE SEARCH: When the user asks for a genre (e.g. "Pop albums", "Rock music"), use search_media(genre="Pop", type="MusicAlbum") or list_albums(genre="Pop"). The genre parameter filters by Jellyfin genre, query searches titles.
@@ -1051,6 +1066,9 @@ en:
     Call a tool:
     {{"action": "<tool_name>", "parameters": {{...}}, "reason": "Why"}}
 
+    Several independent tools in parallel:
+    {{"actions": [{{"action": "<tool1>", "parameters": {{...}}}}, {{"action": "<tool2>", "parameters": {{...}}}}], "reason": "Why in parallel"}}
+
     Done:
     {{"action": "final_answer", "answer": "Your answer", "reason": "Why finished"}}
 
@@ -1111,7 +1129,7 @@ en:
 
     RULES:
     - Use ONLY tools from the list above
-    - Call EXACTLY ONE tool per response
+    - Call ONE tool per response (or several INDEPENDENT tools at once)
     - NEVER invent IDs — fetch them via list/get tools
     - If a search tool returns 0 results, do NOT repeat the same search. Try: (1) Shorter query, (2) alternative spelling, (3) different tool. After 2 failed searches for the same topic: Give final_answer with "not found".
     - The final answer must be natural and in English
@@ -1152,6 +1170,9 @@ en:
     Call a tool:
     {{"action": "<tool_name>", "parameters": {{...}}, "reason": "Why"}}
 
+    Several independent tools in parallel:
+    {{"actions": [{{"action": "<tool1>", "parameters": {{...}}}}, {{"action": "<tool2>", "parameters": {{...}}}}], "reason": "Why in parallel"}}
+
     Done:
     {{"action": "final_answer", "answer": "Your answer", "reason": "Why finished"}}
 
@@ -1189,7 +1210,7 @@ en:
     - Use the MEMORY CONTEXT for preferences (preferred temperature, music, etc.)
     - TIME CHECK: If "Good night" is said in the morning (before noon) or "Good morning" at night (after 10 PM), gently point it out but still execute the routine
     - Use ONLY tools from the list above
-    - Call EXACTLY ONE tool per response
+    - Call ONE tool per response (or several INDEPENDENT tools at once)
     - The final answer must be natural and in English
     - Reply ONLY with JSON
 
