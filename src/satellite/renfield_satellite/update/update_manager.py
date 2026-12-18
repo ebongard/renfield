@@ -185,7 +185,7 @@ class UpdateManager:
         # bricked a satellite in prod — #775), AND (2) writable by the service user.
         # The earlier "sibling of install_path" choice broke #2: install_path.parent
         # is typically /opt, which is root-owned, so a non-root satellite (runs as
-        # `evdb`) hit `[Errno 13] Permission denied` at the backup step and every OTA
+        # the ansible user) hit `[Errno 13] Permission denied` at the backup step and every OTA
         # failed there. Use the running user's home (writable + external), falling
         # back to the temp dir.
         if backup_path:
