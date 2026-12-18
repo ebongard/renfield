@@ -377,8 +377,28 @@ subject-tagged (`- [FACT · <name>] …`) so the LLM cannot conflate facts about
 The tag alone did not stop the model from reading a tagged name as the USER's (#1692: a dunning letter's
 recipient became the user's name, 25/30 replies on the live agent model). The section therefore names the asker
 from the ACCOUNT (`memory_speaker_line`, never from a memory) and states that a named line is about that person:
-0/30. Rewording without the anchor still left 15/30. When retrieval finds no memory at all, the anchor line is
-injected on its own (2026-12-04: on xidra, where the user had no memories, the agent could not name the user).
+0/30. Rewording without the anchor still left 15/30. When retrieval finds no memory at all, the anchor is
+injected anyway (2026-12-04: on xidra, where the user had no memories, the agent could not name the user).
+
+The anchor without memories is never a bare line (#1799, reported as reva#379). #1707 first emitted it alone, and
+in the agent step prompt `{memory_context}` stands right after the last `</tool_result>` — a lone sentence there,
+without a heading, reads like part of the tool output or a new instruction. Reva measured on qwen3.6 with an A/B
+replay that differed only in that line: 20/20 short summaries became 18/20 numbered lists, median ~20× longer;
+removing only the standalone occurrence restored 10/10 summaries. The line now sits under its own heading
+(`chat.memory_speaker_section`: "BENUTZER (aus dem Benutzerkonto):" / "USER (from the user account):"). With
+memories nothing changed — the anchor stays inside `memory_context_section`. At the same time the
+`list_my_memories` rule in `agent.yaml` (de) stopped substituting `{memory_context}` into its sentence (which
+rendered the whole block a second time, mid-rule) and names "den Erinnerungsblock" in words.
+`tests/backend/test_prompt_context_blocks.py` holds the class: every block-valued placeholder of every prompt
+catalogue stands alone on its line.
+
+A synthetic replay (invented ticket list, 284 total, 100 shown; invented user; no memories; qwen3.6,
+temperature 0.1, 10 runs per cell) did NOT reproduce Reva's direction — it showed the opposite flip, which
+confirms the line as a FORM switch but not the list effect itself. "Welche Tickets sind … offen?": before #1707
+10/10 long lists (≈87–100 items, ≈5 000 chars); bare line 10/10 short 10-item lists (≈900 chars); headed block
+9/10 back to the long list (≈5 400 chars). An open "Wie steht es um …?" stayed a summary in every variant.
+Moving the whole memory block above the task (also tried) changed the form more than the bare line did (9/10
+one-paragraph summary instead of the list) and was not taken.
 
 Extraction also emits multi-type entities + tastes-as-relations and records `stated_by`.
 

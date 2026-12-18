@@ -55,6 +55,12 @@ de:
   memory_speaker_line: |
     Der Benutzer heisst {name}.
 
+  # Without any memory the name anchor still needs a HEADED block of its own (#1799):
+  # a bare name line after a tool result turned short agent answers into long lists (reva#379).
+  memory_speaker_section: |
+    BENUTZER (aus dem Benutzerkonto):
+    {speaker_line}
+
   document_context_section: |
     HOCHGELADENES DOKUMENT [attachment_id={attachment_id}] ({filename}, {file_size}):
     {document_text}
@@ -138,6 +144,12 @@ en:
   # Name anchor for the memory section — from the ACCOUNT, never from a memory.
   memory_speaker_line: |
     The user's name is {name}.
+
+  # Without any memory the name anchor still needs a HEADED block of its own (#1799):
+  # a bare name line after a tool result turned short agent answers into long lists (reva#379).
+  memory_speaker_section: |
+    USER (from the user account):
+    {speaker_line}
 
   document_context_section: |
     UPLOADED DOCUMENT [attachment_id={attachment_id}] ({filename}, {file_size}):

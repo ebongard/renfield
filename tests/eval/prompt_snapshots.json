@@ -1,5 +1,5 @@
 {
-  "agent.agent_prompt.de": "b40040d6949da79c",
+  "agent.agent_prompt.de": "fb8fc92b06e58e13",
   "agent.agent_prompt.en": "34cbe859c88d9932",
   "agent.agent_prompt_documents.de": "f638346912974f26",
   "agent.agent_prompt_documents.en": "dce609569dd766b9",
@@ -85,6 +85,8 @@
   "chat.memory_context_section.en": "392e256773c013f1",
   "chat.memory_speaker_line.de": "1169f2d686e66be3",
   "chat.memory_speaker_line.en": "fbc1b17f0285818c",
+  "chat.memory_speaker_section.de": "54835f254382f85a",
+  "chat.memory_speaker_section.en": "22a81a84efbb5f36",
   "chat.personality_context.de": "b45715eefe249031",
   "chat.personality_context.en": "81679e15fb464049",
   "chat.rag_system_prompt.de": "f733ebfdcf305327",

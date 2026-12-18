@@ -1026,7 +1026,12 @@ async def _retrieve_memory_context(content: str, user_id: int | None, lang: str)
                 elif speaker_line:
                     # No memories (yet) — the account name still goes in: without it "Wie heiße ich?"
                     # had no answer on an instance where the user had no memories (xidra, 2026-12-01).
-                    sections.append(speaker_line)
+                    # Never BARE, always under its own heading (#1799): in the agent prompt the
+                    # block follows the last tool result, and a lone name line there turned short
+                    # summaries into long numbered lists (reva#379).
+                    sections.append(prompt_manager.get(
+                        "chat", "memory_speaker_section", lang=lang, speaker_line=speaker_line,
+                    ))
         except Exception as e:
             logger.warning(f"Memory retrieval failed: {error_text_without_content(e)}")
 
