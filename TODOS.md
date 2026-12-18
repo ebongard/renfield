@@ -45,7 +45,7 @@ Funktionen sind auf **keiner** Instanz je eingeschaltet worden. Kein P0.
 | ~~Browser-Mikrofon im Haushalt tot seit ~Juli~~ **behoben 2026-09-18** | Verwaister Ingress aus #1119; ersetzt durch eine IngressRoute in ns `voice`. Browser-Test bestanden | `:56` |
 | 🛑 Haushalt läuft auth-on OHNE HttpOnly-Sitzung | `AUTH_ENABLED=true` seit 2026-09-23, `AUTH_COOKIE_ENABLED` dort **nicht gesetzt** (Standard `false`, `config.py:1437`, auch nicht im `renfield-env-private`-Secret) → Sitzungstoken liegt in `localStorage` (`utils/axios.ts:45`), für jedes Skript auf der Seite lesbar. xidra führt mit `AUTH_COOKIE_ENABLED=true` eine HttpOnly-Sitzung. Solange die Anmeldung aus war, war der Schalter belanglos — mit dem Umlegen ist er ein Ausfall. Umlegen ändert den Anmeldeweg der Oberfläche, Browser-E2E danach zwingend | gemessen 2026-09-27, `docs/BACKLOG_INVENTORY.md` §4a |
 | `sat-wohnzimmer` ist taub (WM8960-Probe −110) | Gerät hört nichts **und** meldet sich gesund — der Überwachungs-Blindfleck wiegt schwerer | #1211 |
-| KV-Cache auf `cuda.local` gesättigt | 2267 Fehler, gemeinsamer Pool für 4 Slots, keine Mandantentrennung | `docs/GPU_TOPOLOGY.md` §5 |
+| KV-Cache auf `gpu-server.local` gesättigt | 2267 Fehler, gemeinsamer Pool für 4 Slots, keine Mandantentrennung | `docs/GPU_TOPOLOGY.md` §5 |
 | ~~OTA-Rollback terminiert nicht~~ **behoben 2026-09-19** | Endstufen terminieren jetzt und behalten die Ursache; der Kehraus hatte gar keinen Takt — nachgezogen und kalibriert. Der Geräte-Kehraus bleibt offen | #1209, #1277 |
 | Sprecheridentität ungenutzt | 38 Profile „Unbekannt", 1 von 3 Nutzern verknüpft — hungert das Self-Learning aus; reine Betriebsarbeit | `:277` |
 
@@ -451,7 +451,7 @@ The hybrid extractor (deterministic Steuernummer/IBAN with whitespace normalizat
 - Should land BEFORE the next substantive frontend surface
 - Independent of all back-end work
 
-**SOURCE:** `~/.gstack/projects/ebongard-renfield/evdb-main-design-20260419-190713-second-brain-circles.md` design-review pass
+**SOURCE:** `~/.gstack/projects/ebongard-renfield/user-main-design-20260419-190713-second-brain-circles.md` design-review pass
 
 ### Write `docs/STRATEGY.md` — North-Star "WHY circles" doc — IN PROGRESS (skeleton landed 2026-04-30)
 
@@ -662,7 +662,7 @@ Embed each new upload, find k nearest Paperless docs already archived, copy domi
 - v2 federation must ship first (provides the demanding-retrieval workload that justifies the upgrade)
 - Refactor-first work in v1 must be complete (KG-2.5 references `kg_retrieval.py`, not the megaservice)
 
-**SOURCE:** `~/.gstack/projects/ebongard-renfield/evdb-main-design-20260419-190713-second-brain-circles.md` v2.5 section
+**SOURCE:** `~/.gstack/projects/ebongard-renfield/user-main-design-20260419-190713-second-brain-circles.md` v2.5 section
 
 ### ~~MCPManager Streaming Surface~~ ✅ SHIPPED #406/#407/#412 (closed in the 2026-06-17 reconciliation sweep)
 Shipped via the v2-federation chain: `execute_tool_streaming(...) -> AsyncIterator[ProgressChunk | FinalResult]` exists in `services/mcp_client.py` (with `progress_sink`, `_execute_tool_streaming_impl`, and the locked chunk vocabulary in `services/mcp_streaming.PROGRESS_LABELS`). #406 (`e98e372` "streaming surface — F1 of v2 federation") + #407 + #412. The exact API this item requested is built.
@@ -671,7 +671,7 @@ Shipped via the v2-federation chain: `execute_tool_streaming(...) -> AsyncIterat
 - Independent of v1 work; can start in parallel with v1 Lane C (frontend)
 - v2 federation work will consume this API once shipped
 
-**SOURCE:** `~/.gstack/projects/ebongard-renfield/evdb-main-design-20260419-190713-second-brain-circles.md` v2 section + eng-review C-Build decision
+**SOURCE:** `~/.gstack/projects/ebongard-renfield/user-main-design-20260419-190713-second-brain-circles.md` v2 section + eng-review C-Build decision
 
 ### ~~Notes Feature Design Doc (markdown editor + bidirectional links)~~ ✅ SHIPPED (Phases 4A/4B/4B.3)
 **SHIPPED as a first-class `note` atom_type** — `notes` table (migration `pc20260720`), `services/note_service.py` (via `AtomService.create_with_source`, circle-tiered), hybrid dense+FTS retrieval (`services/note_retrieval.py`, `pc20260721`), `[[bidirectional links]]` on the KG substrate (`services/note_links.py`), REST CRUD `/api/notes`, `pages/NotesPage.tsx` + the `/wissen` Notizen lens, markdown/wikilink rendering (`NoteMarkdown.tsx`). Gated `NOTES_ENABLED`. Design: `docs/design/notes-atom.md`; see CLAUDE.md → Notes. The original design-doc-request rationale is kept below as history. Closed out in the 2026-07-23 sweep.
@@ -700,7 +700,7 @@ Shipped via the v2-federation chain: `execute_tool_streaming(...) -> AsyncIterat
 - Circles v1 stable (so notes can lean on the atom + tier infrastructure)
 - Decide before v2 whether notes are a 5th atom_type (clean) or a parallel system referencing atoms (gives notes their own model)
 
-**SOURCE:** `~/.gstack/projects/ebongard-renfield/evdb-main-design-20260419-190713-second-brain-circles.md` Premise 2 + Open Q 1 + Open Q 12
+**SOURCE:** `~/.gstack/projects/ebongard-renfield/user-main-design-20260419-190713-second-brain-circles.md` Premise 2 + Open Q 1 + Open Q 12
 
 ### ~~Re-enable `itsm` MCP on build-host when USU customer service is back~~ — entschieden 2026-09-20: kein Renfield-Posten (gehört ins Reva-Backlog — der Schalter liegt in der Reva-ConfigMap auf dem Reva-Build-Host; Renfield kennt `itsm` nur als Domänen-Schlüsselwort im Router und als `source_type` der Wissensbasis, beides unberührt)
 During the 2026-04-25 Reva bump test deploy on build-host, the `itsm` MCP server (`http://usu-mcp.reva.internal.example/mcp`) was throwing `Connection refused` — USU customer-side service was down. Reva's `/api/health` returns 503 if any MCP server is disconnected, blocking pod readiness. Workaround was to flip `enabled: true → false` for the itsm block in build-host's `reva-mcp-config` ConfigMap.
@@ -733,7 +733,7 @@ PRD is unaffected (separate cluster, separate ConfigMap, `usu-mcp` actually runn
 **DEPENDS ON:**
 - 4-8 weeks of v1 usage signal (after Brain Review Queue ships in Phase 2 of v1)
 
-**SOURCE:** `~/.gstack/projects/ebongard-renfield/evdb-main-design-20260419-190713-second-brain-circles.md` design-review Pass 7
+**SOURCE:** `~/.gstack/projects/ebongard-renfield/user-main-design-20260419-190713-second-brain-circles.md` design-review Pass 7
 
 ---
 
@@ -781,4 +781,4 @@ When updating an item, update these files (primary source first):
 | `../reva/docs/operations/upgrade-guide.md` §7 | Existing-DB upgrade dance for Reva submodule bumps (added during 2026-04-26 bump) |
 | `src/satellite/TECHNICAL_DEBT.md` | Satellite audio pipeline follow-ups |
 | `memory/project_reva_compatibility.md` | Memory pointer to the Reva compatibility status (now: verified) |
-| `~/.gstack/projects/ebongard-renfield/evdb-main-*-second-brain-circles.md` | Strategic items inlined here (v2.5 KG, MCPManager streaming, Notes, Brain Queue, DESIGN.md, STRATEGY.md) |
+| `~/.gstack/projects/ebongard-renfield/user-main-*-second-brain-circles.md` | Strategic items inlined here (v2.5 KG, MCPManager streaming, Notes, Brain Queue, DESIGN.md, STRATEGY.md) |
