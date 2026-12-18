@@ -166,5 +166,5 @@ The eng-review plan recommends **one PR for the entire migration** (D1). #504 sp
 - Plan file: `~/.claude/plans/pure-questing-blanket.md`
 - PR with foundation: https://github.com/ebongard/renfield/pull/504
 - Branch to rebase off (or continue on): `e11-react-query`
-- Test plan artifact: `~/.gstack/projects/ebongard-renfield/evdb-main-eng-review-test-plan-20260430-105719.md`
+- Test plan artifact: `~/.gstack/projects/ebongard-renfield/user-main-eng-review-test-plan-20260430-105719.md`
 - Audit entry (now marked `[~]` partial): `tasks/audit-findings-plan.md` §E11
