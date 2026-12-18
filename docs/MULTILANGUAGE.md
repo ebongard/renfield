@@ -299,6 +299,10 @@ Die Query-Seite unioniert analog `websearch_to_tsquery` über dieselbe Menge. Fo
 
 Beide ursprünglichen Spalten sind ab pc20260529 auto-multilingual — `RAG_HYBRID_FTS_CONFIG` wird nicht mehr im Query-Pfad konsultiert und ist nur noch deklarativ (Startup-Warnung bei Werten ausserhalb `FTS_LANGUAGES`).
 
+### LLM-Prompts (nur Deutsch und Englisch)
+
+Die Prompt-Kataloge in `src/backend/prompts/*.yaml` haben nur `de:` und `en:` (`services/prompt_manager.SUPPORTED_LANGUAGES`). Ein Zug in einer anderen Sprache — im Chat kommt Italienisch oder Französisch nur bei `DEFAULT_LANGUAGE=it|fr` an, denn die Spracherkennung je Chat-Nachricht (`chat_handler.detect_message_language`) kennt nur `de`/`en` — bekommt JEDEN Prompt in der Standardsprache des Prompt-Managers, also Deutsch, solange nicht `DEFAULT_LANGUAGE=en` gesetzt ist. 🛑 Nie einzelne Schlüssel für it/fr übersetzen: Prompts verweisen aufeinander. Die `list_my_memories`-Regel im Agent-Prompt nennt die Überschrift des Erinnerungsblocks („ERINNERUNGEN“) im Wortlaut; eine italienische Überschrift ohne italienischen Agent-Prompt ließe die Regel ins Leere zeigen (#1799, `tests/backend/test_prompt_context_blocks.py`). Eine neue Prompt-Sprache heißt: alle Kataloge, `SUPPORTED_LANGUAGES` im Prompt-Manager und die Spracherkennung.
+
 ### Speech-to-Text (Whisper)
 
 Whisper unterstützt über 90 Sprachen. Die Sprache kann pro Request angegeben werden:

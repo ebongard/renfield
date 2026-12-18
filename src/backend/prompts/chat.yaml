@@ -42,6 +42,10 @@ de:
     Referenziere die Quellen in deiner Antwort mit [Quelle N].
     Nenne bei Bedarf die Quelle der Information.
 
+  # it/fr turns get these keys through the prompt_manager fallback, like every other LLM prompt
+  # (#1799). Do not add it/fr variants of the memory keys alone: the agent rule for
+  # internal.list_my_memories names this heading in words, and the agent prompt has no it/fr
+  # variant either — a translated heading would leave the rule pointing at a block that is not there.
   memory_context_section: |
     ERINNERUNGEN (Langzeit-Gedaechtnis dieses Benutzers):
     {memories}

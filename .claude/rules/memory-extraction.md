@@ -21,6 +21,8 @@ alone still 15/30, wording + anchor 0/30 (live agent model). Never derive the an
 anchor still goes in (xidra 2026-12-01: no memories → no name → "Wie heiße ich?" unanswerable) — 🛑 but never BARE:
 under its own heading `memory_speaker_section` (#1799). In the agent prompt the block follows the last
 `</tool_result>`; a lone name line there flipped the answer FORM (reva#379). Design: `docs/design/structured-memory.md`.
+🛑 The `list_my_memories` rule (agent.yaml, de AND en) names the block heading in words. No it/fr variant of the
+memory keys alone: it/fr fall back to the default language for every prompt, so the heading must too.
 
 ## Memory→KG bridge (`MEMORY_KG_BRIDGE_ENABLED`, dark; off = byte-identical)
 - `ConversationMemoryService._bridge_subject_entity` runs in the **BACKGROUND** extraction path, never the sync turn.
