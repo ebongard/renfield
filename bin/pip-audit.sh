@@ -58,10 +58,30 @@ IMAGE="${1:-$REGISTRY/backend:latest}"
 #     crafted checkpoint dir; renfield only loads docling's own model artifacts.
 #     Lift once a release containing the fix ships (bring it in with
 #     bin/refresh-backend-lock.sh --upgrade).
+#   transformers 4.57.x (PYSEC-2026-4174 / CVE-2026-80047, reviewed 2026-12-19):
+#     load_custom_generate() writes a hub repo's custom_generate/generate.py into
+#     the HF modules cache BEFORE the trust_remote_code consent check (execution
+#     stays gated; the file persists). Affected 4.49.0-5.8.1, no patched release
+#     (fix huggingface/transformers#48620 unreleased, no 4.x backport); any fix
+#     would be 5.x -> blocked by the same `transformers<5` pin. Not reachable:
+#     renfield never imports transformers; it arrives only via docling, which
+#     loads fixed artifacts and never calls generate(custom_generate=...); no
+#     user-supplied model or repo id reaches a loader. Lift with the ones above.
+#   python-jose 3.5.0 (PYSEC-2026-4298 / CVE-2026-85394, reviewed 2026-12-19):
+#     algorithm confusion - HMAC key prep accepts a bare DER public key, so a
+#     verifier that passes a PUBLIC key with unrestricted algorithms accepts a
+#     forged HS256 token (incomplete fix of CVE-2024-33663). No patched release
+#     (3.5.0 is last_affected and the latest). Not reachable: the only verify
+#     path is auth_service.decode_token -> jwt.decode(token, SECRET_KEY,
+#     algorithms=["HS256"]); the key is the server's own HMAC secret and the
+#     algorithm list is fixed server-side. apple.py only signs (ES256 client
+#     secret); base.py reads back-channel ID-token claims unverified by design
+#     (OIDC Core 3.1.3.7), no key path. Lift by moving to PyJWT (already in the
+#     lock as a transitive dep) or when a fixed python-jose ships.
 #   ecdsa 0.19.x (PYSEC-2026-1325): renfield signs+verifies JWTs with HS256
 #     (HMAC) only — auth_service.ALGORITHM = "HS256" — so the ECDSA side-channel
 #     is never exercised. ecdsa is a transitive dep of python-jose.
-IGNORE="--ignore-vuln PYSEC-2025-217 --ignore-vuln PYSEC-2026-2288 --ignore-vuln PYSEC-2026-2289 --ignore-vuln PYSEC-2026-2290 --ignore-vuln PYSEC-2026-3929 --ignore-vuln PYSEC-2026-3804 --ignore-vuln PYSEC-2026-1325"
+IGNORE="--ignore-vuln PYSEC-2025-217 --ignore-vuln PYSEC-2026-2288 --ignore-vuln PYSEC-2026-2289 --ignore-vuln PYSEC-2026-2290 --ignore-vuln PYSEC-2026-3929 --ignore-vuln PYSEC-2026-3804 --ignore-vuln PYSEC-2026-1325 --ignore-vuln PYSEC-2026-4174 --ignore-vuln PYSEC-2026-4298"
 
 echo "pip-audit → $IMAGE (ignoring reviewed-accepted advisories; see script header)"
 # The local github-archive MCP packages and the +cpu torch wheels are not on

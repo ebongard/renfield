@@ -69,8 +69,10 @@ would let pip downgrade a runtime package. Without drift both are the same set.
 - The refresh then stopped at pip-audit, as designed. The LIVE set carries two advisories that are not yet reviewed:
   `python-jose 3.5.0` (PYSEC-2026-4298) and `transformers 4.57.6` (PYSEC-2026-4174). So the refresh wrote no lock.
   The committed lock is the live set frozen by hand: `freeze` on the same image, `validate` ok, parity proven by the
-  build above. It ships exactly what runs today and adds no new exposure. Open: review both advisories (accept them
-  in `bin/pip-audit.sh` or fix them with `--upgrade`), then run the refresh once end to end.
+  build above. It ships exactly what runs today and adds no new exposure. Both advisories were reviewed on
+  2026-12-19 and accepted in `bin/pip-audit.sh`: neither has a patched release, and Renfield reaches neither code
+  path (justification in the script header). Open: run the refresh once end to end. Follow-up: move from python-jose
+  to PyJWT (already in the lock as a transitive dependency), which retires the jose and ecdsa ignores.
 
 ## Operating
 
