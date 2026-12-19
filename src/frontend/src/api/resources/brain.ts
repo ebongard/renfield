@@ -120,6 +120,11 @@ export interface FeatureFlags {
   role_surfacing_enabled: boolean;
   /** Gates the chat message-search UI (sidebar search field + results + jump-to-message). */
   message_search_enabled: boolean;
+  /** Gates the "continue last conversation" button on the empty state of a new
+   *  chat. Optional -- a backend older than the flag does not send it. */
+  chat_continue_last_enabled?: boolean;
+  /** How recent (minutes) the other conversation must be for the button to show. */
+  chat_continue_last_window_minutes?: number;
   /** Gates chat artifacts Lane A (typed table/list/keyvalue/chart inline renderer). */
   artifacts_typed_enabled: boolean;
   /** Chat document cards: one card per document of a turn instead of the grey

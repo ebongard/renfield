@@ -8,6 +8,7 @@ import AttachmentQuickActions from './AttachmentQuickActions';
 import EmailForwardDialog from './EmailForwardDialog';
 import PaperlessConfirmCard from './PaperlessConfirmCard';
 import ChatSkeleton from './ChatSkeleton';
+import ContinueLastConversation from './ContinueLastConversation';
 import SourceChips from '../../components/chat/SourceChips';
 import DocumentCards from '../../components/chat/DocumentCards';
 import FollowupChips from '../../components/chat/FollowupChips';
@@ -280,6 +281,8 @@ export default function ChatMessages() {
           <p className="text-sm text-gray-400 dark:text-gray-500 mb-6">
             {t('chat.useTextOrMic')}
           </p>
+          {/* Explicit "continue" entry point — dark behind CHAT_CONTINUE_LAST_ENABLED. */}
+          <ContinueLastConversation />
           <div className="flex flex-wrap justify-center gap-2">
             {(((): string[] => {
               // Instance-dependent starters (runtime config from /api/config/features)

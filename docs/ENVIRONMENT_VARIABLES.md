@@ -853,6 +853,21 @@ immer vorhanden (harmlos), daher braucht das Umschalten **kein** Backend-Redeplo
 nur die Migration `pc20260617_messages_search_vector` muss angewendet sein. Suche ist
 strikt nach Konversations-Eigentümerschaft gefiltert (nicht über `circle_sql`).
 
+### Letztes Gespräch fortsetzen
+
+```bash
+CHAT_CONTINUE_LAST_ENABLED=false
+CHAT_CONTINUE_LAST_WINDOW_MINUTES=60
+```
+
+**Default:** `false` (Frontend-Gate via `/api/config/features`, kein Backend-Redeploy
+nötig). Zeigt im leeren Zustand eines neuen Chats den Button „Letztes Gespräch
+fortsetzen: <Titel>“, wenn der Nutzer eine andere Konversation hat, deren letzte
+Aktivität höchstens `CHAT_CONTINUE_LAST_WINDOW_MINUTES` Minuten zurückliegt (1–10080,
+Default 60). Ein Klick wechselt nur in diese Konversation (wie die Seitenleiste);
+es wird nichts gesendet und nichts in den neuen Chat kopiert. Datenquelle ist das
+bestehende `GET /api/chat/conversations`.
+
 ### Projekte (Business-Instanz, Phase 1)
 
 ```bash

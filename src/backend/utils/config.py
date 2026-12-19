@@ -781,6 +781,14 @@ class Settings(BaseSettings):
     # always present (harmless when unused), so flipping this needs no backend
     # redeploy. See docs/design/chat-ui-modernization.md.
     message_search_enabled: bool = False
+    # Chat "continue last conversation" button on the empty state of a new chat
+    # (frontend-only): offers the user's most recent OTHER conversation when its
+    # last activity lies within `chat_continue_last_window_minutes`. A click only
+    # switches to that conversation (the session_id is reused, ownership checked
+    # server-side as for the sidebar); nothing is sent and nothing is copied into
+    # the new chat. Uses the existing GET /api/chat/conversations.
+    chat_continue_last_enabled: bool = False
+    chat_continue_last_window_minutes: int = Field(default=60, ge=1, le=10080)
     # Chat artifacts Lane A (typed table/list/keyvalue/chart rendered as real
     # React components — zero model HTML, React's escape boundary is the security
     # story). Gates BOTH the backend `artifact` WS frame emit and the frontend

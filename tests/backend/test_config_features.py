@@ -190,3 +190,34 @@ async def test_features_reports_kg_description_proposals_flag(monkeypatch, enabl
 def test_kg_description_proposals_are_dark_by_default():
     from utils.config import Settings
     assert Settings.model_fields["kg_description_proposals_enabled"].default is False
+
+
+@pytest.mark.parametrize(("enabled", "minutes"), [(True, 15), (False, 60)])
+async def test_features_reports_continue_last_flag_and_window(monkeypatch, enabled, minutes):
+    """The "continue last conversation" button on the empty chat state is
+    frontend-gated on this flag; the window decides which conversation counts
+    as recent."""
+    monkeypatch.setattr(settings, "chat_continue_last_enabled", enabled)
+    monkeypatch.setattr(settings, "chat_continue_last_window_minutes", minutes)
+    from main import app
+    _auth_default(app)
+    try:
+        async with await _client(app) as c:
+            resp = await c.get("/api/config/features")
+    finally:
+        app.dependency_overrides.clear()
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["chat_continue_last_enabled"] is enabled
+    assert body["chat_continue_last_window_minutes"] == minutes
+
+
+def test_continue_last_is_dark_by_default_with_a_bounded_window():
+    import pydantic
+
+    from utils.config import Settings
+    assert Settings.model_fields["chat_continue_last_enabled"].default is False
+    assert Settings.model_fields["chat_continue_last_window_minutes"].default == 60
+    # Negative control: a zero or negative window is refused at startup.
+    with pytest.raises(pydantic.ValidationError):
+        Settings(chat_continue_last_window_minutes=0)
