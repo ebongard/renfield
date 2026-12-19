@@ -359,6 +359,7 @@
     "intent": "Intent",
     "startConversation": "Start a conversation with {{appName}}",
     "useTextOrMic": "You can type text or use the microphone",
+    "continueLast": "Continue last conversation: {{title}}",
     "loadingConversation": "Loading conversation...",
     "deleteConversation": "This conversation will be permanently deleted.",
     "deleteConversationTitle": "Delete conversation?",

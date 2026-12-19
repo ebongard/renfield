@@ -289,6 +289,7 @@
     "intent": "Intento",
     "startConversation": "Inizia una conversazione con {{appName}}",
     "useTextOrMic": "Puoi digitare del testo o usare il microfono",
+    "continueLast": "Continua l’ultima conversazione: {{title}}",
     "loadingConversation": "Caricamento conversazione...",
     "deleteConversation": "Questa conversazione sarà eliminata permanentemente.",
     "deleteConversationTitle": "Eliminare conversazione?",
