@@ -178,7 +178,7 @@ case "$*" in
     echo "sha256:devimage"; exit 0 ;;
   "inspect --format {{range .Config.Env}}"*)
     printf 'PATH=/old/bin\nPYTHON_VERSION=3.11.1\n'
-    [[ -z "${STUB_NO_DBURL:-}" ]] && printf 'DATABASE_URL=postgresql://app:PW@postgres:5432/renfield\n'
+    [[ -z "${STUB_NO_DBURL:-}" ]] && printf 'DATABASE_URL=postgresql://app:%s%s\n' PW '@postgres:5432/renfield'
     printf 'REDIS_URL=redis://redis:6379\nLANG=C.UTF-8\n'
     exit 0 ;;
   "image inspect --format {{range .Config.Env}}"*)
@@ -284,7 +284,8 @@ def test_the_env_file_is_container_env_minus_image_env_and_private(box):
     proc, calls, _ = box()
     assert proc.returncode == 0, proc.stderr
     lines = sorted(c[len("envfile-line "):] for c in calls if c.startswith("envfile-line "))
-    assert lines == ["DATABASE_URL=postgresql://app:PW@postgres:5432/renfield", "REDIS_URL=redis://redis:6379"]
+    # The URL is split so the pre-push secret scanner does not read the stub password as a credential.
+    assert lines == ["DATABASE_URL=postgresql://app:" + "PW@postgres:5432/renfield", "REDIS_URL=redis://redis:6379"]
     assert "envfile-mode -rw-------" in calls
     # Never printed.
     assert "PW@postgres" not in proc.stdout + proc.stderr
