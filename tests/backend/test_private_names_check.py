@@ -177,14 +177,79 @@ def test_instructions_and_binary_files_are_skipped(tmp_path):
     assert _run(repo).returncode == 0
 
 
+def _script_copy(directory: Path) -> Path:
+    (directory / "bin").mkdir(parents=True, exist_ok=True)
+    copy = directory / "bin" / "check_private_names.py"
+    shutil.copy(_SCRIPT, copy)
+    return copy
+
+
+def _run_script(script: Path, cwd: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["python3", str(script), *args], cwd=cwd, capture_output=True, text=True
+    )
+
+
+def _plugin_repo(path: Path) -> Path:
+    """A second repository without a list of its own, like a plugin."""
+    path.mkdir()
+    _git(path, "init", "-q")
+    _git(path, "config", "user.email", "t@example.org")
+    _git(path, "config", "user.name", "t")
+    return path
+
+
 @needs_git
 @pytest.mark.unit
 def test_a_missing_list_is_reported_not_silent(tmp_path):
-    repo = _repo(tmp_path)
-    (repo / "bin" / "private_names.private").unlink()
+    # The script lies outside any checkout, so there is no core list to fall back on.
+    script = _script_copy(tmp_path / "loose")
+    repo = _plugin_repo(tmp_path / "repo")
     (repo / "a.py").write_text('x = "Doe"\n', encoding="utf-8")
     _git(repo, "add", "a.py")
 
-    result = _run(repo, "--staged")
+    result = _run_script(script, repo, "--staged")
     assert result.returncode == 0
     assert "NOT checked" in result.stderr
+
+
+@needs_git
+@pytest.mark.unit
+def test_a_plugin_repo_is_checked_against_the_list_of_the_core_checkout(tmp_path):
+    (tmp_path / "core").mkdir()
+    core = _repo(tmp_path / "core")
+    script = _script_copy(core)
+    plugin = _plugin_repo(tmp_path / "plugin")
+    (plugin / "test_y.py").write_text('owner = "Jane Doe"\n', encoding="utf-8")
+    _git(plugin, "add", "test_y.py")
+
+    result = _run_script(script, plugin, "--staged")
+    assert result.returncode == 1
+    assert "test_y.py:1: private name" in result.stdout
+    assert "NOT checked" not in result.stderr
+
+    # Negative control: the same plugin commit without the name passes.
+    (plugin / "test_y.py").write_text('owner = "Jane Roe"\n', encoding="utf-8")
+    _git(plugin, "add", "test_y.py")
+    assert _run_script(script, plugin, "--staged").returncode == 0
+
+
+@needs_git
+@pytest.mark.unit
+def test_a_core_worktree_script_finds_the_list_of_the_core_main_checkout(tmp_path):
+    (tmp_path / "core").mkdir()
+    core = _repo(tmp_path / "core")
+    _script_copy(core)
+    _git(core, "add", "bin/check_private_names.py")
+    _git(core, "commit", "-q", "-m", "script")
+    worktree = tmp_path / "core-wt"
+    _git(core, "worktree", "add", "-q", str(worktree))
+    assert not (worktree / "bin" / "private_names.private").exists()
+
+    plugin = _plugin_repo(tmp_path / "plugin")
+    (plugin / "a.py").write_text('x = "Doe"\n', encoding="utf-8")
+    _git(plugin, "add", "a.py")
+
+    result = _run_script(worktree / "bin" / "check_private_names.py", plugin, "--staged")
+    assert result.returncode == 1
+    assert "a.py:1: private name" in result.stdout

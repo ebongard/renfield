@@ -16,7 +16,8 @@ what a test asserts, so that stays a decision of whoever commits.
 The names come from ``bin/private_names.private`` (gitignored, one name per
 line, ``#`` comments). They must never be committed, so they cannot live in
 this file. A worktree without its own copy uses the one of the main checkout.
-The report names file and line, never the name itself.
+Run from another repository (a plugin), it uses the list of the core checkout
+the script itself lives in. The report names file and line, never the name itself.
 
 A name matches in any letter case at the start of a word; what follows is
 free, so a plural or genitive ending is caught as well. It does not match
@@ -96,7 +97,7 @@ def _git(*args: str, cwd: Path) -> bytes:
     return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True).stdout
 
 
-def find_names_file(root: Path) -> Path | None:
+def _names_file_of_checkout(root: Path) -> Path | None:
     own = root / NAMES_FILE
     if own.is_file():
         return own
@@ -106,6 +107,22 @@ def find_names_file(root: Path) -> Path | None:
             candidate = Path(line[len("worktree "):]) / NAMES_FILE
             return candidate if candidate.is_file() else None
     return None
+
+
+def find_names_file(root: Path, script_dir: Path | None = None) -> Path | None:
+    """The list of the repository checked, else the one of the core checkout this
+    script lives in: a plugin repository has no list of its own, and its commits
+    are checked against the core's."""
+    found = _names_file_of_checkout(root)
+    if found is not None or script_dir is None:
+        return found
+    try:
+        core = Path(_git("rev-parse", "--show-toplevel", cwd=script_dir).decode().strip())
+    except subprocess.CalledProcessError:
+        return None  # the script was copied out of any checkout
+    if core.resolve() == root.resolve():
+        return None
+    return _names_file_of_checkout(core)
 
 
 def _split(raw: bytes) -> list[str]:
@@ -119,7 +136,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     root = Path(_git("rev-parse", "--show-toplevel", cwd=Path.cwd()).decode().strip())
-    names_path = find_names_file(root)
+    names_path = find_names_file(root, Path(__file__).resolve().parent)
     if names_path is None:
         # A check that did not run must not read as a pass.
         print(f"⚠ {NAMES_FILE} not found — private names were NOT checked", file=sys.stderr)
