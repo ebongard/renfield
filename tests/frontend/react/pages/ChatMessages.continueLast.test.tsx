@@ -15,7 +15,7 @@ beforeAll(() => {
 });
 
 import ChatMessages from '../../../../src/frontend/src/pages/ChatPage/ChatMessages';
-import { recentOtherConversation } from '../../../../src/frontend/src/pages/ChatPage/ContinueLastConversation';
+import { recentOtherConversation, parseServerTime } from '../../../../src/frontend/src/pages/ChatPage/ContinueLastConversation';
 import { renderWithRouter } from '../test-utils';
 import {
   useChatContext,
@@ -142,5 +142,30 @@ describe('recentOtherConversation', () => {
       .toBe('edge');
     expect(recentOtherConversation([at('2026-12-19T08:59:59Z', 'old')], null, 60, now)).toBeNull();
     expect(recentOtherConversation([at('not a date', 'bad')], null, 60, now)).toBeNull();
+  });
+});
+
+describe('parseServerTime', () => {
+  const savedTz = process.env.TZ;
+  afterEach(() => { process.env.TZ = savedTz; });
+
+  it('reads a zoneless backend timestamp as UTC, also in a non-UTC browser zone', () => {
+    process.env.TZ = 'Europe/Berlin';
+    expect(parseServerTime('2026-12-19T09:00:00')).toBe(Date.parse('2026-12-19T09:00:00Z'));
+    expect(parseServerTime('2026-12-19T09:00:00.123456')).toBe(Date.parse('2026-12-19T09:00:00.123Z'));
+  });
+
+  it('keeps an explicit zone', () => {
+    process.env.TZ = 'Europe/Berlin';
+    expect(parseServerTime('2026-12-19T09:00:00Z')).toBe(Date.parse('2026-12-19T09:00:00Z'));
+    expect(parseServerTime('2026-12-19T10:00:00+01:00')).toBe(Date.parse('2026-12-19T09:00:00Z'));
+  });
+
+  it('counts a zoneless conversation from five minutes ago as recent', () => {
+    process.env.TZ = 'Europe/Berlin';
+    const now = Date.parse('2026-12-19T10:00:00Z');
+    const naive = '2026-12-19T09:55:00';  // what GET /conversations sends
+    const conv = { session_id: 'a', preview: 'a', message_count: 1, created_at: naive, updated_at: naive };
+    expect(recentOtherConversation([conv], null, 60, now)?.session_id).toBe('a');
   });
 });
