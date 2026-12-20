@@ -395,7 +395,10 @@ def _cleanup(file_path: str) -> None:
         if os.path.exists(file_path):
             os.remove(file_path)
     except OSError as exc:
-        logger.warning(f"folder-ingest: failed to clean up {file_path}: {exc}")
+        logger.warning(
+            f"folder-ingest: failed to clean up {logged_content(os.path.basename(file_path))}: "
+            f"{type(exc).__name__} {error_text_without_content(exc)}"
+        )
 
 
 # ---------------------------------------------------------------------------

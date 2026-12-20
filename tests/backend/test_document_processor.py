@@ -462,6 +462,9 @@ class TestForceOcrPath:
         processor._extract_metadata = MagicMock(return_value={})
 
         with patch("services.document_processor.settings") as mock_settings:
+            # A whole-settings mock: the conversion bound (#1828) must be real numbers.
+            mock_settings.rag_conversion_timeout_s = 60.0
+            mock_settings.rag_conversion_subprocess_enabled = False
             mock_settings.rag_force_ocr = False
             mock_settings.rag_ocr_auto_detect = False
             mock_settings.rag_ocr_space_threshold = 0.03
@@ -492,6 +495,9 @@ class TestForceOcrPath:
         processor._extract_metadata = MagicMock(return_value={})
 
         with patch("services.document_processor.settings") as mock_settings:
+            # A whole-settings mock: the conversion bound (#1828) must be real numbers.
+            mock_settings.rag_conversion_timeout_s = 60.0
+            mock_settings.rag_conversion_subprocess_enabled = False
             mock_settings.rag_force_ocr = False
             mock_settings.rag_ocr_auto_detect = False
             mock_settings.rag_ocr_space_threshold = 0.03
@@ -521,6 +527,9 @@ class TestForceOcrPath:
         processor._extract_metadata = MagicMock(return_value={})
 
         with patch("services.document_processor.settings") as mock_settings:
+            # A whole-settings mock: the conversion bound (#1828) must be real numbers.
+            mock_settings.rag_conversion_timeout_s = 60.0
+            mock_settings.rag_conversion_subprocess_enabled = False
             mock_settings.rag_force_ocr = True
             mock_settings.rag_ocr_auto_detect = False
             mock_settings.rag_ocr_space_threshold = 0.03

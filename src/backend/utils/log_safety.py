@@ -85,7 +85,13 @@ def logged_content(value: object, limit: int = CONTENT_PREVIEW) -> str:
 
 def error_text_without_content(e: BaseException) -> str:
     """The primary message: up to the first `DETAIL:` / `HINT:` / `CONTEXT:`
-    line or the `[SQL: ...]` tail, truncated."""
+    line or the `[SQL: ...]` tail, truncated.
+
+    An `OSError` that names a file (`[Errno 13] Permission denied: '<path>'`)
+    is reduced to errno and reason: a path carries the file's name, and a
+    user's file is named after what it is (#1835)."""
+    if isinstance(e, OSError) and (e.filename is not None or e.filename2 is not None):
+        return f"[Errno {e.errno}] {e.strerror or 'no reason given'}"[:MAX_LEN]
     return _CONTENT_STARTS.split(str(e), maxsplit=1)[0].strip()[:MAX_LEN]
 
 
