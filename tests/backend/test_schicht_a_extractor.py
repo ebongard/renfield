@@ -213,6 +213,39 @@ class TestFactsFromPayload:
         total = next(f for f in facts if f.kind == "total")
         assert total.amount_value == Decimal("107.10")
 
+    @pytest.mark.parametrize("kind", [
+        "verbrauch", "verbrauch_strom", "verbrauch_gas_alt", "verbrauch_wasser_neu",
+        "verbrauch_waerme_gesamt", "zaehlerstand", "zaehlernummer",
+        # a drifted meter label is folded first, then counts as a meter kind
+        "zaehlerstand_neu",
+    ])
+    def test_quantity_fact_drops_money_amount(self, kind):
+        """#1812: kWh with a currency would be stored as euros."""
+        stats: dict[str, int] = {}
+        facts = _facts_from_payload({"facts": [{
+            "category": "amount", "kind": kind, "value": "2.720,5 kWh",
+            "amount": {"value": 2720.5, "currency": "EUR"},
+        }]}, stats=stats)
+        assert len(facts) == 1
+        assert facts[0].value == "2.720,5 kWh"
+        assert facts[0].amount_value is None
+        assert facts[0].amount_currency is None
+        assert stats["amount_dropped_quantity"] == 1
+
+    @pytest.mark.parametrize("kind", [
+        # negative control: money kinds and labels outside the closed list
+        "verbrauchskosten", "gesamtbetrag", "verbrauch_strom_kosten", "abschlag_strom",
+    ])
+    def test_money_fact_keeps_its_amount(self, kind):
+        stats: dict[str, int] = {}
+        facts = _facts_from_payload({"facts": [{
+            "category": "amount", "kind": kind, "value": "33,82 €",
+            "amount": {"value": 33.82, "currency": "EUR"},
+        }]}, stats=stats)
+        assert facts[0].amount_value == Decimal("33.82")
+        assert facts[0].amount_currency == "EUR"
+        assert "amount_dropped_quantity" not in stats
+
     def test_malformed_entries_skipped_not_fatal(self):
         facts = _facts_from_payload({
             "obligations": ["garbage", {"no_kind": 1}, {"kind": "termin", "date": "2026-01-01"}],

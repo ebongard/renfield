@@ -59,6 +59,7 @@ from services.meter_facts import (
     clean_language,
     compose_reading,
     fold_meter_kind,
+    is_quantity_kind,
     parse_normalized_reading,
 )
 from services.prompt_manager import prompt_manager
@@ -566,6 +567,11 @@ class SchichtAExtractor:
         }
         if run.kind_folded:
             logger.info(f"Schicht A: drifted meter labels folded to the fixed kinds: {run.kind_folded}")
+        if stats.get("amount_dropped_quantity"):
+            logger.info(
+                f"Schicht A: money amount dropped on {stats['amount_dropped_quantity']} "
+                f"consumption/meter fact(s)"
+            )
         return facts
 
     def _admit(self, facts: list[ExtractedFact], grounding: GroundingText) -> list[ExtractedFact]:
@@ -1232,6 +1238,11 @@ def _facts_from_payload(
             for note in notes:
                 _count(f"read_with_{note}")
         amount = f.get("amount") if isinstance(f.get("amount"), dict) else {}
+        # A consumption or meter fact is a quantity: an amount the model put on
+        # it would store kWh as money (#1812). The printed value stays in value.
+        if amount and is_quantity_kind(kind):
+            _count("amount_dropped_quantity")
+            amount = {}
         facts.append(ExtractedFact(
             category=DOC_FACT_CATEGORY_IDENTIFIER if is_ident else DOC_FACT_CATEGORY_UNIVERSAL,
             kind=kind,

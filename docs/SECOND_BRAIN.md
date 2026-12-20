@@ -434,6 +434,12 @@ history, the tooling and the frontend wiring.
   characters, folded, then clipped to the stored 32, so `zaehlerstand_vorjahr_anfangsstand` folds as well.
   Counted per suffix class (`ExtractionRun.kind_folded`: `start` / `end` / `no_role` / `compound`;
   `kind_folded_*` in the live run).
+- **Consumption and meter facts carry no money amount** (#1812, `is_quantity_kind`): the model sometimes put
+  `{"currency": "EUR"}` on a `verbrauch_strom` (fixture eval for the meter exchange), and EUR is a valid code, so
+  2.720,5 kWh would have been stored and shown as 2.720,50 €. On `zaehlerstand`, `zaehlernummer` and the
+  consumption convention `verbrauch[_<medium>][_alt|_neu|_gesamt]` (closed list, after folding) the mapping drops
+  the amount (value and currency); the printed value stays. Counted as `amount_dropped_quantity`.
+  `verbrauchskosten` and other money labels keep theirs.
 - **A reading without a meter takes the document's ONLY meter** (`assign_sole_meter`, before the merge across
   windows): only when the document names exactly one distinct meter — its `zaehlernummer` facts plus every meter a
   reading names, all admitted by grounding — and the reading's medium and unit do not contradict that meter's

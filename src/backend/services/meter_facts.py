@@ -461,6 +461,19 @@ _FOLD_COMPOUND_RE = re.compile(
 _ROLE_OF_CLASS = {FOLD_START: ROLE_START, FOLD_END: ROLE_END}
 
 
+# Kinds that are a quantity, never money: the two fixed meter kinds and the
+# consumption convention of the extraction prompt, verbrauch[_<medium>] with
+# _alt / _neu / _gesamt. A closed list, so `verbrauchskosten` (money) is not
+# one. The model sometimes attaches {"currency": "EUR"} to a consumption, and
+# EUR is a valid code -- kWh would be stored as euros (#1812).
+_CONSUMPTION_RE = re.compile(r"^verbrauch(?:_(?:strom|gas|wasser|waerme))?(?:_(?:alt|neu|gesamt))?$")
+
+
+def is_quantity_kind(kind: str) -> bool:
+    """True for a kind whose value is a quantity and never a money amount."""
+    return kind in (METER_NUMBER_KIND, METER_READING_KIND) or _CONSUMPTION_RE.match(kind) is not None
+
+
 def fold_meter_kind(kind: str) -> tuple[str, str | None, str | None]:
     """``(kind, role from the suffix or None, suffix class or None)``: a
     variant of a fixed meter kind folded to it; anything else unchanged. A
