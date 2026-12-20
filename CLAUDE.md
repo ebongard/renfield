@@ -130,6 +130,7 @@ Each rule loads by itself when you read a file of that subsystem. For a question
 | `presence-daypart.md` | day/night awareness, night LED dimming, presence history, Bluetooth scan |
 | `output-routing.md` | room output devices, TTS volume + per-device sound profile |
 | `ingest.md` | folder + email auto-ingest, the decoupled idempotent Paperless filing leg |
+| `ingest-pipeline.md` | parse → chunks → embeddings: no `completed` with missing vectors, reindex swap, the bounded + traced post-ingest chain and its catch-up sweep |
 | `scanner.md` | scan jobs: event not poll, exactly-once delivery, no free text into the chat |
 | `pdf-split.md` | batch-scan splitting: page count is never a signal, plan persisted before executing |
 | `meetings.md` | transcription, minutes, consent, no stored voiceprints, retention |

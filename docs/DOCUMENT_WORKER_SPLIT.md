@@ -70,6 +70,34 @@ inline); the document worker runs with a 2 GiB request / 10 GiB limit
 pattern is also used by `workers/pdf_split_worker.py` and
 `workers/meeting_worker.py`.
 
+## Ingest completeness (2026-12-20, #1825 #1826 #1827 #1831)
+
+Four gaps found in the PDF pipeline review, closed together. Rule: `.claude/rules/ingest-pipeline.md`.
+
+- **Embedding failures fail the run (#1825).** Every per-chunk embedding error, timeouts included, used to become a
+  dropped chunk; the document went `completed` with missing vectors and the completed-ingest guard blocked every
+  retry, so the worker's retryable-error list never saw these errors. Now the first error is re-raised after
+  all embeddings finished, and the worker classifies it as before: retryable → PEL, terminal → `failed`. The failed
+  run rolls back first, so no flushed parent chunks are committed with it.
+- **The chain fires for table-only documents (#1826).** It used to need at least one non-table chunk, so a
+  table-only invoice got no facts, no title, no document date. It now fires whenever there is field text; the KG
+  hook gets the filtered (possibly empty) chunk list and skips an empty one.
+- **The chain is durable (#1827).** It was a bare `create_task`: unbounded, without a trace, cut off by every
+  rollout. `services/post_ingest_chain.py` bounds it (`POST_INGEST_MAX_CONCURRENT`, default 2), writes
+  `documents.post_ingest_completed_at` at its end (migration `pc20261220_post_ingest_marker`), and the worker awaits
+  in-flight chains on SIGTERM (60 s, the Deployment grants 120 s). A worker sweep
+  (`WORKER_POST_INGEST_SWEEP_INTERVAL_SECONDS`, default 600 s) re-runs the chain for completed documents with a NULL
+  marker: at most 2 per sweep, only runs older than 30 min, nothing while a backlog is queued; it re-parses the
+  file because field_text is not stored. The migration backfilled the marker for every document already
+  `completed` (= `processed_at`, else `created_at`): which old documents lost their chain cannot be told from the
+  data (no facts is a legitimate outcome, Schicht A may be off, transcripts are skipped by design), and leaving them
+  NULL would re-parse and re-extract the whole corpus after the deploy.
+- **Reindex swaps (#1831).** It deleted and committed the chunks before reprocessing; an OOM or a vanished file left
+  a findable document with none. The new chunks are now written first and the old ones deleted in the same
+  transaction; a failed reindex keeps the old chunks and returns the row to `completed` (also on a terminal or
+  quarantined `user_reindex` entry in the worker).
+- Chunk previews in the OCR-quality drop logs go through `logged_content` (#1835, the rag_service part).
+
 ## Why a separate deployment
 
 - Isolates a heavyweight, spiky memory consumer from the steady-state API path.

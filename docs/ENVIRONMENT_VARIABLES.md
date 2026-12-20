@@ -2206,6 +2206,8 @@ LOW_COVERAGE_REINDEX_CAP=50        # Dokumente je Lauf (1–500)
 # Dokument-Worker (Redis-Stream)
 WORKER_RECLAIM_INTERVAL_SECONDS=120   # verwaiste, nicht bestätigte Einträge regelmäßig zurückholen
 WORKER_MAX_DELIVERIES=3               # danach Quarantäne (Dokument failed) statt Endlosschleife nach OOM
+POST_INGEST_MAX_CONCURRENT=2          # gleichzeitige Post-Ingest-Ketten (KG, Schicht A, Paperless) je Prozess, 1–16
+WORKER_POST_INGEST_SWEEP_INTERVAL_SECONDS=600  # Nachholen verlorener Post-Ingest-Ketten (2 Dokumente je Lauf); 0 = aus
 ```
 
 **Hybrid Search:**
