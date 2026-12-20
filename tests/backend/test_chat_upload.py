@@ -340,11 +340,35 @@ class TestExtractAndFinalize:
         )
         await db_session.refresh(upload)
         assert upload.status == "failed"
-        assert upload.error_message == "Text extraction failed"
+        assert upload.error_message == "No text could be extracted"
         assert upload.extracted_text is None
         payload = notify.await_args.args[1]
         assert payload["status"] == "failed"
-        assert payload["error"] == "Text extraction failed"
+        assert payload["error"] == "No text could be extracted"
+        assert payload["text_preview"] is None
+        auto.assert_not_awaited()
+
+    @pytest.mark.parametrize("blank", ["", "  \n"])
+    async def test_finalize_blank_extraction_marks_failed(self, db_session, monkeypatch, blank):
+        """No usable text is no text: an empty or whitespace-only result ends
+        like None — FAILED with the fixed message, no stored text, no
+        auto-index — never COMPLETED with nothing behind it."""
+        cu, notify, auto = self._wire(monkeypatch, db_session, auto_index=True)
+        upload, fpath = await self._seed(db_session, file_hash=f"blank-{len(blank)}")
+        proc = AsyncMock()
+        proc.extract_text_only = AsyncMock(return_value=blank)
+        monkeypatch.setattr(cu, "_get_processor", lambda: proc)
+
+        await cu._extract_and_finalize(
+            upload_id=upload.id, file_path=fpath, user_id=None,
+            session_id="bg-session", safe_name=upload.filename, file_hash=f"blank-{len(blank)}",
+        )
+        await db_session.refresh(upload)
+        assert upload.status == "failed"
+        assert upload.error_message == cu.EXTRACTION_FAILED_MESSAGE
+        assert upload.extracted_text is None
+        payload = notify.await_args.args[1]
+        assert payload["status"] == "failed"
         assert payload["text_preview"] is None
         auto.assert_not_awaited()
 

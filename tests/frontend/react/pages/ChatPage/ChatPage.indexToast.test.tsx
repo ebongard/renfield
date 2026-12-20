@@ -2,7 +2,8 @@
  * The quick-action toast for "add to knowledge base" (#1829): the manual
  * index route now QUEUES the upload for the document worker, so the toast
  * says it is being added (status "queued") or that the knowledge base already
- * holds it ("duplicate") — not "added" before the worker ran. A result
+ * holds it ("duplicate"), or that a failed copy is retried ("requeued") —
+ * not "added" before the worker ran. A result
  * without a status (an older server) keeps the old text.
  *
  * Harness as in ChatPage.hapticsHandlers.test.tsx: the real ChatPage, only
@@ -114,6 +115,12 @@ describe('ChatPage quick-action toast — index status', () => {
     renderWithProviders(<ChatPage />);
     expect(await screen.findByText('Wird zur Wissensdatenbank hinzugefügt …')).toBeInTheDocument();
     expect(screen.queryByText('Zur Wissensdatenbank hinzugefügt')).not.toBeInTheDocument();
+  });
+
+  it('requeued: says a new attempt is under way', async () => {
+    quickAction.result = { type: 'indexing', success: true, message: 'Queued again', indexStatus: 'requeued' };
+    renderWithProviders(<ChatPage />);
+    expect(await screen.findByText('Neuer Versuch: wird zur Wissensdatenbank hinzugefügt …')).toBeInTheDocument();
   });
 
   it('duplicate: says the knowledge base already holds it', async () => {

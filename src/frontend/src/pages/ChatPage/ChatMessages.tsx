@@ -726,6 +726,7 @@ export default function ChatMessages() {
           {actionResult.success
             ? (actionResult.type === 'indexing'
                 ? (actionResult.indexStatus === 'queued' ? t('chat.indexingQueued')
+                  : actionResult.indexStatus === 'requeued' ? t('chat.indexingRequeued')
                   : actionResult.indexStatus === 'duplicate' ? t('chat.indexingDuplicate')
                   : t('chat.indexingSuccess'))
               : actionResult.type === 'email' ? t('chat.emailSuccess')

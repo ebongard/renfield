@@ -361,3 +361,89 @@ async def test_duplicate_without_a_winner_files_nothing(db_session, owner, tmp_f
     stubs["enqueue"].assert_not_awaited()
     await db_session.refresh(upload)
     assert upload.document_id is None
+
+
+async def _seed_doc(db, kb: KnowledgeBase, *, status: str, error: str | None = None) -> Document:
+    doc = Document(
+        filename="letter.pdf", file_path="/tmp/earlier-gone.pdf", file_hash="manual-hash",
+        knowledge_base_id=kb.id, status=status, error_message=error,
+    )
+    db.add(doc)
+    await db.commit()
+    await db.refresh(doc)
+    return doc
+
+
+async def test_failed_copy_in_the_kb_is_requeued(
+    async_client: AsyncClient, db_session, owner, auth_on, tmp_file,
+):
+    """The KB holds the same file, but the worker left it failed: linking to
+    it would end in a document_error with no way to retry. The row is
+    re-pointed at this upload's file, reset to pending and enqueued again."""
+    kb = await _kb(db_session, owner)
+    failed = await _seed_doc(db_session, kb, status="failed", error="Docling gave up")
+    upload = await _upload(db_session, owner, tmp_file)
+
+    _as(owner)
+    with _worker() as stubs:
+        resp = await _index(async_client, upload.id, kb.id)
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "requeued"
+    assert body["document_id"] == failed.id
+    assert body["chunk_count"] is None
+    await db_session.refresh(failed)
+    assert failed.status == "pending"
+    assert failed.error_message is None
+    assert failed.file_path == tmp_file
+    stubs["enqueue"].assert_awaited_once()
+    job = stubs["enqueue"].await_args.args[0]
+    assert job["document_id"] == failed.id
+    assert job["user_id"] == owner.id
+    stubs["ingest"].assert_not_awaited()
+    await db_session.refresh(upload)
+    assert upload.document_id == failed.id
+    stubs["track"].assert_awaited_once()
+
+
+@pytest.mark.parametrize("in_flight", ["pending", "processing"])
+async def test_in_flight_copy_in_the_kb_stays_a_duplicate(
+    async_client: AsyncClient, db_session, owner, auth_on, tmp_file, in_flight,
+):
+    """Negative control for the retry: a copy the worker is still on is only
+    linked and tracked — no second job, file and state untouched."""
+    kb = await _kb(db_session, owner)
+    doc = await _seed_doc(db_session, kb, status=in_flight)
+    upload = await _upload(db_session, owner, tmp_file)
+
+    _as(owner)
+    with _worker() as stubs:
+        resp = await _index(async_client, upload.id, kb.id)
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "duplicate"
+    assert resp.json()["document_id"] == doc.id
+    stubs["enqueue"].assert_not_awaited()
+    stubs["track"].assert_awaited_once()
+    await db_session.refresh(doc)
+    assert doc.status == in_flight
+    assert doc.file_path == "/tmp/earlier-gone.pdf"
+
+
+async def test_failed_copy_with_the_worker_down_stays_failed(
+    async_client: AsyncClient, db_session, owner, auth_on, tmp_file,
+):
+    """The retry goes through the same heartbeat gate: no worker, no reset."""
+    kb = await _kb(db_session, owner)
+    failed = await _seed_doc(db_session, kb, status="failed", error="Docling gave up")
+    upload = await _upload(db_session, owner, tmp_file)
+
+    _as(owner)
+    with _worker(alive=False) as stubs:
+        resp = await _index(async_client, upload.id, kb.id)
+
+    assert resp.status_code == 503
+    stubs["enqueue"].assert_not_awaited()
+    await db_session.refresh(failed)
+    assert failed.status == "failed"

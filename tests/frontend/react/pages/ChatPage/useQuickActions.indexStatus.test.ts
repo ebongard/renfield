@@ -58,6 +58,19 @@ describe('useQuickActions.indexToKb — index status', () => {
     expect(result.current.actionResult?.success).toBe(true);
   });
 
+  it('carries "requeued" from the response into the result', async () => {
+    mockedPost.mockResolvedValueOnce({
+      data: { success: true, status: 'requeued', message: 'Queued again after a failed attempt' },
+    });
+    const { result } = renderHook(() => useQuickActions());
+
+    await act(async () => {
+      await result.current.indexToKb('12', 3);
+    });
+
+    expect(result.current.actionResult?.indexStatus).toBe('requeued');
+  });
+
   it('reports a 409 (already linked) as a duplicate success', async () => {
     mockedPost.mockRejectedValueOnce({ response: { status: 409, data: { detail: 'Already indexed' } } });
     const { result } = renderHook(() => useQuickActions());

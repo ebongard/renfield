@@ -409,6 +409,7 @@
     "summarizePrompt": "Summarize the document \"{{filename}}\"",
     "indexingSuccess": "Added to Knowledge Base",
     "indexingQueued": "Being added to the Knowledge Base…",
+    "indexingRequeued": "Retrying: being added to the Knowledge Base…",
     "indexingDuplicate": "Already in the Knowledge Base",
     "indexingFailed": "Failed to add to Knowledge Base",
     "paperlessSuccess": "Sent to Paperless",

@@ -449,3 +449,56 @@ async def test_auto_index_concurrent_duplicate_links_the_winner(
     enqueue_mock.assert_not_called()
     await db_session.refresh(chat_upload_row)
     assert chat_upload_row.document_id == ready["document_id"]
+
+
+@pytest.mark.unit
+@pytest.mark.database
+async def test_auto_index_requeues_a_failed_copy(
+    db_session, async_engine, kb, chat_upload_row
+):
+    """A re-upload of a file whose KB copy the worker left failed is retried
+    (re-pointed, reset to pending, enqueued), not linked to the failure and
+    reported as document_error again."""
+    hash_val = hashlib.sha256(b"failed-before").hexdigest()
+    failed = Document(
+        filename="retry.pdf", file_path="/tmp/old-retry.pdf", file_hash=hash_val,
+        knowledge_base_id=kb.id, status="failed", error_message="Docling gave up",
+    )
+    db_session.add(failed)
+    await db_session.commit()
+    await db_session.refresh(failed)
+
+    enqueue_mock = AsyncMock(return_value="1-0")
+    seen: list[str] = []
+
+    async def _worker_finishes(*_a, **_kw):
+        # Stand-in for the poll: the row the worker got is pending again.
+        async with async_sessionmaker(async_engine, class_=AsyncSession)() as s:
+            seen.append((await s.get(Document, failed.id)).status)
+
+    with _patch_worker_path(
+        async_engine,
+        worker_alive=True,
+        **{
+            "api.routes.chat_upload._get_or_create_default_kb": AsyncMock(return_value=kb),
+            "services.task_queue.DocumentTaskQueue.enqueue": enqueue_mock,
+            "api.routes.chat_upload._await_worker_result": _worker_finishes,
+            "api.websocket.shared.notify_session": AsyncMock(),
+        },
+    ):
+        await _auto_index_to_kb(
+            upload_id=chat_upload_row.id,
+            file_path="/tmp/new-retry.pdf",
+            filename="retry.pdf",
+            file_hash=hash_val,
+            session_id="sess-retry",
+        )
+
+    enqueue_mock.assert_awaited_once()
+    assert enqueue_mock.await_args.args[0]["document_id"] == failed.id
+    assert seen == ["pending"]
+    await db_session.refresh(failed)
+    assert failed.file_path == "/tmp/new-retry.pdf"
+    assert failed.error_message is None
+    await db_session.refresh(chat_upload_row)
+    assert chat_upload_row.document_id == failed.id

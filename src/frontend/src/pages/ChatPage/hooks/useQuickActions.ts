@@ -4,10 +4,11 @@ import apiClient from '../../../utils/axios';
 
 type ActionKind = 'indexing' | 'paperless' | 'email' | 'both' | 'simba' | 'paperless_simba';
 
-/** Outcome of POST /upload/{id}/index: handed to the document worker, or the
+/** Outcome of POST /upload/{id}/index: handed to the document worker, handed
+ * to it again (the knowledge base's copy of the same file had failed), or the
  * file is already in the knowledge base. Indexing itself finishes later and is
  * pushed over the chat WebSocket (document_ready / document_error). */
-export type IndexStatus = 'queued' | 'duplicate';
+export type IndexStatus = 'queued' | 'requeued' | 'duplicate';
 
 interface ActionResult {
   type: ActionKind;

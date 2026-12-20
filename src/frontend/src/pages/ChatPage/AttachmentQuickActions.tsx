@@ -63,7 +63,13 @@ export default function AttachmentQuickActions({
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   const isLoading = actionLoading?.[attachment.id];
-  const isDisabled = attachment.status !== 'completed' || !!isLoading;
+  // 'failed' means no text could be extracted (a crash, or an image / scan
+  // without any text) — the file itself is stored. Forwarding it (Paperless,
+  // e-mail, KB, Simba) works on the file and stays available; only the
+  // summary needs text. Still 'processing' → nothing yet.
+  const hasText = attachment.status === 'completed';
+  const fileStored = hasText || attachment.status === 'failed';
+  const isDisabled = !fileStored || !!isLoading;
 
   useEffect(() => {
     if (!open) return;
@@ -414,14 +420,16 @@ export default function AttachmentQuickActions({
             {t('chat.sendViaEmail')}
           </button>
 
-          {/* Summarize */}
-          <button
-            onClick={handleSummarize}
-            className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-left hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
-          >
-            <FileSearch className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true" />
-            {t('chat.summarizeDocument')}
-          </button>
+          {/* Summarize — needs extracted text */}
+          {hasText && (
+            <button
+              onClick={handleSummarize}
+              className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-left hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+            >
+              <FileSearch className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true" />
+              {t('chat.summarizeDocument')}
+            </button>
+          )}
         </div>
       )}
     </div>

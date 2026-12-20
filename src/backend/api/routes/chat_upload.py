@@ -20,6 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.database import (
     CHAT_PAPERLESS_INTENT_REQUESTED,
+    DOC_STATUS_FAILED,
+    DOC_STATUS_PENDING,
     UPLOAD_STATUS_COMPLETED,
     UPLOAD_STATUS_FAILED,
     UPLOAD_STATUS_PROCESSING,
@@ -41,6 +43,7 @@ from utils.log_safety import error_text_without_content, logged_content
 from .chat_upload_schemas import (
     INDEX_STATUS_DUPLICATE,
     INDEX_STATUS_QUEUED,
+    INDEX_STATUS_REQUEUED,
     ChatUploadResponse,
     CleanupResponse,
     EmailForwardRequest,
@@ -57,9 +60,10 @@ from .knowledge import check_kb_access
 
 router = APIRouter()
 
-# Shown on the attachment chip when no text could be extracted. Fixed text,
-# no exception detail: that can quote the document's content.
-EXTRACTION_FAILED_MESSAGE = "Text extraction failed"
+# Shown on the attachment chip when no text could be extracted (a crash, or
+# a file without any text). Fixed text, no exception detail: that can quote
+# the document's content.
+EXTRACTION_FAILED_MESSAGE = "No text could be extracted"
 
 _document_processor: DocumentProcessor | None = None
 
@@ -199,11 +203,16 @@ async def _extract_and_finalize(
     except Exception as e:
         logger.error(f"Chat upload {upload_id}: text extraction failed: {error_text_without_content(e)}")
         extracted_text = None
-    # ``extract_text_only`` reports most failures as None, not as an
-    # exception. Either way there is no text: FAILED with a fixed message the
-    # user sees on the chip — never COMPLETED with nothing behind it (#1830),
-    # and never the exception text (it can quote the document).
-    if extracted_text is None:
+    # No usable text — None, "" or whitespace only — is FAILED with a fixed
+    # message the user sees on the chip, never COMPLETED with nothing behind
+    # it (#1830), and never the exception text (it can quote the document).
+    # ``extract_text_only`` returns None both for a crash and for an image or
+    # scan without any text, so the call site cannot tell them apart; that is
+    # why FAILED here means "no text", not "file unusable": the file is
+    # stored, and the forwarding actions (Paperless, e-mail, KB) stay
+    # available on such an upload (AttachmentQuickActions).
+    if extracted_text is None or not extracted_text.strip():
+        extracted_text = None
         status = UPLOAD_STATUS_FAILED
         error_message = EXTRACTION_FAILED_MESSAGE
 
@@ -381,7 +390,8 @@ async def index_chat_upload(
     Queues the upload for the document worker and returns at once with
     ``status="queued"``; the outcome reaches the chat as a ``document_ready``
     / ``document_error`` push. A file the KB already holds is linked, not
-    filed twice: ``status="duplicate"``.
+    filed twice: ``status="duplicate"``; one the worker left failed is
+    retried: ``status="requeued"``.
 
     Under auth this is a WRITE twice over, and both halves are checked:
 
@@ -433,7 +443,7 @@ async def index_chat_upload(
     upload_filename = upload.filename
     upload_session_id = upload.session_id
     try:
-        doc_id, chunk_count, enqueued = await _file_upload_into_kb(
+        doc_id, chunk_count, outcome = await _file_upload_into_kb(
             db,
             upload_id=upload.id,
             kb_id=kb.id,
@@ -456,22 +466,19 @@ async def index_chat_upload(
         upload_filename, upload_session_id,
     )
 
-    if enqueued:
-        return IndexResponse(
-            success=True,
-            status=INDEX_STATUS_QUEUED,
-            document_id=doc_id,
-            knowledge_base_id=request.knowledge_base_id,
-            chunk_count=None,
-            message="Queued for indexing",
-        )
+    messages = {
+        INDEX_STATUS_QUEUED: "Queued for indexing",
+        INDEX_STATUS_REQUEUED: "Queued again after a failed attempt",
+        INDEX_STATUS_DUPLICATE: "Already in this knowledge base",
+    }
     return IndexResponse(
         success=True,
-        status=INDEX_STATUS_DUPLICATE,
+        status=outcome,
         document_id=doc_id,
         knowledge_base_id=request.knowledge_base_id,
-        chunk_count=chunk_count,
-        message="Already in this knowledge base",
+        # Only a linked existing document has chunks to report yet.
+        chunk_count=chunk_count if outcome == INDEX_STATUS_DUPLICATE else None,
+        message=messages[outcome],
     )
 
 
@@ -970,7 +977,7 @@ async def _file_upload_into_kb(
     filename: str,
     file_hash: str | None,
     actor_user_id: int | None,
-) -> tuple[int, int | None, bool]:
+) -> tuple[int, int | None, str]:
     """File a chat upload into KB ``kb_id`` through the document worker — the
     ONE seam both the auto-index task and the manual ``/index`` route use.
 
@@ -988,8 +995,16 @@ async def _file_upload_into_kb(
     owner, which is the uploader there — ``docs/design/chat-upload-pdf-split.md``).
     Never from a request field.
 
-    Returns ``(document_id, chunk_count, enqueued)``; ``enqueued`` is False
-    when an existing document was reused.
+    A reused document that the worker left ``failed`` is retried: it is
+    re-pointed at this upload's file, reset to ``pending`` and enqueued again
+    (``INDEX_STATUS_REQUEUED``). Without that, the same file could never be
+    filed into this KB again — every attempt would link to the failed row and
+    end as ``document_error``. A reused pending / processing / completed
+    document is only linked (``INDEX_STATUS_DUPLICATE``).
+
+    Returns ``(document_id, chunk_count, outcome)`` with ``outcome`` one of
+    ``INDEX_STATUS_QUEUED`` (new row, enqueued), ``INDEX_STATUS_REQUEUED``
+    (failed row, enqueued again) or ``INDEX_STATUS_DUPLICATE`` (linked only).
     """
     from api.routes.knowledge import _worker_is_alive
     from models.database import Document as _Doc
@@ -1021,7 +1036,20 @@ async def _file_upload_into_kb(
             doc = dup.winner
     doc_id, chunk_count = doc.id, doc.chunk_count
 
-    if not created:
+    if created:
+        outcome = INDEX_STATUS_QUEUED
+    elif doc.status == DOC_STATUS_FAILED:
+        # Retry through the same seam: fresh file, clean state, a new job.
+        doc.file_path = file_path
+        doc.status = DOC_STATUS_PENDING
+        doc.error_message = None
+        await db.commit()
+        outcome = INDEX_STATUS_REQUEUED
+        logger.info(
+            f"Chat upload {upload_id} matches FAILED doc {doc_id} in KB {kb_id} — re-enqueuing"
+        )
+    else:
+        outcome = INDEX_STATUS_DUPLICATE
         logger.info(
             f"Chat upload {upload_id} matches existing doc {doc_id} "
             f"in KB {kb_id} (hash={(file_hash or '')[:12]}…) — reusing"
@@ -1041,10 +1069,10 @@ async def _file_upload_into_kb(
             await settle_intent(db, upload_row)
         await db.commit()
 
-    # Only a NEW row is enqueued. A reused document already has a worker task
-    # in some terminal state (or in flight); re-enqueuing a completed doc
-    # would burn worker cycles for no gain.
-    if created:
+    # A new or a retried row is enqueued. Any other reused document already
+    # has a worker task in flight or a usable result; re-enqueuing it would
+    # burn worker cycles for no gain.
+    if outcome != INDEX_STATUS_DUPLICATE:
         queue = DocumentTaskQueue(redis_client=get_redis())
         await queue.enqueue({
             "document_id": doc_id,
@@ -1052,7 +1080,7 @@ async def _file_upload_into_kb(
             "user_id": actor_user_id,
         })
         logger.info(f"Chat upload {upload_id} enqueued as doc {doc_id} → KB {kb_id}")
-    return doc_id, chunk_count, created
+    return doc_id, chunk_count, outcome
 
 
 async def _notify_index_error(
@@ -1198,7 +1226,7 @@ async def _auto_index_to_kb(
         async with AsyncSessionLocal() as db:
             kb = await _get_or_create_default_kb(db, user_id)
             kb_id = kb.id
-            doc_id, _chunks, _enqueued = await _file_upload_into_kb(
+            doc_id, _chunks, _outcome = await _file_upload_into_kb(
                 db,
                 upload_id=upload_id,
                 kb_id=kb_id,

@@ -57,7 +57,8 @@ Closed (#1829, 2026-12-20): the manual `chat_upload.py` `/index` endpoint
 no longer calls `ingest_document` inline. It shares the seam
 `_file_upload_into_kb` with the auto-index path
 (`create_document_record_safe` + enqueue), returns `status: "queued"` (or
-`"duplicate"` for a file the KB already holds) without `chunk_count`, and a
+`"duplicate"` for a file the KB already holds, `"requeued"` when that copy
+had failed and is retried) without `chunk_count`, and a
 background task pushes `document_ready` / `document_error` over the chat
 WebSocket. Worker without heartbeat → 503.
 

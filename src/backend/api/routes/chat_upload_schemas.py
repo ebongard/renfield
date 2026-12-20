@@ -21,15 +21,17 @@ class IndexRequest(BaseModel):
     knowledge_base_id: int
 
 
-# /upload/{id}/index outcome: handed to the document worker, or the KB
-# already holds the same file and the upload was linked to it.
+# /upload/{id}/index outcome: handed to the document worker, handed to it
+# again because the KB's copy of the same file had failed, or the KB already
+# holds the same file and the upload was linked to it.
 INDEX_STATUS_QUEUED = "queued"
+INDEX_STATUS_REQUEUED = "requeued"
 INDEX_STATUS_DUPLICATE = "duplicate"
 
 
 class IndexResponse(BaseModel):
     success: bool
-    status: Literal["queued", "duplicate"] | None = None
+    status: Literal["queued", "requeued", "duplicate"] | None = None
     document_id: int | None = None
     knowledge_base_id: int | None = None
     chunk_count: int | None = None

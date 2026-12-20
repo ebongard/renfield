@@ -409,6 +409,7 @@
     "summarizePrompt": "Fasse das Dokument \"{{filename}}\" zusammen",
     "indexingSuccess": "Zur Wissensdatenbank hinzugefügt",
     "indexingQueued": "Wird zur Wissensdatenbank hinzugefügt …",
+    "indexingRequeued": "Neuer Versuch: wird zur Wissensdatenbank hinzugefügt …",
     "indexingDuplicate": "Bereits in der Wissensdatenbank",
     "indexingFailed": "Fehler beim Hinzufügen",
     "paperlessSuccess": "An Paperless gesendet",
