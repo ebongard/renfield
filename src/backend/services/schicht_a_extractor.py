@@ -59,6 +59,7 @@ from services.meter_facts import (
     clean_language,
     compose_reading,
     fold_meter_kind,
+    is_quantity_kind,
     parse_normalized_reading,
 )
 from services.prompt_manager import prompt_manager
@@ -566,6 +567,11 @@ class SchichtAExtractor:
         }
         if run.kind_folded:
             logger.info(f"Schicht A: drifted meter labels folded to the fixed kinds: {run.kind_folded}")
+        if stats.get("amount_dropped_quantity"):
+            logger.info(
+                f"Schicht A: money amount dropped on {stats['amount_dropped_quantity']} "
+                f"consumption/meter fact(s)"
+            )
         return facts
 
     def _admit(self, facts: list[ExtractedFact], grounding: GroundingText) -> list[ExtractedFact]:
@@ -1232,6 +1238,12 @@ def _facts_from_payload(
             for note in notes:
                 _count(f"read_with_{note}")
         amount = f.get("amount") if isinstance(f.get("amount"), dict) else {}
+        # A consumption or meter fact is a quantity: an amount the model put on
+        # it would store kWh as money (#1812). The printed value stays in value.
+        # A value that itself names a currency is money whatever the label says.
+        if amount and is_quantity_kind(kind) and not _CURRENCY_IN_TEXT_RE.search(value):
+            _count("amount_dropped_quantity")
+            amount = {}
         facts.append(ExtractedFact(
             category=DOC_FACT_CATEGORY_IDENTIFIER if is_ident else DOC_FACT_CATEGORY_UNIVERSAL,
             kind=kind,
@@ -1355,6 +1367,11 @@ _CURRENCY_ALIASES: dict[str, str] = {
     "£": "GBP", "POUND": "GBP", "POUNDS": "GBP",
     "¥": "JPY", "FR": "CHF", "FR.": "CHF", "SFR": "CHF", "CHF.": "CHF",
 }
+
+
+# A currency named in a printed value ("33,82 €", "EUR 12,50"): such a value is
+# money even under a consumption label (#1812).
+_CURRENCY_IN_TEXT_RE = re.compile(r"[€$£]|\b(?:eur|euro|usd|chf|gbp)\b", re.IGNORECASE)
 
 
 def _clean_currency(value: Any) -> str | None:

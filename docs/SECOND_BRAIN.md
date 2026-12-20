@@ -435,6 +435,14 @@ history, the tooling and the frontend wiring.
   characters, folded, then clipped to the stored 32, so `zaehlerstand_vorjahr_anfangsstand` folds as well.
   Counted per suffix class (`ExtractionRun.kind_folded`: `start` / `end` / `no_role` / `compound`;
   `kind_folded_*` in the live run).
+- **Consumption and meter facts carry no money amount** (#1812, `is_quantity_kind`): the model sometimes put
+  `{"currency": "EUR"}` on a `verbrauch_strom` (fixture eval for the meter exchange), and EUR is a valid code, so
+  2.720,5 kWh would have been stored and shown as 2.720,50 €. The mapping drops the amount (value and currency) on
+  `zaehlerstand`, `zaehlernummer` and every consumption label — any kind containing `verbrauch`, `consumption` or
+  `usage` (so drift like `gesamtverbrauch_kwh` or `stromverbrauch` too) that names no money (`kosten`, `betrag`,
+  `preis`, `gebuehr`, `abschlag`, `cost`, `charge`, `fee` …) — unless the printed value itself names a currency
+  (`33,82 €` under `verbrauch_strom` stays money). The printed value always stays. Counted as
+  `amount_dropped_quantity`. Rows stored before the fix keep their amount until the document is re-extracted.
 - **Consumption: a label convention, not a fixed kind.** Consumption stays an ordinary fact; the block names its
   label `verbrauch_<medium>`, on a meter exchange one per meter as `verbrauch_<medium>_alt` /
   `verbrauch_<medium>_neu`, and a total the document prints as `verbrauch_<medium>_gesamt` — never the compound
