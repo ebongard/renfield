@@ -226,8 +226,45 @@ async function reOcrRequest(ids: number[]): Promise<void> {
   );
 }
 
-async function markQualityIgnoredRequest(input: { result_ids: number[]; ignored: boolean }): Promise<void> {
+/** Audit-backed rows are flipped by audit result id, the other rows of the
+ *  low-quality list by `documents.id`. */
+export type QualityIgnoreInput =
+  | { result_ids: number[]; ignored: boolean }
+  | { document_ids: number[]; ignored: boolean };
+
+async function markQualityIgnoredRequest(input: QualityIgnoreInput): Promise<void> {
   await apiClient.post('/api/admin/paperless-audit/quality-ignore', input);
+}
+
+/** One row of the low-quality-OCR list, keyed by the Renfield `documents.id`
+ *  (#1834). `paperless_doc_id` is null for a document Paperless never got
+ *  (rejected on OCR quality, an upload, a chat document); `audit_result_id`
+ *  is null when no audit result exists for it. `paperless_url` is built by the
+ *  server and only for a caller allowed to see Paperless ids. */
+export interface LowQualityDocument {
+  document_id: number;
+  paperless_doc_id: number | null;
+  audit_result_id: number | null;
+  title: string | null;
+  low_quality_ocr: boolean;
+  chunks_dropped: number | null;
+  chunks_total: number | null;
+  quality_ignored: boolean;
+  paperless_url: string | null;
+}
+
+export interface LowQualityListResponse {
+  results: LowQualityDocument[];
+  total: number;
+}
+
+async function fetchLowQualityDocuments(filter: LowQualityFilter): Promise<LowQualityListResponse> {
+  const { data } = await apiClient.get<Partial<LowQualityListResponse>>(
+    '/api/admin/paperless-audit/low-quality-documents',
+    { params: { per_page: filter.perPage, page: filter.page + 1 } },
+  );
+  const results = data.results ?? [];
+  return { results, total: data.total ?? results.length };
 }
 
 async function detectDuplicatesRequest(): Promise<void> {
@@ -315,12 +352,12 @@ export function useOcrResultsQuery(filter: OcrFilter, enabled: boolean) {
   );
 }
 
-export function useLowQualityResultsQuery(filter: LowQualityFilter, enabled: boolean) {
+export function useLowQualityDocumentsQuery(filter: LowQualityFilter, enabled: boolean) {
   return useApiQuery(
     {
+      // Under results() so every audit mutation's invalidation refreshes it.
       queryKey: [...keys.paperlessAudit.results(), 'lowquality', filter] as const,
-      queryFn: () =>
-        fetchResults({ low_quality_only: true, per_page: filter.perPage, page: filter.page + 1 }),
+      queryFn: () => fetchLowQualityDocuments(filter),
       staleTime: STALE.DEFAULT,
       enabled,
     },

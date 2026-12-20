@@ -9,6 +9,7 @@ import type { TFunction } from 'i18next';
 import type { AxiosError } from 'axios';
 import type { LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
 import {
   FileSearch, Play, Square, Loader, Check, X,
   RotateCcw, BarChart3, ClipboardList, Eye, ChevronLeft, ChevronRight,
@@ -26,7 +27,7 @@ import {
   useAuditStatsQuery,
   useDuplicateGroupsQuery,
   useCorrespondentClustersQuery,
-  useLowQualityResultsQuery,
+  useLowQualityDocumentsQuery,
   useStartAudit,
   useStopAudit,
   useApplyResults,
@@ -40,6 +41,7 @@ import {
   type FixMode,
   type AuditStatus,
   type AuditResult,
+  type LowQualityDocument,
   type AuditStats,
   type DuplicateGroup,
   type CorrespondentCluster,
@@ -98,7 +100,8 @@ export default function PaperlessAuditPage() {
   const [ocrPage, setOcrPage] = useState(0);
   const [ocrActionLoading, setOcrActionLoading] = useState<Set<number>>(new Set());
 
-  // Low-quality OCR tab state
+  // Low-quality OCR tab state — loading set keyed by documents.id (every row
+  // has one; only audit-backed rows have an audit result id).
   const [lowQualityPage, setLowQualityPage] = useState(0);
   const [lowQualityActionLoading, setLowQualityActionLoading] = useState<Set<number>>(new Set());
 
@@ -139,11 +142,11 @@ export default function PaperlessAuditPage() {
   const ocrTotal = ocrQuery.data?.total ?? 0;
   const ocrLoading = ocrQuery.isLoading;
 
-  const lowQualityQuery = useLowQualityResultsQuery(
+  const lowQualityQuery = useLowQualityDocumentsQuery(
     { page: lowQualityPage, perPage: PAGE_SIZE },
     activeTab === 'lowquality',
   );
-  const lowQualityResults: AuditResult[] = lowQualityQuery.data?.results ?? [];
+  const lowQualityResults: LowQualityDocument[] = lowQualityQuery.data?.results ?? [];
   const lowQualityTotal = lowQualityQuery.data?.total ?? 0;
   const lowQualityLoading = lowQualityQuery.isLoading;
 
@@ -321,38 +324,42 @@ export default function PaperlessAuditPage() {
     }
   };
 
-  const markQualityIgnored = async (ids: number[], ignored: boolean) => {
-    setLowQualityActionLoading((prev) => new Set([...prev, ...ids]));
+  // Runs one low-quality-row action with the row's spinner on.
+  const withLowQualityLoading = async (documentId: number, action: () => Promise<unknown>) => {
+    setLowQualityActionLoading((prev) => new Set([...prev, documentId]));
     try {
-      await markIgnoredMutation.mutateAsync({ result_ids: ids, ignored });
+      await action();
     } catch (err) {
       const status = (err as AxiosError | undefined)?.response?.status;
       if (status !== 503) setError(t('paperlessAudit.error'));
     } finally {
       setLowQualityActionLoading((prev) => {
         const next = new Set(prev);
-        ids.forEach((id) => next.delete(id));
+        next.delete(documentId);
         return next;
       });
     }
   };
 
-  // Re-OCR from the low-quality tab drives its OWN loading set (the OCR tab's
-  // `reOcr` toggles `ocrActionLoading`, which this tab doesn't render).
-  const reOcrLowQuality = async (ids: number[]) => {
-    setLowQualityActionLoading((prev) => new Set([...prev, ...ids]));
-    try {
-      await reOcrMutation.mutateAsync(ids);
-    } catch (err) {
-      const status = (err as AxiosError | undefined)?.response?.status;
-      if (status !== 503) setError(t('paperlessAudit.error'));
-    } finally {
-      setLowQualityActionLoading((prev) => {
-        const next = new Set(prev);
-        ids.forEach((id) => next.delete(id));
-        return next;
-      });
-    }
+  // An audit-backed row is flipped through its audit result (as before), any
+  // other row by its documents.id.
+  const markQualityIgnored = (row: LowQualityDocument, ignored: boolean) => {
+    void withLowQualityLoading(row.document_id, () =>
+      markIgnoredMutation.mutateAsync(
+        row.audit_result_id != null
+          ? { result_ids: [row.audit_result_id], ignored }
+          : { document_ids: [row.document_id], ignored },
+      ),
+    );
+  };
+
+  // Re-OCR goes through Paperless, so only an audit-backed row offers it. It
+  // drives this tab's OWN loading set (the OCR tab's `reOcr` toggles
+  // `ocrActionLoading`, which this tab doesn't render).
+  const reOcrLowQuality = (row: LowQualityDocument) => {
+    const resultId = row.audit_result_id;
+    if (resultId == null) return;
+    void withLowQualityLoading(row.document_id, () => reOcrMutation.mutateAsync([resultId]));
   };
 
   const detectDuplicates = async () => {
@@ -910,7 +917,7 @@ function OcrTab({ t, results, loading, total, page, setPage, actionLoading, onRe
 }
 
 // --- Low-Quality OCR Badge (shared by the OCR + Low-Quality tabs) ---
-function LowQualityBadge({ t, result }: { t: TFunction; result: AuditResult }) {
+function LowQualityBadge({ t, result }: { t: TFunction; result: Pick<AuditResult, 'chunks_dropped' | 'chunks_total'> }) {
   const total = result.chunks_total ?? 0;
   const dropped = result.chunks_dropped ?? 0;
   // Drop-ratio signal → show the percentage; failed-status signal → generic label.
@@ -927,14 +934,44 @@ function LowQualityBadge({ t, result }: { t: TFunction; result: AuditResult }) {
 
 interface LowQualityTabProps {
   t: TFunction;
-  results: AuditResult[];
+  results: LowQualityDocument[];
   loading: boolean;
   total: number;
   page: number;
   setPage: (n: number) => void;
   actionLoading: Set<number>;
-  onReOcr: (ids: number[]) => void;
-  onMarkIgnored: (ids: number[], ignored: boolean) => void;
+  onReOcr: (row: LowQualityDocument) => void;
+  onMarkIgnored: (row: LowQualityDocument, ignored: boolean) => void;
+}
+
+const LINK_CLASS = 'text-primary-600 dark:text-primary-400 hover:underline';
+
+/** The server-built Paperless link, or null when absent or not http(s). */
+function safePaperlessUrl(row: LowQualityDocument): string | null {
+  const url = row.paperless_url;
+  return typeof url === 'string' && /^https?:\/\//i.test(url) ? url : null;
+}
+
+/** Where a low-quality row's title leads: Paperless for a filed document (when
+ *  the server gave a link), the Renfield document view for one Paperless never
+ *  got. */
+function LowQualityTitle({ t, row }: { t: TFunction; row: LowQualityDocument }) {
+  const label = row.title || t('paperlessAudit.lowQuality.untitled', { id: row.document_id });
+  if (row.paperless_doc_id == null) {
+    return (
+      <Link to={`/knowledge?doc=${row.document_id}`} className={LINK_CLASS}>
+        {label}
+      </Link>
+    );
+  }
+  const url = safePaperlessUrl(row);
+  return url ? (
+    <a href={url} target="_blank" rel="noopener noreferrer" className={LINK_CLASS}>
+      {label}
+    </a>
+  ) : (
+    <span>{label}</span>
+  );
 }
 
 // --- Low-Quality OCR Tab Component ---
@@ -971,17 +1008,23 @@ function LowQualityTab({ t, results, loading, total, page, setPage, actionLoadin
           </thead>
           <tbody>
             {results.map((r) => {
-              const isLoading = actionLoading.has(r.id);
-              const ignored = !!r.quality_ignored;
+              const isLoading = actionLoading.has(r.document_id);
+              const ignored = r.quality_ignored;
               return (
                 <tr
-                  key={r.id}
+                  key={r.document_id}
                   className={`border-b border-gray-100 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-800/50 ${ignored ? 'opacity-60' : ''}`}
                 >
-                  <td className="py-3 px-2 text-gray-900 dark:text-gray-100 font-mono text-xs">{r.paperless_doc_id}</td>
+                  <td className="py-3 px-2 text-gray-900 dark:text-gray-100 font-mono text-xs">
+                    {r.paperless_doc_id ?? (
+                      <span className="font-sans text-gray-500 dark:text-gray-400">
+                        {t('paperlessAudit.lowQuality.notInPaperless')}
+                      </span>
+                    )}
+                  </td>
                   <td className="py-3 px-2 text-gray-900 dark:text-gray-100">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span>{r.current_title || r.suggested_title || '-'}</span>
+                      <LowQualityTitle t={t} row={r} />
                       <LowQualityBadge t={t} result={r} />
                       {ignored && (
                         <span className="inline-flex items-center gap-1 text-xs text-gray-500 dark:text-gray-400">
@@ -993,17 +1036,19 @@ function LowQualityTab({ t, results, loading, total, page, setPage, actionLoadin
                   </td>
                   <td className="py-3 px-2 text-right">
                     <div className="flex items-center justify-end gap-2">
+                      {r.audit_result_id != null && (
+                        <button
+                          onClick={() => onReOcr(r)}
+                          disabled={isLoading}
+                          className="btn-secondary text-xs flex items-center gap-1"
+                          title={t('paperlessAudit.lowQuality.reocr')}
+                        >
+                          {isLoading ? <Loader className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}
+                          {t('paperlessAudit.lowQuality.reocr')}
+                        </button>
+                      )}
                       <button
-                        onClick={() => onReOcr([r.id])}
-                        disabled={isLoading}
-                        className="btn-secondary text-xs flex items-center gap-1"
-                        title={t('paperlessAudit.lowQuality.reocr')}
-                      >
-                        {isLoading ? <Loader className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}
-                        {t('paperlessAudit.lowQuality.reocr')}
-                      </button>
-                      <button
-                        onClick={() => onMarkIgnored([r.id], !ignored)}
+                        onClick={() => onMarkIgnored(r, !ignored)}
                         disabled={isLoading}
                         className="btn-secondary text-xs flex items-center gap-1"
                         title={ignored ? t('paperlessAudit.lowQuality.unignore') : t('paperlessAudit.lowQuality.ignore')}

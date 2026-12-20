@@ -120,3 +120,81 @@ async def test_taxonomy_requires_admin(monkeypatch):
         r = await c.get(_TAX_PATH)
     assert r.status_code in (401, 403)
     svc.get_taxonomy.assert_not_awaited()
+
+
+# --- GET /low-quality-documents (#1834) + POST /quality-ignore by document id ---
+
+_LQ_PATH = "/api/admin/paperless-audit/low-quality-documents"
+
+
+class _PaperlessAdmin(_FakeUser):
+    """An admin whose role grants the Paperless read permission."""
+
+    def __init__(self):
+        super().__init__(is_admin=True)
+
+    def get_permissions(self):
+        return [Permission.ADMIN.value, "mcp.paperless.read"]
+
+
+@pytest.mark.asyncio
+async def test_low_quality_documents_passes_identity_and_gates(monkeypatch):
+    monkeypatch.setattr("utils.config.settings.auth_enabled", True)
+    svc = AsyncMock()
+    svc.get_low_quality_documents.return_value = {"results": [], "total": 0}
+    app = _app(svc, is_admin=True, monkeypatch=monkeypatch)
+    app.dependency_overrides[get_current_user] = lambda: _PaperlessAdmin()
+    async with _client(app) as c:
+        r = await c.get(_LQ_PATH, params={"page": 2, "per_page": 5})
+    assert r.status_code == 200
+    svc.get_low_quality_documents.assert_awaited_once_with(
+        page=2, per_page=5, asker_id=1, enforce_circles=True, paperless_links=True,
+    )
+
+
+@pytest.mark.asyncio
+async def test_low_quality_documents_no_paperless_links_without_the_permission(monkeypatch):
+    monkeypatch.setattr("utils.config.settings.auth_enabled", True)
+    svc = AsyncMock()
+    svc.get_low_quality_documents.return_value = {"results": [], "total": 0}
+    app = _app(svc, is_admin=True, monkeypatch=monkeypatch)
+    async with _client(app) as c:
+        r = await c.get(_LQ_PATH)
+    assert r.status_code == 200
+    assert svc.get_low_quality_documents.await_args.kwargs["paperless_links"] is False
+
+
+@pytest.mark.asyncio
+async def test_low_quality_documents_requires_admin(monkeypatch):
+    svc = AsyncMock()
+    app = _app(svc, is_admin=False, monkeypatch=monkeypatch)
+    async with _client(app) as c:
+        r = await c.get(_LQ_PATH)
+    assert r.status_code in (401, 403)
+    svc.get_low_quality_documents.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_quality_ignore_by_document_id(monkeypatch):
+    svc = AsyncMock()
+    svc.set_quality_ignored.return_value = {"updated": 0}
+    svc.set_documents_quality_ignored.return_value = {"updated": 2}
+    app = _app(svc, is_admin=True, monkeypatch=monkeypatch)
+    async with _client(app) as c:
+        r = await c.post("/api/admin/paperless-audit/quality-ignore",
+                         json={"document_ids": [4], "ignored": True})
+    assert r.status_code == 200
+    assert r.json() == {"updated": 2}
+    svc.set_quality_ignored.assert_awaited_once_with([], True)
+    svc.set_documents_quality_ignored.assert_awaited_once_with([4], True)
+
+
+@pytest.mark.asyncio
+async def test_quality_ignore_requires_admin(monkeypatch):
+    svc = AsyncMock()
+    app = _app(svc, is_admin=False, monkeypatch=monkeypatch)
+    async with _client(app) as c:
+        r = await c.post("/api/admin/paperless-audit/quality-ignore",
+                         json={"document_ids": [4], "ignored": True})
+    assert r.status_code in (401, 403)
+    svc.set_documents_quality_ignored.assert_not_awaited()

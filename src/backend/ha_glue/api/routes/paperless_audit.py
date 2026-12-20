@@ -50,7 +50,10 @@ class ReOcrRequest(BaseModel):
 
 
 class QualityIgnoreRequest(BaseModel):
-    result_ids: list[int]
+    """Audit-backed rows send ``result_ids`` (as before); rows of the
+    low-quality list without an audit result send ``document_ids``."""
+    result_ids: list[int] = []
+    document_ids: list[int] = []
     ignored: bool
 
 
@@ -219,10 +222,38 @@ async def set_quality_ignored(
     request: Request,
     _user: User = Depends(require_permission(Permission.ADMIN)),
 ):
-    """Mark/unmark the documents behind the selected results as quality-ignored
-    (skipped by the low-quality-chunk cleanup + filterable in the UI)."""
+    """Mark/unmark the documents behind the selected results (or the selected
+    documents) as quality-ignored (skipped by the low-quality-chunk cleanup +
+    filterable in the UI)."""
     service = _get_service(request)
-    return await service.set_quality_ignored(body.result_ids, body.ignored)
+    by_result = await service.set_quality_ignored(body.result_ids, body.ignored)
+    by_document = await service.set_documents_quality_ignored(body.document_ids, body.ignored)
+    return {"updated": by_result["updated"] + by_document["updated"]}
+
+
+@router.get("/low-quality-documents")
+async def get_low_quality_documents(
+    request: Request,
+    page: int = Query(1, ge=1),
+    per_page: int = Query(20, ge=1, le=200),
+    user: User = Depends(require_permission(Permission.ADMIN)),
+):
+    """Low-quality-OCR documents keyed by ``documents.id`` (#1834): filed in
+    Paperless or not (rejected on OCR quality, uploads, chat documents).
+
+    Rows without an audit result are circle-filtered for the caller; a
+    Paperless link only for a caller who may see Paperless ids."""
+    from services.paperless_visibility import paperless_visible_to
+    from utils.config import settings
+
+    service = _get_service(request)
+    return await service.get_low_quality_documents(
+        page=page,
+        per_page=per_page,
+        asker_id=getattr(user, "id", None),
+        enforce_circles=settings.auth_enabled,
+        paperless_links=paperless_visible_to(user),
+    )
 
 
 @router.post("/detect-duplicates")
