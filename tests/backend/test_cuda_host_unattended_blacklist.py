@@ -15,8 +15,9 @@ that decide whether the snippet works:
 
 It then checks a realistic set of package names of one driver series against
 the entries (every one covered), a set of unrelated packages (none covered,
-incl. the kernel-ABI-bound precompiled modules that are deliberately left
-out), and that the README's manual upgrade command names every entry.
+incl. the kernel itself and the kernel-ABI-bound precompiled modules, which
+are deliberately left out), and that the README's manual upgrade command names
+every entry except the repo-dependent ``cuda-drivers`` (named in a note).
 """
 from __future__ import annotations
 
@@ -70,12 +71,17 @@ _DRIVER_PACKAGES = (
     "cuda-drivers-580",
 )
 
-# Must keep upgrading unattended. The precompiled linux-*-nvidia-* modules are
-# bound to the kernel ABI and must move together with linux-image-* (README).
+# Must keep upgrading unattended. The kernel keeps its security updates
+# (blacklisting it is an owner decision, README); the precompiled
+# linux-*-nvidia-* modules are bound to the kernel ABI and must move together
+# with linux-image-*.
 _UNRELATED_PACKAGES = (
     "linux-image-generic",
     "linux-generic",
     "linux-headers-generic",
+    "linux-image-6.8.0-151-generic",
+    "linux-headers-6.8.0-151-generic",
+    "linux-modules-6.8.0-151-generic",
     "dkms",
     "docker-ce",
     "containerd.io",
@@ -142,15 +148,42 @@ def patterns() -> list[str]:
     return _parse_blacklist(_read(_SNIPPET))
 
 
+# Entries whose packages exist only in a repository the host may not have. A
+# glob for them in the manual command matches nothing there, and apt-get aborts
+# the WHOLE command with "Unable to locate package" -- so the README names them
+# in a note instead of in the command.
+_REPO_DEPENDENT_ENTRIES = frozenset({"cuda-drivers"})
+
+
 def _upgrade_globs(pats: list[str]) -> list[str]:
     """The shell glob the manual upgrade command must carry for each entry."""
-    return [f"'{p}*'" for p in pats]
+    return [f"'{p}*'" for p in pats if p not in _REPO_DEPENDENT_ENTRIES]
+
+
+def _upgrade_command_lines(readme: str) -> list[str]:
+    lines = [ln for ln in readme.splitlines() if "apt-get" in ln and "--only-upgrade" in ln]
+    assert lines, "README has no manual 'apt-get … --only-upgrade' command"
+    return lines
 
 
 def _missing_globs(readme: str, pats: list[str]) -> list[str]:
-    lines = [ln for ln in readme.splitlines() if "apt-get" in ln and "--only-upgrade" in ln]
-    assert lines, "README has no manual 'apt-get … --only-upgrade' command"
+    lines = _upgrade_command_lines(readme)
     return [g for g in _upgrade_globs(pats) if not all(g in ln for ln in lines)]
+
+
+def _repo_dependent_problems(readme: str, pats: list[str]) -> list[str]:
+    """Each repo-dependent entry: out of the command, but named with its condition."""
+    problems = []
+    command = " ".join(_upgrade_command_lines(readme))
+    for p in pats:
+        if p not in _REPO_DEPENDENT_ENTRIES:
+            continue
+        glob = f"'{p}*'"
+        if glob in command:
+            problems.append(f"{glob} in the command")
+        if glob not in readme or "Unable to locate package" not in readme:
+            problems.append(f"{glob} not documented as optional")
+    return problems
 
 
 # --- the snippet --------------------------------------------------------------
@@ -242,6 +275,22 @@ def test_readme_documents_install_and_manual_upgrade(patterns):
 def test_readme_check_catches_a_missing_glob(patterns):
     readme = _read(_README).replace(" 'libnvidia-*'", "")
     assert _missing_globs(readme, patterns) == ["'libnvidia-*'"]
+
+
+def test_readme_keeps_repo_dependent_globs_out_of_the_command(patterns):
+    assert _repo_dependent_problems(_read(_README), patterns) == []
+
+
+def test_repo_dependent_check_catches_the_glob_in_the_command(patterns):
+    # Negative control: the pre-fix command carried 'cuda-drivers*' and aborted
+    # on a host without the CUDA repo.
+    readme = _read(_README).replace(
+        "'xserver-xorg-video-nvidia-*'`", "'xserver-xorg-video-nvidia-*' 'cuda-drivers*'`", 1
+    )
+    assert _repo_dependent_problems(readme, patterns) == ["'cuda-drivers*' in the command"]
+    # ...and a README that drops the note is caught too.
+    no_note = _read(_README).replace("'cuda-drivers*'", "")
+    assert _repo_dependent_problems(no_note, patterns) == ["'cuda-drivers*' not documented as optional"]
 
 
 # --- edge cases: apt must read the file, entries must be plain prefixes ---------
