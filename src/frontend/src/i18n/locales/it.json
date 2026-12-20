@@ -1676,7 +1676,9 @@
       "ignore": "Ignora",
       "unignore": "Non ignorare più",
       "ignored": "ignorato",
-      "reocr": "Ripeti OCR"
+      "reocr": "Ripeti OCR",
+      "notInPaperless": "Non in Paperless",
+      "untitled": "Documento {{id}}"
     },
     "completeness": {
       "score": "Completezza",
