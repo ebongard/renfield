@@ -144,7 +144,7 @@ ingest — with two deliberate exceptions (`services/pdf_split_errors.py`):
   (parent marked failed; the entry-point re-push → REINGEST is the deliberate
   retry).
 
-### Blank pages fold into the preceding document (`PDF_SPLIT_BLANK_FOLD_ENABLED`, dark)
+### Blank pages fold into the preceding document (`PDF_SPLIT_BLANK_FOLD_ENABLED`; code default off, on in both instances since #1833)
 
 Measured 2026-10-31 (last 30 scan batches, both instances): 24-33 % of the
 pages are blank duplex back sides. The model made them one-page documents of
