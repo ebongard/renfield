@@ -295,6 +295,13 @@ class TestAmbiguous:
         assert outcome.grantees == []
         assert not await _sees_doc(db_session, p["erika"].id, doc.id)
         assert await _sees_doc(db_session, p["admin2"].id, doc.id)
+        # ... and an admin is asked who it is.
+        assert outcome.review_opened
+        review = (await db_session.execute(text(
+            "SELECT reason, candidate_user_ids, status FROM document_addressee_reviews "
+            "WHERE document_id = :d"), {"d": doc.id})).one()
+        assert review.reason == "recipient_names_several" and review.status == "pending"
+        assert len(review.candidate_user_ids) == 2
 
 
 # ---------------------------------------------------------- the grant follows the role
@@ -441,14 +448,28 @@ class TestRerunAndOverrides:
                                  {"d": dup.id})
         await db_session.commit()
 
+        scanner, erika = p["scanner"].id, p["erika"].id
+        dry = await da.apply_addressee_rule(db_session, dup.id, dry_run=True)
+        assert dry.reason == "target_duplicate" and not dry.moved and dry.grantees == [erika]
+
         outcome = await da.apply_addressee_rule(db_session, dup.id)
 
         assert outcome.reason == "target_duplicate" and not outcome.moved
-        assert (await _owner_and_kb(db_session, dup.id))[1] == p["scanner"].id
+        assert (await _owner_and_kb(db_session, dup.id))[1] == scanner
         assert await _sees_doc(db_session, p["admin2"].id, dup.id)
-        addressee_owner = (await db_session.execute(text(
-            "SELECT addressee_owner_id FROM documents WHERE id = :d"), {"d": dup.id})).scalar()
-        assert addressee_owner is None, "a later run must try again"
+        # The addressee reaches THIS document too, through a grant.
+        assert await _addressee_grants(db_session, dup.atom_id) == {erika}
+        assert await _sees_doc(db_session, erika, dup.id)
+        held = (await db_session.execute(text(
+            "SELECT addressee_owner_id, addressee_hold FROM documents WHERE id = :d"), {"d": dup.id})).one()
+        assert tuple(held) == (scanner, "target_duplicate")
+
+        # A later run does not try the move again (no new inbox, nothing moves).
+        kbs = (await db_session.execute(text("SELECT count(*) FROM knowledge_bases"))).scalar()
+        again = await da.apply_addressee_rule(db_session, dup.id)
+        assert again.reason == "target_duplicate" and not again.moved and not again.kept_manual
+        assert (await db_session.execute(text("SELECT count(*) FROM knowledge_bases"))).scalar() == kbs
+        assert await _addressee_grants(db_session, dup.atom_id) == {erika}
 
 
 # ----------------------------------------------------------------- scope + dry run
@@ -541,26 +562,36 @@ class TestHook:
         monkeypatch.setattr(da, "apply_addressee_rule", AsyncMock(side_effect=RuntimeError("x")))
         await da.addressee_post_document_ingest_hook(chunks=[], document_id=1)
 
-    def test_registered_after_schicht_a_only_when_both_flags_are_on(self, monkeypatch):
+    def test_everything_derived_runs_after_the_rule_and_flag_off_keeps_the_old_order(self, monkeypatch):
+        """The order IS the guarantee that the graph and the contact points are
+        derived under the owner the rule decided: run_hooks runs the hooks
+        sequentially in registration order."""
         from services import document_ingest_hooks as h
         from utils import hooks
 
         monkeypatch.setattr(hooks, "_hooks", defaultdict(list))
         for flag, value in (
-            ("knowledge_graph_enabled", False), ("schicht_a_extraction_enabled", True),
-            ("ingest_addressee_ownership_enabled", True), ("folder_ingest_to_paperless", False),
+            ("knowledge_graph_enabled", True), ("schicht_a_extraction_enabled", True),
+            ("ingest_addressee_ownership_enabled", True), ("folder_ingest_to_paperless", True),
             ("email_ingest_to_paperless", False), ("folder_ingest_simba_enabled", False),
         ):
             monkeypatch.setattr(h.settings, flag, value)
         h.register_document_ingest_hooks()
         names = [fn.__name__ for fn in hooks._hooks["post_document_ingest"]]
-        assert names == ["schicht_a_post_document_ingest_hook", "addressee_post_document_ingest_hook"]
+        assert names == [
+            "schicht_a_post_document_ingest_hook", "addressee_post_document_ingest_hook",
+            "kg_post_document_ingest_hook", "contact_points_post_document_ingest_hook",
+            "paperless_filing_post_ingest_hook",
+        ]
 
         monkeypatch.setattr(hooks, "_hooks", defaultdict(list))
         monkeypatch.setattr(h.settings, "ingest_addressee_ownership_enabled", False)
         h.register_document_ingest_hooks()
         names = [fn.__name__ for fn in hooks._hooks.get("post_document_ingest", [])]
-        assert "addressee_post_document_ingest_hook" not in names
+        assert names == [
+            "kg_post_document_ingest_hook", "schicht_a_post_document_ingest_hook",
+            "paperless_filing_post_ingest_hook",
+        ]
 
 
 # ------------------------------------------------ fail closed: credential without owner
@@ -808,4 +839,446 @@ def test_a_broken_import_does_not_stop_the_other_hooks(monkeypatch):
         monkeypatch.setattr(h.settings, flag, value)
     h.register_document_ingest_hooks()
     names = [fn.__name__ for fn in hooks._hooks["post_document_ingest"]]
-    assert names == ["schicht_a_post_document_ingest_hook"]
+    assert names == ["schicht_a_post_document_ingest_hook", "contact_points_post_document_ingest_hook"]
+
+
+# ------------------------------------------------------------------ aliases
+async def _set_aliases(db: AsyncSession, user: User, aliases: list[str]) -> None:
+    await db.execute(text("UPDATE users SET addressee_aliases = CAST(:a AS jsonb) WHERE id = :u"),
+                     {"a": json.dumps(aliases), "u": user.id})
+    await db.commit()
+
+
+async def _review(db: AsyncSession, doc_id: int):
+    return (await db.execute(text(
+        "SELECT id, reason, candidate_user_ids, status, resolved_user_id, resolved_by "
+        "FROM document_addressee_reviews WHERE document_id = :d"), {"d": doc_id})).first()
+
+
+class TestAliases:
+    def test_an_alias_needs_two_words(self):
+        assert da.alias_key("Familie  Musterfrau") == "familie musterfrau"
+        assert da.alias_key("Musterfrau") == ""
+        assert da.alias_key("  ") == "" and da.alias_key(None) == ""
+
+    def test_one_line_naming_two_people_yields_both(self):
+        candidates = da.recipient_candidates("Erika Musterfrau und Max Mustermann, Musterweg 1")
+        assert {"erika musterfrau", "max mustermann"} <= candidates
+        assert {"erika musterfrau", "max mustermann"} <= da.recipient_candidates("Erika Musterfrau & Max Mustermann")
+
+    async def test_an_alias_reaches_the_person(self, db_session, people):
+        p = people
+        await _set_aliases(db_session, p["erika"], ["Familie Musterfrau", "Erika Beispiel-Muster"])
+        doc = await _ingested_doc(db_session, p["scanner"].id, "familie", ["Familie Musterfrau"])
+        outcome = await da.apply_addressee_rule(db_session, doc.id)
+        assert outcome.status == da.MATCHED and outcome.owner_id == p["erika"].id
+        doc2 = await _ingested_doc(db_session, p["scanner"].id, "heirat", ["Frau Erika Beispiel-Muster"])
+        assert (await da.apply_addressee_rule(db_session, doc2.id)).owner_id == p["erika"].id
+
+    async def test_familie_is_never_inferred_from_the_surname(self, db_session, people):
+        doc = await _ingested_doc(db_session, people["scanner"].id, "kein-alias", ["Familie Musterfrau"])
+        outcome = await da.apply_addressee_rule(db_session, doc.id)
+        assert outcome.status == da.NO_MATCH and outcome.owner_id == people["admin"].id
+
+    async def test_a_weak_alias_in_the_database_is_ignored(self, db_session, people):
+        await _set_aliases(db_session, people["erika"], ["Musterfrau", 7])
+        index = await da.load_person_index(db_session)
+        assert "musterfrau" not in index.aliases and index.aliases == {}
+
+    async def test_an_alias_two_people_claim_is_ambiguous(self, db_session, people):
+        p = people
+        await _set_aliases(db_session, p["erika"], ["Familie Muster"])
+        await _set_aliases(db_session, p["max"], ["Familie Muster"])
+        erika, maxi, admin = p["erika"].id, p["max"].id, p["admin"].id
+        doc = await _ingested_doc(db_session, p["scanner"].id, "geteilt", ["Familie Muster"])
+
+        outcome = await da.apply_addressee_rule(db_session, doc.id)
+
+        assert outcome.status == da.AMBIGUOUS and outcome.owner_id == admin
+        review = await _review(db_session, doc.id)
+        assert review.reason == "alias_claimed_by_several"
+        assert sorted(review.candidate_user_ids) == sorted([erika, maxi])
+
+    async def test_an_alias_equal_to_another_persons_name_is_ambiguous(self, db_session, people):
+        p = people
+        await _set_aliases(db_session, p["max"], ["Erika Musterfrau"])
+        doc = await _ingested_doc(db_session, p["scanner"].id, "verwechselt", ["Erika Musterfrau"])
+        outcome = await da.apply_addressee_rule(db_session, doc.id)
+        assert outcome.status == da.AMBIGUOUS
+        assert (await _review(db_session, doc.id)).reason == "alias_claimed_by_several"
+
+    async def test_a_line_naming_two_people_is_ambiguous(self, db_session, people):
+        p = people
+        doc = await _ingested_doc(
+            db_session, p["scanner"].id, "beide", ["Erika Musterfrau und Max Mustermann"],
+        )
+        outcome = await da.apply_addressee_rule(db_session, doc.id)
+        assert outcome.status == da.AMBIGUOUS and outcome.owner_id == p["admin"].id
+        assert (await _review(db_session, doc.id)).reason == "recipient_names_several"
+
+
+class TestAliasEditing:
+    def test_the_request_validates_and_dedupes(self):
+        from pydantic import ValidationError
+
+        from api.routes.users import UpdateUserRequest
+
+        req = UpdateUserRequest(addressee_aliases=[" Familie Muster ", "", "familie  muster", "Erika B-M"])
+        assert req.addressee_aliases == ["Familie Muster", "Erika B-M"]
+        assert UpdateUserRequest().addressee_aliases is None
+        with pytest.raises(ValidationError, match="alias_needs_two_words"):
+            UpdateUserRequest(addressee_aliases=["Muster"])
+        with pytest.raises(ValidationError, match="alias_too_long"):
+            UpdateUserRequest(addressee_aliases=["Erika " + "x" * 100])
+        with pytest.raises(ValidationError):
+            UpdateUserRequest(addressee_aliases=[f"Name {i}x" for i in range(21)])
+
+    async def test_an_admin_stores_and_clears_them(self, db_session, people):
+        from api.routes.users import UpdateUserRequest, update_user
+
+        p = people
+        admin = await db_session.get(User, p["admin"].id)
+        resp = await update_user(
+            p["erika"].id, UpdateUserRequest(addressee_aliases=["Familie Musterfrau"]),
+            db=db_session, current_user=admin,
+        )
+        assert resp.addressee_aliases == ["Familie Musterfrau"]
+        stored = (await db_session.execute(text(
+            "SELECT addressee_aliases FROM users WHERE id = :u"), {"u": p["erika"].id})).scalar()
+        assert stored == ["Familie Musterfrau"]
+        # Not sent = unchanged; [] = cleared.
+        resp = await update_user(p["erika"].id, UpdateUserRequest(first_name="Erika"),
+                                 db=db_session, current_user=admin)
+        assert resp.addressee_aliases == ["Familie Musterfrau"]
+        resp = await update_user(p["erika"].id, UpdateUserRequest(addressee_aliases=[]),
+                                 db=db_session, current_user=admin)
+        assert resp.addressee_aliases == []
+
+
+# ------------------------------------------------------------------ reviews
+@pytest.fixture
+def quiet_derivation(monkeypatch):
+    """No KG run and no contact points: a resolution's re-derivation is a no-op
+    unless a test switches one on."""
+    monkeypatch.setattr(settings, "knowledge_graph_enabled", False)
+    monkeypatch.setattr(settings, "contact_points_enabled", False)
+
+
+async def _ambiguous_doc(db: AsyncSession, people, label: str, owner_id: int | None = None):
+    lena1 = await _user(db, f"{label}-1", people["plain_role"], "Lena", "Gleich")
+    lena2 = await _user(db, f"{label}-2", people["plain_role"], "Lena", "Gleich")
+    doc = await _ingested_doc(db, owner_id or people["scanner"].id, label, ["Lena Gleich"])
+    await da.apply_addressee_rule(db, doc.id)
+    review = await _review(db, doc.id)
+    return doc, review.id, lena1.id, lena2.id
+
+
+class TestReview:
+    async def test_resolving_rehomes_and_a_rerun_follows_the_decision(
+        self, db_session, people, own_session_to_test_db, quiet_derivation,
+    ):
+        p = people
+        admin, admin2 = p["admin"].id, p["admin2"].id
+        doc, rid, lena1, lena2 = await _ambiguous_doc(db_session, p, "wer")
+        doc_id = doc.id
+        assert (await _owner_and_kb(db_session, doc_id))[0] == admin
+
+        outcome = await da.resolve_review(db_session, rid, user_id=lena2, resolved_by=admin)
+
+        assert outcome.moved and outcome.owner_id == lena2 and outcome.status == da.MATCHED
+        assert outcome.rederived
+        assert (await _owner_and_kb(db_session, doc_id))[:2] == (lena2, lena2)
+        assert await _sees_doc(db_session, lena2, doc_id)
+        assert await _sees_doc(db_session, admin2, doc_id)
+        assert not await _sees_doc(db_session, lena1, doc_id)
+        review = await _review(db_session, doc_id)
+        assert (review.status, review.resolved_user_id, review.resolved_by) == ("resolved", lena2, admin)
+
+        again = await da.apply_addressee_rule(db_session, doc_id)
+        assert again.status == da.MATCHED and not again.moved and again.owner_id == lena2
+        assert not again.review_opened
+
+        with pytest.raises(da.ReviewError) as err:
+            await da.resolve_review(db_session, rid, user_id=lena1, resolved_by=admin)
+        assert err.value.code == "not_pending"
+
+    async def test_refusals(self, db_session, people, quiet_derivation):
+        p = people
+        doc, rid, _l1, _l2 = await _ambiguous_doc(db_session, p, "nein")
+        doc_id, erika = doc.id, p["erika"].id
+        device = await _user(db_session, "geraet", p["plain_role"], "Kueche", "Geraet", is_device_account=True)
+        device_id = device.id
+        with pytest.raises(da.ReviewError) as err:
+            await da.resolve_review(db_session, 987654, user_id=erika, resolved_by=None)
+        assert err.value.code == "not_found"
+        with pytest.raises(da.ReviewError) as err:
+            await da.resolve_review(db_session, rid, user_id=device_id, resolved_by=None)
+        assert err.value.code == "unknown_user"
+        assert (await _review(db_session, doc_id)).status == "pending"
+
+    async def test_the_list_names_document_and_candidates(self, db_session, people, quiet_derivation):
+        p = people
+        doc, rid, lena1, lena2 = await _ambiguous_doc(db_session, p, "liste")
+        rows = await da.list_pending_reviews(db_session)
+        assert len(rows) == 1
+        row = rows[0]
+        assert (row["id"], row["document_id"], row["reason"]) == (rid, doc.id, "recipient_names_several")
+        assert row["document_name"] == "liste.pdf"
+        assert sorted(c["id"] for c in row["candidates"]) == sorted([lena1, lena2])
+        assert {c["name"] for c in row["candidates"]} == {"Lena Gleich"}
+
+    async def test_a_document_placed_by_hand_gets_no_review(self, db_session, people):
+        p = people
+        await _user(db_session, "hand-1", p["plain_role"], "Lena", "Gleich")
+        await _user(db_session, "hand-2", p["plain_role"], "Lena", "Gleich")
+        doc = await _ingested_doc(db_session, p["scanner"].id, "von-hand", ["Erika Musterfrau"])
+        await da.apply_addressee_rule(db_session, doc.id)
+        paulas = await get_or_create_owned_kb(db_session, "Archiv", p["paula"].id, description="x")
+        await RAGService(db_session).move_documents([doc.id], paulas.id)
+        await db_session.execute(text(
+            "UPDATE document_facts SET value = 'Lena Gleich' WHERE document_id = :d AND value = 'Erika Musterfrau'"
+        ), {"d": doc.id})
+        await db_session.commit()
+
+        again = await da.apply_addressee_rule(db_session, doc.id)
+
+        assert again.status == da.AMBIGUOUS and again.kept_manual and not again.review_opened
+        assert await _review(db_session, doc.id) is None
+
+    async def test_a_rerun_does_not_open_a_second_review(self, db_session, people):
+        doc, _rid, _l1, _l2 = await _ambiguous_doc(db_session, people, "einmal")
+        again = await da.apply_addressee_rule(db_session, doc.id)
+        assert again.status == da.AMBIGUOUS and not again.review_opened
+        assert (await db_session.execute(text(
+            "SELECT count(*) FROM document_addressee_reviews"))).scalar() == 1
+
+
+class TestReviewRoutes:
+    async def _client(self, db_session, user_id: int | None):
+        from fastapi import FastAPI
+        from httpx import ASGITransport, AsyncClient
+
+        from api.routes import addressee_reviews as route
+        from services.auth_service import get_optional_user
+        from services.database import get_db
+
+        app = FastAPI()
+        app.include_router(route.router, prefix="/api")
+
+        async def _db():
+            yield db_session
+
+        async def _user():
+            # Loaded per request, like the real dependency: a request that
+            # rolls back must not leave the next one an expired object.
+            return None if user_id is None else await self._user_with_role(db_session, user_id)
+
+        app.dependency_overrides[get_db] = _db
+        app.dependency_overrides[get_optional_user] = _user
+        return AsyncClient(transport=ASGITransport(app=app), base_url="http://t")
+
+    async def _user_with_role(self, db_session, user_id: int) -> User:
+        from sqlalchemy.orm import selectinload
+
+        return (await db_session.execute(
+            select(User).options(selectinload(User.role)).where(User.id == user_id))).scalar_one()
+
+    async def test_admin_lists_and_resolves(self, db_session, people, own_session_to_test_db,
+                                            quiet_derivation, monkeypatch):
+        monkeypatch.setattr(settings, "ingest_addressee_ownership_enabled", True)
+        doc, rid, lena1, lena2 = await _ambiguous_doc(db_session, people, "route")
+        doc_id = doc.id
+        async with await self._client(db_session, people["admin2"].id) as client:
+            listed = await client.get("/api/addressee-reviews")
+            assert listed.status_code == 200
+            assert [r["id"] for r in listed.json()["reviews"]] == [rid]
+            bad = await client.post(f"/api/addressee-reviews/{rid}/resolve", json={"user_id": 987654})
+            assert bad.status_code == 422 and bad.json()["detail"] == "unknown_user"
+            done = await client.post(f"/api/addressee-reviews/{rid}/resolve", json={"user_id": lena1})
+            assert done.status_code == 200
+            assert done.json() == {"document_id": doc_id, "owner_id": lena1, "moved": True, "reason": None}
+            twice = await client.post(f"/api/addressee-reviews/{rid}/resolve", json={"user_id": lena2})
+            assert twice.status_code == 409
+            missing = await client.post("/api/addressee-reviews/987654/resolve", json={"user_id": lena2})
+            assert missing.status_code == 404
+            assert (await client.get("/api/addressee-reviews")).json()["reviews"] == []
+
+    async def test_a_non_admin_sees_nothing_and_cannot_resolve(self, db_session, people, monkeypatch):
+        monkeypatch.setattr(settings, "ingest_addressee_ownership_enabled", True)
+        _doc, rid, lena1, _l2 = await _ambiguous_doc(db_session, people, "fremd-route")
+        doc_id = _doc.id
+        async with await self._client(db_session, people["paula"].id) as client:
+            assert (await client.get("/api/addressee-reviews")).json() == {"reviews": []}
+            resp = await client.post(f"/api/addressee-reviews/{rid}/resolve", json={"user_id": lena1})
+            assert resp.status_code == 404
+        async with await self._client(db_session, None) as client:
+            assert (await client.get("/api/addressee-reviews")).status_code == 401
+            resp = await client.post(f"/api/addressee-reviews/{rid}/resolve", json={"user_id": lena1})
+            assert resp.status_code == 401
+        assert (await _review(db_session, doc_id)).status == "pending"
+
+    async def test_flag_off_is_404_and_auth_off_may_review(self, db_session, people, monkeypatch):
+        monkeypatch.setattr(settings, "ingest_addressee_ownership_enabled", False)
+        async with await self._client(db_session, None) as client:
+            assert (await client.get("/api/addressee-reviews")).status_code == 404
+            assert (await client.post("/api/addressee-reviews/1/resolve", json={"user_id": 1})).status_code == 404
+        monkeypatch.setattr(settings, "ingest_addressee_ownership_enabled", True)
+        monkeypatch.setattr(settings, "auth_enabled", False)
+        await _ambiguous_doc(db_session, people, "ohne-auth")
+        async with await self._client(db_session, None) as client:
+            assert len((await client.get("/api/addressee-reviews")).json()["reviews"]) == 1
+
+    def test_the_feature_flag_is_exposed(self):
+        from api.routes.config import FeatureFlags
+
+        assert "ingest_addressee_ownership_enabled" in FeatureFlags.model_fields
+
+
+# ------------------------------------------- derived data follows the owner
+LETTERHEAD = (
+    "Stadtwerke Beispielstadt\nHauptstrasse 1\n12345 Beispielstadt\n"
+    "Telefon: 030 1234567\nTelefax 030 1234568\n"
+)
+
+
+async def _org(db: AsyncSession, owner_id: int) -> int:
+    return (await db.execute(text(
+        "INSERT INTO kg_entities (user_id, name, entity_type, is_active, circle_tier, mention_count) "
+        "VALUES (:u, 'Stadtwerke Beispielstadt', 'organization', true, 0, 1) RETURNING id"
+    ), {"u": owner_id})).scalar()
+
+
+class TestDerivedDataFollows:
+    async def test_the_kg_waits_for_a_pending_review(self, db_session, people, own_session_to_test_db,
+                                                     monkeypatch):
+        from services import knowledge_graph_service as kgs
+
+        monkeypatch.setattr(settings, "ingest_addressee_ownership_enabled", True)
+        doc, _rid, _l1, _l2 = await _ambiguous_doc(db_session, people, "warten")
+        doc_id, admin = doc.id, people["admin"].id
+        extract = AsyncMock()
+        monkeypatch.setattr(kgs.KnowledgeGraphService, "extract_from_chunks", extract)
+        monkeypatch.setattr(kgs, "_reconcile_document_edges", AsyncMock())
+
+        await kgs.kg_post_document_ingest_hook(["Inhalt"], document_id=doc_id)
+        extract.assert_not_awaited()
+
+        # Flag off: the historical behaviour, extraction under the document's owner.
+        monkeypatch.setattr(settings, "ingest_addressee_ownership_enabled", False)
+        await kgs.kg_post_document_ingest_hook(["Inhalt"], document_id=doc_id)
+        assert extract.await_args.kwargs["user_id"] == admin
+
+    async def test_a_resolution_derives_the_graph_under_the_new_owner(
+        self, db_session, people, own_session_to_test_db, monkeypatch,
+    ):
+        from services import knowledge_graph_service as kgs
+
+        monkeypatch.setattr(settings, "ingest_addressee_ownership_enabled", True)
+        monkeypatch.setattr(settings, "knowledge_graph_enabled", True)
+        monkeypatch.setattr(settings, "contact_points_enabled", False)
+        doc, rid, _l1, lena2 = await _ambiguous_doc(db_session, people, "ableiten")
+        doc_id = doc.id
+        extract = AsyncMock()
+        monkeypatch.setattr(kgs.KnowledgeGraphService, "extract_from_chunks", extract)
+        monkeypatch.setattr(kgs, "_reconcile_document_edges", AsyncMock())
+
+        outcome = await da.resolve_review(db_session, rid, user_id=lena2, resolved_by=None)
+
+        assert outcome.rederived
+        extract.assert_awaited_once()
+        assert extract.await_args.args[0] == ["Inhalt ableiten"]
+        assert extract.await_args.kwargs["user_id"] == lena2
+        assert extract.await_args.kwargs["source_ref"] == f"doc:{doc_id}"
+
+    async def test_the_documents_contact_points_follow_it(
+        self, db_session, people, own_session_to_test_db, monkeypatch,
+    ):
+        from services import knowledge_graph_service as kgs
+        from services.document_contact_points import sync_document_contact_points
+
+        monkeypatch.setattr(settings, "ingest_addressee_ownership_enabled", True)
+        monkeypatch.setattr(settings, "knowledge_graph_enabled", True)
+        monkeypatch.setattr(settings, "contact_points_enabled", True)
+        monkeypatch.setattr(settings, "contact_points_from_documents_enabled", True)
+        monkeypatch.setattr(settings, "contact_points_default_region", "DE")
+        monkeypatch.setattr(kgs.KnowledgeGraphService, "extract_from_chunks", AsyncMock())
+        monkeypatch.setattr(kgs, "_reconcile_document_edges", AsyncMock())
+        admin = people["admin"].id
+        doc, rid, _l1, lena2 = await _ambiguous_doc(db_session, people, "nummern")
+        doc_id = doc.id
+        await db_session.execute(text("UPDATE document_chunks SET content = :c WHERE document_id = :d"),
+                                 {"c": LETTERHEAD, "d": doc_id})
+        admin_org, lena_org = await _org(db_session, admin), await _org(db_session, lena2)
+        await db_session.commit()
+        # Derived while the admin account held it.
+        stored = await sync_document_contact_points(db_session, doc_id, LETTERHEAD)
+        assert stored.stored == 2
+
+        await da.resolve_review(db_session, rid, user_id=lena2, resolved_by=admin)
+
+        await db_session.rollback()
+        rows = (await db_session.execute(text(
+            "SELECT entity_id, user_id FROM kg_entity_contact_points WHERE document_id = :d "
+            "AND valid_to IS NULL"), {"d": doc_id})).all()
+        assert {(r.entity_id, r.user_id) for r in rows} == {(lena_org, lena2)}
+        assert len(rows) == 2
+        assert not (await db_session.execute(text(
+            "SELECT 1 FROM kg_entity_contact_points WHERE entity_id = :e"), {"e": admin_org})).first()
+
+    async def test_the_backfill_rederives_what_it_moved(self, db_session, people, monkeypatch):
+        await _ingested_doc(db_session, people["scanner"].id, "nach1", ["Erika Musterfrau"])
+        await _ingested_doc(db_session, people["erika"].id, "bleibt", ["Erika Musterfrau"])
+        rederive = AsyncMock(return_value=True)
+        monkeypatch.setattr(da, "rederive_document", rederive)
+
+        dry = await da.backfill_addressee_ownership(db_session, commit=False)
+        assert dry.rederived == 0
+        rederive.assert_not_awaited()
+
+        done = await da.backfill_addressee_ownership(db_session, commit=True)
+        assert done.moved == 1 and done.rederived == 1
+        assert rederive.await_count == 1
+
+    async def test_a_failed_rederivation_is_logged_and_the_move_stands(
+        self, db_session, people, own_session_to_test_db, monkeypatch,
+    ):
+        import services.rag_service as rag
+
+        monkeypatch.setattr(rag, "stored_kg_chunks", AsyncMock(side_effect=RuntimeError("boom")))
+        doc = await _ingested_doc(db_session, people["scanner"].id, "kippt", ["Erika Musterfrau"])
+        erika, doc_id = people["erika"].id, doc.id
+        outcome = await da.apply_addressee_rule(db_session, doc_id, rederive=True)
+        assert outcome.moved and not outcome.rederived
+        assert (await _owner_and_kb(db_session, doc_id))[0] == erika
+
+    async def test_the_contact_point_hook(self, monkeypatch):
+        import services.document_contact_points as dcp
+
+        spy = AsyncMock()
+        monkeypatch.setattr(dcp, "contact_points_post_extraction", spy)
+        await dcp.contact_points_post_document_ingest_hook(document_id=None, field_text="x")
+        await dcp.contact_points_post_document_ingest_hook(document_id=4, field_text="  ")
+        spy.assert_not_awaited()
+        await dcp.contact_points_post_document_ingest_hook(document_id=4, field_text=LETTERHEAD)
+        spy.assert_awaited_once_with(4, LETTERHEAD)
+
+    @pytest.mark.parametrize("rule_on", [True, False])
+    async def test_schicht_a_leaves_the_contact_points_to_their_own_hook(
+        self, db_session, people, own_session_to_test_db, monkeypatch, rule_on,
+    ):
+        import services.document_contact_points as dcp
+        import services.schicht_a_extractor as sa
+
+        monkeypatch.setattr(settings, "schicht_a_extraction_enabled", True)
+        monkeypatch.setattr(settings, "ingest_addressee_ownership_enabled", rule_on)
+        monkeypatch.setattr(sa.SchichtAExtractor, "extract", AsyncMock(return_value=sa.SchichtAResult(facts=[
+            sa.ExtractedFact(category="universal", kind="empfaenger", value="Erika Musterfrau", source="llm"),
+        ])))
+        monkeypatch.setattr(sa, "generate_document_title", AsyncMock(return_value=None))
+        spy = AsyncMock()
+        monkeypatch.setattr(dcp, "contact_points_post_extraction", spy)
+        doc = await _ingested_doc(db_session, people["scanner"].id, f"sa-{rule_on}", [])
+        await sa.schicht_a_post_document_ingest_hook(
+            [], document_id=doc.id, user_id=people["scanner"].id, field_text=LETTERHEAD,
+        )
+        assert spy.await_count == (0 if rule_on else 1)

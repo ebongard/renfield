@@ -7,13 +7,23 @@ party facts (``empf*`` / ``recipient*`` / ``adressat*``, the same prefixes as
 ``document_contact_points.RECIPIENT_KIND_PREFIXES``):
 
 * every recipient fact is matched against the instance's people by their first
-  and last name, NORMALISED and EXACT (no fuzzy guessing): case, accents-as-typed,
-  punctuation and salutations ("Herrn", "Frau", "Dr.") are folded, nothing else;
+  and last name OR one of the aliases an admin maintains for them
+  (``users.addressee_aliases``), NORMALISED and EXACT (no fuzzy guessing): case,
+  accents-as-typed, punctuation and salutations ("Herrn", "Frau", "Dr.") are
+  folded, nothing else. "Familie Muster" reaches a person only as an alias --
+  it is never inferred from a surname;
 * exactly one person per matching recipient: the FIRST becomes the owner, the
   others get an explicit grant (``atom_explicit_grants``, ``origin='addressee'``);
-* no match, or a recipient that names more than one person (ambiguous): the
-  owner is the admin account (the lowest-id active user whose role holds
-  ``admin``);
+* no match: the owner is the admin account (the lowest-id active user whose
+  role holds ``admin``);
+* a recipient that names more than one person (one line with two people, or a
+  name/alias two people share) is AMBIGUOUS: the admin account owns the
+  document and a review row (``document_addressee_reviews``) asks an admin on
+  ``/brain/review`` to pick the person; resolving it re-homes the document
+  through this same rule, and the resolution is what a re-run follows;
+* the addressee already holds this very file (``target_duplicate``): the
+  document stays, the addressee gets a grant on it, and ``addressee_hold``
+  keeps a re-run from retrying the move;
 * in EVERY case every ``admin`` reaches the document and its facts through a
   role-following grant (``atom_permission_grants``, evaluated at query time by
   ``circle_sql``) -- a former admin loses it without anything being synced.
@@ -22,6 +32,14 @@ The owner moves through ``AtomService.rehome_document`` into the new owner's
 inbox of the same name (the document filters read ``kb.owner_id``; one inbox
 per person), keeping every per-fact ``tier_overridden`` sticky and the
 document's tier unchanged.
+
+Derived data follows the owner by DERIVING it under the right owner, never by
+re-owning rows: in the ingest chain this hook runs BEFORE the knowledge-graph
+and contact-point hooks (``document_ingest_hooks``), the KG hook defers a
+document whose review is pending, and a move outside the chain (backfill,
+review resolution) re-derives the graph and the contact points under the new
+owner (:func:`rederive_document`). See ``docs/CIRCLES.md`` for why rows already
+derived under a previous owner are not moved.
 
 Idempotent: a re-run computes the same result and writes nothing new. A
 document somebody moved by hand after the rule ran (effective owner !=
@@ -33,6 +51,7 @@ counts only.
 """
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
 from dataclasses import dataclass, field
@@ -42,7 +61,15 @@ from loguru import logger
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from models.database import ATOM_GRANT_ORIGIN_ADDRESSEE, ATOM_GRANT_READ, DOC_STATUS_COMPLETED
+from models.database import (
+    ADDRESSEE_REVIEW_PENDING,
+    ADDRESSEE_REVIEW_REASON_ALIAS,
+    ADDRESSEE_REVIEW_REASON_RECIPIENT,
+    ADDRESSEE_REVIEW_RESOLVED,
+    ATOM_GRANT_ORIGIN_ADDRESSEE,
+    ATOM_GRANT_READ,
+    DOC_STATUS_COMPLETED,
+)
 from models.permissions import Permission
 from services.document_contact_points import RECIPIENT_KIND_PREFIXES
 from services.obligation_bundles import AUTO_INGEST_PARAMS, AUTO_INGEST_SQL
@@ -57,6 +84,9 @@ NO_MATCH = "no_match"
 AMBIGUOUS = "ambiguous"
 SKIPPED = "skipped"
 
+#: ``documents.addressee_hold``: the addressee already holds this file.
+HOLD_TARGET_DUPLICATE = "target_duplicate"
+
 # Salutations and academic titles that stand in front of a name in an address
 # block. Folded away before the exact comparison; never part of a user's name.
 _SALUTATIONS = frozenset({
@@ -64,6 +94,10 @@ _SALUTATIONS = frozenset({
     "signor", "signora", "sig", "monsieur", "madame", "mme",
 })
 _NON_NAME = re.compile(r"[^\w\s-]", re.UNICODE)
+# What joins two people on ONE recipient line ("Erika Musterfrau und Max
+# Mustermann", "... & ...", "... / ..."). Each part is matched on its own, so a
+# line that names two people is recognised as ambiguous.
+_JOINERS = re.compile(r"\s*(?:[,;/&+]|\b(?:und|and|et|e)\b)\s*", re.IGNORECASE | re.UNICODE)
 
 
 def normalize_name(value: str | None) -> str:
@@ -85,39 +119,67 @@ def person_keys(first_name: str | None, last_name: str | None) -> set[str]:
     return {f"{first} {last}", f"{last} {first}"}
 
 
+def alias_key(alias: str | None) -> str:
+    """The matching form of an admin-maintained alias, or "" when it is too
+    weak to match on: like a name it needs at least two tokens ("Familie
+    Muster", "Erika Beispiel-Muster"), a single word would reach far too much."""
+    key = normalize_name(alias)
+    return key if len(key.split()) >= 2 else ""
+
+
 def recipient_candidates(value: str | None) -> set[str]:
     """The name forms one recipient fact can carry: the whole value, its first
-    line and the part of the first line before the first comma ("Erika
-    Musterfrau, Musterweg 1" -> "erika musterfrau")."""
+    line, and every part of the first line between joiners -- a comma, "und",
+    "&", "/" ("Erika Musterfrau, Musterweg 1" -> "erika musterfrau" and
+    "musterweg 1"; "Erika Musterfrau und Max Mustermann" -> both names)."""
     raw = (value or "").strip()
     if not raw:
         return set()
     first_line = raw.splitlines()[0]
-    out = {normalize_name(raw), normalize_name(first_line), normalize_name(first_line.split(",")[0])}
+    out = {normalize_name(raw), normalize_name(first_line)}
+    out.update(normalize_name(part) for part in _JOINERS.split(first_line))
     out.discard("")
     return out
 
 
-async def load_person_index(db: AsyncSession) -> dict[str, set[int]]:
-    """Normalised name form -> ids of the ACTIVE people (no device accounts)."""
+@dataclass
+class PersonIndex:
+    """Normalised name form -> ids of the ACTIVE people (no device accounts),
+    by first + last name and by alias."""
+
+    names: dict[str, set[int]] = field(default_factory=dict)
+    aliases: dict[str, set[int]] = field(default_factory=dict)
+
+
+async def load_person_index(db: AsyncSession) -> PersonIndex:
+    """Index every active person (no device accounts) by name and alias."""
     rows = (await db.execute(text(
-        "SELECT id, first_name, last_name FROM users "
+        "SELECT id, first_name, last_name, addressee_aliases FROM users "
         "WHERE is_active AND NOT is_device_account"
     ))).all()
-    index: dict[str, set[int]] = {}
+    index = PersonIndex()
     for row in rows:
         for key in person_keys(row.first_name, row.last_name):
-            index.setdefault(key, set()).add(int(row.id))
+            index.names.setdefault(key, set()).add(int(row.id))
+        for alias in row.addressee_aliases or []:
+            key = alias_key(alias) if isinstance(alias, str) else ""
+            if key:
+                index.aliases.setdefault(key, set()).add(int(row.id))
     return index
 
 
 @dataclass(frozen=True)
 class AddresseeMatch:
-    """The people a document's recipient facts name, in document order."""
+    """The people a document's recipient facts name, in document order.
+
+    Ambiguous: ``candidates`` holds the people the ambiguous recipient names
+    and ``reason`` says why (``ADDRESSEE_REVIEW_REASON_*``)."""
 
     user_ids: tuple[int, ...] = ()
     ambiguous: bool = False
     recipients: int = 0
+    reason: str | None = None
+    candidates: tuple[int, ...] = ()
 
     @property
     def status(self) -> str:
@@ -127,7 +189,7 @@ class AddresseeMatch:
 
 
 async def match_addressees(
-    db: AsyncSession, document_id: int, index: dict[str, set[int]] | None = None,
+    db: AsyncSession, document_id: int, index: PersonIndex | None = None,
 ) -> AddresseeMatch:
     """Match the recipient facts of one document (in extraction order).
 
@@ -144,10 +206,15 @@ async def match_addressees(
     ordered: list[int] = []
     for value in recipients:
         hits: set[int] = set()
+        via_alias = False
         for candidate in recipient_candidates(value):
-            hits |= index.get(candidate, set())
+            hits |= index.names.get(candidate, set())
+            alias_hits = index.aliases.get(candidate, set())
+            via_alias = via_alias or bool(alias_hits)
+            hits |= alias_hits
         if len(hits) > 1:
-            return AddresseeMatch((), True, len(recipients))
+            reason = ADDRESSEE_REVIEW_REASON_ALIAS if via_alias else ADDRESSEE_REVIEW_REASON_RECIPIENT
+            return AddresseeMatch((), True, len(recipients), reason, tuple(sorted(hits)))
         for uid in hits:
             if uid not in ordered:
                 ordered.append(uid)
@@ -175,11 +242,14 @@ class AddresseeOutcome:
     moved: bool = False
     kept_manual: bool = False
     grantees: list[int] = field(default_factory=list)
+    previous_owner_id: int | None = None
+    review_opened: bool = False
+    rederived: bool = False
 
 
 _DOC_SQL = (
     "SELECT d.id, d.atom_id, d.status, d.knowledge_base_id, d.circle_tier, d.file_hash, "
-    "       d.addressee_owner_id, kb.name AS kb_name, kb.description AS kb_description, "
+    "       d.addressee_owner_id, d.addressee_hold, kb.name AS kb_name, kb.description AS kb_description, "
     "       kb.owner_id AS kb_owner_id, a.owner_user_id AS atom_owner_id, "
     f"      {AUTO_INGEST_SQL} AS auto_ingest "
     "FROM documents d "
@@ -200,13 +270,18 @@ async def apply_addressee_rule(
     document_id: int,
     *,
     dry_run: bool = False,
-    index: dict[str, set[int]] | None = None,
+    index: PersonIndex | None = None,
     admin_id: int | None = None,
+    rederive: bool = False,
 ) -> AddresseeOutcome:
     """Decide (and unless ``dry_run`` apply) the owner of one auto-ingested document.
 
     Commits on a write; a dry run leaves the session untouched. ``index`` and
     ``admin_id`` may be passed in by a caller that handles many documents.
+    ``rederive``: a caller OUTSIDE the ingest chain (backfill, review
+    resolution) re-derives the graph and contact points under the new owner
+    after a move; inside the chain the KG and contact-point hooks run after
+    this one anyway.
     """
     row = (await db.execute(text(_DOC_SQL), {"d": int(document_id), **AUTO_INGEST_PARAMS})).first()
     if row is None:
@@ -219,6 +294,10 @@ async def apply_addressee_rule(
         return AddresseeOutcome(document_id, SKIPPED, reason="no_atom")
 
     match = await match_addressees(db, document_id, index)
+    resolved = await _resolved_review_user(db, document_id)
+    if resolved is not None:
+        # An admin decided who it is: that decision, not a new guess, owns it.
+        match = AddresseeMatch((resolved,), False, match.recipients)
     if admin_id is None:
         admin_id = await admin_account_id(db)
     desired = match.user_ids[0] if match.status == MATCHED else admin_id
@@ -227,28 +306,41 @@ async def apply_addressee_rule(
 
     current = _effective_owner(row)
     kept_manual = row.addressee_owner_id is not None and current != row.addressee_owner_id
-    owner = current if kept_manual else desired
+    held = not kept_manual and row.addressee_hold == HOLD_TARGET_DUPLICATE
+    owner = current if (kept_manual or held) else desired
     outcome = AddresseeOutcome(
         document_id, match.status, owner_id=owner, kept_manual=kept_manual,
         grantees=[u for u in match.user_ids if u != owner],
-        moved=(not kept_manual and owner != current),
+        moved=(not kept_manual and not held and owner != current),
+        reason=HOLD_TARGET_DUPLICATE if held else None,
+        previous_owner_id=current,
     )
+
+    def _stay(reason: str) -> None:
+        outcome.moved = False
+        outcome.owner_id = current
+        outcome.reason = reason
+        outcome.grantees = [u for u in match.user_ids if u != current]
+
     if dry_run:
+        if outcome.moved and await _duplicate_in_target(db, row, owner):
+            _stay(HOLD_TARGET_DUPLICATE)
         return outcome
 
     try:
         if outcome.moved:
-            moved = await _move_to_owner(db, row, owner)
-            if moved is not None:
-                outcome.moved = False
-                outcome.owner_id = current
-                outcome.reason = moved
-                outcome.grantees = [u for u in match.user_ids if u != current]
+            stayed = await _move_to_owner(db, row, owner)
+            if stayed is not None:
+                _stay(stayed)
+        if match.ambiguous and not kept_manual:
+            # A document somebody placed by hand needs no decision: resolving
+            # would not move it.
+            outcome.review_opened = await _open_review(db, document_id, match)
         await _sync_grants(db, row.atom_id, outcome)
-        if not kept_manual and outcome.reason is None:
+        if not kept_manual and outcome.reason in (None, HOLD_TARGET_DUPLICATE):
             await db.execute(
-                text("UPDATE documents SET addressee_owner_id = :o WHERE id = :d"),
-                {"o": owner, "d": int(document_id)},
+                text("UPDATE documents SET addressee_owner_id = :o, addressee_hold = :h WHERE id = :d"),
+                {"o": outcome.owner_id, "h": outcome.reason, "d": int(document_id)},
             )
         await db.commit()
     except Exception:
@@ -257,7 +349,172 @@ async def apply_addressee_rule(
     from services.circle_resolver import CircleResolver
 
     CircleResolver.invalidate_for_atom(row.atom_id)
+    if rederive and outcome.moved:
+        outcome.rederived = await rederive_document(int(document_id))
     return outcome
+
+
+async def _resolved_review_user(db: AsyncSession, document_id: int) -> int | None:
+    """The person an admin picked for this document's addressee, if any."""
+    return (await db.execute(text(
+        "SELECT resolved_user_id FROM document_addressee_reviews "
+        "WHERE document_id = :d AND status = :s"
+    ), {"d": int(document_id), "s": ADDRESSEE_REVIEW_RESOLVED})).scalar()
+
+
+async def _open_review(db: AsyncSession, document_id: int, match: AddresseeMatch) -> bool:
+    """One review row per document (no commit). True when it was created now;
+    an existing one -- pending or resolved -- is left as it is."""
+    created = (await db.execute(text(
+        "INSERT INTO document_addressee_reviews "
+        "  (document_id, reason, candidate_user_ids, status, created_at) "
+        "VALUES (:d, :r, CAST(:c AS jsonb), :s, now() AT TIME ZONE 'utc') "
+        "ON CONFLICT (document_id) DO NOTHING RETURNING id"
+    ), {
+        "d": int(document_id), "r": match.reason or ADDRESSEE_REVIEW_REASON_RECIPIENT,
+        "c": json.dumps(list(match.candidates)), "s": ADDRESSEE_REVIEW_PENDING,
+    })).first()
+    if created is not None:
+        logger.info(
+            f"addressee review {created.id} opened for doc {document_id}: "
+            f"{match.reason} candidates={len(match.candidates)}"
+        )
+    return created is not None
+
+
+async def addressee_review_pending(db: AsyncSession, document_id: int) -> bool:
+    """Whether an admin still has to name this document's addressee: the KG
+    hook waits for that decision instead of deriving under the admin account."""
+    return bool((await db.execute(text(
+        "SELECT 1 FROM document_addressee_reviews WHERE document_id = :d AND status = :s"
+    ), {"d": int(document_id), "s": ADDRESSEE_REVIEW_PENDING})).first())
+
+
+class ReviewError(Exception):
+    """A review cannot be resolved; ``code`` is the API's error detail."""
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+async def resolve_review(
+    db: AsyncSession, review_id: int, *, user_id: int, resolved_by: int | None,
+) -> AddresseeOutcome:
+    """An admin names the addressee of an ambiguous document.
+
+    The decision is stored on the review row first (so a re-run of the rule
+    follows it), then the rule re-homes the document through the same path as
+    at ingest, and re-derives its graph and contact points under the new owner.
+    Raises :class:`ReviewError` (``not_found`` / ``not_pending`` /
+    ``unknown_user``)."""
+    review = (await db.execute(text(
+        "SELECT id, document_id, status FROM document_addressee_reviews WHERE id = :id FOR UPDATE"
+    ), {"id": int(review_id)})).first()
+    if review is None:
+        await db.rollback()
+        raise ReviewError("not_found")
+    if review.status != ADDRESSEE_REVIEW_PENDING:
+        await db.rollback()
+        raise ReviewError("not_pending")
+    if not (await db.execute(text(
+        "SELECT 1 FROM users WHERE id = :u AND is_active AND NOT is_device_account"
+    ), {"u": int(user_id)})).first():
+        await db.rollback()
+        raise ReviewError("unknown_user")
+    await db.execute(text(
+        "UPDATE document_addressee_reviews SET status = :s, resolved_user_id = :u, "
+        "resolved_by = :by, resolved_at = now() AT TIME ZONE 'utc' WHERE id = :id"
+    ), {"s": ADDRESSEE_REVIEW_RESOLVED, "u": int(user_id), "by": resolved_by, "id": int(review_id)})
+    await db.commit()
+    outcome = await apply_addressee_rule(db, int(review.document_id), rederive=True)
+    logger.info(
+        f"addressee review {review_id} resolved: doc {review.document_id} owner={outcome.owner_id} "
+        f"moved={outcome.moved}{'/' + outcome.reason if outcome.reason else ''}"
+    )
+    return outcome
+
+
+async def list_pending_reviews(db: AsyncSession) -> list[dict[str, Any]]:
+    """The pending reviews, oldest first, with what an admin needs to decide:
+    the document's id and name, the reason, and the candidates."""
+    rows = (await db.execute(text(
+        "SELECT r.id, r.document_id, r.reason, r.candidate_user_ids, r.created_at, "
+        "       COALESCE(d.generated_title, d.title, d.filename) AS document_name "
+        "FROM document_addressee_reviews r JOIN documents d ON d.id = r.document_id "
+        "WHERE r.status = :s ORDER BY r.created_at, r.id"
+    ), {"s": ADDRESSEE_REVIEW_PENDING})).all()
+    ids = sorted({int(u) for r in rows for u in (r.candidate_user_ids or [])})
+    people: dict[int, Any] = {}
+    if ids:
+        for u in (await db.execute(text(
+            "SELECT id, username, first_name, last_name FROM users WHERE id = ANY(:ids)"
+        ), {"ids": ids})).all():
+            people[int(u.id)] = u
+    out = []
+    for r in rows:
+        candidates = []
+        for uid in r.candidate_user_ids or []:
+            person = people.get(int(uid))
+            if person is None:
+                continue
+            full = " ".join(p for p in (person.first_name, person.last_name) if p)
+            candidates.append({"id": int(uid), "username": person.username, "name": full or person.username})
+        out.append({
+            "id": int(r.id), "document_id": int(r.document_id), "document_name": r.document_name,
+            "reason": r.reason, "created_at": r.created_at, "candidates": candidates,
+        })
+    return out
+
+
+async def rederive_document(document_id: int) -> bool:
+    """Derive this document's graph and contact points again, under its CURRENT
+    owner (own sessions; after the move is committed). Best effort: a failure
+    is logged (ids only) and the move stands.
+
+    The KG hook reads the owner itself (#1752); the contact points sync
+    document-scoped, so the rows a previous owner's run stored for THIS
+    document are replaced. Rows derived into a previous owner's graph by the
+    KG stay there (``docs/CIRCLES.md``)."""
+    from services.database import AsyncSessionLocal
+    from services.document_contact_points import contact_points_post_extraction, document_text
+    from services.knowledge_graph_service import kg_post_document_ingest_hook
+    from services.rag_service import detect_document_language, stored_kg_chunks
+    from utils.config import settings
+
+    try:
+        async with AsyncSessionLocal() as db:
+            chunks = await stored_kg_chunks(db, document_id)
+            body = await document_text(db, document_id)
+        if settings.knowledge_graph_enabled and chunks:
+            await kg_post_document_ingest_hook(
+                chunks, document_id=document_id,
+                lang=detect_document_language(body, settings.default_language),
+            )
+        await contact_points_post_extraction(document_id, body)
+    except Exception as e:
+        logger.warning(
+            f"addressee: re-deriving doc {document_id} failed: "
+            f"{type(e).__name__}: {error_text_without_content(e)}"
+        )
+        return False
+    return True
+
+
+async def _duplicate_in_target(db: AsyncSession, row: Any, owner: int) -> bool:
+    """Whether ``owner``'s inbox of the same name already holds this file.
+
+    Read-only, so the dry run asks it too (no inbox yet: no duplicate)."""
+    if row.knowledge_base_id is None or not row.file_hash:
+        return False
+    kb_id = (await db.execute(text(
+        "SELECT id FROM knowledge_bases WHERE name = :n AND owner_id = :o"
+    ), {"n": row.kb_name, "o": int(owner)})).scalar()
+    if kb_id is None:
+        return False
+    return bool((await db.execute(text(
+        "SELECT 1 FROM documents WHERE knowledge_base_id = :kb AND file_hash = :h AND id <> :d"
+    ), {"kb": int(kb_id), "h": row.file_hash, "d": int(row.id)})).first())
 
 
 async def _move_to_owner(db: AsyncSession, row: Any, owner: int) -> str | None:
@@ -277,12 +534,10 @@ async def _move_to_owner(db: AsyncSession, row: Any, owner: int) -> str | None:
             db, row.kb_name, owner, description=row.kb_description or "",
         )
         target_kb_id = int(target_kb.id)
-        if row.file_hash and (await db.execute(text(
-            "SELECT 1 FROM documents WHERE knowledge_base_id = :kb AND file_hash = :h AND id <> :d"
-        ), {"kb": target_kb_id, "h": row.file_hash, "d": int(row.id)})).first():
+        if await _duplicate_in_target(db, row, owner):
             # The addressee already holds this file: moving would break the
-            # (file_hash, kb) uniqueness. Stays; the admins still reach it.
-            return "target_duplicate"
+            # (file_hash, kb) uniqueness. Stays; she gets a grant on it.
+            return HOLD_TARGET_DUPLICATE
     locked = (await db.execute(text(
         "SELECT knowledge_base_id FROM documents WHERE id = :d FOR UPDATE"
     ), {"d": int(row.id)})).first()
@@ -312,6 +567,25 @@ async def grant_admin_permission(db: AsyncSession, atom_id: str) -> None:
         "INSERT INTO atom_permission_grants (atom_id, permission, granted_at) "
         "VALUES (:a, :p, now() AT TIME ZONE 'utc') ON CONFLICT DO NOTHING"
     ), {"a": atom_id, "p": ADMIN_PERMISSION})
+
+
+async def split_children_get_admin_grant(db: AsyncSession, parent_id: int) -> bool:
+    """Whether the PDF-split children of ``parent_id`` get the admin grant at
+    creation (``folder_ingest.ingest_document(grant_admins=...)``): when the
+    parent carries it, or when the rule is on and the parent is auto-ingested
+    (its children are, too: ``AUTO_INGEST_SQL`` follows ``split_from``). The
+    children then wait for the rule under the same reach as their parent."""
+    from utils.config import settings
+
+    row = (await db.execute(text(
+        "SELECT EXISTS (SELECT 1 FROM atom_permission_grants g "
+        "               WHERE g.atom_id = d.atom_id AND g.permission = :p) AS granted, "
+        f"      {AUTO_INGEST_SQL} AS auto_ingest "
+        "FROM documents d WHERE d.id = :d"
+    ), {"d": int(parent_id), "p": ADMIN_PERMISSION, **AUTO_INGEST_PARAMS})).first()
+    if row is None:
+        return False
+    return bool(row.granted) or (settings.ingest_addressee_ownership_enabled and bool(row.auto_ingest))
 
 
 async def _sync_grants(db: AsyncSession, atom_id: str, outcome: AddresseeOutcome) -> None:
@@ -381,6 +655,10 @@ class BackfillTotals:
     kept_manual: int = 0
     grants: int = 0
     failed: int = 0
+    reviews_opened: int = 0
+    rederived: int = 0
+    #: Documents the addressee already holds as a file (ids only).
+    target_duplicate_ids: list[int] = field(default_factory=list)
 
 
 async def backfill_addressee_ownership(
@@ -388,7 +666,8 @@ async def backfill_addressee_ownership(
 ) -> BackfillTotals:
     """Apply (or with ``commit=False`` only count) the rule for every completed
     auto-ingested document, oldest first. One commit per document; a document
-    that fails is rolled back, counted and skipped."""
+    that fails is rolled back, counted and skipped. A moved document's graph and
+    contact points are re-derived under its new owner (write mode only)."""
     sql = (
         f"SELECT d.id FROM documents d WHERE d.status = :completed AND {AUTO_INGEST_SQL} "
         "ORDER BY d.id"
@@ -404,7 +683,7 @@ async def backfill_addressee_ownership(
     for doc_id in ids:
         try:
             outcome = await apply_addressee_rule(
-                db, doc_id, dry_run=not commit, index=index, admin_id=admin_id,
+                db, doc_id, dry_run=not commit, index=index, admin_id=admin_id, rederive=commit,
             )
         except Exception as e:
             await db.rollback()
@@ -426,6 +705,10 @@ async def backfill_addressee_ownership(
         totals.moved += int(outcome.moved)
         totals.kept_manual += int(outcome.kept_manual)
         totals.grants += len(outcome.grantees)
+        totals.reviews_opened += int(outcome.review_opened)
+        totals.rederived += int(outcome.rederived)
+        if outcome.reason == HOLD_TARGET_DUPLICATE:
+            totals.target_duplicate_ids.append(doc_id)
     if not commit:
         await db.rollback()
     return totals

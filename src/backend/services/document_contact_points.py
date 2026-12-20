@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from typing import Any
 
 from loguru import logger
 from sqlalchemy import text
@@ -371,6 +372,24 @@ async def scan_documents(
         for key in SCAN_COUNT_KEYS:
             totals[key] += getattr(res, key)
     return dict(totals)
+
+
+def contact_points_run_after_kg() -> bool:
+    """#1850: with the addressee rule on, the issuer's contact points are their
+    own ``post_document_ingest`` hook AFTER the addressee rule and the KG (the
+    same condition ``document_ingest_hooks`` registers them under), so they are
+    stored under the owner the rule decided. Off: inside the Schicht-A hook."""
+    return settings.ingest_addressee_ownership_enabled and settings.schicht_a_extraction_enabled
+
+
+async def contact_points_post_document_ingest_hook(
+    document_id: int | None = None, field_text: str = "", **kwargs: Any,
+) -> None:
+    """The contact-point seam as a hook of its own (#1850, see
+    :func:`contact_points_run_after_kg`). Best effort like the seam itself."""
+    if document_id is None or not (field_text or "").strip():
+        return
+    await contact_points_post_extraction(int(document_id), field_text)
 
 
 async def contact_points_post_extraction(document_id: int, field_text: str) -> None:

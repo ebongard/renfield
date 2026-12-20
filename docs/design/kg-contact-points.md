@@ -357,6 +357,11 @@ verschwindet der Wert, bis ein Nachlauf ihn aus einem anderen Dokument wiederfin
 
 Einstieg: am Ende des Schicht-A-Hooks (der Aussteller-Fakt ist dann committet), eigene Sitzung, best-effort.
 Die frühen Rückgaben des Hooks (LLM-Ausfall bei einer Neu-Extraktion) überspringen ihn; der Nachlauf holt nach.
+*(#1850: mit `INGEST_ADDRESSEE_OWNERSHIP_ENABLED` ist derselbe Einstieg ein EIGENER Hook
+`contact_points_post_document_ingest_hook` NACH der Adressatenregel und dem KG — die Werte landen so beim Eigentümer,
+den die Regel bestimmt hat, an dessen Aussteller-Entität. Ordnet eine Regel-Auflösung ein Dokument später um, gleicht
+`document_addressee.rederive_document` dessen Werte über die gespeicherten Textstücke neu ab; die Zeilen des
+früheren Eigentümers für DIESES Dokument fallen dabei weg.)*
 Nachlauf: `bin/backfill_document_contact_points.py` über die gespeicherten Textstücke (nur oberste Ebene), im
 Chat für die eigenen Dokumente `internal.scan_document_contacts` („Durchsuche meine Dokumente nach
 Telefonnummern“, `kg.manage`) — dieselbe Funktion `scan_documents`.

@@ -9,6 +9,7 @@ import DescriptionProposalsSection from '../components/DescriptionProposalsSecti
 import PdfSplitReviewSection from '../components/PdfSplitReviewSection';
 import SimbaIngestReviewSection from '../components/SimbaIngestReviewSection';
 import DocumentDuplicatesSection from '../components/DocumentDuplicatesSection';
+import AddresseeReviewSection from '../components/AddresseeReviewSection';
 import Alert from '../components/Alert';
 import Badge from '../components/Badge';
 import type { BadgeColor } from '../components/Badge';
@@ -117,6 +118,7 @@ export default function BrainReviewPage() {
       <PdfSplitReviewSection enabled={features?.pdf_split_enabled ?? false} />
       <SimbaIngestReviewSection enabled={features?.simba_ingest_review_enabled ?? false} />
       <DocumentDuplicatesSection enabled={features?.document_dedupe_enabled ?? false} />
+      <AddresseeReviewSection enabled={features?.ingest_addressee_ownership_enabled ?? false} />
 
       <div className="flex items-center gap-3">
         <Calendar className="w-4 h-4 text-gray-500" aria-hidden="true" />

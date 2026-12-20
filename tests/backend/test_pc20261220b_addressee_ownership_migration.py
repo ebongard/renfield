@@ -9,6 +9,9 @@ What must hold:
 - upgrade adds ``atom_permission_grants`` (cascading with its atom), the NULL
   ``atom_explicit_grants.origin`` on existing rows, and
   ``documents.addressee_owner_id`` (SET NULL when the user goes, as the model);
+- it also adds ``documents.addressee_hold``, ``users.addressee_aliases``
+  (``[]`` for every existing user) and ``document_addressee_reviews`` (one row
+  per document, cascading with it, SET NULL on the users);
 - upgrade -> downgrade -> upgrade is clean, existing rows survive, a second
   upgrade is a no-op (the fresh-install case).
 """
@@ -20,6 +23,7 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -115,15 +119,25 @@ async def _run(conn, direction: str) -> None:
     await conn.commit()
 
 
-async def _shape(conn, schema) -> tuple[bool, bool, bool]:
+async def _shape(conn, schema) -> tuple[bool, ...]:
     async def _col(table, col):
         return bool((await conn.execute(text(
             "SELECT 1 FROM information_schema.columns WHERE table_schema = :s "
             "AND table_name = :t AND column_name = :c"), {"s": schema, "t": table, "c": col})).first())
-    table = bool((await conn.execute(text(
-        "SELECT 1 FROM information_schema.tables WHERE table_schema = :s AND table_name = :t"),
-        {"s": schema, "t": "atom_permission_grants"})).first())
-    return table, await _col("atom_explicit_grants", "origin"), await _col("documents", "addressee_owner_id")
+
+    async def _table(name):
+        return bool((await conn.execute(text(
+            "SELECT 1 FROM information_schema.tables WHERE table_schema = :s AND table_name = :t"),
+            {"s": schema, "t": name})).first())
+    return (
+        await _table("atom_permission_grants"), await _col("atom_explicit_grants", "origin"),
+        await _col("documents", "addressee_owner_id"), await _col("documents", "addressee_hold"),
+        await _col("users", "addressee_aliases"), await _table("document_addressee_reviews"),
+    )
+
+
+ALL = (True,) * 6
+NONE = (False,) * 6
 
 
 def test_builds_on_the_single_head():
@@ -137,12 +151,12 @@ def test_builds_on_the_single_head():
 
 
 async def test_upgrade_shape_and_delete_rules(schema_conn):
-    from models.database import AtomPermissionGrant, Document
+    from models.database import AtomPermissionGrant, Document, DocumentAddresseeReview
 
     conn, schema = schema_conn
     uid = await _setup(conn)
     await _run(conn, "upgrade")
-    assert await _shape(conn, schema) == (True, True, True)
+    assert await _shape(conn, schema) == ALL
     # The existing grant is share-derived: origin NULL.
     assert (await conn.execute(text("SELECT origin FROM atom_explicit_grants"))).scalar() is None
 
@@ -150,11 +164,30 @@ async def test_upgrade_shape_and_delete_rules(schema_conn):
         "SELECT c.conrelid::regclass::text || '.' || a.attname, c.confdeltype::text FROM pg_constraint c "
         "JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1] "
         "WHERE c.contype = 'f' AND c.conrelid IN (to_regclass('atom_permission_grants'), "
-        "to_regclass('documents'))"))).all())
-    assert live == {"atom_permission_grants.atom_id": "c", "documents.addressee_owner_id": "n"}
+        "to_regclass('documents'), to_regclass('document_addressee_reviews'))"))).all())
+    assert live == {
+        "atom_permission_grants.atom_id": "c", "documents.addressee_owner_id": "n",
+        "document_addressee_reviews.document_id": "c", "document_addressee_reviews.resolved_user_id": "n",
+        "document_addressee_reviews.resolved_by": "n",
+    }
     model = {fk.parent.name: fk.ondelete for fk in AtomPermissionGrant.__table__.foreign_keys}
     assert model == {"atom_id": "CASCADE"}
     assert Document.__table__.c.addressee_owner_id.foreign_keys.pop().ondelete == "SET NULL"
+    reviews = {fk.parent.name: fk.ondelete for fk in DocumentAddresseeReview.__table__.foreign_keys}
+    assert reviews == {"document_id": "CASCADE", "resolved_user_id": "SET NULL", "resolved_by": "SET NULL"}
+    # Every existing user starts with no alias; one review per document.
+    assert (await conn.execute(text("SELECT addressee_aliases FROM users"))).scalar() == []
+    doc_id = (await conn.execute(text("SELECT id FROM documents"))).scalar()
+    await conn.execute(text("INSERT INTO document_addressee_reviews (document_id, reason) VALUES (:d, 'x')"),
+                       {"d": doc_id})
+    row = (await conn.execute(text(
+        "SELECT status, candidate_user_ids, created_at IS NOT NULL FROM document_addressee_reviews"))).one()
+    assert tuple(row) == ("pending", [], True)
+    with pytest.raises(IntegrityError):
+        async with conn.begin_nested():
+            await conn.execute(text(
+                "INSERT INTO document_addressee_reviews (document_id, reason) VALUES (:d, 'y')"), {"d": doc_id})
+    await conn.execute(text("DELETE FROM document_addressee_reviews"))
 
     await conn.execute(text("INSERT INTO atom_permission_grants VALUES ('a-1', 'admin', now())"))
     await conn.execute(text("UPDATE documents SET addressee_owner_id = :u"), {"u": uid})
@@ -174,9 +207,9 @@ async def test_round_trip_is_clean_and_idempotent(schema_conn):
     await conn.execute(text("INSERT INTO atom_permission_grants VALUES ('a-1', 'admin', now())"))
     await conn.commit()
     await _run(conn, "downgrade")
-    assert await _shape(conn, schema) == (False, False, False)
+    assert await _shape(conn, schema) == NONE
     for table in ("users", "atoms", "documents", "atom_explicit_grants"):
         assert (await conn.execute(text(f"SELECT count(*) FROM {table}"))).scalar() == 1, table
     await _run(conn, "upgrade")
     await _run(conn, "upgrade")
-    assert await _shape(conn, schema) == (True, True, True)
+    assert await _shape(conn, schema) == ALL

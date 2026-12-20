@@ -117,7 +117,7 @@ class TestChildFilename:
 # execute_split
 # ---------------------------------------------------------------------------
 
-def _wire_split(monkeypatch, *, existing=None, ingest_results=None, owner=11):
+def _wire_split(monkeypatch, *, existing=None, ingest_results=None, owner=11, admin_grant=False):
     """Patch execute_split collaborators. ``existing`` maps part index (0-based)
     → fake existing child row. ``ingest_results`` is consumed in order for the
     missing parts."""
@@ -146,6 +146,8 @@ def _wire_split(monkeypatch, *, existing=None, ingest_results=None, owner=11):
     monkeypatch.setattr(
         ps, "_resolve_parent_owner", AsyncMock(return_value=owner)
     )
+    calls["admin_grant"] = AsyncMock(return_value=admin_grant)
+    monkeypatch.setattr(ps, "split_children_get_admin_grant", calls["admin_grant"])
     return calls
 
 
@@ -178,6 +180,28 @@ async def test_execute_split_creates_all_parts_and_archives_last(monkeypatch):
     # parent archived + Paperless settled
     assert parent.status == DOC_STATUS_SPLIT_ARCHIVED
     assert parent.paperless_state == PAPERLESS_STATE_DONE
+
+
+@pytest.mark.parametrize("admin_grant", [True, False])
+async def test_children_get_the_admin_grant_at_creation_like_their_parent(monkeypatch, admin_grant):
+    """#1850: a child of an auto-ingested / admin-granted parent reaches every
+    admin from its creation on, as the parent did -- not only once the
+    addressee rule has run on it. The decision is asked ONCE, for the parent."""
+    db = _db()
+    parent = _parent()
+    db.get = AsyncMock(return_value=SimpleNamespace(id=101, split_from_document_id=None))
+    calls = _wire_split(
+        monkeypatch, admin_grant=admin_grant,
+        ingest_results=[
+            IngestResult(IngestStatus.INGESTED, document_id=101),
+            IngestResult(IngestStatus.INGESTED, document_id=102),
+        ],
+    )
+
+    await execute_split(db, parent, [_piece(1, 2), _piece(3, 5)])
+
+    calls["admin_grant"].assert_awaited_once_with(db, parent.id)
+    assert [kw["grant_admins"] for _, _, kw in calls["ingest"]] == [admin_grant, admin_grant]
 
 
 async def test_the_parents_facts_are_purged_through_the_service(monkeypatch):

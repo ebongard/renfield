@@ -46,7 +46,9 @@ def register_document_ingest_hooks() -> None:
             register_hook(_EVENT, fn)
             registered.append(label)
 
-    if settings.knowledge_graph_enabled:
+    def _register_kg() -> None:
+        if not settings.knowledge_graph_enabled:
+            return
         try:
             from services.knowledge_graph_service import kg_post_document_ingest_hook
 
@@ -56,6 +58,18 @@ def register_document_ingest_hooks() -> None:
                 "Failed to register KG post_document_ingest hook — KG extraction "
                 "disabled for this process; ingestion continues."
             )
+
+    # #1850: the addressee rule reads the recipient facts Schicht A stores, so
+    # it runs right after Schicht A (run_hooks runs in registration order), and
+    # only where Schicht A runs at all -- without facts every document would go
+    # to the admin account. Everything DERIVED from the document then runs
+    # after it, under the owner it decided: the KG extraction and the issuer's
+    # contact points (which need the KG's issuer entity, so they move out of
+    # the Schicht-A hook into their own hook after the KG). Flag off: the
+    # historical order, KG first, contact points inside Schicht A.
+    addressee_first = settings.ingest_addressee_ownership_enabled and settings.schicht_a_extraction_enabled
+    if not addressee_first:
+        _register_kg()
 
     if settings.schicht_a_extraction_enabled:
         try:
@@ -70,11 +84,7 @@ def register_document_ingest_hooks() -> None:
                 "extraction disabled for this process; ingestion continues."
             )
 
-    # #1850: the addressee rule reads the recipient facts Schicht A just stored,
-    # so it registers right after it (run_hooks runs in registration order) and
-    # only where Schicht A runs at all -- without facts every document would go
-    # to the admin account.
-    if settings.ingest_addressee_ownership_enabled and settings.schicht_a_extraction_enabled:
+    if addressee_first:
         try:
             from services.document_addressee import addressee_post_document_ingest_hook
 
@@ -83,6 +93,16 @@ def register_document_ingest_hooks() -> None:
             logger.opt(exception=True).warning(
                 "Failed to register the addressee post_document_ingest hook — "
                 "documents keep their ingest owner; ingestion continues."
+            )
+        _register_kg()
+        try:
+            from services.document_contact_points import contact_points_post_document_ingest_hook
+
+            _maybe_register("contact_points", contact_points_post_document_ingest_hook)
+        except Exception:
+            logger.opt(exception=True).warning(
+                "Failed to register the contact-points post_document_ingest hook — "
+                "issuer numbers from documents disabled for this process; ingestion continues."
             )
 
     # Paperless filing runs in the worker (Docling's home) and reuses the same

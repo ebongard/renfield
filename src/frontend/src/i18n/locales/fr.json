@@ -1178,6 +1178,10 @@
     "brightnessPercent": "Luminosité {{percent}} pour cent"
   },
   "users": {
+    "addresseeAliases": "Autres noms de destinataire",
+    "addresseeAliasesPlaceholder": "Un nom par ligne, p. ex. Famille Muster",
+    "addresseeAliasesHint": "Le courrier adressé à l’un de ces noms appartient à cette personne. Chaque nom doit comporter au moins deux mots.",
+    "addresseeAliasesTwoWords": "Chaque nom doit comporter au moins deux mots.",
     "title": "Gestion des utilisateurs",
     "subtitle": "Gérez les comptes utilisateur et les autorisations",
     "loading": "Chargement des utilisateurs...",
@@ -2888,6 +2892,16 @@
     "pageThumbAlt": "Aperçu de la page {{page}}",
     "couldNotLoad": "Impossible de charger les propositions de découpage de PDF.",
     "loadThumbs": "Charger les aperçus de pages"
+  },
+  "addresseeReviews": {
+    "sectionTitle": "Destinataire incertain",
+    "documentFallback": "Document {{id}}",
+    "pickLabel": "À qui appartient ce document ?",
+    "assignTo": "Appartient à {{name}}",
+    "reason": {
+      "recipient_names_several": "La ligne du destinataire nomme plusieurs personnes.",
+      "alias_claimed_by_several": "Le nom correspond à plusieurs personnes."
+    }
   },
   "documentDuplicates": {
     "sectionTitle": "Doublons possibles dans la base de connaissances",

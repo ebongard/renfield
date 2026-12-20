@@ -6,13 +6,19 @@ Thin CLI over ``services.document_addressee.backfill_addressee_ownership``: the
 same rule the ``post_document_ingest`` hook applies to new documents. For every
 completed watch-folder / scanner / mailbox document (and their PDF-split
 children) the recipient facts are matched against the people of the instance by
-first + last name (normalised, exact): the first addressee becomes the owner, the
-others get a grant; no match or an ambiguous one = the admin account; every admin
-reaches every such document through a role-following grant.
+first + last name or an admin-maintained alias (normalised, exact): the first
+addressee becomes the owner, the others get a grant; no match = the admin
+account; an ambiguous one = the admin account plus a review on /brain/review;
+every admin reaches every such document through a role-following grant. A
+document whose addressee already holds the same file stays where it is and the
+addressee gets a grant on it. A moved document's knowledge graph and contact
+points are derived again under the new owner (an LLM run per moved document --
+use --limit to pace it).
 
 ALWAYS --dry-run first and let the owner approve the counts. It prints COUNTS
 only (how many documents go to which user id, how many have no match, how many
-are ambiguous) -- never a name, a title or a file name -- and writes nothing.
+are ambiguous, the ids of the documents the addressee already holds) -- never a
+name, a title or a file name -- and writes nothing.
 
 Idempotent: a re-run converges and changes nothing more. A document somebody
 moved by hand after the rule ran keeps its owner. There is no --revert: the
@@ -87,6 +93,15 @@ async def _run(*, commit: bool, limit: int | None) -> int:
         "%s: %d, kept a hand-set owner: %d, co-addressee grants: %d",
         "Moved" if commit else "Would move", totals.moved, totals.kept_manual, totals.grants,
     )
+    logger.info(
+        "Addressee already holds the file (stays, addressee granted): %d, doc ids: %s",
+        len(totals.target_duplicate_ids), totals.target_duplicate_ids,
+    )
+    if commit:
+        logger.info(
+            "Reviews opened: %d, re-derived under the new owner: %d",
+            totals.reviews_opened, totals.rederived,
+        )
     return 1 if totals.failed else 0
 
 

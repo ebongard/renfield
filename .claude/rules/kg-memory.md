@@ -48,7 +48,10 @@ exact name → surface-form (jsonb `@>`) → embedding (**SAME-TIER only** + hig
   resolves through its atom, whose owner has been the fallback account (first user) since creation — that is its
   owner, not a fallback of the hook. A legacy KB-less document without an atom is skipped. The owner is read ONCE at
   the start: a move during extraction keeps the old owner for that run. Auth off = unchanged.
-  `extract_from_*`'s `user_id` therefore means the source owner. Second bar in `resolve_entity` (`source_owner_id`):
+  `extract_from_*`'s `user_id` therefore means the source owner. With the addressee rule on (#1850) the chain runs
+  Schicht A → addressee → KG → contact points, so this read sees the owner the rule decided; a document with a
+  PENDING addressee review is deferred (`document_addressee.addressee_review_pending`) and derived on resolution.
+  Rows already in a previous owner's graph are never re-owned (no per-document provenance) — `docs/CIRCLES.md`. Second bar in `resolve_entity` (`source_owner_id`):
   an entity of another owner, or of nobody, takes no content, and a row created under another account carries none.
   A gated create (either bar) keeps a secondary `person` type: a safety marker for the person guard, not content.
 - NOT checked: an explicit grant on the entity's atom (a self-tier entity granted to one person still takes content

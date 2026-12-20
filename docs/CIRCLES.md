@@ -270,15 +270,23 @@ only provisional. `services/document_addressee.py`, hook `post_document_ingest` 
 (`INGEST_ADDRESSEE_OWNERSHIP_ENABLED`: code default off, ON in every instance since #1850 — household `k8s/configmap.yaml`, xidra in `x-ren`; registered only with `SCHICHT_A_EXTRACTION_ENABLED`):
 
 - **Matching.** The recipient facts (`empf*` / `recipient*` / `adressat*`, `document_contact_points.RECIPIENT_KIND_PREFIXES`,
-  in extraction order) against the active non-device users' `first_name` + `last_name`: NFKC, casefold,
-  punctuation → blank, salutations dropped (`Herr(n)`, `Frau`, `Dr.`, `Prof.` …), both orders ("Last, First"). The
-  whole value, its first line and the part before the first comma are tried; equality only, never fuzzy. A user
-  without both names never matches (one token matches too much). **No alias field exists**; the smallest correct
-  option is the two name columns admins already maintain — an alias column needs its own UI and is an open point.
+  in extraction order) against the active non-device users' `first_name` + `last_name` AND the aliases an admin
+  maintains per person (`users.addressee_aliases`, edited in the admin user dialog, each at least two words after
+  folding): NFKC, casefold, punctuation → blank, salutations dropped (`Herr(n)`, `Frau`, `Dr.`, `Prof.` …), both name
+  orders ("Last, First"). The whole value, its first line and every part of the first line between joiners (comma,
+  `und`/`and`/`et`/`e`, `&`, `/`, `;`, `+`) are tried; equality only, never fuzzy. A user without both names matches
+  only through an alias. 🛑 "Familie Muster" reaches a person ONLY as an alias — a household form is never inferred
+  from the surname (two households can share it).
 - **Owner.** One person per matching recipient: the FIRST is the owner, further matched people get an explicit
   grant (`origin='addressee'`, synced: a person no longer named loses it, a share-derived grant of the same person
-  is never touched). No match, or ONE recipient reaching two people (ambiguous → the whole document): the admin
-  account = the lowest-id active user whose role holds `admin`.
+  is never touched). No match: the admin account = the lowest-id active user whose role holds `admin`.
+- **Ambiguous → admin account + review.** ONE recipient reaching two people — one line naming two
+  (`recipient_names_several`), or a name/alias two people share (`alias_claimed_by_several`) — makes the whole
+  document ambiguous: the admin account owns it and ONE row in `document_addressee_reviews` (ids + reason code +
+  candidate ids, no name) asks an admin on `/brain/review` (`AddresseeReviewSection`, `GET/POST
+  /api/addressee-reviews`, admin-only: a non-admin lists nothing and resolving answers 404; flag off = 404) to pick
+  the person. Resolving stores the decision on the row FIRST, then re-homes through `apply_addressee_rule` — the
+  same path as at ingest — and a re-run follows the stored decision instead of calling it ambiguous again.
 - **Admins, always.** Every document the rule handles gets `atom_permission_grants (d.atom_id, 'admin')` (branch 6).
   🛑 **Design choice: evaluated at QUERY time, not synced.** A synced per-admin grant would need every path that
   changes who is an admin (role change of a user, permissions of a role, deactivation, deletion, new users, an
@@ -290,7 +298,25 @@ only provisional. `services/document_addressee.py`, hook `post_document_ingest` 
   same name (`get_or_create_owned_kb`; the filters read `kb.owner_id`, one inbox per person), tier unchanged.
   Per-fact overrides stay sticky: they describe the fact (a public issuer), not the provisional owner's circles —
   unlike a manual move (#1460), which resets them. The addressee already holding the same file (`file_hash`, KB
-  unique) → the document stays put (`target_duplicate`), the admins still reach it, a later run tries again.
+  unique) → the document stays put (`target_duplicate`), the addressee gets an `origin='addressee'` grant on THIS
+  document too, and `documents.addressee_hold = 'target_duplicate'` keeps every later run from retrying the move.
+  The dry run detects it read-only and lists the document ids; the hook logs id + reason.
+- **Derived data follows the owner — by deriving it under the right owner, never by re-owning rows.** With the
+  rule on, the chain order is Schicht A → addressee → KG → contact points (`document_ingest_hooks`; the
+  contact-point seam moves out of the Schicht-A hook into its own hook, because it needs the KG's issuer entity).
+  So on a fresh ingest the KG hook reads the owner the rule decided (#1752) and the contact points are stored under
+  it; nothing is ever derived under the provisional owner. While a review is pending the KG hook DEFERS the
+  document. A move outside the chain (review resolution, backfill) calls `rederive_document`: the KG extraction
+  over the stored chunks under the current owner, then the document-scoped contact-point sync over the stored text,
+  which replaces the rows a previous owner's run stored for THIS document (`document_id` is exclusive provenance).
+  🛑 **Rows the KG already derived into a previous owner's graph stay there** — the smaller correct option. Neither
+  kind has provenance that is exclusive to one document: an entity collects mentions from every source without
+  recording them, and `save_relation` folds an identical triple from ANY later source into the first row (its
+  `source_session_id` names only the first). Re-owning or retiring them would move or drop facts other sources
+  also stated, and re-owning a relation whose endpoints stay in the old graph would create a cross-owner edge.
+  The previous owner is the provisional admin account, which holds the role grant on the document anyway, so no
+  reach is widened. It only affects documents derived before the rule moved them (the backfill, a resolved review
+  after a reindex).
 - **Idempotent, and a hand move wins.** `documents.addressee_owner_id` records the owner the rule gave. A re-run
   computes the same and writes nothing new; if the effective owner differs from it, somebody moved the document by
   hand — the owner stays, only the grants are kept in line.
@@ -301,11 +327,12 @@ only provisional. `services/document_addressee.py`, hook `post_document_ingest` 
   subclass of #1832's `UnknownOwnerError`) — the security fix: no silent admin fallback (`AtomOwnerResolverMixin`)
   without the rule that grants every admin and re-homes. An explicit owner always wins. Auth off: unchanged.
   🛑 Household AND xidra set `INGEST_ADDRESSEE_OWNERSHIP_ENABLED=true` in their ConfigMaps — otherwise every push of a credential without an owner is refused `no_owner` (the household scanner's credential has none).
+- **PDF-split children** get the admin grant at creation like their parent
+  (`split_children_get_admin_grant`: the parent carries it, or the rule is on and the parent is auto-ingested).
 - **Existing documents:** `bin/backfill_document_addressee_ownership.py --dry-run` (counts only: documents per
-  target user id, no-match, ambiguous, skipped) → owner approval → `--commit`. No `--revert`: the provisional owner
-  is not recorded.
-- **Not covered (open):** KG entities/relations and document contact points the KG/Schicht-A hooks derived under
-  the provisional owner stay with it; an ambiguous match is not put on `/brain/review`; no alias field.
+  target user id, no-match, ambiguous, skipped, the ids of the `target_duplicate` documents) → owner approval →
+  `--commit` (opens the reviews, re-derives every moved document — one LLM run each, pace with `--limit`). No
+  `--revert`: the provisional owner is not recorded.
 
 ### Listing documents is a read through the document filter
 
@@ -399,6 +426,7 @@ Die Review-Schlange wird **je Namens-Cluster** entschieden, nicht je Paar (`POST
 | `atoms` | polymorphe Registry, ein Eintrag pro Circle-tragende Information |
 | `atom_explicit_grants` | Ausnahme-Grants: `(atom_id, granted_to_user_id, permission_level, origin)` — `origin` NULL = freigabe-abgeleitet, `'addressee'` = Mitadressat (#1850) |
 | `atom_permission_grants` | Rollen-folgende Grants `(atom_id, permission)`: jeder aktive Nutzer, dessen aktuelle Rolle `permission` hält (#1850, Zweig 6) |
+| `document_addressee_reviews` | Ein mehrdeutiger Adressat je Dokument (#1850): `reason`, `candidate_user_ids`, `status` pending/resolved, `resolved_user_id` — die Entscheidung, der jeder spätere Lauf folgt |
 | `circles` | Pro-User Tier-Konfiguration (optionale Anpassung der 5 Standard-Stufen) |
 | `circle_memberships` | Wer ist in welchem Tier-Ring welches Eigentümers |
 | `kb_shares` | Knowledge-Base-Freigabe `(kb_id, user_id, permission_level, can_delete)` — `can_delete` ist der getrennte Löschschalter des Eigentümers (`pc20261102`, Standard false); eine Zeile je Freigabe, zur Abfragezeit ausgewertet (seit `pc20261101`; vorher nur Grants je damals vorhandenem Dokument; diese Alt-Grants öffnen ihr Dokument, geben aber keine KB-Stufe, #1446) |

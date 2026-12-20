@@ -123,6 +123,10 @@ export const keys = {
     all: ['documentDuplicates'] as const,
     proposals: () => ['documentDuplicates', 'proposals'] as const,
   },
+  addresseeReviews: {
+    all: ['addresseeReviews'] as const,
+    list: () => ['addresseeReviews', 'list'] as const,
+  },
   knowledgeGraph: {
     all: ['knowledgeGraph'] as const,
     entities: (filters?: Record<string, unknown>) => ['knowledgeGraph', 'entities', filters ?? {}] as const,

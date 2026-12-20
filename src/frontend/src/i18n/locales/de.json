@@ -1238,7 +1238,11 @@
       "formell": "Formell",
       "casual": "Casual"
     },
-    "stillReferenced": "„{{username}}\" kann nicht gelöscht werden: das Konto hält noch Daten ({{table}}). Das ist Wissen, das andere Mitglieder weiter lesen. Deaktiviere das Konto stattdessen — der Zugang geht, das Wissen bleibt."
+    "stillReferenced": "„{{username}}\" kann nicht gelöscht werden: das Konto hält noch Daten ({{table}}). Das ist Wissen, das andere Mitglieder weiter lesen. Deaktiviere das Konto stattdessen — der Zugang geht, das Wissen bleibt.",
+    "addresseeAliases": "Weitere Namen als Adressat",
+    "addresseeAliasesPlaceholder": "Ein Name pro Zeile, z. B. Familie Muster",
+    "addresseeAliasesHint": "Eingegangene Post mit einem dieser Namen gehört dieser Person. Jeder Name braucht mindestens zwei Wörter.",
+    "addresseeAliasesTwoWords": "Jeder Name braucht mindestens zwei Wörter."
   },
   "roles": {
     "title": "Rollenverwaltung",
@@ -2864,6 +2868,16 @@
     "pageThumbAlt": "Vorschau Seite {{page}}",
     "couldNotLoad": "PDF-Aufteilungsvorschläge konnten nicht geladen werden.",
     "loadThumbs": "Seiten-Vorschauen laden"
+  },
+  "addresseeReviews": {
+    "sectionTitle": "Adressat unklar",
+    "documentFallback": "Dokument {{id}}",
+    "pickLabel": "Wem gehört das Dokument?",
+    "assignTo": "Gehört {{name}}",
+    "reason": {
+      "recipient_names_several": "Die Empfängerzeile nennt mehrere Personen.",
+      "alias_claimed_by_several": "Der Name passt zu mehreren Personen."
+    }
   },
   "documentDuplicates": {
     "sectionTitle": "Mögliche Dubletten in der Wissensbasis",

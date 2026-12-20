@@ -1,6 +1,6 @@
 """Addressee ownership of ingested documents (#1850).
 
-Three additive changes, no backfill (the backfill is the separate, approved
+Additive changes, no backfill (the backfill is the separate, approved
 ``bin/backfill_document_addressee_ownership.py``):
 
 * ``atom_permission_grants`` -- a grant to every user whose role holds a
@@ -10,18 +10,24 @@ Three additive changes, no backfill (the backfill is the separate, approved
   ``'addressee'`` for a co-addressee grant, which a document move and a share
   revoke keep;
 * ``documents.addressee_owner_id`` -- the owner the addressee rule last gave the
-  document; a later difference means it was moved by hand.
+  document; a later difference means it was moved by hand;
+* ``documents.addressee_hold`` -- why the rule holds a document where it is
+  (``'target_duplicate'``), so a re-run does not retry the move;
+* ``users.addressee_aliases`` -- further names an admin maintains per person
+  (JSONB list, ``'[]'`` for every existing user);
+* ``document_addressee_reviews`` -- one review row per document whose addressee
+  is ambiguous (ids and a reason code only).
 
 Idempotency: a fresh install's baseline builds the current models, so every
 step checks first. Fully transactional (transaction_per_migration). Downgrade
-drops the three in reverse order; the dropped table only references ``atoms``,
-nothing references it.
+drops everything in reverse order; neither new table is referenced by anything.
 
 Revision ID: pc20261220b_addressee_ownership
 Revises: pc20261220_post_ingest_marker
 """
 import sqlalchemy as sa
 from alembic import op
+from sqlalchemy.dialects.postgresql import JSONB
 
 revision = "pc20261220b_addressee_ownership"
 down_revision = "pc20261220_post_ingest_marker"
@@ -29,6 +35,7 @@ branch_labels = None
 depends_on = None
 
 TABLE = "atom_permission_grants"
+REVIEWS = "document_addressee_reviews"
 FK_NAME = "fk_documents_addressee_owner_id_users"
 
 
@@ -58,9 +65,43 @@ def upgrade() -> None:
         op.create_foreign_key(
             FK_NAME, "documents", "users", ["addressee_owner_id"], ["id"], ondelete="SET NULL",
         )
+    if "addressee_hold" not in _columns("documents"):
+        op.add_column("documents", sa.Column("addressee_hold", sa.String(32), nullable=True))
+    if "addressee_aliases" not in _columns("users"):
+        op.add_column("users", sa.Column(
+            "addressee_aliases", JSONB(), nullable=False, server_default=sa.text("'[]'::jsonb"),
+        ))
+    if REVIEWS not in _tables():
+        op.create_table(
+            REVIEWS,
+            sa.Column("id", sa.Integer(), primary_key=True),
+            sa.Column(
+                "document_id", sa.Integer(),
+                sa.ForeignKey("documents.id", ondelete="CASCADE"), nullable=False, unique=True,
+            ),
+            sa.Column("reason", sa.String(32), nullable=False),
+            sa.Column("candidate_user_ids", JSONB(), nullable=False, server_default=sa.text("'[]'::jsonb")),
+            sa.Column("status", sa.String(16), nullable=False, server_default="pending"),
+            sa.Column(
+                "resolved_user_id", sa.Integer(),
+                sa.ForeignKey("users.id", ondelete="SET NULL"), nullable=True,
+            ),
+            sa.Column(
+                "resolved_by", sa.Integer(),
+                sa.ForeignKey("users.id", ondelete="SET NULL"), nullable=True,
+            ),
+            sa.Column("created_at", sa.DateTime(), nullable=False, server_default=sa.text("now()")),
+            sa.Column("resolved_at", sa.DateTime(), nullable=True),
+        )
 
 
 def downgrade() -> None:
+    if REVIEWS in _tables():
+        op.drop_table(REVIEWS)
+    if "addressee_aliases" in _columns("users"):
+        op.drop_column("users", "addressee_aliases")
+    if "addressee_hold" in _columns("documents"):
+        op.drop_column("documents", "addressee_hold")
     if "addressee_owner_id" in _columns("documents"):
         # Drop whatever FK sits on the column (a fresh install names it by the
         # default convention, an upgraded one by FK_NAME).

@@ -59,9 +59,14 @@ Long form: `docs/FOLDER_INGEST.md`, `docs/EMAIL_INGEST.md`.
   `failed`/`no_owner`. Never an admin fallback without the rule. Report `refused.detail`, never a hard-coded string.
   `INGEST_ADDRESSEE_OWNERSHIP_ENABLED`: code default off, ON in BOTH instances' ConfigMaps since #1850.
 - The credential owner is PROVISIONAL with `INGEST_ADDRESSEE_OWNERSHIP_ENABLED` (#1850): after Schicht A,
-  `services/document_addressee.py` gives the document to its addressee (exact first+last name), the admin account
-  otherwise; every admin via `atom_permission_grants`. Owner changes only via `AtomService.rehome_document`. 🛑 Never
-  log a matched name. Long form: `docs/CIRCLES.md` → *Addressee ownership*.
+  `services/document_addressee.py` gives the document to its addressee (exact first+last name OR an admin-maintained
+  `users.addressee_aliases` entry; "Familie X" ONLY as an alias, never from a surname), the admin account otherwise;
+  every admin via `atom_permission_grants`. Ambiguous → admin account + a `document_addressee_reviews` row resolved on
+  `/brain/review` (the decision is what a re-run follows). `target_duplicate` → stays, addressee granted,
+  `addressee_hold` stops retries. Owner changes only via `AtomService.rehome_document`. 🛑 Never log a matched name.
+- 🛑 With the rule on, the hook ORDER is the guarantee that derived data lands with the right owner: Schicht A →
+  addressee → KG → contact points (own hook). A move outside the chain re-derives (`rederive_document`). PDF-split
+  children get the admin grant at creation (`split_children_get_admin_grant`). Long form: `docs/CIRCLES.md`.
 - A stale `pending` row (lost enqueue) is re-enqueued on RETRY: Redis claim + `FOR UPDATE` re-check (#1836, `ingest_requeue`).
 
 ## Email sphere routing is SERVER-authoritative

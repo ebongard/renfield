@@ -15,7 +15,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from loguru import logger
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -79,6 +79,11 @@ def _reject_role_escalation(caller: "User | None", target_role: "Role") -> None:
 # Request/Response Models
 # =============================================================================
 
+#: Bounds of ``users.addressee_aliases`` (#1850).
+MAX_ADDRESSEE_ALIASES = 20
+MAX_ADDRESSEE_ALIAS_LENGTH = 100
+
+
 class UserResponse(BaseModel):
     """Response model for user information."""
     id: int
@@ -103,6 +108,9 @@ class UserResponse(BaseModel):
     # general PATCH, because turning it on and off do NOT carry the same
     # permission (see there).
     voice_second_factor_enabled: bool = False
+    # Further names the addressee rule matches this person by (#1850): a
+    # married name, an issuer's spelling, "Familie Muster". Admin-maintained.
+    addressee_aliases: list[str] = []
     personality_style: str = "freundlich"
     personality_prompt: str | None = None
     speaker_id: int | None
@@ -151,6 +159,33 @@ class UpdateUserRequest(BaseModel):
     is_device_account: bool | None = None
     personality_style: str | None = Field(None, max_length=20)
     personality_prompt: str | None = None
+    # The whole list (replaces the stored one); [] clears it (#1850).
+    addressee_aliases: list[str] | None = Field(None, max_length=MAX_ADDRESSEE_ALIASES)
+
+    @field_validator("addressee_aliases")
+    @classmethod
+    def _aliases_match_like_names(cls, value: list[str] | None) -> list[str] | None:
+        """Each alias must be matchable (two words after folding, like first +
+        last name); blanks and duplicates (by their folded form) are dropped."""
+        if value is None:
+            return None
+        from services.document_addressee import alias_key
+
+        out: list[str] = []
+        seen: set[str] = set()
+        for raw in value:
+            alias = (raw or "").strip()
+            if not alias:
+                continue
+            if len(alias) > MAX_ADDRESSEE_ALIAS_LENGTH:
+                raise ValueError("alias_too_long")
+            key = alias_key(alias)
+            if not key:
+                raise ValueError("alias_needs_two_words")
+            if key not in seen:
+                seen.add(key)
+                out.append(alias)
+        return out
 
 
 class ResetPasswordRequest(BaseModel):
@@ -245,6 +280,7 @@ async def list_users(
                 username=user.username,
                 first_name=user.first_name,
                 last_name=user.last_name,
+                addressee_aliases=list(user.addressee_aliases or []),
                 email=user.email,
                 role_id=user.role_id,
                 role_name=user.role.name if user.role else "Unknown",
@@ -301,6 +337,7 @@ async def get_user(
         username=user.username,
         first_name=user.first_name,
         last_name=user.last_name,
+        addressee_aliases=list(user.addressee_aliases or []),
         email=user.email,
         role_id=user.role_id,
         role_name=user.role.name if user.role else "Unknown",
@@ -397,6 +434,7 @@ async def create_user(
         username=user.username,
         first_name=user.first_name,
         last_name=user.last_name,
+        addressee_aliases=list(user.addressee_aliases or []),
         email=user.email,
         role_id=user.role_id,
         role_name=role.name,
@@ -537,6 +575,9 @@ async def update_user(
             )
         user.is_device_account = request.is_device_account
 
+    if request.addressee_aliases is not None:
+        user.addressee_aliases = list(request.addressee_aliases)
+
     # Update personality fields
     if request.personality_style is not None:
         user.personality_style = request.personality_style
@@ -554,6 +595,7 @@ async def update_user(
         username=user.username,
         first_name=user.first_name,
         last_name=user.last_name,
+        addressee_aliases=list(user.addressee_aliases or []),
         email=user.email,
         role_id=user.role_id,
         role_name=user.role.name if user.role else "Unknown",
@@ -825,6 +867,7 @@ async def link_speaker(
         username=user.username,
         first_name=user.first_name,
         last_name=user.last_name,
+        addressee_aliases=list(user.addressee_aliases or []),
         email=user.email,
         role_id=user.role_id,
         role_name=user.role.name if user.role else "Unknown",
@@ -882,6 +925,7 @@ async def unlink_speaker(
         username=user.username,
         first_name=user.first_name,
         last_name=user.last_name,
+        addressee_aliases=list(user.addressee_aliases or []),
         email=user.email,
         role_id=user.role_id,
         role_name=user.role.name if user.role else "Unknown",
@@ -1200,6 +1244,7 @@ async def set_voice_second_factor(
         username=user.username,
         first_name=user.first_name,
         last_name=user.last_name,
+        addressee_aliases=list(user.addressee_aliases or []),
         email=user.email,
         role_id=user.role_id,
         role_name=user.role.name if user.role else "Unknown",

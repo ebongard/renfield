@@ -175,14 +175,16 @@ the role descriptions in `config/agent_roles.yaml`.
     never a silent admin fallback without the rule that grants every admin and re-homes.
   An explicitly configured owner always wins as the provisional owner. Auth off: unchanged.
   🛑 Household AND xidra set `INGEST_ADDRESSEE_OWNERSHIP_ENABLED=true` in their ConfigMaps — otherwise every push of a credential without an owner is refused `no_owner` (the household scanner's credential has none).
-- **The addressee owns the document (#1850, `INGEST_ADDRESSEE_OWNERSHIP_ENABLED`: code default off, on in every instance).** The
+- **The addressee owns the document (#1850, `INGEST_ADDRESSEE_OWNERSHIP_ENABLED`: code default off, on in every instance; aliases per person in the admin user dialog, an ambiguous addressee on `/brain/review`).** The
   credential owner is only PROVISIONAL. After Schicht A, `services/document_addressee.py`
   matches the recipient facts (`empf*`/`recipient*`/`adressat*`) against the people's first +
-  last name, normalised and exact (case, punctuation, salutations folded; both name orders; a
-  person needs both names; no alias field yet). First addressee = owner (the document moves into
+  last name or an admin-maintained alias, normalised and exact (case, punctuation, salutations
+  folded; both name orders; "Familie X" only as an alias). First addressee = owner (the document moves into
   HER `Eingang` via `AtomService.rehome_document`, tier unchanged, per-fact overrides kept), the
-  others get an explicit grant (`origin='addressee'`); no match or a recipient naming two people
-  = the admin account. Every `admin` always reaches it through `atom_permission_grants`.
+  others get an explicit grant (`origin='addressee'`); no match = the admin account; a recipient
+  naming two people = the admin account plus a review on `/brain/review`. The addressee already
+  holding the same file: it stays, she gets a grant on it. Every `admin` always reaches it through
+  `atom_permission_grants`. The KG and the issuer's contact points are derived AFTER the rule.
   Scope = watch folder / scanner / mailbox and their PDF-split children (`AUTO_INGEST_SQL`);
   hand uploads, fax and meeting transcripts are not touched. A document moved by hand after the
   rule ran keeps its owner on a re-run (`documents.addressee_owner_id`). Existing documents:

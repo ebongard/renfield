@@ -35,6 +35,12 @@ export interface AdminUser {
    * -- that is the only way back when the microphone is broken.
    */
   voice_second_factor_enabled?: boolean;
+  /**
+   * Further names the addressee rule matches this person by (#1850): a married
+   * name, an issuer's spelling, "Familie Muster". Admin-maintained; each needs
+   * two words. Matched normalised and exact, like first + last name.
+   */
+  addressee_aliases?: string[];
 }
 
 export interface RoleSummary {
@@ -72,6 +78,8 @@ export interface UpdateUserInput {
     is_active: boolean;
     personality_style: PersonalityStyle;
     personality_prompt?: string | null;
+    /** The whole list; replaces the stored one. */
+    addressee_aliases?: string[];
   };
 }
 

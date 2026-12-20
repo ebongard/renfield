@@ -2310,6 +2310,16 @@ async def kg_post_document_ingest_hook(
             chunks = _strip_speaker_pseudonyms(chunks)
 
         async with AsyncSessionLocal() as db:
+            if document_id and settings.ingest_addressee_ownership_enabled:
+                from services.document_addressee import addressee_review_pending
+
+                # #1850: an admin still has to name the addressee; the graph is
+                # derived under that person once the review is resolved
+                # (document_addressee.resolve_review), not under the admin
+                # account that holds the document meanwhile.
+                if await addressee_review_pending(db, int(document_id)):
+                    logger.info(f"KG: doc {document_id} waits for its addressee review; extraction deferred")
+                    return
             # ``user_id`` as passed is the ACTOR. From here on it is the owner
             # of the source: an admin may reindex another user's document.
             run, user_id = await _extraction_owner(db, document_id, user_id)
