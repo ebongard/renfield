@@ -1,6 +1,8 @@
 """
 Pydantic schemas for Chat Upload API.
 """
+from typing import Literal
+
 from pydantic import BaseModel
 
 
@@ -19,8 +21,15 @@ class IndexRequest(BaseModel):
     knowledge_base_id: int
 
 
+# /upload/{id}/index outcome: handed to the document worker, or the KB
+# already holds the same file and the upload was linked to it.
+INDEX_STATUS_QUEUED = "queued"
+INDEX_STATUS_DUPLICATE = "duplicate"
+
+
 class IndexResponse(BaseModel):
     success: bool
+    status: Literal["queued", "duplicate"] | None = None
     document_id: int | None = None
     knowledge_base_id: int | None = None
     chunk_count: int | None = None

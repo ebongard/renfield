@@ -58,8 +58,10 @@ meldet sich nicht zurück im Chat. B lohnt erst, wenn sich A als zu unkontrollie
 - Der Auftrag aus dem Chat reist mit `user_id=None`; der Prüfhinweis fällt auf den Atom-Eigentümer zurück. Das ist
   bereits der Hochladende (die Ablage „Chat Uploads“ gehört ihm, `get_or_create_owned_kb`) — kein Eingriff nötig;
   `user_id` mitzugeben änderte zudem die Einlese-Hooks (KG, Schicht A).
-- Der manuelle Weg `POST /upload/{id}/index` liest inline im API-Pod ein, ohne Split-Vorstufe — bleibt
-  unverändert (er ist kein Ablageweg), wird aber hier vermerkt.
+- Der manuelle Weg `POST /upload/{id}/index` las inline im API-Pod ein, ohne Split-Vorstufe. Seit #1829
+  (2026-12-20) geht er über dieselbe Naht wie der Auto-Index (`_file_upload_into_kb`: wartende Zeile +
+  Worker-Auftrag, also mit Split-Vorstufe und Ablageabsicht). Sein Auftrag trägt den Aufrufer als `user_id`
+  (wie `/api/knowledge/upload`; die Ziel-KB kann einer anderen Person gehören), der Auto-Index weiter `None`.
 
 ## Gebaut: die Absicht ist DAUERHAFT und läuft zusammen
 

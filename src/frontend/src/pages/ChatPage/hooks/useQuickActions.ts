@@ -4,16 +4,26 @@ import apiClient from '../../../utils/axios';
 
 type ActionKind = 'indexing' | 'paperless' | 'email' | 'both' | 'simba' | 'paperless_simba';
 
+/** Outcome of POST /upload/{id}/index: handed to the document worker, or the
+ * file is already in the knowledge base. Indexing itself finishes later and is
+ * pushed over the chat WebSocket (document_ready / document_error). */
+export type IndexStatus = 'queued' | 'duplicate';
+
 interface ActionResult {
   type: ActionKind;
   success: boolean;
   message: string;
+  indexStatus?: IndexStatus;
 }
 
 type ActionLoading = Record<string, ActionKind>;
 
 interface ActionResponse {
   message: string;
+}
+
+interface IndexActionResponse extends ActionResponse {
+  status?: IndexStatus | null;
 }
 
 const detailFromError = (error: unknown, fallback: string): string => {
@@ -28,17 +38,22 @@ export function useQuickActions() {
   const indexToKb = useCallback(async (uploadId: string, knowledgeBaseId: string | number) => {
     setActionLoading((prev) => ({ ...prev, [uploadId]: 'indexing' }));
     try {
-      const response = await apiClient.post<ActionResponse>(`/api/chat/upload/${uploadId}/index`, {
+      const response = await apiClient.post<IndexActionResponse>(`/api/chat/upload/${uploadId}/index`, {
         knowledge_base_id: knowledgeBaseId,
       });
-      setActionResult({ type: 'indexing', success: true, message: response.data.message });
+      setActionResult({
+        type: 'indexing',
+        success: true,
+        message: response.data.message,
+        indexStatus: response.data.status ?? undefined,
+      });
     } catch (error) {
       const axiosErr = error as AxiosError<{ detail?: string }> | undefined;
       const status = axiosErr?.response?.status;
       const detail = detailFromError(error, 'Unknown error');
       if (status === 409) {
         // Already indexed (e.g. by auto-index) — treat as success
-        setActionResult({ type: 'indexing', success: true, message: detail });
+        setActionResult({ type: 'indexing', success: true, message: detail, indexStatus: 'duplicate' });
       } else {
         setActionResult({ type: 'indexing', success: false, message: detail });
       }
@@ -79,7 +94,7 @@ export function useQuickActions() {
       try {
         const [paperlessRes, indexRes] = await Promise.allSettled([
           apiClient.post<ActionResponse>(`/api/chat/upload/${uploadId}/paperless`),
-          apiClient.post<ActionResponse>(`/api/chat/upload/${uploadId}/index`, {
+          apiClient.post<IndexActionResponse>(`/api/chat/upload/${uploadId}/index`, {
             knowledge_base_id: knowledgeBaseId,
           }),
         ]);

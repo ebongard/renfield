@@ -724,7 +724,10 @@ export default function ChatMessages() {
           role="status"
         >
           {actionResult.success
-            ? (actionResult.type === 'indexing' ? t('chat.indexingSuccess')
+            ? (actionResult.type === 'indexing'
+                ? (actionResult.indexStatus === 'queued' ? t('chat.indexingQueued')
+                  : actionResult.indexStatus === 'duplicate' ? t('chat.indexingDuplicate')
+                  : t('chat.indexingSuccess'))
               : actionResult.type === 'email' ? t('chat.emailSuccess')
               : actionResult.type === 'both' ? t('chat.sendToPaperlessAndKbSuccess')
               : actionResult.type === 'simba' ? t('chat.simbaSuccess')

@@ -408,6 +408,8 @@
     "summarizeDocument": "Summarize",
     "summarizePrompt": "Summarize the document \"{{filename}}\"",
     "indexingSuccess": "Added to Knowledge Base",
+    "indexingQueued": "Being added to the Knowledge Base…",
+    "indexingDuplicate": "Already in the Knowledge Base",
     "indexingFailed": "Failed to add to Knowledge Base",
     "paperlessSuccess": "Sent to Paperless",
     "paperlessFailed": "Failed to send to Paperless",

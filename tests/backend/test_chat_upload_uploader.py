@@ -16,7 +16,7 @@ Now:
   target KB must still be writable.
 
 Real Postgres, real circle filter, real memberships. Stubbed: the background
-extraction task, Docling (``ingest_document``) and the Email MCP transport.
+extraction task, the document worker (heartbeat, queue) and the Email MCP transport.
 """
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
 
-from models.database import ChatUpload, CircleMembership, Conversation, Document, KnowledgeBase, Role, User
+from models.database import ChatUpload, CircleMembership, Conversation, KnowledgeBase, Role, User
 from services.auth_service import get_optional_user
 
 pytestmark = [pytest.mark.backend, pytest.mark.database]
@@ -125,29 +125,19 @@ async def _kb(db, owner: User, name: str) -> KnowledgeBase:
     return kb
 
 
-def _fake_rag(db_session):
-    async def _ingest(**kw):
-        doc = Document(
-            filename=kw["filename"], file_path=kw["file_path"],
-            knowledge_base_id=kw["knowledge_base_id"], status="completed",
-        )
-        db_session.add(doc)
-        await db_session.flush()
-        doc.chunk_count = 1
-        return doc
-
-    rag = MagicMock()
-    rag.ingest_document = AsyncMock(side_effect=_ingest)
-    return rag
-
-
 async def _index(client, db_session, upload_id: int, kb_id: int):
-    rag = _fake_rag(db_session)
-    with patch("services.rag_service.RAGService", return_value=rag):
+    """Stub only the worker side (heartbeat, queue, background poll); the
+    Document row is created for real. Returns the response and the enqueue
+    mock — a refused request enqueues nothing."""
+    enqueue = AsyncMock(return_value="1-0")
+    with patch("api.routes.knowledge._worker_is_alive", new=AsyncMock(return_value=True)), \
+            patch("services.redis_client.get_redis", new=MagicMock()), \
+            patch("services.task_queue.DocumentTaskQueue.enqueue", new=enqueue), \
+            patch("api.routes.chat_upload._track_kb_index", new=AsyncMock()):
         resp = await client.post(
             f"/api/chat/upload/{upload_id}/index", json={"knowledge_base_id": kb_id},
         )
-    return resp, rag
+    return resp, enqueue
 
 
 async def _post_upload(client, session_id: str, extra: dict | None = None):
@@ -225,10 +215,10 @@ async def test_member_may_index_own_attachment_from_a_room_thread(
     own = await _kb(db_session, people["member"], "member-kb")
 
     _as(people["member"])
-    resp, rag = await _index(async_client, db_session, upload.id, own.id)
+    resp, queue = await _index(async_client, db_session, upload.id, own.id)
 
     assert resp.status_code == 200, resp.text
-    rag.ingest_document.assert_awaited_once()
+    queue.assert_awaited_once()
 
 
 async def test_legacy_row_without_uploader_keeps_owner_only(
@@ -241,10 +231,10 @@ async def test_legacy_row_without_uploader_keeps_owner_only(
     own = await _kb(db_session, people["member"], "member-kb-legacy")
 
     _as(people["member"])
-    resp, rag = await _index(async_client, db_session, upload.id, own.id)
+    resp, queue = await _index(async_client, db_session, upload.id, own.id)
 
     assert resp.status_code == 403, resp.text
-    rag.ingest_document.assert_not_awaited()
+    queue.assert_not_awaited()
 
 
 async def test_another_members_attachment_is_still_refused(
@@ -258,10 +248,10 @@ async def test_another_members_attachment_is_still_refused(
     read = await async_client.get(f"/api/chat/upload/{upload.id}")
     assert read.status_code == 200, read.text  # the member REACHES it
 
-    resp, rag = await _index(async_client, db_session, upload.id, own.id)
+    resp, queue = await _index(async_client, db_session, upload.id, own.id)
 
     assert resp.status_code == 403, resp.text
-    rag.ingest_document.assert_not_awaited()
+    queue.assert_not_awaited()
 
 
 async def test_thread_owner_may_still_index_a_members_attachment(
@@ -273,7 +263,7 @@ async def test_thread_owner_may_still_index_a_members_attachment(
     device_kb = await _kb(db_session, people["device"], "device-kb")
 
     _as(people["device"])
-    resp, _rag = await _index(async_client, db_session, upload.id, device_kb.id)
+    resp, _queue = await _index(async_client, db_session, upload.id, device_kb.id)
 
     assert resp.status_code == 200, resp.text
 
@@ -286,11 +276,11 @@ async def test_uploader_still_needs_write_on_the_target_kb(
     device_kb = await _kb(db_session, people["device"], "device-kb-2")
 
     _as(people["member"])
-    resp, rag = await _index(async_client, db_session, upload.id, device_kb.id)
+    resp, queue = await _index(async_client, db_session, upload.id, device_kb.id)
 
     assert resp.status_code == 403, resp.text
     assert "knowledge base" in resp.json()["detail"]
-    rag.ingest_document.assert_not_awaited()
+    queue.assert_not_awaited()
 
 
 async def test_uploader_who_lost_reach_gets_404(
@@ -303,10 +293,10 @@ async def test_uploader_who_lost_reach_gets_404(
     own = await _kb(db_session, people["member"], "member-kb-noreach")
 
     _as(people["member"])
-    resp, rag = await _index(async_client, db_session, upload.id, own.id)
+    resp, queue = await _index(async_client, db_session, upload.id, own.id)
 
     assert resp.status_code == 404, resp.text
-    rag.ingest_document.assert_not_awaited()
+    queue.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------

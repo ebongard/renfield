@@ -347,3 +347,105 @@ async def test_auto_index_reuses_existing_doc_on_duplicate_hash(
     ready = next(n for n in notifications if n["type"] == "document_ready")
     assert ready["document_id"] == existing_id
     assert ready["chunk_count"] == 42
+
+
+@pytest.mark.unit
+@pytest.mark.database
+async def test_auto_index_job_keeps_no_actor(
+    db_session, async_engine, kb, chat_upload_row, make_user
+):
+    """The auto-index job still travels with ``user_id=None`` after the seam
+    was shared with the manual route (#1829): the ingest hooks fall back to
+    the atom owner, the uploader (docs/design/chat-upload-pdf-split.md)."""
+    await make_user(7)
+    enqueue_mock = AsyncMock(return_value="1-0")
+
+    async def _stub_create(self, **kwargs):
+        new_doc = Document(
+            filename=kwargs["filename"], file_path=kwargs["file_path"],
+            file_hash=kwargs["file_hash"], knowledge_base_id=kwargs["knowledge_base_id"],
+            status="completed", chunk_count=1,
+        )
+        self.db.add(new_doc)
+        await self.db.commit()
+        await self.db.refresh(new_doc)
+        return new_doc
+
+    with _patch_worker_path(
+        async_engine,
+        worker_alive=True,
+        **{
+            "api.routes.chat_upload._get_or_create_default_kb": AsyncMock(return_value=kb),
+            "services.rag_service.RAGService.create_document_record": _stub_create,
+            "services.task_queue.DocumentTaskQueue.enqueue": enqueue_mock,
+            "api.websocket.shared.notify_session": AsyncMock(),
+        },
+    ):
+        await _auto_index_to_kb(
+            upload_id=chat_upload_row.id,
+            file_path="/tmp/actor.pdf",
+            filename="actor.pdf",
+            file_hash=hashlib.sha256(b"actor").hexdigest(),
+            session_id="sess-actor",
+            user_id=7,
+        )
+
+    enqueue_mock.assert_awaited_once()
+    assert enqueue_mock.await_args.args[0]["user_id"] is None
+
+
+@pytest.mark.unit
+@pytest.mark.database
+async def test_auto_index_concurrent_duplicate_links_the_winner(
+    db_session, async_engine, kb, chat_upload_row
+):
+    """The INSERT race the pre-check cannot see: the record creation raises
+    the ``uq_documents_file_hash_kb`` violation. ``create_document_record_safe``
+    turns it into the winner — linked, no enqueue, ``document_ready``; the old
+    plain ``create_document_record`` surfaced it as ``document_error``."""
+    from sqlalchemy.exc import IntegrityError
+
+    hash_val = hashlib.sha256(b"raced").hexdigest()
+    notifications: list[dict] = []
+
+    async def _fake_notify(session_id, payload):
+        notifications.append(payload)
+
+    async def _racing_create(self, **kwargs):
+        # The concurrent filing commits first, then our INSERT collides.
+        winner = Document(
+            filename="raced.pdf", file_path="/tmp/winner.pdf", file_hash=hash_val,
+            knowledge_base_id=kb.id, status="completed", chunk_count=4,
+        )
+        self.db.add(winner)
+        await self.db.commit()
+        raise IntegrityError(
+            "INSERT", {}, Exception('duplicate key value violates unique constraint "uq_documents_file_hash_kb"'),
+        )
+
+    enqueue_mock = AsyncMock()
+    with _patch_worker_path(
+        async_engine,
+        worker_alive=True,
+        **{
+            "api.routes.chat_upload._get_or_create_default_kb": AsyncMock(return_value=kb),
+            "services.rag_service.RAGService.create_document_record": _racing_create,
+            "services.task_queue.DocumentTaskQueue.enqueue": enqueue_mock,
+            "api.websocket.shared.notify_session": _fake_notify,
+        },
+    ):
+        await _auto_index_to_kb(
+            upload_id=chat_upload_row.id,
+            file_path="/tmp/raced.pdf",
+            filename="raced.pdf",
+            file_hash=hash_val,
+            session_id="sess-race",
+        )
+
+    types = [n["type"] for n in notifications]
+    assert "document_error" not in types, notifications
+    ready = next(n for n in notifications if n["type"] == "document_ready")
+    assert ready["chunk_count"] == 4
+    enqueue_mock.assert_not_called()
+    await db_session.refresh(chat_upload_row)
+    assert chat_upload_row.document_id == ready["document_id"]
