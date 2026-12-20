@@ -485,7 +485,7 @@ history, the tooling and the frontend wiring.
 - **Limits:**
   - Only NEWLY extracted documents follow the convention. Existing facts keep their old labels until the document is
     re-extracted; the existing path for that is the per-document reindex (`POST /api/knowledge/documents/{id}/reindex`,
-    the `user_reindex` worker task — purge + rebuild including Schicht A). There is no bulk re-extraction of facts;
+    the `user_reindex` worker task — rebuild including Schicht A; the new chunks replace the old ones in one transaction, a failed run keeps them). There is no bulk re-extraction of facts;
     `internal.reindex_documents` only covers documents without a searchable chunk. Older `zaehlernummer` facts are
     read as they are; older reading labels are not.
   - A local model may still miss a reading, use another label, attach a reading to the wrong meter or state the

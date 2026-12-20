@@ -87,6 +87,47 @@ runs Docling since #1829); the document worker runs with a 2 GiB request / 10 Gi
 pattern is also used by `workers/pdf_split_worker.py` and
 `workers/meeting_worker.py`.
 
+## Ingest completeness (2026-12-20, #1825 #1826 #1827 #1831)
+
+Four gaps found in the PDF pipeline review, closed together. Rule: `.claude/rules/ingest-pipeline.md`.
+
+- **Embedding failures fail the run (#1825).** Every per-chunk embedding error, timeouts included, used to become a
+  dropped chunk; the document went `completed` with missing vectors and the completed-ingest guard blocked every
+  retry, so the worker's retryable-error list never saw these errors. Now the first error is re-raised after
+  all embeddings finished (as `EmbeddingFailedError`), and the worker classifies its cause: terminal → `failed`;
+  retryable → the entry stays in the PEL, the document shows `pending`, and a circuit breaker pauses the worker:
+  it reads nothing, probes the embedding endpoint at 30 s doubling to 15 min, logs only paused/resumed, and
+  re-takes its PEL as soon as the endpoint answers. There is deliberately NO retry cap and no quarantine — an
+  outage of the shared model server (hours, a known condition) must not fail documents or re-OCR them in a loop.
+  The deterministic case is removed instead: a chunk text longer than `RAG_EMBED_MAX_CHARS` (4000) is embedded in
+  parts and the vectors pooled (the stored chunk stays whole), and a part the server still rejects as too long for
+  its context is halved. The server's context limit is not in our configuration (no `num_ctx` is sent with an
+  embedding request), so the default stays far below 2048 tokens; normal chunks (`RAG_CHUNK_SIZE` 512 MiniLM
+  tokens) are never split. What replaces giving up is visibility: the hourly task `document_ingest_health` raises
+  (ids only, failure-streak alert) for documents not done after `DOCUMENT_STUCK_AFTER_HOURS` (24) — queued in the
+  stream, stuck in pending/processing, or completed with the post-ingest chain missing. The failed
+  run rolls back first, so no flushed parent chunks are committed with it.
+- **The chain fires for table-only documents (#1826).** It used to need at least one non-table chunk, so a
+  table-only invoice got no facts, no title, no document date. It now fires whenever there is field text; the KG
+  hook gets the filtered (possibly empty) chunk list and skips an empty one.
+- **The chain is durable (#1827).** It was a bare `create_task`: unbounded, without a trace, cut off by every
+  rollout. `services/post_ingest_chain.py` bounds it (`POST_INGEST_MAX_CONCURRENT`, default 2), writes
+  `documents.post_ingest_completed_at` at its end (migration `pc20261220_post_ingest_marker`), and the worker awaits
+  in-flight chains on SIGTERM (60 s, the Deployment grants 120 s). A worker sweep
+  (`WORKER_POST_INGEST_SWEEP_INTERVAL_SECONDS`, default 600 s) re-runs the chain for completed documents with a NULL
+  marker: at most 2 per sweep, only runs older than 30 min, nothing while a backlog is queued; it re-parses the
+  file because field_text is not stored, holding no transaction across the parse (ids in one short session, one
+  session per document). A document whose re-run raises 3 times is excluded in-process — not marked done, so it
+  stays NULL and the health task reports it; a new worker retries it. The migration backfilled the marker for every document already
+  `completed` (= `processed_at`, else `created_at`): which old documents lost their chain cannot be told from the
+  data (no facts is a legitimate outcome, Schicht A may be off, transcripts are skipped by design), and leaving them
+  NULL would re-parse and re-extract the whole corpus after the deploy.
+- **Reindex swaps (#1831).** It deleted and committed the chunks before reprocessing; an OOM or a vanished file left
+  a findable document with none. The new chunks are now written first and the old ones deleted in the same
+  transaction; a failed reindex keeps the old chunks and returns the row to `completed` (also on a terminal or
+  quarantined `user_reindex` entry in the worker).
+- Chunk previews in the OCR-quality drop logs go through `logged_content` (#1835, the rag_service part).
+
 ## Why a separate deployment
 
 - Isolates a heavyweight, spiky memory consumer from the steady-state API path.

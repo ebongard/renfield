@@ -19,6 +19,10 @@ Design constraints:
   then exit. Kubernetes gives ~30 s grace-period; an in-flight OCR on a
   large PDF may exceed that, in which case Kubernetes escalates to
   SIGKILL. The Streams PEL + reclaim_stale on next boot recovers the task.
+- Post-ingest chains (KG, Schicht A, Paperless filing) run in the background
+  under a semaphore (``services.post_ingest_chain``); shutdown awaits them up
+  to ``POST_INGEST_DRAIN_TIMEOUT_S``, and a catch-up sweep re-runs the chain
+  for completed documents whose marker a rollout left NULL (#1827).
 - Heartbeat key ``renfield:worker:document:heartbeat`` lets the API
   short-circuit enqueue when no worker is alive. See
   ``_worker_is_alive`` in ``api/routes/knowledge.py``.
@@ -33,15 +37,17 @@ import asyncio
 import os
 import signal
 import time
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import redis.asyncio as aioredis
 from loguru import logger
 from redis import exceptions as redis_exceptions
-from sqlalchemy import delete, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.exc import DisconnectionError, InterfaceError, OperationalError
 
 from models.database import (
+    DOC_STATUS_COMPLETED,
     DOC_STATUS_FAILED,
     DOC_STATUS_SPLIT_ARCHIVED,
     DOC_STATUS_SPLIT_PENDING,
@@ -56,12 +62,18 @@ try:  # ollama is in the worker's import graph (rag embedding client); guard
     from ollama import ResponseError as _OllamaResponseError  # packaging drift
 except Exception:  # pragma: no cover - defensive
     _OllamaResponseError = None
+from services import post_ingest_chain
 from services.document_processing_history import (
     DocumentProcessingHistoryService,
     ProcessingStatus,
 )
 from services.progress import DocumentProgress
-from services.rag_service import RAGService
+from services.rag_service import (
+    EmbeddingFailedError,
+    RAGService,
+    probe_embedding_endpoint,
+    settle_failed_reindex,
+)
 from services.task_queue import (
     _REDIS_SOCKET_TIMEOUT_S,
     DocumentTaskQueue,
@@ -73,6 +85,80 @@ from utils.log_safety import error_text_without_content, frames_without_content,
 HEARTBEAT_KEY = "renfield:worker:document:heartbeat"
 HEARTBEAT_INTERVAL_S = 30
 HEARTBEAT_TTL_S = 90
+
+# Shutdown: how long to await in-flight post-ingest chains after the loop has
+# stopped. Below the Deployment's terminationGracePeriodSeconds (120 s,
+# k8s/document-worker.yaml), which also has to cover the entry in progress. A
+# chain cut off here keeps its marker NULL and the next worker's sweep re-runs it.
+POST_INGEST_DRAIN_TIMEOUT_S = 60
+# Catch-up sweep: documents per sweep, and how old a completed document's run
+# must be before the sweep treats a NULL marker as lost (a chain that is merely
+# waiting for the semaphore in ANOTHER process must not be run twice).
+POST_INGEST_SWEEP_BATCH = 2
+POST_INGEST_SWEEP_MIN_AGE_S = 1800
+# A document whose catch-up RAISES this many times is left out of the sweep for
+# the rest of this process's life (see _sweep_failures).
+POST_INGEST_SWEEP_MAX_FAILURES = 3
+
+#: Catch-up failures per document id, IN-PROCESS on purpose (#1827 review).
+#: A document whose re-run keeps raising would otherwise stay NULL at the head
+#: of the sweep query and starve everything behind it. Excluded here rather
+#: than marked done in the database: the failure may be passing, and a marker
+#: would claim a chain ran that never did — permanently, and silently. The
+#: document stays visible instead: completed with a NULL marker, it is reported
+#: by the `document_ingest_health` task after DOCUMENT_STUCK_AFTER_HOURS. A new
+#: worker (the deploy that fixes the cause) tries it again, at most 3 times.
+_sweep_failures: dict[int, int] = {}
+
+# Embedding circuit breaker (#1825 review): first probe after this many
+# seconds, doubling up to the cap.
+BREAKER_INITIAL_BACKOFF_S = 30.0
+BREAKER_MAX_BACKOFF_S = 900.0
+
+
+class _EmbeddingBreaker:
+    """Pause consumption while the embedding endpoint is down.
+
+    A retryable embedding failure used to leave the entry in the PEL and the
+    loop went on: every reclaim re-ran the whole OCR only to fail at the
+    embedding again — for hours when the shared model server is saturated.
+    Now the worker stops taking entries, probes the endpoint with exponential
+    backoff, and resumes by itself; no document is failed and no OCR is
+    repeated during the outage. Only the state changes are logged.
+    """
+
+    def __init__(self) -> None:
+        self.paused = False
+        self.backoff = BREAKER_INITIAL_BACKOFF_S
+
+    def trip(self, doc_id) -> None:
+        if not self.paused:
+            self.paused = True
+            self.backoff = BREAKER_INITIAL_BACKOFF_S
+            logger.warning(
+                f"embedding endpoint unavailable (doc {doc_id}) — pausing the document "
+                f"queue, probing with backoff {BREAKER_INITIAL_BACKOFF_S:.0f}s.."
+                f"{BREAKER_MAX_BACKOFF_S:.0f}s"
+            )
+
+    async def wait_until_healthy(self, stop_event: asyncio.Event) -> bool:
+        """Block until a probe succeeds (True) or shutdown is requested (False)."""
+        while self.paused:
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=self.backoff)
+                return False
+            except TimeoutError:
+                pass
+            if await probe_embedding_endpoint():
+                self.paused = False
+                self.backoff = BREAKER_INITIAL_BACKOFF_S
+                logger.info("embedding endpoint answers again — resuming the document queue")
+                return True
+            self.backoff = min(self.backoff * 2, BREAKER_MAX_BACKOFF_S)
+        return True
+
+
+_breaker = _EmbeddingBreaker()
 
 
 def _pod_name() -> str:
@@ -110,8 +196,33 @@ _TRANSIENT_EXC: tuple[type[BaseException], ...] = (
 )
 
 
+def _is_embedding_outage(exc: BaseException) -> bool:
+    """A retryable failure OF THE EMBEDDING ENDPOINT — what trips the breaker
+    (a DB or Redis blip does not: probing the embedder would not tell)."""
+    return isinstance(exc, EmbeddingFailedError) and _is_transient_error(exc)
+
+
+async def _mark_document_requeued(doc_id) -> None:
+    """A retryable failure left the entry in the PEL: show the document as
+    queued again ('pending'), not 'failed' — it will be processed (#1825
+    review: an outage fails no document). Only flips a row the pipeline just
+    marked 'failed'; a settled reindex ('completed', old chunks) is left alone."""
+    try:
+        async with AsyncSessionLocal() as db:
+            await db.execute(
+                text("UPDATE documents SET status = 'pending' WHERE id = :id AND status = 'failed'"),
+                {"id": doc_id},
+            )
+            await db.commit()
+    except Exception as e:
+        logger.debug(f"could not requeue doc {doc_id}: {error_text_without_content(e)}")
+
+
 def _is_transient_error(exc: BaseException) -> bool:
     """True for infra blips that warrant a PEL retry (see _TRANSIENT_EXC)."""
+    if isinstance(exc, EmbeddingFailedError) and exc.__cause__ is not None:
+        # The ingest wraps the first failed chunk embedding; its cause decides.
+        return _is_transient_error(exc.__cause__)
     if isinstance(exc, _TRANSIENT_EXC):
         return True
     # A reachable-but-degraded Ollama raises ollama.ResponseError: a 5xx (503
@@ -147,6 +258,78 @@ async def _mark_document_failed(doc_id, error: BaseException) -> bool:
     except Exception as e:
         logger.warning(f"could not mark doc {doc_id} failed: {error_text_without_content(e)}")
         return False
+
+
+async def _settle_failed_reindex(doc_id, error: BaseException) -> bool:
+    """Terminal end of a ``user_reindex`` entry (#1831). Unlike a failed first
+    ingest the document may still have its OLD chunks — the reindex swaps them
+    only on success — so it goes back to ``completed`` instead of ``failed``
+    (``rag_service.settle_failed_reindex``). Same return contract as
+    ``_mark_document_failed``."""
+    try:
+        async with AsyncSessionLocal() as db:
+            await settle_failed_reindex(db, doc_id, str(error))
+        return True
+    except Exception as e:
+        logger.warning(f"could not settle failed reindex of doc {doc_id}: {error_text_without_content(e)}")
+        return False
+
+
+async def _post_ingest_catchup() -> int:
+    """Re-run the post-ingest chain for a few completed documents whose
+    marker is NULL — the chain was lost to a rollout or a crash (#1827).
+
+    Rate-limited on purpose: at most ``POST_INGEST_SWEEP_BATCH`` documents per
+    sweep, none while this process already has a chain backlog, and only runs
+    older than ``POST_INGEST_SWEEP_MIN_AGE_S``. Each re-run parses the file
+    again (field_text is not stored), inline in the worker loop like any
+    entry. Returns how many documents were handed to the chain.
+    """
+    in_flight = post_ingest_chain.in_flight_document_ids()
+    if len(in_flight) >= settings.post_ingest_max_concurrent:
+        return 0
+    cutoff = datetime.now(UTC).replace(tzinfo=None) - timedelta(seconds=POST_INGEST_SWEEP_MIN_AGE_S)
+    skip = in_flight | {
+        doc_id for doc_id, n in _sweep_failures.items() if n >= POST_INGEST_SWEEP_MAX_FAILURES
+    }
+    # Short session for the ids only: it is CLOSED before any re-parse, which
+    # takes minutes — an idle-in-transaction session blocks DDL and every
+    # CONCURRENTLY (#1827 review). Each document then gets its own session,
+    # and rerun_post_ingest commits before it parses.
+    async with AsyncSessionLocal() as db:
+        query = (
+            select(Document.id)
+            .where(
+                Document.status == DOC_STATUS_COMPLETED,
+                Document.post_ingest_completed_at.is_(None),
+                Document.processed_at < cutoff,
+            )
+            .order_by(Document.processed_at, Document.id)
+            .limit(POST_INGEST_SWEEP_BATCH)
+        )
+        if skip:
+            query = query.where(Document.id.notin_(skip))
+        doc_ids = list((await db.execute(query)).scalars().all())
+    started = 0
+    for doc_id in doc_ids:
+        try:
+            async with AsyncSessionLocal() as db:
+                if await RAGService(db).rerun_post_ingest(doc_id):
+                    started += 1
+            _sweep_failures.pop(doc_id, None)
+        except Exception as e:
+            failures = _sweep_failures.get(doc_id, 0) + 1
+            _sweep_failures[doc_id] = failures
+            given_up = failures >= POST_INGEST_SWEEP_MAX_FAILURES
+            logger.warning(
+                f"post-ingest catch-up for doc {doc_id} failed ({failures}/"
+                f"{POST_INGEST_SWEEP_MAX_FAILURES}): {type(e).__name__}: "
+                f"{error_text_without_content(e)}"
+                + (" — left out of the sweep until the worker restarts" if given_up else "")
+            )
+    if doc_ids:
+        logger.info(f"post-ingest catch-up: {started} of {len(doc_ids)} document(s) re-run")
+    return started
 
 
 async def _heartbeat_loop(
@@ -195,6 +378,10 @@ async def _process_entry(
         await queue.ack(entry.entry_id)
         return
 
+    # trigger distinguishes an initial upload from an async user-reindex
+    # (#async-reindex). Absent → initial_ingest (back-compat with older entries).
+    trigger = str(entry.params.get("trigger") or "initial_ingest")
+
     # OOM-poison guard: an entry redelivered past the cap means the previous
     # consumer(s) kept dying mid-processing (e.g. an OOMKill on a huge OCR).
     # With periodic reclaim now re-adopting orphaned entries, re-processing such
@@ -220,22 +407,21 @@ async def _process_entry(
                 f"> {settings.worker_max_deliveries}) — quarantining as failed "
                 f"(likely OOM-poison / unprocessable)"
             )
-            await _mark_document_failed(
-                doc_id,
-                RuntimeError(
-                    f"quarantined after {crash_count} crash redeliveries "
-                    f"(worker kept dying mid-processing; likely too large to process)"
-                ),
+            quarantine_error = RuntimeError(
+                f"quarantined after {crash_count} crash redeliveries "
+                f"(worker kept dying mid-processing; likely too large to process)"
             )
+            if trigger == "user_reindex":
+                # The old chunks are still there (#1831): keep them findable.
+                await _settle_failed_reindex(doc_id, quarantine_error)
+            else:
+                await _mark_document_failed(doc_id, quarantine_error)
             await queue.ack(entry.entry_id)
             await _clear_transient(redis, entry.entry_id)
             return
 
     force_ocr = bool(entry.params.get("force_ocr", False))
     user_id = entry.params.get("user_id")
-    # trigger distinguishes an initial upload from an async user-reindex
-    # (#async-reindex). Absent → initial_ingest (back-compat with older entries).
-    trigger = str(entry.params.get("trigger") or "initial_ingest")
     progress = DocumentProgress(redis, doc_id)
 
     if trigger == "paperless_refile":
@@ -461,6 +647,9 @@ async def _process_entry(
                 f"task {entry.entry_id} for doc {doc_id}: transient "
                 f"{type(e).__name__} — leaving in PEL for reclaim"
             )
+            await _mark_document_requeued(doc_id)
+            if _is_embedding_outage(e):
+                _breaker.trip(doc_id)
         else:
             # Terminal/poison doc: mark failed + ACK so it stops piling up in the
             # PEL and re-failing every restart. D2 REINGEST / manual reindex can
@@ -468,12 +657,15 @@ async def _process_entry(
             # actually recorded — if we couldn't persist it (e.g. DB blip while
             # marking), leave the entry in the PEL so reclaim retries rather than
             # silently dropping a doc whose terminal status we never wrote.
-            if await _mark_document_failed(doc_id, e):
+            # A failed reindex keeps the old chunks (#1831) and settles back to
+            # 'completed'; only a failed first ingest becomes 'failed'.
+            settle = _settle_failed_reindex if trigger == "user_reindex" else _mark_document_failed
+            if await settle(doc_id, e):
                 await queue.ack(entry.entry_id)
                 await _clear_transient(redis, entry.entry_id)
                 logger.error(
                     f"task {entry.entry_id} for doc {doc_id}: terminal "
-                    f"{type(e).__name__} — marked failed and acked"
+                    f"{type(e).__name__} — settled ({trigger}) and acked"
                 )
             else:
                 logger.error(
@@ -531,6 +723,8 @@ async def main() -> None:
             "processing them before reading new tasks"
         )
         for entry in reclaimed:
+            if _breaker.paused:
+                break  # the rest stays in the PEL until the endpoint is back
             await _process_entry(redis, queue, entry)
 
     loop = asyncio.get_running_loop()
@@ -553,21 +747,52 @@ async def main() -> None:
     # visibility_ms + max-processing-time margin.
     reclaim_interval = settings.worker_reclaim_interval_seconds
     last_reclaim = time.monotonic()
+    # Post-ingest catch-up (#1827). The first sweep waits one interval: right
+    # after a rollout the reclaimed entries go first.
+    sweep_interval = settings.worker_post_ingest_sweep_interval_seconds
+    last_sweep = time.monotonic()
     try:
         while not stop_event.is_set():
+            if _breaker.paused:
+                # Embedding endpoint down: take nothing, probe with backoff.
+                if await _breaker.wait_until_healthy(stop_event):
+                    # Back: re-take the entries left in the PEL right away,
+                    # not after the 10-minute reclaim idle time.
+                    try:
+                        for stale in await queue.reclaim_stale(min_idle_ms=0):
+                            if _breaker.paused:
+                                break
+                            await _process_entry(redis, queue, stale)
+                    except Exception as e:
+                        logger.warning(f"reclaim after resume failed: {error_text_without_content(e)}")
+                continue
             if reclaim_interval > 0 and time.monotonic() - last_reclaim >= reclaim_interval:
                 last_reclaim = time.monotonic()
                 try:
                     for stale in await queue.reclaim_stale():
+                        if _breaker.paused:
+                            break
                         await _process_entry(redis, queue, stale)
                 except Exception as e:
                     logger.warning(f"periodic reclaim failed: {error_text_without_content(e)}")
+            if sweep_interval > 0 and time.monotonic() - last_sweep >= sweep_interval:
+                last_sweep = time.monotonic()
+                try:
+                    await _post_ingest_catchup()
+                except Exception as e:
+                    logger.warning(f"post-ingest catch-up sweep failed: {error_text_without_content(e)}")
             entry = await queue.read_one(block_ms=5_000)
             if entry is None:
                 continue
             await _process_entry(redis, queue, entry)
     finally:
         logger.info("document-worker shutting down")
+        # The chains of the last documents are still running in the
+        # background: give them the rest of the grace period (#1827).
+        try:
+            await post_ingest_chain.drain(POST_INGEST_DRAIN_TIMEOUT_S)
+        except Exception as e:
+            logger.warning(f"post-ingest drain failed: {error_text_without_content(e)}")
         heartbeat_task.cancel()
         try:
             await heartbeat_task

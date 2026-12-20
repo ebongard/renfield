@@ -162,20 +162,25 @@ async def test_terminal_error_marks_failed_and_acks(monkeypatch):
     queue.ack.assert_awaited_once_with("1-0")  # removed from PEL — no infinite loop
 
 
-async def test_terminal_error_in_reindex_path_marks_failed_and_acks(monkeypatch):
-    # A terminal failure on the user-reindex branch must also stop looping.
+async def test_terminal_error_in_reindex_path_settles_and_acks(monkeypatch):
+    # A terminal failure on the user-reindex branch must also stop looping —
+    # but it SETTLES the doc (#1831: the old chunks are kept, so it goes back to
+    # 'completed') instead of marking it failed.
     rag, queue = _wire(
         monkeypatch,
         ingest_status=ProcessingStatus.COMPLETED.value,
         reindex_side_effect=RuntimeError("reindex blew up"),
     )
     mark = AsyncMock(return_value=True)
+    settle = AsyncMock(return_value=True)
     monkeypatch.setattr(worker, "_mark_document_failed", mark)
+    monkeypatch.setattr(worker, "_settle_failed_reindex", settle)
 
     await worker._process_entry(MagicMock(), queue, _entry(9, trigger="user_reindex"))
 
     rag.reindex_document.assert_awaited_once()
-    mark.assert_awaited_once()
+    settle.assert_awaited_once()
+    mark.assert_not_awaited()
     queue.ack.assert_awaited_once_with("1-0")
 
 
