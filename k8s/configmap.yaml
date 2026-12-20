@@ -627,6 +627,10 @@ data:
   # gesetzt) und den pdf-split-worker (k8s/pdf-split-worker.yaml). Rollback:
   # auf "false" — der Worker parkt seinen Backlog dann in der PEL.
   PDF_SPLIT_ENABLED: "true"
+  # Leere Seiten (Duplex-Rückseiten) beginnen kein Dokument, sie falten in das
+  # vorige (#1833; Messung 2026-10-31: 24-33 % der Seiten leer, 8 von 30 Stapeln
+  # hingen in split_review). Design: docs/design/pdf-split.md. Rollback: "false".
+  PDF_SPLIT_BLANK_FOLD_ENABLED: "true"
   # OCR VLM re-OCR fallback for rotated/poor scans (needs OLLAMA_VISION_MODEL, set):
   # when OCR is garbled, the vision model re-transcribes; a fast LM gibberish gate
   # (OLLAMA_INTENT_MODEL) catches the pseudo-word garble char stats can't. See

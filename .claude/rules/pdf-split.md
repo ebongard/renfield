@@ -52,7 +52,7 @@ läuft über Bitte, Auto-Index und Abgleicher zusammen. Design: `docs/design/cha
   Handeingabe verbirgt den Fehler dessen, der sie gemacht hat. Ein fehlender Kopf und jede Ueberlappung bleiben
   auch mit Reparatur ein Grund zum Verwerfen. Jede Reparatur wird protokolliert.
 
-- 🛑 **Eine leere Seite beginnt kein Dokument** (`PDF_SPLIT_BLANK_FOLD_ENABLED`, dark): leer = ≤ 30 Zeichen Textebene
+- 🛑 **Eine leere Seite beginnt kein Dokument** (`PDF_SPLIT_BLANK_FOLD_ENABLED`, Code-Vorgabe aus, in beiden Instanzen an seit #1833): leer = ≤ 30 Zeichen Textebene
   UND Tinte ≤ eigener Faltungs-Schwelle (nicht die des langsamen Pfads); nicht renderbar = nicht leer; die Textebene
   bleibt im Signal. Gefaltet NACH dem Fenster-Merge, VOR Urteil und Plan. Zahlen: `docs/design/pdf-split.md`.
 
