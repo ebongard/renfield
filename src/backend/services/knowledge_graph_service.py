@@ -2289,7 +2289,16 @@ async def kg_post_document_ingest_hook(
     user_id: int | None = None,
     **kwargs,
 ):
-    """Extract KG entities from ingested document chunks (post_document_ingest hook)."""
+    """Extract KG entities from ingested document chunks (post_document_ingest hook).
+
+    ``chunks`` holds only the entity-rich chunks: the ingest leaves out table,
+    code and formula chunks (``rag_service._KG_SKIP_TYPES``). Since #1826 the
+    chain also fires for a document that has nothing BUT those (a table-only
+    invoice, for Schicht A's facts) — then the list is empty and there is
+    nothing to extract.
+    """
+    if not chunks:
+        return
     try:
         from models.database import MEETING_TRANSCRIPT_SOURCE
         from services.database import AsyncSessionLocal

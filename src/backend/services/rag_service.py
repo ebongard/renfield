@@ -10,13 +10,16 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
-from sqlalchemy import Select, delete, func, nulls_last, select, text
+from sqlalchemy import Select, delete, exists, func, nulls_last, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-# Keep strong references to fire-and-forget background tasks so they are not
-# garbage-collected before they finish (asyncio only holds weak refs).
-_background_tasks: set[asyncio.Task] = set()
+# Chunk types the KG hook never sees: Docling flattens table cells into
+# repetitive "field = value. field = value." text that confuses the LLM and
+# produces hallucinated entities. Entity-rich information (names, addresses,
+# organisations) is in text/paragraph chunks. Schicht A reads field_text instead,
+# which still carries the tables.
+_KG_SKIP_TYPES = frozenset({"table", "code", "formula"})
 
 # Languages with dedicated extraction-prompt variants (Schicht A + KG hooks).
 # A detected language outside this set falls back to settings.default_language
@@ -49,6 +52,52 @@ def detect_document_language(field_text: str, default: str) -> str:
     except Exception:  # import failure / unexpected — never break ingestion
         return default
     return code if code in _SUPPORTED_EXTRACTION_LANGS else default
+
+
+async def settle_failed_reindex(
+    db: AsyncSession, document_id: int, error_message: str,
+) -> None:
+    """Settle a document whose reindex failed (#1831): back to ``completed``
+    when it still has (its old) chunks — it stays findable — else ``failed``.
+
+    Only touches a row still in flight (``pending``/``processing``); a row the
+    pipeline already settled is left alone. Shared by ``RAGService`` and the
+    document worker, which settles a reindex that failed before or outside the
+    pipeline (poison quarantine, a terminal error the pipeline could not
+    record).
+    """
+    doc = await db.get(Document, document_id)
+    if doc is None or doc.status not in (DOC_STATUS_PENDING, DOC_STATUS_PROCESSING):
+        return
+    has_chunks = (
+        await db.execute(select(exists().where(DocumentChunk.document_id == document_id)))
+    ).scalar()
+    doc.status = DOC_STATUS_COMPLETED if has_chunks else DOC_STATUS_FAILED
+    doc.error_message = error_message[:2000]
+    await db.commit()
+
+
+def _raise_embedding_failures(doc_id: int, results: list[Any]) -> None:
+    """Fail the document when any chunk embedding failed (#1825).
+
+    Until #1825 a failed embedding (timeouts included) became a dropped chunk,
+    and the document went ``completed`` with chunks missing — and the worker's
+    completed-ingest guard then blocked every retry. Now the FIRST error is
+    re-raised unchanged so the worker's classifier decides: a retryable one
+    (timeout, connection, Ollama 5xx) leaves the stream entry in the PEL, a
+    terminal one marks the document ``failed``. The gather ran with
+    ``return_exceptions=True`` so every embedding finished before this runs —
+    nothing keeps running against the embedding host behind the error.
+    """
+    errors = [r for r in results if isinstance(r, BaseException)]
+    if not errors:
+        return
+    logger.warning(
+        f"doc {doc_id}: {len(errors)} of {len(results)} chunk embeddings failed "
+        f"(first: {type(errors[0]).__name__}: {error_text_without_content(errors[0])}) "
+        f"— the document is not completed"
+    )
+    raise errors[0]
 from sqlalchemy.orm import selectinload
 
 from models.database import (
@@ -210,7 +259,7 @@ class RAGService(AtomOwnerResolverMixin):
             logger.error(f"Embedding timeout after {settings.rag_embedding_timeout}s")
             raise
         except Exception as e:
-            logger.error(f"Error generating the embedding: {e}")
+            logger.error(f"Error generating the embedding: {type(e).__name__}: {error_text_without_content(e)}")
             raise
 
     # ==========================================================================
@@ -254,7 +303,7 @@ class RAGService(AtomOwnerResolverMixin):
             prefix = response.response.strip()
             return prefix if prefix else None
         except Exception as e:
-            logger.warning(f"Context prefix generation failed: {e}")
+            logger.warning(f"Context prefix generation failed: {type(e).__name__}: {error_text_without_content(e)}")
             return None
 
     async def _contextualize_chunks(self, chunks: list[dict], doc_summary: str) -> list[dict]:
@@ -410,7 +459,7 @@ class RAGService(AtomOwnerResolverMixin):
             orig_err = str(ie.orig) if ie.orig else str(ie)
             await self.db.rollback()
             if "uq_documents_file_hash_kb" not in orig_err:
-                logger.error(f"Unexpected IntegrityError on Document insert: {orig_err}")
+                logger.error(f"Unexpected IntegrityError on Document insert: {error_text_without_content(ie)}")
                 raise
             winner = (
                 await self.db.execute(
@@ -434,6 +483,7 @@ class RAGService(AtomOwnerResolverMixin):
         user_id: int | None = None,
         progress: "DocumentProgress | None" = None,
         trigger: ProcessingTrigger = ProcessingTrigger.INITIAL_INGEST,
+        replace_chunks: bool = False,
     ) -> None:
         """Run the ingestion pipeline on an already-persisted Document.
 
@@ -444,6 +494,18 @@ class RAGService(AtomOwnerResolverMixin):
         either case); re-raises for unexpected Python exceptions after
         marking the row failed, so the caller can log and the task queue
         can leave the entry un-ACKed for reclaim.
+
+        A failed chunk embedding is such an exception (#1825): the document
+        never reaches ``completed`` with chunks missing their vectors. The
+        worker classifies the error (retryable → the entry stays in the PEL;
+        terminal → ``failed``).
+
+        ``replace_chunks`` (reindex, #1831): the document's existing chunks
+        stay untouched until the new ones are written; the old ones are
+        deleted in the SAME transaction that inserts the new ones and flips
+        the row to ``completed``. On any failure that transaction is rolled
+        back, the old chunks are intact, and the row goes back to
+        ``completed`` (``failed`` only when there were no chunks to keep).
 
         Every call writes a ``document_processing_history`` row via
         ``self.history.track()``. ``trigger`` distinguishes initial ingest
@@ -469,19 +531,19 @@ class RAGService(AtomOwnerResolverMixin):
                     )
 
                     if result["status"] == "failed":
-                        doc.status = DOC_STATUS_FAILED
-                        doc.error_message = result.get("error", "Unbekannter Fehler")
-                        await self.db.commit()
+                        error_message = result.get("error") or "Unbekannter Fehler"
+                        await self._record_processing_failure(
+                            document_id, error_message, replace_chunks=replace_chunks,
+                        )
                         logger.error(
-                            f"Document processing failed: {doc.error_message}"
+                            f"Document processing failed: doc={document_id} "
+                            f"error={logged_content(error_message)}"
                         )
                         # Docling soft-failure: trip the context manager into
                         # close_failure so the history row is marked failed too,
                         # then unwind to the outer return-None path that preserves
                         # the legacy "soft fail returns None" contract.
-                        raise _ProcessorFailed(
-                            doc.error_message or "Unbekannter Fehler"
-                        )
+                        raise _ProcessorFailed(error_message)
 
                     # Metadata from the parsed doc.
                     metadata = result["metadata"]
@@ -532,6 +594,21 @@ class RAGService(AtomOwnerResolverMixin):
                     if chunk_objects:
                         self.db.add_all(chunk_objects)
 
+                    if replace_chunks:
+                        # Swap (#1831): flush the new rows to learn their ids,
+                        # then delete every OTHER chunk of the document. Both
+                        # statements commit together below — a reader sees the
+                        # old set or the new one, never none. Old children go
+                        # with their old parents (ON DELETE CASCADE) or by id.
+                        await self.db.flush()
+                        new_ids = [c.id for c in chunk_objects]
+                        stale = delete(DocumentChunk).where(
+                            DocumentChunk.document_id == doc.id
+                        )
+                        if new_ids:
+                            stale = stale.where(DocumentChunk.id.notin_(new_ids))
+                        await self.db.execute(stale)
+
                     doc.chunk_count = chunk_count
 
                     # Doc-level content embedding = mean of the chunk embeddings
@@ -555,6 +632,9 @@ class RAGService(AtomOwnerResolverMixin):
 
                     doc.status = DOC_STATUS_COMPLETED
                     doc.processed_at = datetime.now(UTC).replace(tzinfo=None)
+                    # The chain for THIS run has not run yet (#1827); it sets
+                    # the marker when it finishes.
+                    doc.post_ingest_completed_at = None
                     await self.db.commit()
 
                     # Push a content-free "documents_changed" so the owner's open
@@ -592,52 +672,18 @@ class RAGService(AtomOwnerResolverMixin):
                     # `ERROR: column "search_vector" can only be updated to DEFAULT`.
                     await self.db.refresh(doc)
 
-                    # Fire KG extraction hook (fire-and-forget).
-                    # Skip table/code/formula chunks: Docling flattens table cells into
-                    # repetitive "field = value. field = value." text that confuses the
-                    # LLM and produces hallucinated entities. Entity-rich information
-                    # (names, addresses, organisations) is in text/paragraph chunks.
-                    _KG_SKIP_TYPES = {"table", "code", "formula"}
                     kg_chunks = [
                         co.content
                         for co in chunk_objects
                         if co.content and co.chunk_type not in _KG_SKIP_TYPES
                     ]
-                    if kg_chunks:
-                        from utils.hooks import run_hooks
-
-                        # Resolve the document's language from its text so the
-                        # extraction hooks pick the right prompt variant instead
-                        # of always falling back to settings.default_language.
-                        doc_lang = detect_document_language(
-                            field_text, settings.default_language
-                        )
-                        _task = asyncio.create_task(
-                            run_hooks(
-                                "post_document_ingest",
-                                chunks=kg_chunks,
-                                document_id=doc.id,
-                                # The ACTOR (uploader / whoever reindexes), not
-                                # the owner. The KG hook resolves the document's
-                                # owner itself (#1752: KB owner, else atom owner).
-                                # Schicht A uses the atom owner where the document
-                                # has an atom and falls back to this actor;
-                                # contact points use the atom owner.
-                                user_id=user_id,
-                                # field_text = Docling/OCR ∪ raw text-layer union, for
-                                # field extractors (Schicht A). KG hook ignores it via
-                                # **kwargs; it reads entity-rich chunks, not fields.
-                                field_text=field_text,
-                                field_pages=field_pages,
-                                lang=doc_lang,
-                                # Ingest provenance (§2 D14): lets the Schicht-A
-                                # hook skip meeting transcripts. KG hook ignores
-                                # it via **kwargs.
-                                source=doc.source,
-                            )
-                        )
-                        _background_tasks.add(_task)
-                        _task.add_done_callback(_background_tasks.discard)
+                    await self._fire_post_ingest(
+                        doc,
+                        kg_chunks=kg_chunks,
+                        field_text=field_text,
+                        field_pages=field_pages,
+                        user_id=user_id,
+                    )
 
                     logger.info(
                         f"Document indexed: ID={doc.id}, chunks={chunk_count}"
@@ -648,14 +694,145 @@ class RAGService(AtomOwnerResolverMixin):
                     # then the outer except catches and returns None.
                     raise
                 except Exception as e:
-                    doc.status = DOC_STATUS_FAILED
-                    doc.error_message = str(e)
-                    await self.db.commit()
-                    logger.error(f"Error while indexing: {error_text_without_content(e)}")
+                    logger.error(f"Error while indexing: {type(e).__name__}: {error_text_without_content(e)}")
+                    try:
+                        await self._record_processing_failure(
+                            document_id, str(e), replace_chunks=replace_chunks,
+                        )
+                    except Exception as record_error:
+                        # Keep the ORIGINAL error: the worker classifies it
+                        # (retryable vs terminal) and records the state itself.
+                        logger.error(
+                            f"doc {document_id}: could not record the failure: "
+                            f"{type(record_error).__name__}: {error_text_without_content(record_error)}"
+                        )
                     raise
         except _ProcessorFailed:
             # Legacy contract preserved: handled Docling failure → return None.
             return
+
+    async def _record_processing_failure(
+        self, document_id: int, error_message: str, *, replace_chunks: bool,
+    ) -> None:
+        """Persist a failed processing run.
+
+        Rolls back first: whatever the run had flushed (the parents of the
+        parent/child layout, a half-built new chunk set) must not be committed
+        along with the failed status. Without ``replace_chunks`` the row becomes
+        ``failed``. With it (reindex, #1831) the old chunks are still there, so
+        the row goes back to ``completed`` and stays findable; ``failed`` only
+        when the document had no chunks to keep. ``error_message`` records the
+        failed attempt either way.
+        """
+        await self.db.rollback()
+        if replace_chunks:
+            await settle_failed_reindex(self.db, document_id, error_message)
+            return
+        doc = await self.db.get(Document, document_id)
+        if doc is None:
+            return
+        doc.status = DOC_STATUS_FAILED
+        doc.error_message = error_message[:2000]
+        await self.db.commit()
+
+    async def _fire_post_ingest(
+        self,
+        doc: Document,
+        *,
+        kg_chunks: list[str],
+        field_text: str,
+        field_pages: list[str] | None,
+        user_id: int | None,
+    ) -> None:
+        """Start the ``post_document_ingest`` chain for a completed document.
+
+        Fires whenever there is ANY text (#1826): a table-only invoice has no
+        KG chunks but its field_text is exactly what Schicht A needs for facts,
+        title and date. The KG hook skips an empty chunk list itself.
+        Bounded, traced and drained by ``services.post_ingest_chain`` (#1827).
+        """
+        from services import post_ingest_chain
+
+        if not kg_chunks and not (field_text or "").strip():
+            # Nothing for any hook to read: the chain is trivially done.
+            await self._mark_post_ingest_done(doc)
+            return
+
+        # Resolve the document's language from its text so the extraction
+        # hooks pick the right prompt variant instead of always falling back
+        # to settings.default_language.
+        doc_lang = detect_document_language(field_text, settings.default_language)
+        post_ingest_chain.schedule(
+            doc.id,
+            doc.processed_at,
+            chunks=kg_chunks,
+            # The ACTOR (uploader / whoever reindexes), not the owner. The KG
+            # hook resolves the document's owner itself (#1752: KB owner, else
+            # atom owner). Schicht A uses the atom owner where the document has
+            # an atom and falls back to this actor; contact points use the atom
+            # owner.
+            user_id=user_id,
+            # field_text = Docling/OCR ∪ raw text-layer union, for field
+            # extractors (Schicht A). KG hook ignores it via **kwargs; it reads
+            # entity-rich chunks, not fields.
+            field_text=field_text,
+            field_pages=field_pages,
+            lang=doc_lang,
+            # Ingest provenance (§2 D14): lets the Schicht-A hook skip meeting
+            # transcripts. KG hook ignores it via **kwargs.
+            source=doc.source,
+        )
+
+    async def _mark_post_ingest_done(self, doc: Document) -> None:
+        """Set the marker in THIS session — only the background chain, which
+        outlives the session, writes it through its own
+        (``post_ingest_chain.mark_done``)."""
+        doc.post_ingest_completed_at = datetime.now(UTC).replace(tzinfo=None)
+        await self.db.commit()
+
+    async def rerun_post_ingest(self, document_id: int) -> bool:
+        """Catch-up (#1827): re-run the chain of a completed document whose
+        marker is NULL — its chain was lost to a rollout or a crash.
+
+        field_text is not stored, so the file is parsed again (no chunks are
+        written; the stored ones stay). The KG chunks come from the stored
+        chunks. Returns True when the chain was started or found trivially
+        done. A file that cannot be parsed any more is marked done with a
+        warning: it can never yield field text, and leaving it NULL would put
+        it at the head of every sweep.
+        """
+
+        doc = await self.db.get(Document, document_id)
+        if doc is None or doc.status != DOC_STATUS_COMPLETED:
+            return False
+        result = await self.processor.process_document(doc.file_path, force_ocr=False)
+        if result.get("status") == "failed":
+            logger.warning(
+                f"post-ingest catch-up: doc {document_id} could not be parsed again "
+                f"({logged_content(result.get('error'))}) — marked done, chain skipped"
+            )
+            await self._mark_post_ingest_done(doc)
+            return True
+        rows = await self.db.execute(
+            select(DocumentChunk.content)
+            .where(
+                DocumentChunk.document_id == document_id,
+                or_(
+                    DocumentChunk.chunk_type.is_(None),
+                    DocumentChunk.chunk_type.notin_(_KG_SKIP_TYPES),
+                ),
+            )
+            .order_by(DocumentChunk.chunk_index, DocumentChunk.id)
+        )
+        kg_chunks = [c for (c,) in rows.all() if c]
+        await self._fire_post_ingest(
+            doc,
+            kg_chunks=kg_chunks,
+            field_text=result.get("field_text", ""),
+            field_pages=result.get("field_pages"),
+            user_id=None,
+        )
+        return True
 
     async def ingest_document(
         self,
@@ -721,17 +898,15 @@ class RAGService(AtomOwnerResolverMixin):
                 logger.warning(
                     f"🗑️ OCR-quality drop at ingest (flat): doc={doc_id} "
                     f"chunk_idx={chunk_data.get('chunk_index')} "
-                    f"preview={text_content.strip().replace(chr(10), ' ')[:80]!r}"
+                    f"preview={logged_content(text_content.strip())}"
                 )
                 return None
             # Use contextualized text for embedding if available
             embed_text = chunk_data.get("text_for_embedding", text_content)
+            # No try/except: a failed embedding fails the document (#1825),
+            # see _raise_embedding_failures.
             async with sem:
-                try:
-                    embedding = await self.get_embedding(embed_text)
-                except Exception as e:
-                    logger.warning(f"Embedding error for chunk {chunk_data['chunk_index']}: {e}")
-                    return None
+                embedding = await self.get_embedding(embed_text)
             return DocumentChunk(
                 document_id=doc_id,
                 content=text_content,  # Store original text for display
@@ -743,7 +918,10 @@ class RAGService(AtomOwnerResolverMixin):
                 chunk_metadata=chunk_data["metadata"],
             )
 
-        results = await asyncio.gather(*[_embed_chunk(cd) for cd in chunks])
+        results = await asyncio.gather(
+            *[_embed_chunk(cd) for cd in chunks], return_exceptions=True,
+        )
+        _raise_embedding_failures(doc_id, results)
         return [r for r in results if r is not None]
 
     async def _ingest_parent_child(self, doc_id: int, chunks: list[dict], sem: asyncio.Semaphore) -> list[DocumentChunk]:
@@ -851,16 +1029,13 @@ class RAGService(AtomOwnerResolverMixin):
                 logger.warning(
                     f"🗑️ OCR-quality drop at _embed_child (defense-in-depth): "
                     f"doc={doc_id} chunk_idx={chunk_data.get('chunk_index')} "
-                    f"preview={text_content.strip().replace(chr(10), ' ')[:80]!r}"
+                    f"preview={logged_content(text_content.strip())}"
                 )
                 return None
             embed_text = chunk_data.get("text_for_embedding", text_content)
+            # No try/except: a failed embedding fails the document (#1825).
             async with sem:
-                try:
-                    embedding = await self.get_embedding(embed_text)
-                except Exception as e:
-                    logger.warning(f"Embedding error for child chunk {chunk_data['chunk_index']}: {e}")
-                    return None
+                embedding = await self.get_embedding(embed_text)
             return DocumentChunk(
                 document_id=doc_id,
                 content=text_content,
@@ -878,11 +1053,12 @@ class RAGService(AtomOwnerResolverMixin):
             for parent, group in parent_groups
             for cd in group
         ]
-        child_results = await asyncio.gather(*child_tasks)
+        child_results = await asyncio.gather(*child_tasks, return_exceptions=True)
+        _raise_embedding_failures(doc_id, child_results)
 
         # Reassemble [parent, ...its children, parent, ...its children, ...] —
         # gather's order matches input order, so child_results[i:i+len(group)]
-        # are this parent's children. Drop None results (embedding failures).
+        # are this parent's children. Drop None results (low-quality drops).
         all_objects: list[DocumentChunk] = []
         cursor = 0
         for parent, group in parent_groups:
@@ -1474,9 +1650,13 @@ class RAGService(AtomOwnerResolverMixin):
     ) -> Document:
         """Re-process an EXISTING Document in place.
 
-        Drops the document's chunks and runs the ingestion pipeline against
-        the same Document row (no new row created — distinct from
-        ``ingest_document``, which always inserts).
+        Runs the ingestion pipeline against the same Document row (no new
+        row created — distinct from ``ingest_document``, which always inserts)
+        and SWAPS the chunks (#1831): the new ones are written first, the old
+        ones deleted in the same transaction. A failed run (OOM, file gone, an
+        embedding error) leaves the old chunks and a ``completed`` row behind;
+        until #1831 the chunks were deleted and committed up front, so a
+        failure left a previously findable document with none.
 
         ``force_ocr`` flips Docling's full-page OCR on. The cleanup script
         (``bin/purge_low_quality_chunks.py``) passes ``trigger=SCRIPT_PURGE``
@@ -1485,22 +1665,19 @@ class RAGService(AtomOwnerResolverMixin):
         (Schicht A T-A0-2/T-A0-3); the history row records both engine + trigger.
 
         ``parent_chunk_id`` self-FK was promoted to ``ON DELETE CASCADE`` in
-        pc20260530 — the bulk delete below relies on that for the
-        parent-child layout (parents go first, children cascade).
+        pc20260530 — the swap's delete relies on that for the parent-child
+        layout (old parents go, their old children cascade).
         """
         doc = await self.get_document(document_id)
         if not doc:
             raise ValueError(f"Dokument {document_id} nicht gefunden")
-
-        stmt = delete(DocumentChunk).where(DocumentChunk.document_id == document_id)
-        await self.db.execute(stmt)
-        await self.db.commit()
 
         await self.process_existing_document(
             document_id=document_id,
             force_ocr=force_ocr,
             user_id=user_id,
             trigger=trigger,
+            replace_chunks=True,
         )
         await self.db.refresh(doc)
         return doc

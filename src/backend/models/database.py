@@ -723,6 +723,13 @@ class Document(Base):
     # Timestamps
     created_at = Column(DateTime, default=_utcnow)
     processed_at = Column(DateTime, nullable=True)
+    # When the post-ingest chain (KG, Schicht A facts/title/date, Paperless
+    # filing) last FINISHED for the current processing run (#1827). Reset to
+    # NULL whenever the document reaches 'completed'; the chain sets it at its
+    # end. A completed document with NULL here lost its chain (rollout, crash)
+    # and is picked up by the document worker's catch-up sweep. Migration
+    # pc20261220_post_ingest_marker (backfilled for documents processed before).
+    post_ingest_completed_at = Column(DateTime, nullable=True)
     # The document's OWN date (invoice/letter date), derived at Schicht-A
     # extraction by services/document_date.derive_document_date (explicit
     # document-date fact → event/period fact → the generated title's date; never an

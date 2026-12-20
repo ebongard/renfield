@@ -1384,6 +1384,15 @@ class Settings(BaseSettings):
     # After a task has been delivered more than this many times it is quarantined
     # (the doc is marked failed and the entry ACKed) instead of re-processed.
     worker_max_deliveries: int = 3
+    # Post-ingest chain (#1827): KG → Schicht A facts/title/date → Paperless
+    # filing → Simba review, run after a document reaches 'completed'. At most
+    # this many chains run at once per process (they share the LLM slots); the
+    # rest wait. documents.post_ingest_completed_at records a finished chain.
+    post_ingest_max_concurrent: int = Field(default=2, ge=1, le=16)
+    # Catch-up sweep in the document worker: every this many seconds it re-runs
+    # the chain for a few completed documents whose marker is still NULL (a
+    # rollout or crash killed the chain). 0 disables the sweep.
+    worker_post_ingest_sweep_interval_seconds: int = Field(default=600, ge=0)
     # Transient-retry cap for the MEETING worker: a voice-server 5xx / unreachable
     # is left in the PEL for reclaim (a restart/model-load DOES recover). But an
     # unbounded transient loop — e.g. a CUDA-OOM that surfaces as a 500 the OOM
