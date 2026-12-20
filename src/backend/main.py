@@ -698,7 +698,9 @@ async def debug_intent(
     """
     try:
         ollama: OllamaService = app.state.ollama
-        intent = await ollama.extract_intent(message)
+        intent = await ollama.extract_intent(
+            message, user_id=user.id if user is not None else None,
+        )
 
         return {
             "message": message,

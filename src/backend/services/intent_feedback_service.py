@@ -131,6 +131,7 @@ class IntentFeedbackService:
         feedback_type: str,
         limit: int = 3,
         threshold: float | None = None,
+        user_id: int | None = None,
     ) -> list[dict]:
         """
         Find semantically similar past corrections using cosine similarity.
@@ -140,12 +141,32 @@ class IntentFeedbackService:
             feedback_type: Filter by correction type
             limit: Max number of results
             threshold: Minimum cosine similarity (0-1)
+            user_id: The asking user. With auth on only this user's own
+                corrections match -- a match goes into the prompt with the
+                start of the corrected message, so another user's row would
+                leak that text. No user, or a device account, under auth on
+                means no match (fail-closed). With auth off every row matches (one household
+                identity, unchanged behaviour).
 
         Returns:
             List of dicts with message_text, original_value, corrected_value, similarity
         """
         if threshold is None:
             threshold = settings.intent_feedback_similarity_threshold
+
+        owner_clause = ""
+        owner_params: dict = {}
+        if settings.auth_enabled:
+            # The asker, not the raw account (#1568): a device account (room
+            # panel, satellite) stands for every person in front of it, so its
+            # corrections would reach whoever uses the device next. One place
+            # for every caller.
+            from services.conversation_service import prompt_asker
+            asker = await prompt_asker(self.db, user_id)
+            if asker is None:
+                return []
+            owner_clause = "AND user_id = :user_id"
+            owner_params["user_id"] = asker
 
         # Early exit if no corrections exist
         if not await self._has_corrections(feedback_type):
@@ -170,6 +191,7 @@ class IntentFeedbackService:
             FROM intent_corrections
             WHERE feedback_type = :feedback_type
               AND embedding IS NOT NULL
+              {owner_clause}
             ORDER BY embedding::halfvec({EMBEDDING_DIMENSION}) <=> CAST(:embedding AS halfvec({EMBEDDING_DIMENSION}))
             LIMIT :limit
         """)
@@ -178,6 +200,7 @@ class IntentFeedbackService:
             "embedding": embedding_str,
             "feedback_type": feedback_type,
             "limit": limit,
+            **owner_params,
         })
         rows = result.fetchall()
 
@@ -256,7 +279,9 @@ class IntentFeedbackService:
     # Complexity Override
     # =========================================================================
 
-    async def check_complexity_override(self, message: str) -> bool | None:
+    async def check_complexity_override(
+        self, message: str, user_id: int | None = None,
+    ) -> bool | None:
         """
         Check if a similar message was corrected for complexity classification.
 
@@ -270,6 +295,7 @@ class IntentFeedbackService:
             feedback_type="complexity",
             limit=1,
             threshold=settings.intent_feedback_complexity_threshold,
+            user_id=user_id,
         )
         if not similar:
             return None
@@ -290,12 +316,19 @@ class IntentFeedbackService:
         feedback_type: str | None = None,
         limit: int = 50,
         offset: int = 0,
+        owner_id: int | None = None,
     ) -> list[dict]:
-        """List corrections with optional type filter."""
+        """List corrections with optional type filter.
+
+        ``owner_id`` set = only that user's corrections (the route sets it for
+        a non-admin caller under auth on); None = all rows.
+        """
         query = select(IntentCorrection).order_by(IntentCorrection.created_at.desc())
 
         if feedback_type:
             query = query.where(IntentCorrection.feedback_type == feedback_type)
+        if owner_id is not None:
+            query = query.where(IntentCorrection.user_id == owner_id)
 
         query = query.offset(offset).limit(limit)
         result = await self.db.execute(query)
@@ -315,11 +348,18 @@ class IntentFeedbackService:
             for c in corrections
         ]
 
-    async def delete_correction(self, correction_id: int) -> bool:
-        """Delete a correction by ID."""
-        result = await self.db.execute(
-            select(IntentCorrection).where(IntentCorrection.id == correction_id)
-        )
+    async def delete_correction(
+        self, correction_id: int, owner_id: int | None = None,
+    ) -> bool:
+        """Delete a correction by ID.
+
+        ``owner_id`` set = only a row of that user counts as found; another
+        user's row reads as missing (no existence oracle).
+        """
+        query = select(IntentCorrection).where(IntentCorrection.id == correction_id)
+        if owner_id is not None:
+            query = query.where(IntentCorrection.user_id == owner_id)
+        result = await self.db.execute(query)
         correction = result.scalar_one_or_none()
         if not correction:
             return False
@@ -332,11 +372,15 @@ class IntentFeedbackService:
         IntentFeedbackService._count_cache.pop(feedback_type, None)
         return True
 
-    async def get_correction_count(self, feedback_type: str | None = None) -> int:
-        """Get total correction count, optionally filtered by type."""
+    async def get_correction_count(
+        self, feedback_type: str | None = None, owner_id: int | None = None,
+    ) -> int:
+        """Get total correction count, optionally filtered by type and owner."""
         query = select(func.count(IntentCorrection.id))
         if feedback_type:
             query = query.where(IntentCorrection.feedback_type == feedback_type)
+        if owner_id is not None:
+            query = query.where(IntentCorrection.user_id == owner_id)
 
         result = await self.db.execute(query)
         return result.scalar() or 0
