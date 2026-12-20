@@ -568,6 +568,7 @@ class TestNoOwnerWithAuthOnIsRefused:
     async def test_resolver(self, db_session, people, monkeypatch):
         from services.ingest_common import NO_OWNER, NoOwnerError, UnknownOwnerError, resolve_ingest_owner
 
+        monkeypatch.setattr(settings, "ingest_addressee_ownership_enabled", False)
         with pytest.raises(NoOwnerError) as err:
             await resolve_ingest_owner(db_session, "  ")
         assert err.value.detail == NO_OWNER == "no_owner"
@@ -575,6 +576,121 @@ class TestNoOwnerWithAuthOnIsRefused:
         assert await resolve_ingest_owner(db_session, "erika") == people["erika"].id
         monkeypatch.setattr(settings, "auth_enabled", False)
         assert await resolve_ingest_owner(db_session, "") is None
+
+    async def test_flag_on_no_admin_account_is_refused(self, db_session, people, monkeypatch):
+        from services.ingest_common import NoOwnerError, resolve_ingest_owner
+
+        monkeypatch.setattr(settings, "ingest_addressee_ownership_enabled", True)
+        plain = people["plain_role"].id
+        assert await resolve_ingest_owner(db_session, "") == people["admin"].id
+        await db_session.execute(
+            text("UPDATE users SET role_id = :r WHERE id IN (:a, :b)"),
+            {"r": plain, "a": people["admin"].id, "b": people["admin2"].id},
+        )
+        await db_session.commit()
+        with pytest.raises(NoOwnerError):
+            await resolve_ingest_owner(db_session, "")
+        # An explicitly configured owner still wins.
+        assert await resolve_ingest_owner(db_session, "erika") == people["erika"].id
+
+    async def test_flag_on_mailbox_without_owner_files_under_the_admin_account(
+        self, db_session, people, monkeypatch,
+    ):
+        import services.email_ingest as svc
+        from services.folder_ingest import IngestResult, IngestStatus
+
+        monkeypatch.setattr(settings, "ingest_addressee_ownership_enabled", True)
+        monkeypatch.setattr(svc.settings, "email_ingest_mailboxes_json", json.dumps([
+            {"id": "box-c", "owner": "", "tier": 0, "kb": "Eingang"},
+        ]))
+        spy = AsyncMock(return_value=IngestResult(IngestStatus.INGESTED, document_id=None, detail="enqueued"))
+        monkeypatch.setattr(svc, "ingest_document", spy)
+        result = await svc.ingest_email_document(
+            b"%PDF-1.4 mail", db=db_session, mailbox_id="box-c",
+            message_id="<m-3@example.invalid>", filename="brief.pdf",
+        )
+        assert result.status is svc.IngestStatus.INGESTED
+        kwargs = spy.await_args.kwargs
+        assert kwargs["owner_user_id"] == people["admin"].id
+        assert kwargs["grant_admins"] is True
+
+    async def test_flag_on_folder_push_without_owner_is_provisionally_the_admins_then_rehomed(
+        self, db_session, people, own_session_to_test_db, monkeypatch,
+    ):
+        from api.routes import folder_ingest as route
+        from services import folder_ingest as bridge
+
+        monkeypatch.setattr(settings, "ingest_addressee_ownership_enabled", True)
+        enqueued = []
+
+        class _Queue:
+            def __init__(self, **_kw):
+                pass
+
+            async def enqueue(self, task):
+                enqueued.append(task)
+
+        monkeypatch.setattr(bridge, "DocumentTaskQueue", _Queue)
+        monkeypatch.setattr(bridge, "get_redis", lambda: None)
+        ids = {k: people[k].id for k in ("admin", "admin2", "erika", "paula")}
+
+        resp = await self._push(db_session, route, monkeypatch, b"%PDF-1.4 provisional")
+
+        assert resp.json()["status"] == "ingested", resp.json()
+        doc_id = resp.json()["document_id"]
+        assert enqueued and enqueued[0]["user_id"] == ids["admin"]
+        atom_owner, kb_owner, _ = await _owner_and_kb(db_session, doc_id)
+        assert atom_owner == kb_owner == ids["admin"]
+        # The provisional window: every admin already reaches it, nobody else.
+        await db_session.execute(text(
+            "INSERT INTO document_chunks (document_id, content, chunk_index, circle_tier) "
+            "VALUES (:d, 'x', 0, 0)"), {"d": doc_id})
+        await db_session.commit()
+        assert await _sees_doc(db_session, ids["admin2"], doc_id)
+        assert not await _sees_doc(db_session, ids["paula"], doc_id)
+
+        # The worker completes it, Schicht A stores the recipient, the hook re-homes.
+        doc = await db_session.get(Document, doc_id)
+        doc.status = "completed"
+        await db_session.commit()
+        await _fact(db_session, doc, "empfaenger", "Erika Musterfrau")
+        await da.addressee_post_document_ingest_hook(chunks=[], document_id=doc_id)
+        await db_session.rollback()
+        assert (await _owner_and_kb(db_session, doc_id))[:2] == (ids["erika"], ids["erika"])
+        assert await _sees_doc(db_session, ids["admin2"], doc_id)
+
+    async def _push(self, db_session, route, monkeypatch, payload: bytes):
+        from fastapi import FastAPI
+        from httpx import ASGITransport, AsyncClient
+        from slowapi.errors import RateLimitExceeded
+
+        from services import ingest_credentials as ic
+        from services.api_rate_limiter import limiter, rate_limit_exceeded_handler
+        from services.database import get_db
+
+        monkeypatch.setattr(ic.settings, "ingest_credentials_enabled", True, raising=False)
+        monkeypatch.setattr(route.settings, "folder_ingest_enabled", True, raising=False)
+        monkeypatch.setattr(route.settings, "folder_ingest_target_user", "", raising=False)
+        monkeypatch.setattr(route.settings, "folder_ingest_to_paperless", False, raising=False)
+        monkeypatch.setattr(route, "_worker_is_alive", AsyncMock(return_value=True))
+        app = FastAPI()
+        app.state.limiter = limiter
+        app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
+        app.include_router(route.router, prefix="/api/folder-ingest")
+
+        async def _db():
+            yield db_session
+
+        app.dependency_overrides[get_db] = _db
+        token = await ic.mint_credential(
+            db_session, client_id="scanner", label="Scanner", route=ic.ROUTE_FOLDER,
+        )
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as client:
+            return await client.post(
+                "/api/folder-ingest/document", headers={"Authorization": f"Bearer {token}"},
+                files={"file": ("scan.pdf", payload, "application/pdf")},
+                data={"metadata": json.dumps({"filename": "scan.pdf"})},
+            )
 
     async def test_folder_push_without_owner_creates_nothing(self, db_session, people, monkeypatch):
         from fastapi import FastAPI
@@ -589,6 +705,7 @@ class TestNoOwnerWithAuthOnIsRefused:
         monkeypatch.setattr(ic.settings, "ingest_credentials_enabled", True, raising=False)
         monkeypatch.setattr(route.settings, "folder_ingest_enabled", True, raising=False)
         monkeypatch.setattr(route.settings, "folder_ingest_target_user", "", raising=False)
+        monkeypatch.setattr(settings, "ingest_addressee_ownership_enabled", False)  # the rule is off
         monkeypatch.setattr(route, "_worker_is_alive", AsyncMock(return_value=True))
         app = FastAPI()
         app.state.limiter = limiter
@@ -616,6 +733,7 @@ class TestNoOwnerWithAuthOnIsRefused:
     async def test_mailbox_without_owner_is_refused(self, db_session, people, monkeypatch):
         import services.email_ingest as svc
 
+        monkeypatch.setattr(settings, "ingest_addressee_ownership_enabled", False)  # the rule is off
         monkeypatch.setattr(svc.settings, "email_ingest_mailboxes_json", json.dumps([
             {"id": "box-b", "owner": "", "tier": 0, "kb": "Eingang"},
         ]))

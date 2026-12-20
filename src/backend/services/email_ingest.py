@@ -214,6 +214,7 @@ async def ingest_email_document(
         owner_user_id=owner_user_id,
         default_tier=target.tier,
         file_to_paperless=file_to_paperless,
+        grant_admins=settings.ingest_addressee_ownership_enabled,  # #1850
     )
 
     # Record provenance + idempotency keyed by the CONTENT hash (matches

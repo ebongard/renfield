@@ -207,6 +207,7 @@ async def ingest_document(
     file_to_paperless: bool = False,
     force_ocr: bool = False,
     source: str | None = None,
+    grant_admins: bool = False,
 ) -> IngestResult:
     """Run the folder-ingest pipeline for one pushed file and return the
     4-state result (D9). See the module docstring for the contract.
@@ -228,6 +229,11 @@ async def ingest_document(
     connection across a multi-second external wait and exhausted the pool under a
     burst. When False (filing disabled), the document is left ``paperless_state``
     NULL and the reconciler ignores it.
+
+    ``grant_admins`` (#1850): the auto-ingest bridges pass it when the addressee
+    rule is on. A created / re-ingested document then gets the role-following
+    admin grant BEFORE it is enqueued, so while it waits for the rule under its
+    provisional owner every admin already reaches it, not one account alone.
     """
     # 1. Reject bad extension / empty / oversize up front (before touching
     # disk/DB).
@@ -382,6 +388,12 @@ async def ingest_document(
         # so the poll-first guard must not re-poll an old task for possibly-changed
         # content; it should upload once and store the new task_id.
         doc.paperless_task_id = None
+        await db.commit()
+
+    if grant_admins and doc.atom_id:
+        from services.document_addressee import grant_admin_permission
+
+        await grant_admin_permission(db, doc.atom_id)
         await db.commit()
 
     queue = DocumentTaskQueue(redis_client=get_redis())

@@ -587,6 +587,12 @@ data:
   # filesystem/email-ingest MCPs are unaffected. Enables minting per-client
   # credentials in the Integrations UI, and per-client sphere routing.
   INGEST_CREDENTIALS_ENABLED: "true"
+  # #1850: ein eingeliefertes Dokument (Ordner/Scanner, Postfach) gehört dem
+  # Adressaten; ohne Treffer dem Admin-Konto, jeder admin erreicht es immer.
+  # Zugang ohne Eigentümer → vorläufig das Admin-Konto (ohne den Schalter:
+  # `no_owner`). Design: docs/CIRCLES.md → "Addressee ownership".
+  # Rückweg: "false" (dann werden eigentümerlose Zugänge abgewiesen).
+  INGEST_ADDRESSEE_OWNERSHIP_ENABLED: "true"
   KG_CONFLATION_MONITOR_ENABLED: "true"
   KG_RECONCILER_ENABLED: "true"
   # Gemessen 2026-09-24: der Lauf um 17:25 gab candidates=35 + dropped_person_guard=65

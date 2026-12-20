@@ -165,13 +165,17 @@ the role descriptions in `config/agent_roles.yaml`.
   the deliberate "ownerless" configuration ONLY with auth off (`ingest_common.resolve_user_id`
   raises `UnknownOwnerError` only for a non-empty value). The scanner's token is a folder-ingest
   credential like any other; its button-recipient check answers `refused` for such a client.
-- **A credential WITHOUT an owner fails closed while auth is on (#1850, always on).** Empty
-  credential owner AND empty `FOLDER_INGEST_TARGET_USER` → `failed` / `no_owner`
-  (`ingest_common.resolve_ingest_owner` → `NoOwnerError`, a subclass of `UnknownOwnerError`):
-  an ownerless document is the admin account's by fallback and nobody else's. 🛑 Deploy
-  precondition: every folder-ingest credential (scanner included) has an owner, or
-  `FOLDER_INGEST_TARGET_USER` is set — otherwise every push lands in `failed/`.
-- **The addressee owns the document (#1850, `INGEST_ADDRESSEE_OWNERSHIP_ENABLED`, dark).** The
+- **A credential WITHOUT an owner while auth is on (#1850)** — empty credential owner AND empty
+  `FOLDER_INGEST_TARGET_USER` (`ingest_common.resolve_ingest_owner`):
+  - addressee rule ON: the PROVISIONAL owner is the admin account (lowest-id active user whose role
+    holds `admin` — whom the rule gives an unmatched document anyway); the bridge writes the
+    role-following admin grant at creation (`ingest_document(grant_admins=True)`), so every admin
+    reaches it before the hook re-homes it to the addressee. No admin account → `failed`/`no_owner`;
+  - addressee rule OFF: `failed` / `no_owner` (`NoOwnerError`, a subclass of `UnknownOwnerError`) —
+    never a silent admin fallback without the rule that grants every admin and re-homes.
+  An explicitly configured owner always wins as the provisional owner. Auth off: unchanged.
+  🛑 Household AND xidra set `INGEST_ADDRESSEE_OWNERSHIP_ENABLED=true` in their ConfigMaps — otherwise every push of a credential without an owner is refused `no_owner` (the household scanner's credential has none).
+- **The addressee owns the document (#1850, `INGEST_ADDRESSEE_OWNERSHIP_ENABLED`: code default off, on in every instance).** The
   credential owner is only PROVISIONAL. After Schicht A, `services/document_addressee.py`
   matches the recipient facts (`empf*`/`recipient*`/`adressat*`) against the people's first +
   last name, normalised and exact (case, punctuation, salutations folded; both name orders; a
@@ -413,7 +417,7 @@ file once the title is known.
 | Nothing ingests, push gets `503 feature_disabled` | `FOLDER_INGEST_ENABLED=false` | enable the flag + restart the backend |
 | Push gets `503 worker_unavailable` | document worker pod down | check the worker pod; it self-heals when back (the file stays in the inbox) |
 | File lands in `failed/` | bad extension / empty / oversize / malformed metadata | check `ALLOWED_EXTENSIONS` + `MAX_FILE_SIZE_MB`; inspect the file |
-| Every file lands in `failed/` with `detail: no_owner` | auth is on and neither the credential nor `FOLDER_INGEST_TARGET_USER` names an owner (#1850) | give the credential an owner (or set `FOLDER_INGEST_TARGET_USER`), then move the files from `failed/` back into the inbox |
+| Every file lands in `failed/` with `detail: no_owner` | auth is on, neither the credential nor `FOLDER_INGEST_TARGET_USER` names an owner, and the addressee rule is off (or no admin account exists) (#1850) | set `INGEST_ADDRESSEE_OWNERSHIP_ENABLED=true` (or give the credential an owner), then move the files from `failed/` back into the inbox |
 | Every file lands in `failed/` with `detail: unknown_owner` | the credential owner or `FOLDER_INGEST_TARGET_USER` names no user (typo, renamed/deleted user) | fix the owner, then move the files from `failed/` back into the inbox |
 | Document is in the KB but **not** in Paperless | a transient Paperless outage during the first ingest | the doc stays `paperless_state='pending'`; the reconciler re-enqueues it as a worker refile once its grace window has passed. Check `internal.ingest_status` for the filing breakdown |
 | Paperless `created` (Ausstellungsdatum) is the ingest date, not the document's | pre-fix: the extracted date was submitted on upload but never reapplied post-consume | fixed 2026-07 (submit + post-consume `deferred_patch` reapply); correct already-filed docs via the ADMIN Paperless audit flow (`/api/admin/paperless-audit`, it PATCHes `created`) |

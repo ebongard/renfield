@@ -267,7 +267,7 @@ GROUP BY a.atom_type;
 Owner decision 2026-12-20. A watch-folder / scanner / mailbox document (and its PDF-split children, scope =
 `obligation_bundles.AUTO_INGEST_SQL`) belongs to the person it is ADDRESSED to; the ingest credential's owner is
 only provisional. `services/document_addressee.py`, hook `post_document_ingest` right after Schicht A
-(`INGEST_ADDRESSEE_OWNERSHIP_ENABLED`, dark; registered only with `SCHICHT_A_EXTRACTION_ENABLED`):
+(`INGEST_ADDRESSEE_OWNERSHIP_ENABLED`: code default off, ON in every instance since #1850 — household `k8s/configmap.yaml`, xidra in `x-ren`; registered only with `SCHICHT_A_EXTRACTION_ENABLED`):
 
 - **Matching.** The recipient facts (`empf*` / `recipient*` / `adressat*`, `document_contact_points.RECIPIENT_KIND_PREFIXES`,
   in extraction order) against the active non-device users' `first_name` + `last_name`: NFKC, casefold,
@@ -294,10 +294,13 @@ only provisional. `services/document_addressee.py`, hook `post_document_ingest` 
 - **Idempotent, and a hand move wins.** `documents.addressee_owner_id` records the owner the rule gave. A re-run
   computes the same and writes nothing new; if the effective owner differs from it, somebody moved the document by
   hand — the owner stays, only the grants are kept in line.
-- **Fail closed, always on (security fix, not behind the flag).** With auth on, an ingest credential / mailbox
-  WITHOUT an owner is refused `failed` / `no_owner` (`ingest_common.resolve_ingest_owner` → `NoOwnerError`, a
-  subclass of #1832's `UnknownOwnerError`). An ownerless document would fall to the admin account
-  (`AtomOwnerResolverMixin`) and nobody else.
+- **A credential / mailbox WITHOUT an owner, auth on** (`ingest_common.resolve_ingest_owner`). Rule ON: the
+  admin account is the PROVISIONAL owner (whom the rule gives an unmatched document anyway), and the bridge writes
+  the admin permission grant at creation (`ingest_document(grant_admins=True)`) so the provisional window is never
+  one account alone; no admin account → `failed`/`no_owner`. Rule OFF: `failed`/`no_owner` (`NoOwnerError`, a
+  subclass of #1832's `UnknownOwnerError`) — the security fix: no silent admin fallback (`AtomOwnerResolverMixin`)
+  without the rule that grants every admin and re-homes. An explicit owner always wins. Auth off: unchanged.
+  🛑 Household AND xidra set `INGEST_ADDRESSEE_OWNERSHIP_ENABLED=true` in their ConfigMaps — otherwise every push of a credential without an owner is refused `no_owner` (the household scanner's credential has none).
 - **Existing documents:** `bin/backfill_document_addressee_ownership.py --dry-run` (counts only: documents per
   target user id, no-match, ambiguous, skipped) → owner approval → `--commit`. No `--revert`: the provisional owner
   is not recorded.

@@ -203,16 +203,33 @@ async def resolve_user_id(db: AsyncSession, target: str) -> int | None:
 
 
 async def resolve_ingest_owner(db: AsyncSession, target: str) -> int | None:
-    """The owner an ingest bridge files a delivery under (#1850).
+    """The (provisional) owner an ingest bridge files a delivery under (#1850).
 
-    :func:`resolve_user_id`, plus: with auth on, an EMPTY owner raises
-    :class:`NoOwnerError` -- never ownerless, which would mean the admin
-    account by fallback. With auth off (one trust domain) "" still means
-    ownerless, as before."""
+    :func:`resolve_user_id` -- an explicitly configured owner always wins --
+    plus, for an EMPTY owner while auth is on:
+
+    * addressee rule on (``INGEST_ADDRESSEE_OWNERSHIP_ENABLED``): the admin
+      account is the PROVISIONAL owner -- exactly whom the rule gives a
+      document without a matching addressee -- and the post-ingest hook then
+      decides. The bridge grants every admin at creation
+      (``grant_admins=True``), so the provisional window is not one account
+      alone. No admin account → :class:`NoOwnerError`.
+    * rule off: :class:`NoOwnerError`. Never a silent admin fallback without
+      the rule that grants every admin and re-homes to the addressee.
+
+    With auth off (one trust domain) "" still means ownerless, as before."""
     from utils.config import settings
 
     owner = await resolve_user_id(db, target)
-    if owner is None and settings.auth_enabled:
-        logger.error("ingest: credential has no owner while auth is on; refusing (fail closed)")
+    if owner is not None or not settings.auth_enabled:
+        return owner
+    if settings.ingest_addressee_ownership_enabled:
+        from services.document_addressee import admin_account_id
+
+        admin = await admin_account_id(db)
+        if admin is not None:
+            return int(admin)
+        logger.error("ingest: no owner configured and no admin account exists; refusing (fail closed)")
         raise NoOwnerError()
-    return owner
+    logger.error("ingest: credential has no owner while auth is on; refusing (fail closed)")
+    raise NoOwnerError()

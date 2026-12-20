@@ -47,7 +47,8 @@ a mailbox's filing tier.
    # The per-mailbox routing table (server-authoritative). One entry per mailbox:
    #   id    = the routing key the watcher sends (NOT a credential)
    #   owner = username/id the docs are owned by (empty → ownerless with auth
-   #           off; with auth on every attachment `failed`/`no_owner`, #1850;
+   #           off; with auth on the admin account provisionally when
+   #           INGEST_ADDRESSEE_OWNERSHIP_ENABLED=true, else `failed`/`no_owner`, #1850;
    #           a name that is no user → every attachment `failed`/`unknown_owner`)
    #   tier  = circle tier at create (0=self … 4=public)
    #   kb    = target knowledge base (auto-created)
@@ -182,7 +183,7 @@ See `docs/design/mcp-self-detection.md`.
 | Push gets `503 feature_disabled` | `EMAIL_INGEST_ENABLED=false` | enable the flag + restart the backend |
 | Push gets `503 worker_unavailable` | document worker pod down | check the worker; the email stays UNSEEN and is re-pushed when it recovers |
 | Email lands in `Fehler` | a real document failed / all attachments gate-rejected | check `ALLOWED_EXTENSIONS` + `MAX_FILE_SIZE_MB`; inspect the attachment |
-| Push answers `failed` / `no_owner` | auth is on and the mailbox's `owner` is empty (#1850: an ownerless document would be the admin's) | set the owner in `EMAIL_INGEST_MAILBOXES_JSON` + restart; mark the mails unread to re-push |
+| Push answers `failed` / `no_owner` | auth is on, the mailbox's `owner` is empty and the addressee rule is off, or no admin account exists (#1850) | set `INGEST_ADDRESSEE_OWNERSHIP_ENABLED=true` (or the owner in `EMAIL_INGEST_MAILBOXES_JSON`) + restart; mark the mails unread to re-push |
 | Push answers `failed` / `unknown_owner` | the mailbox's `owner` names no user (#1832: fail closed — nothing is filed, never under the admin) | fix the owner in `EMAIL_INGEST_MAILBOXES_JSON` + restart the backend; mark the mails unread to re-push |
 | `mailbox_id … unknown` → `failed` | the watcher's mailbox id isn't in `EMAIL_INGEST_MAILBOXES_JSON` | add the routing entry (id/owner/tier/kb) + restart the backend |
 | Watcher idle, mail not picked up | IMAP IDLE not firing / connection wedged | check the pod logs — `v0.1.1+` self-heals on disconnect (resets both connections + reconciles `UNSEEN`). To force recovery: `kubectl -n renfield rollout restart deploy/renfield-mcp-email-ingest` (reconciles `UNSEEN` on boot — so if you already opened the mail in a client, mark it **unread** first). `renfield-mcp-email-ingest-scan <id>` does a no-side-effect dry-run |

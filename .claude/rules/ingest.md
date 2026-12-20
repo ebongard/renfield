@@ -54,8 +54,10 @@ Long form: `docs/FOLDER_INGEST.md`, `docs/EMAIL_INGEST.md`.
   tier-reach branch keys on `kb.owner_id` (NULL → nobody). Pre-deploy SQL + consequences: `docs/CIRCLES.md`.
 
 - 🛑 A configured owner that is no user fails CLOSED (`UnknownOwnerError` → `failed`/`unknown_owner`, #1832); "" =
-  ownerless ONLY with auth off — with auth on `resolve_ingest_owner` raises `NoOwnerError` → `failed`/`no_owner`
-  (#1850, always on). Report `refused.detail`, never a hard-coded string.
+  ownerless ONLY with auth off. Auth on (`resolve_ingest_owner`, #1850): addressee rule on → the admin account is
+  the PROVISIONAL owner + admin grant at creation (`grant_admins=True`); rule off or no admin → `NoOwnerError` →
+  `failed`/`no_owner`. Never an admin fallback without the rule. Report `refused.detail`, never a hard-coded string.
+  `INGEST_ADDRESSEE_OWNERSHIP_ENABLED`: code default off, ON in BOTH instances' ConfigMaps since #1850.
 - The credential owner is PROVISIONAL with `INGEST_ADDRESSEE_OWNERSHIP_ENABLED` (#1850): after Schicht A,
   `services/document_addressee.py` gives the document to its addressee (exact first+last name), the admin account
   otherwise; every admin via `atom_permission_grants`. Owner changes only via `AtomService.rehome_document`. 🛑 Never

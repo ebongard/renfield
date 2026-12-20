@@ -304,15 +304,22 @@ async def _move_to_owner(db: AsyncSession, row: Any, owner: int) -> str | None:
     return None
 
 
+async def grant_admin_permission(db: AsyncSession, atom_id: str) -> None:
+    """Every admin reaches this document atom (and its facts), role-following
+    (no commit, idempotent). Written at ingest (provisional window) and by the
+    rule."""
+    await db.execute(text(
+        "INSERT INTO atom_permission_grants (atom_id, permission, granted_at) "
+        "VALUES (:a, :p, now() AT TIME ZONE 'utc') ON CONFLICT DO NOTHING"
+    ), {"a": atom_id, "p": ADMIN_PERMISSION})
+
+
 async def _sync_grants(db: AsyncSession, atom_id: str, outcome: AddresseeOutcome) -> None:
     """The admin grant, and the co-addressee grants in line with this run (no commit).
 
     A co-addressee grant no longer named is removed; a share-derived grant of
     the same person (``origin`` NULL) is never touched."""
-    await db.execute(text(
-        "INSERT INTO atom_permission_grants (atom_id, permission, granted_at) "
-        "VALUES (:a, :p, now() AT TIME ZONE 'utc') ON CONFLICT DO NOTHING"
-    ), {"a": atom_id, "p": ADMIN_PERMISSION})
+    await grant_admin_permission(db, atom_id)
     await db.execute(text(
         "DELETE FROM atom_explicit_grants WHERE atom_id = :a AND origin = :o "
         "AND NOT (granted_to_user_id = ANY(:keep))"
