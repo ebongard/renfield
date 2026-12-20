@@ -631,6 +631,15 @@ class Settings(BaseSettings):
     # bulk-ingest load, can queue further. A too-tight timeout silently DROPS the chunk
     # (→ unsearchable / parent-only docs), so favour reliability over failing fast.
     rag_embedding_timeout: float = 60.0
+    # Longest text sent to the embedding model in ONE request (#1825 review).
+    # Longer chunk texts are embedded in parts and the vectors pooled — nothing
+    # is dropped. The server's real context limit is not in our config (no
+    # num_ctx is sent with an embedding request), so this stays well below the
+    # smallest context an Ollama embedding model runs with (2048 tokens at a
+    # pessimistic ~2 chars/token for numbers and tables). Normal chunks
+    # (RAG_CHUNK_SIZE 512 MiniLM tokens ≈ 2 000 chars + a context prefix) are
+    # never split. A part the server still rejects as too long is halved.
+    rag_embed_max_chars: int = Field(default=4000, ge=500, le=100_000)
 
     # W5 — RAG eval LLM timeouts (previously hardcoded as 60 / 30 in rag_eval_service.py)
     rag_eval_answer_timeout: float = Field(default=60.0, ge=10.0, le=300.0)
@@ -1393,6 +1402,12 @@ class Settings(BaseSettings):
     # the chain for a few completed documents whose marker is still NULL (a
     # rollout or crash killed the chain). 0 disables the sweep.
     worker_post_ingest_sweep_interval_seconds: int = Field(default=600, ge=0)
+    # Visibility instead of giving up (#1825 review): a document still not
+    # completed after this many hours — queued in the worker's PEL, stuck in
+    # pending/processing, or completed with its post-ingest chain missing — is
+    # reported by the scheduled task `document_ingest_health` (ids only, via the
+    # failure-streak alert). Nothing is marked failed. 0 disables the check.
+    document_stuck_after_hours: int = Field(default=24, ge=0)
     # Transient-retry cap for the MEETING worker: a voice-server 5xx / unreachable
     # is left in the PEL for reclaim (a restart/model-load DOES recover). But an
     # unbounded transient loop — e.g. a CUDA-OOM that surfaces as a 500 the OOM

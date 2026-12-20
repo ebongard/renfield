@@ -2161,7 +2161,12 @@ OCR_VLM_GIBBERISH_GATE_ENABLED=false  # Schneller LM-Check (is_ocr_gibberish, In
 **Weitere RAG-Einstellungen:**
 
 ```bash
-RAG_EMBEDDING_TIMEOUT=60.0         # ein Embedding-Aufruf; großzügig, weil ein zu knapper Wert den Chunk still verwirft
+RAG_EMBEDDING_TIMEOUT=60.0         # ein Embedding-Aufruf; ein Timeout pausiert die Dokument-Warteschlange (seit #1825)
+RAG_EMBED_MAX_CHARS=4000           # längster Text je Embedding-Aufruf; längere Chunks werden in Teilen eingebettet und
+                                   # gemittelt (nichts geht verloren). Das Kontextlimit des Servers steht in keiner
+                                   # Konfiguration (es wird kein num_ctx mitgeschickt), darum weit unter 2048 Token bei
+                                   # ~2 Zeichen/Token; normale Chunks (512 Token ≈ 2 000 Zeichen + Präfix) bleiben ganz.
+                                   # Meldet der Server trotzdem „zu lang", wird der Teil halbiert.
 RAG_CONTEXTUAL_RETRIEVAL=true      # beim Ingest einen LLM-Kontextvorspann je Chunk erzeugen
 RAG_CONTEXTUAL_MODEL=              # leer => OLLAMA_CHAT_MODEL
 RAG_PARENT_CHILD_ENABLED=true      # kleine Chunks zum Finden, große als Kontext
@@ -2206,8 +2211,13 @@ LOW_COVERAGE_REINDEX_CAP=50        # Dokumente je Lauf (1–500)
 # Dokument-Worker (Redis-Stream)
 WORKER_RECLAIM_INTERVAL_SECONDS=120   # verwaiste, nicht bestätigte Einträge regelmäßig zurückholen
 WORKER_MAX_DELIVERIES=3               # danach Quarantäne (Dokument failed) statt Endlosschleife nach OOM
+                                      # (zählt nur Abstürze; vorübergehende Fehler haben KEINE Obergrenze — bei
+                                      # ausgefallenem Embedding pausiert der Worker und prüft mit Backoff 30 s–15 min)
 POST_INGEST_MAX_CONCURRENT=2          # gleichzeitige Post-Ingest-Ketten (KG, Schicht A, Paperless) je Prozess, 1–16
 WORKER_POST_INGEST_SWEEP_INTERVAL_SECONDS=600  # Nachholen verlorener Post-Ingest-Ketten (2 Dokumente je Lauf); 0 = aus
+DOCUMENT_STUCK_AFTER_HOURS=24         # Aufgabe document_ingest_health meldet Dokumente, die danach nicht fertig sind
+                                      # (Warteschlange, pending, fehlende Nachverarbeitung) — nur IDs, per
+                                      # Fehlerserien-Alarm; nichts wird auf failed gesetzt. 0 = aus
 ```
 
 **Hybrid Search:**

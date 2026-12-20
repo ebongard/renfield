@@ -594,6 +594,17 @@ async def _vector_index_threshold_handler(app: FastAPI, params: dict) -> str | N
     return await check_vector_index_thresholds()
 
 
+async def _document_ingest_health_handler(app: FastAPI, params: dict) -> str | None:
+    # Gate: DOCUMENT_STUCK_AFTER_HOURS (0 = off), re-asserted inside the check.
+    # Read-only. RAISES when a document is not done after that many hours, so
+    # the failure-streak alert reports it (ids only). The worker never gives
+    # up on a document any more — this is the visibility instead (#1825
+    # review). See services/ingest_health.py.
+    from services.ingest_health import check_document_ingest_health
+
+    return await check_document_ingest_health()
+
+
 # ---------------------------------------------------------------------------
 # Registration + seeds
 # ---------------------------------------------------------------------------
@@ -602,6 +613,7 @@ def register_builtin_handlers() -> None:
     """Register every built-in handler. Idempotent — called once at lifespan."""
     register_handler("satellite_fleet_watchdog", _satellite_fleet_watchdog_handler)
     register_handler("vector_index_threshold", _vector_index_threshold_handler)
+    register_handler("document_ingest_health", _document_ingest_health_handler)
     register_handler("paperless_dedupe", _paperless_dedupe_handler)
     register_handler("paperless_index_health", _paperless_index_health_handler)
     register_handler("federation_audit_cleanup", _federation_audit_cleanup_handler)
@@ -743,6 +755,9 @@ def builtin_task_seeds() -> list[TaskSeed]:
         # Daily, because the observed tables grow slowly and the task is
         # normally silent (it only reports when the planner switches over).
         TaskSeed(name="Vektorindex-Schwelle prüfen", handler_key="vector_index_threshold", interval_seconds=86400, run_at_boot=True, enabled=True),
+        # Hourly; not at boot (a rollout's own restart must not count). Raises
+        # for documents still not done after DOCUMENT_STUCK_AFTER_HOURS.
+        TaskSeed(name="Dokument-Ingest prüfen", handler_key="document_ingest_health", interval_seconds=3600, run_at_boot=False, enabled=True),
         # Hourly, not daily: a dead room should show up within hours, not
         # days (one room was gone for 30 days without anyone saying so).
         # `run_at_boot=False`: right after startup the registry is empty, so

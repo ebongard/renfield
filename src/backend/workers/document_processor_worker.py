@@ -68,7 +68,12 @@ from services.document_processing_history import (
     ProcessingStatus,
 )
 from services.progress import DocumentProgress
-from services.rag_service import RAGService, settle_failed_reindex
+from services.rag_service import (
+    EmbeddingFailedError,
+    RAGService,
+    probe_embedding_endpoint,
+    settle_failed_reindex,
+)
 from services.task_queue import (
     _REDIS_SOCKET_TIMEOUT_S,
     DocumentTaskQueue,
@@ -91,6 +96,69 @@ POST_INGEST_DRAIN_TIMEOUT_S = 60
 # waiting for the semaphore in ANOTHER process must not be run twice).
 POST_INGEST_SWEEP_BATCH = 2
 POST_INGEST_SWEEP_MIN_AGE_S = 1800
+# A document whose catch-up RAISES this many times is left out of the sweep for
+# the rest of this process's life (see _sweep_failures).
+POST_INGEST_SWEEP_MAX_FAILURES = 3
+
+#: Catch-up failures per document id, IN-PROCESS on purpose (#1827 review).
+#: A document whose re-run keeps raising would otherwise stay NULL at the head
+#: of the sweep query and starve everything behind it. Excluded here rather
+#: than marked done in the database: the failure may be passing, and a marker
+#: would claim a chain ran that never did — permanently, and silently. The
+#: document stays visible instead: completed with a NULL marker, it is reported
+#: by the `document_ingest_health` task after DOCUMENT_STUCK_AFTER_HOURS. A new
+#: worker (the deploy that fixes the cause) tries it again, at most 3 times.
+_sweep_failures: dict[int, int] = {}
+
+# Embedding circuit breaker (#1825 review): first probe after this many
+# seconds, doubling up to the cap.
+BREAKER_INITIAL_BACKOFF_S = 30.0
+BREAKER_MAX_BACKOFF_S = 900.0
+
+
+class _EmbeddingBreaker:
+    """Pause consumption while the embedding endpoint is down.
+
+    A retryable embedding failure used to leave the entry in the PEL and the
+    loop went on: every reclaim re-ran the whole OCR only to fail at the
+    embedding again — for hours when the shared model server is saturated.
+    Now the worker stops taking entries, probes the endpoint with exponential
+    backoff, and resumes by itself; no document is failed and no OCR is
+    repeated during the outage. Only the state changes are logged.
+    """
+
+    def __init__(self) -> None:
+        self.paused = False
+        self.backoff = BREAKER_INITIAL_BACKOFF_S
+
+    def trip(self, doc_id) -> None:
+        if not self.paused:
+            self.paused = True
+            self.backoff = BREAKER_INITIAL_BACKOFF_S
+            logger.warning(
+                f"embedding endpoint unavailable (doc {doc_id}) — pausing the document "
+                f"queue, probing with backoff {BREAKER_INITIAL_BACKOFF_S:.0f}s.."
+                f"{BREAKER_MAX_BACKOFF_S:.0f}s"
+            )
+
+    async def wait_until_healthy(self, stop_event: asyncio.Event) -> bool:
+        """Block until a probe succeeds (True) or shutdown is requested (False)."""
+        while self.paused:
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=self.backoff)
+                return False
+            except TimeoutError:
+                pass
+            if await probe_embedding_endpoint():
+                self.paused = False
+                self.backoff = BREAKER_INITIAL_BACKOFF_S
+                logger.info("embedding endpoint answers again — resuming the document queue")
+                return True
+            self.backoff = min(self.backoff * 2, BREAKER_MAX_BACKOFF_S)
+        return True
+
+
+_breaker = _EmbeddingBreaker()
 
 
 def _pod_name() -> str:
@@ -128,8 +196,33 @@ _TRANSIENT_EXC: tuple[type[BaseException], ...] = (
 )
 
 
+def _is_embedding_outage(exc: BaseException) -> bool:
+    """A retryable failure OF THE EMBEDDING ENDPOINT — what trips the breaker
+    (a DB or Redis blip does not: probing the embedder would not tell)."""
+    return isinstance(exc, EmbeddingFailedError) and _is_transient_error(exc)
+
+
+async def _mark_document_requeued(doc_id) -> None:
+    """A retryable failure left the entry in the PEL: show the document as
+    queued again ('pending'), not 'failed' — it will be processed (#1825
+    review: an outage fails no document). Only flips a row the pipeline just
+    marked 'failed'; a settled reindex ('completed', old chunks) is left alone."""
+    try:
+        async with AsyncSessionLocal() as db:
+            await db.execute(
+                text("UPDATE documents SET status = 'pending' WHERE id = :id AND status = 'failed'"),
+                {"id": doc_id},
+            )
+            await db.commit()
+    except Exception as e:
+        logger.debug(f"could not requeue doc {doc_id}: {error_text_without_content(e)}")
+
+
 def _is_transient_error(exc: BaseException) -> bool:
     """True for infra blips that warrant a PEL retry (see _TRANSIENT_EXC)."""
+    if isinstance(exc, EmbeddingFailedError) and exc.__cause__ is not None:
+        # The ingest wraps the first failed chunk embedding; its cause decides.
+        return _is_transient_error(exc.__cause__)
     if isinstance(exc, _TRANSIENT_EXC):
         return True
     # A reachable-but-degraded Ollama raises ollama.ResponseError: a 5xx (503
@@ -196,7 +289,13 @@ async def _post_ingest_catchup() -> int:
     if len(in_flight) >= settings.post_ingest_max_concurrent:
         return 0
     cutoff = datetime.now(UTC).replace(tzinfo=None) - timedelta(seconds=POST_INGEST_SWEEP_MIN_AGE_S)
-    started = 0
+    skip = in_flight | {
+        doc_id for doc_id, n in _sweep_failures.items() if n >= POST_INGEST_SWEEP_MAX_FAILURES
+    }
+    # Short session for the ids only: it is CLOSED before any re-parse, which
+    # takes minutes — an idle-in-transaction session blocks DDL and every
+    # CONCURRENTLY (#1827 review). Each document then gets its own session,
+    # and rerun_post_ingest commits before it parses.
     async with AsyncSessionLocal() as db:
         query = (
             select(Document.id)
@@ -208,20 +307,26 @@ async def _post_ingest_catchup() -> int:
             .order_by(Document.processed_at, Document.id)
             .limit(POST_INGEST_SWEEP_BATCH)
         )
-        if in_flight:
-            query = query.where(Document.id.notin_(in_flight))
+        if skip:
+            query = query.where(Document.id.notin_(skip))
         doc_ids = list((await db.execute(query)).scalars().all())
-        rag = RAGService(db)
-        for doc_id in doc_ids:
-            try:
-                if await rag.rerun_post_ingest(doc_id):
+    started = 0
+    for doc_id in doc_ids:
+        try:
+            async with AsyncSessionLocal() as db:
+                if await RAGService(db).rerun_post_ingest(doc_id):
                     started += 1
-            except Exception as e:
-                await db.rollback()
-                logger.warning(
-                    f"post-ingest catch-up for doc {doc_id} failed: "
-                    f"{type(e).__name__}: {error_text_without_content(e)}"
-                )
+            _sweep_failures.pop(doc_id, None)
+        except Exception as e:
+            failures = _sweep_failures.get(doc_id, 0) + 1
+            _sweep_failures[doc_id] = failures
+            given_up = failures >= POST_INGEST_SWEEP_MAX_FAILURES
+            logger.warning(
+                f"post-ingest catch-up for doc {doc_id} failed ({failures}/"
+                f"{POST_INGEST_SWEEP_MAX_FAILURES}): {type(e).__name__}: "
+                f"{error_text_without_content(e)}"
+                + (" — left out of the sweep until the worker restarts" if given_up else "")
+            )
     if doc_ids:
         logger.info(f"post-ingest catch-up: {started} of {len(doc_ids)} document(s) re-run")
     return started
@@ -542,6 +647,9 @@ async def _process_entry(
                 f"task {entry.entry_id} for doc {doc_id}: transient "
                 f"{type(e).__name__} — leaving in PEL for reclaim"
             )
+            await _mark_document_requeued(doc_id)
+            if _is_embedding_outage(e):
+                _breaker.trip(doc_id)
         else:
             # Terminal/poison doc: mark failed + ACK so it stops piling up in the
             # PEL and re-failing every restart. D2 REINGEST / manual reindex can
@@ -615,6 +723,8 @@ async def main() -> None:
             "processing them before reading new tasks"
         )
         for entry in reclaimed:
+            if _breaker.paused:
+                break  # the rest stays in the PEL until the endpoint is back
             await _process_entry(redis, queue, entry)
 
     loop = asyncio.get_running_loop()
@@ -643,10 +753,25 @@ async def main() -> None:
     last_sweep = time.monotonic()
     try:
         while not stop_event.is_set():
+            if _breaker.paused:
+                # Embedding endpoint down: take nothing, probe with backoff.
+                if await _breaker.wait_until_healthy(stop_event):
+                    # Back: re-take the entries left in the PEL right away,
+                    # not after the 10-minute reclaim idle time.
+                    try:
+                        for stale in await queue.reclaim_stale(min_idle_ms=0):
+                            if _breaker.paused:
+                                break
+                            await _process_entry(redis, queue, stale)
+                    except Exception as e:
+                        logger.warning(f"reclaim after resume failed: {error_text_without_content(e)}")
+                continue
             if reclaim_interval > 0 and time.monotonic() - last_reclaim >= reclaim_interval:
                 last_reclaim = time.monotonic()
                 try:
                     for stale in await queue.reclaim_stale():
+                        if _breaker.paused:
+                            break
                         await _process_entry(redis, queue, stale)
                 except Exception as e:
                     logger.warning(f"periodic reclaim failed: {error_text_without_content(e)}")

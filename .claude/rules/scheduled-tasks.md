@@ -113,6 +113,9 @@ Getrennte bleiben drin, solange eingebucht.
 Gesundheitsproben, Aufgaben eine Fehlerserien-Erkennung, die Satelliten nichts.
 
 ## Other self-gating built-ins
+- `document_ingest_health` (hourly, not at boot; `DOCUMENT_STUCK_AFTER_HOURS`, 0 = off): RAISES with ids for
+  documents not done after N h (stream PEL/backlog, stuck pending, chain marker NULL). The worker never gives up
+  on a document; this is the visibility instead. Rule: `ingest-pipeline.md`.
 - Paperless dedupe: gates on `PAPERLESS_DEDUPE_RECONCILER_ENABLED`, calls `mcp.paperless.dedupe_documents` (MCP
   ≥1.12.0) — the logic lives in the MCP; `internal.paperless_dedupe` calls the same tool. No fork.
 - `low_coverage_reindex` (`LOW_COVERAGE_REINDEX_ENABLED`, dark): re-enqueues with `force_ocr=False`; a doc already

@@ -43,7 +43,7 @@ from models.database import (
     DocumentProcessingHistory,
 )
 from services import post_ingest_chain
-from services.rag_service import RAGService
+from services.rag_service import EmbeddingFailedError, RAGService
 from utils.config import settings
 
 pytestmark = [pytest.mark.database, pytest.mark.postgres]
@@ -95,6 +95,13 @@ async def _status(db, doc_id: int) -> str:
     return (await db.execute(select(Document.status).where(Document.id == doc_id))).scalar_one()
 
 
+@pytest.fixture(autouse=True)
+def _fresh_worker_state(monkeypatch):
+    """The breaker and the sweep's failure map are process-wide."""
+    monkeypatch.setattr(worker, "_breaker", worker._EmbeddingBreaker())
+    monkeypatch.setattr(worker, "_sweep_failures", {})
+
+
 @pytest.fixture
 def no_chain(monkeypatch):
     """Record chain starts instead of running the hooks."""
@@ -132,8 +139,9 @@ async def test_a_failed_embedding_fails_the_document(
     chunks = [_chunk(0, "erster Absatz mit Text"), _chunk(1, "BOOM zweiter Absatz"), _chunk(2, "dritter Absatz")]
     rag = _rag(db_session, _result(chunks, "feld"), embed=fail_on(TimeoutError()))
 
-    with pytest.raises(TimeoutError):
+    with pytest.raises(EmbeddingFailedError) as raised:
         await rag.process_existing_document(doc.id)
+    assert isinstance(raised.value.__cause__, TimeoutError)
 
     assert await _status(db_session, doc.id) == DOC_STATUS_FAILED
     # Nothing of the run is committed — not even the parents flushed early.
@@ -163,7 +171,7 @@ async def test_the_worker_retries_an_embedding_timeout_and_a_later_success_compl
         return _VEC
 
     rag = _rag(db_session, _result(chunks, "feld"), embed=_flaky)
-    with pytest.raises(TimeoutError):
+    with pytest.raises(EmbeddingFailedError):
         await rag.process_existing_document(doc.id)
     from services.document_processing_history import DocumentProcessingHistoryService
     assert await DocumentProcessingHistoryService(db_session).initial_ingest_status(doc.id) == "failed"
@@ -436,7 +444,7 @@ async def test_a_failed_reindex_keeps_the_old_chunks(
     rag = _rag(db_session, _result([_chunk(0, "neu"), _chunk(1, "BOOM neu")], "neu"),
                embed=fail_on(RuntimeError("embedding host said no")))
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(EmbeddingFailedError):
         await rag.reindex_document(doc.id)
 
     assert await _chunk_ids(db_session, doc.id) == old
@@ -835,3 +843,424 @@ async def test_the_worker_loop_runs_the_sweep_and_survives_its_errors(monkeypatc
     with pytest.raises(_Stop):
         await worker.main()
     assert len(sweeps) == 2
+
+
+# ---------------------------------------------------------------------------
+# PR review (#1846): circuit breaker, oversized chunks, visibility, sweep
+# starvation, no transaction across a re-parse
+# ---------------------------------------------------------------------------
+
+class _FakeRedis:
+    async def get(self, *_a):
+        return None
+
+    async def set(self, *_a, **_kw):
+        return True
+
+    async def delete(self, *_a):
+        return 1
+
+    async def incr(self, *_a):
+        return 1
+
+    async def expire(self, *_a):
+        return True
+
+
+class _AckQueue:
+    def __init__(self):
+        self.acked: list[str] = []
+
+    async def ack(self, entry_id):
+        self.acked.append(entry_id)
+
+
+async def test_an_embedding_outage_pauses_the_queue_and_fails_no_document(
+    db_session, own_session_to_test_db, no_chain, monkeypatch,
+):
+    import types
+
+    monkeypatch.setattr(settings, "rag_parent_child_enabled", False)
+    doc = await _doc(db_session)
+
+    async def _down(self, text_):
+        raise TimeoutError()
+
+    monkeypatch.setattr(RAGService, "get_embedding", _down)
+    monkeypatch.setattr(RAGService, "_contextualize_chunks", lambda self, c, s: _identity(c))
+    monkeypatch.setattr(
+        "services.document_processor.DocumentProcessor.process_document",
+        lambda self, path, force_ocr=False: _identity(_result([_chunk(0, "ein Absatz")], "Feld")),
+    )
+    q = _AckQueue()
+    entry = types.SimpleNamespace(entry_id="5-0", params={"document_id": doc.id}, delivery_count=1)
+    await worker._process_entry(_FakeRedis(), q, entry)
+
+    assert q.acked == []  # stays in the PEL
+    assert worker._breaker.paused is True
+    assert await _status(db_session, doc.id) == "pending"  # queued again, not failed
+
+
+async def _identity(value):
+    return value
+
+
+async def test_a_db_blip_does_not_trip_the_embedding_breaker():
+    from sqlalchemy.exc import OperationalError
+
+    assert worker._is_embedding_outage(EmbeddingFailedError("x").with_traceback(None)) is False
+    wrapped = EmbeddingFailedError("x")
+    wrapped.__cause__ = TimeoutError()
+    assert worker._is_embedding_outage(wrapped) is True
+    terminal = EmbeddingFailedError("x")
+    terminal.__cause__ = ValueError("bad request")
+    assert worker._is_transient_error(terminal) is False
+    assert worker._is_embedding_outage(OperationalError("s", {}, Exception("down"))) is False
+
+
+async def test_the_breaker_probes_with_backoff_and_logs_only_state_changes(monkeypatch):
+    monkeypatch.setattr(worker, "BREAKER_INITIAL_BACKOFF_S", 0.01)
+    monkeypatch.setattr(worker, "BREAKER_MAX_BACKOFF_S", 0.04)
+    answers = iter([False, False, False, True])
+    probes: list[float] = []
+    breaker = worker._EmbeddingBreaker()
+
+    async def _probe():
+        probes.append(breaker.backoff)
+        return next(answers)
+
+    monkeypatch.setattr(worker, "probe_embedding_endpoint", _probe)
+    lines: list[str] = []
+    sink = logger.add(lambda m: lines.append(str(m)), level="DEBUG")
+    try:
+        breaker.trip(1)
+        breaker.trip(2)  # already paused: no second log line
+        assert await breaker.wait_until_healthy(asyncio.Event()) is True
+    finally:
+        logger.remove(sink)
+    assert probes == [0.01, 0.02, 0.04, 0.04]  # doubling, capped
+    assert breaker.paused is False and breaker.backoff == 0.01
+    state_lines = [ln for ln in lines if "embedding endpoint" in ln]
+    assert len(state_lines) == 2, state_lines  # paused + resumed, no probe chatter
+
+
+async def test_the_breaker_gives_way_to_shutdown(monkeypatch):
+    breaker = worker._EmbeddingBreaker()
+    breaker.trip(1)
+    stop = asyncio.Event()
+    stop.set()
+    assert await breaker.wait_until_healthy(stop) is False
+    assert breaker.paused is True
+
+
+async def test_the_paused_worker_reads_nothing_and_retakes_the_pel_on_resume(monkeypatch):
+    monkeypatch.setattr("services.document_ingest_hooks.register_document_ingest_hooks", lambda: None)
+    monkeypatch.setattr(settings, "worker_reclaim_interval_seconds", 0)
+    monkeypatch.setattr(settings, "worker_post_ingest_sweep_interval_seconds", 0)
+    monkeypatch.setattr(worker, "BREAKER_INITIAL_BACKOFF_S", 0.01)
+    worker._breaker.trip(1)
+    worker._breaker.backoff = 0.01
+    monkeypatch.setattr(worker, "probe_embedding_endpoint", AsyncMock(return_value=True))
+    events: list[str] = []
+
+    class _Stop(Exception):
+        pass
+
+    class _Redis:
+        async def set(self, *a, **kw):
+            return True
+
+        async def delete(self, *a):
+            return 1
+
+        async def aclose(self):
+            return None
+
+    class _Queue:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def ensure_group(self):
+            return None
+
+        async def reclaim_stale(self, min_idle_ms=None):
+            events.append(f"reclaim:{min_idle_ms}")
+            return []
+
+        async def read_one(self, block_ms=0):
+            events.append("read")
+            raise _Stop()
+
+        async def close(self):
+            return None
+
+    monkeypatch.setattr(worker.aioredis, "from_url", lambda *a, **kw: _Redis())
+    monkeypatch.setattr(worker, "DocumentTaskQueue", _Queue)
+    with pytest.raises(_Stop):
+        await worker.main()
+    # startup reclaim, then (paused) no read until the probe succeeded and the
+    # PEL was re-taken at once.
+    assert events == ["reclaim:None", "reclaim:0", "read"]
+
+
+async def test_probe_embedding_endpoint(monkeypatch):
+    import services.rag_service as rs
+
+    class _Ok:
+        async def embeddings(self, **kw):
+            return types_ns(embedding=[0.1])
+
+    class _Down:
+        async def embeddings(self, **kw):
+            raise ConnectionError("down")
+
+    monkeypatch.setattr(rs, "get_embed_client", lambda: _Ok())
+    assert await rs.probe_embedding_endpoint() is True
+    monkeypatch.setattr(rs, "get_embed_client", lambda: _Down())
+    assert await rs.probe_embedding_endpoint() is False
+
+
+def types_ns(**kw):
+    import types
+
+    return types.SimpleNamespace(**kw)
+
+
+class _ContextLimitedEmbedder:
+    """Rejects input over ``limit`` chars the way Ollama does."""
+
+    def __init__(self, limit: int):
+        self.limit = limit
+        self.sizes: list[int] = []
+        self.accepted: list[int] = []
+
+    async def __call__(self, text_: str):
+        self.sizes.append(len(text_))
+        if len(text_) > self.limit:
+            raise RuntimeError("input length exceeds the context length (status code: 500)")
+        self.accepted.append(len(text_))
+        return _VEC
+
+
+async def test_an_oversized_chunk_is_embedded_in_parts_and_kept_whole(
+    db_session, own_session_to_test_db, no_chain, monkeypatch,
+):
+    monkeypatch.setattr(settings, "rag_parent_child_enabled", False)
+    monkeypatch.setattr(settings, "rag_embed_max_chars", 4000)
+    doc = await _doc(db_session)
+    big = " ".join(f"Zeile{i} Betrag {i},00 EUR" for i in range(600))  # ~14k chars
+    embedder = _ContextLimitedEmbedder(limit=4000)
+    rag = _rag(db_session, _result([_chunk(0, big, "table")], big), embed=embedder)
+
+    await rag.process_existing_document(doc.id)
+
+    assert await _status(db_session, doc.id) == DOC_STATUS_COMPLETED
+    stored = (await db_session.execute(
+        select(DocumentChunk.content).where(DocumentChunk.document_id == doc.id)
+    )).scalars().all()
+    assert stored == [big]  # nothing dropped
+    assert len(embedder.sizes) >= 4 and max(embedder.sizes) <= 4000
+
+
+async def test_a_part_the_server_still_rejects_is_halved(db_session, own_session_to_test_db, monkeypatch):
+    monkeypatch.setattr(settings, "rag_embed_max_chars", 100_000)
+    rag = RAGService(db_session)
+    embedder = _ContextLimitedEmbedder(limit=1500)
+    rag.get_embedding = embedder
+    vec = await rag.embed_chunk_text("wort " * 1200)  # 6000 chars
+    assert len(vec) == EMBEDDING_DIMENSION
+    assert embedder.sizes[0] == 6000  # tried whole first, then halved
+    assert max(embedder.accepted) <= 1500
+    assert sum(embedder.accepted) >= 5990  # every part embedded (cut whitespace aside)
+
+    async def _other(text_):
+        raise RuntimeError("model not found")
+
+    rag.get_embedding = _other
+    with pytest.raises(RuntimeError, match="model not found"):
+        await rag.embed_chunk_text("wort " * 1200)
+
+
+def test_split_for_embedding_loses_nothing():
+    from services.rag_service import mean_embedding, split_for_embedding
+
+    text_ = ("Absatz eins mit Worten.\n" * 300) + "X" * 5000
+    parts = split_for_embedding(text_, 1000)
+    assert all(len(p) <= 1000 for p in parts)
+    assert "".join(parts).replace(" ", "").replace("\n", "") == text_.replace(" ", "").replace("\n", "")
+    assert split_for_embedding("kurz", 1000) == ["kurz"]
+    pooled = mean_embedding([[1.0, 0.0], [0.0, 1.0]])
+    assert abs(sum(x * x for x in pooled) - 1.0) < 1e-9
+    assert mean_embedding([[0.0, 0.0], [0.0, 0.0]]) == [0.0, 0.0]
+
+
+class _StreamRedis:
+    """xinfo/xpending/xrange over a fixed set of stream entries."""
+
+    def __init__(self, entries: dict[str, int], pending: list[str], last_delivered: str):
+        self.entries = entries
+        self.pending = pending
+        self.last_delivered = last_delivered
+
+    async def xinfo_groups(self, stream):
+        return [{"name": "docworker", "last-delivered-id": self.last_delivered}]
+
+    async def xpending_range(self, stream, group, min, max, count):
+        return [{"message_id": e} for e in self.pending if int(e.split("-")[0]) <= int(max)]
+
+    async def xrange(self, stream, min, max):
+        import json as _json
+
+        def _ms(eid):
+            return int(eid.split("-")[0])
+
+        lo_excl = min.startswith("(")
+        lo = min.lstrip("(")
+        out = []
+        for eid, doc_id in sorted(self.entries.items(), key=lambda kv: _ms(kv[0])):
+            if lo_excl and _ms(eid) <= _ms(lo):
+                continue
+            if not lo_excl and lo not in ("-",) and _ms(eid) < _ms(lo):
+                continue
+            if _ms(eid) > (_ms(max) if "-" in max else int(max)):
+                continue
+            out.append((eid, {"payload": _json.dumps({"document_id": doc_id})}))
+        return out
+
+
+async def test_unfinished_documents_are_reported_by_id_and_never_failed(
+    db_session, own_session_to_test_db, monkeypatch,
+):
+    import time as _time
+
+    from services import ingest_health
+    from services.scheduled_tasks import builtins
+
+    old = _now() - timedelta(hours=30)
+    stuck = await _doc(db_session, status="pending", created_at=old)
+    chainless = await _doc(db_session, status=DOC_STATUS_COMPLETED, processed_at=old, created_at=old)
+    fine = await _doc(db_session, status=DOC_STATUS_COMPLETED, processed_at=old, created_at=old,
+                      post_ingest_completed_at=old)
+    young = await _doc(db_session, status="pending")
+    queued = await _doc(db_session, status="pending", processed_at=old, created_at=old)  # a reindex in the PEL
+    backlog = await _doc(db_session, status="pending", processed_at=old, created_at=old)
+    old_ms = int((_time.time() - 30 * 3600) * 1000)
+    redis = _StreamRedis(
+        entries={f"{old_ms}-0": queued.id, f"{old_ms + 1}-0": backlog.id, f"{old_ms - 5}-0": fine.id},
+        pending=[f"{old_ms}-0"],
+        last_delivered=f"{old_ms}-0",
+    )
+    monkeypatch.setattr("services.redis_client.get_redis", lambda: redis)
+    monkeypatch.setattr(settings, "document_stuck_after_hours", 24)
+
+    with pytest.raises(RuntimeError) as raised:
+        await builtins._document_ingest_health_handler(None, {})
+    msg = str(raised.value)
+    for d in (stuck, chainless, queued, backlog):
+        assert str(d.id) in msg
+    assert "t.pdf" not in msg
+    found = await ingest_health.find_unfinished_documents(24, redis=redis)
+    assert found == {"queued": sorted([queued.id, backlog.id]), "stuck": [stuck.id], "chain_missing": [chainless.id]}
+    assert young.id not in [i for ids in found.values() for i in ids]
+    for d in (stuck, queued, backlog):
+        assert await _status(db_session, d.id) == "pending"  # reported, not failed
+
+    monkeypatch.setattr(settings, "document_stuck_after_hours", 0)
+    assert (await ingest_health.check_document_ingest_health()).startswith("skipped")
+
+
+async def test_the_health_check_is_quiet_without_a_stream_or_findings(
+    db_session, own_session_to_test_db, monkeypatch,
+):
+    from redis.exceptions import ResponseError
+
+    from services import ingest_health
+
+    class _NoStream:
+        async def xinfo_groups(self, stream):
+            raise ResponseError("no such key")
+
+    class _NoGroup:
+        async def xinfo_groups(self, stream):
+            return [{"name": "other"}]
+
+    assert await ingest_health.queued_document_ids(_NoStream(), 10**13) == set()
+    assert await ingest_health.queued_document_ids(_NoGroup(), 10**13) == set()
+    monkeypatch.setattr("services.redis_client.get_redis", lambda: _NoStream())
+    monkeypatch.setattr(settings, "document_stuck_after_hours", 24)
+    assert "fertig" in await ingest_health.check_document_ingest_health()
+    many = {f"{i}-0": i for i in range(1, 30)}
+    text_ = ingest_health._describe({"queued": list(many.values()), "stuck": [], "chain_missing": []}, 24)
+    assert "+9" in text_
+
+
+async def test_a_document_whose_rerun_keeps_failing_is_excluded_and_stays_visible(
+    db_session, own_session_to_test_db, monkeypatch,
+):
+    from services import ingest_health
+
+    monkeypatch.setattr(settings, "post_ingest_max_concurrent", 4)
+    long_ago = _now() - timedelta(hours=30)
+    bad1 = await _doc(db_session, status=DOC_STATUS_COMPLETED, processed_at=long_ago)
+    bad2 = await _doc(db_session, status=DOC_STATUS_COMPLETED, processed_at=long_ago + timedelta(seconds=1))
+    good = await _doc(db_session, status=DOC_STATUS_COMPLETED, processed_at=long_ago + timedelta(seconds=2))
+    seen: list[int] = []
+
+    async def _rerun(self, doc_id):
+        seen.append(doc_id)
+        if doc_id in (bad1.id, bad2.id):
+            raise RuntimeError("parse exploded")
+        return True
+
+    monkeypatch.setattr(RAGService, "rerun_post_ingest", _rerun)
+    for _ in range(4):
+        await worker._post_ingest_catchup()
+
+    assert seen.count(bad1.id) == 3 and seen.count(bad2.id) == 3
+    assert good.id in seen  # no longer starved behind the two
+    for d in (bad1, bad2):
+        await db_session.refresh(d)
+        assert d.post_ingest_completed_at is None  # never marked done silently
+    found = await ingest_health.find_unfinished_documents(24)
+    assert bad1.id in found["chain_missing"] and bad2.id in found["chain_missing"]
+
+
+async def test_no_transaction_is_held_across_the_reparse(
+    db_session, own_session_to_test_db, async_engine, monkeypatch,
+):
+    long_ago = _now() - timedelta(hours=2)
+    doc = await _doc(db_session, status=DOC_STATUS_COMPLETED, processed_at=long_ago)
+    await db_session.rollback()  # the test's own session must not count
+    idle_in_tx: list[int] = []
+
+    async def _parse(self, path, force_ocr=False):
+        async with async_engine.connect() as probe:
+            n = (await probe.execute(text(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                "AND pid <> pg_backend_pid() AND state LIKE 'idle in transaction%'"
+            ))).scalar()
+        idle_in_tx.append(n)
+        return _result([], "Feldtext " * 20)
+
+    monkeypatch.setattr("services.document_processor.DocumentProcessor.process_document", _parse)
+    monkeypatch.setattr("utils.hooks.run_hooks", AsyncMock(return_value=[]))
+    assert await worker._post_ingest_catchup() == 1
+    await post_ingest_chain.drain(5)
+    assert idle_in_tx == [0]
+    await db_session.refresh(doc)
+    assert doc.post_ingest_completed_at is not None
+
+
+async def test_a_rerun_yields_to_a_newer_run(db_session, own_session_to_test_db, monkeypatch, no_chain):
+    doc = await _doc(db_session, status=DOC_STATUS_COMPLETED, processed_at=_now() - timedelta(hours=2))
+    rag = RAGService(db_session)
+
+    async def _parse(path, force_ocr=False):
+        async with own_session_to_test_db() as other:
+            await other.execute(text("UPDATE documents SET processed_at = now() WHERE id = :i"), {"i": doc.id})
+            await other.commit()
+        return _result([], "Feldtext " * 20)
+
+    rag.processor.process_document = _parse
+    assert await rag.rerun_post_ingest(doc.id) is False
+    assert no_chain == []

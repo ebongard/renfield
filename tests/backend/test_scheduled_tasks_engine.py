@@ -726,7 +726,9 @@ class TestBatchBCHandlers:
         # ungated, so turning the agent off never keeps callers' words forever.
         # +1: description-proposal retention (#1753) -- ungated, so switching the
         # feature off never keeps proposed texts past their deadline.
-        assert len(seeds) == 33
+        # +1: document ingest health (#1825 review) -- the worker never gives up
+        # on a document, so one not done after N hours is reported instead.
+        assert len(seeds) == 34
         names = [s.name for s in seeds]
         # Names are the ON CONFLICT seed key — a duplicate would silently drop a
         # built-in. Expressed against len(seeds) so adding a built-in updates ONE

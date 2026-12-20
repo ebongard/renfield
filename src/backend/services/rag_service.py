@@ -54,6 +54,20 @@ def detect_document_language(field_text: str, default: str) -> str:
     return code if code in _SUPPORTED_EXTRACTION_LANGS else default
 
 
+async def probe_embedding_endpoint() -> bool:
+    """One small embedding request; True when the endpoint answers. Silent on
+    purpose — the worker's circuit breaker logs only its state changes."""
+    try:
+        client = get_embed_client()
+        await asyncio.wait_for(
+            client.embeddings(model=settings.ollama_embed_model, prompt="ping"),
+            timeout=settings.rag_embedding_timeout,
+        )
+        return True
+    except Exception:
+        return False
+
+
 async def settle_failed_reindex(
     db: AsyncSession, document_id: int, error_message: str,
 ) -> None:
@@ -77,15 +91,24 @@ async def settle_failed_reindex(
     await db.commit()
 
 
+class EmbeddingFailedError(Exception):
+    """A chunk embedding failed; ``__cause__`` is the original error.
+
+    The document worker unwraps it to classify the cause (retryable vs
+    terminal) and, for a retryable one, pauses consumption until the embedding
+    endpoint answers again (circuit breaker) instead of re-OCRing in a loop.
+    """
+
+
 def _raise_embedding_failures(doc_id: int, results: list[Any]) -> None:
     """Fail the document when any chunk embedding failed (#1825).
 
     Until #1825 a failed embedding (timeouts included) became a dropped chunk,
     and the document went ``completed`` with chunks missing — and the worker's
     completed-ingest guard then blocked every retry. Now the FIRST error is
-    re-raised unchanged so the worker's classifier decides: a retryable one
-    (timeout, connection, Ollama 5xx) leaves the stream entry in the PEL, a
-    terminal one marks the document ``failed``. The gather ran with
+    raised as ``EmbeddingFailedError`` (cause = the original) so the worker
+    decides: retryable → the entry stays in the PEL and the worker pauses until
+    the endpoint is back; terminal → ``failed``. The gather ran with
     ``return_exceptions=True`` so every embedding finished before this runs —
     nothing keeps running against the embedding host behind the error.
     """
@@ -97,7 +120,59 @@ def _raise_embedding_failures(doc_id: int, results: list[Any]) -> None:
         f"(first: {type(errors[0]).__name__}: {error_text_without_content(errors[0])}) "
         f"— the document is not completed"
     )
-    raise errors[0]
+    raise EmbeddingFailedError(
+        f"{len(errors)} of {len(results)} chunk embeddings failed"
+    ) from errors[0]
+
+
+#: Phrases an embedding server uses when the input exceeds its context
+#: (Ollama: "input length exceeds the context length"; llama-server: "input is
+#: too large to process", "exceeds the available context size"; OpenAI-style:
+#: "maximum context length"). Matched case-insensitively on the error text.
+_CONTEXT_OVERFLOW_MARKERS = (
+    "context length", "context size", "context window", "too large to process",
+    "too many tokens", "input is too long", "exceeds the maximum",
+)
+#: Below this a part is not halved any further on an overflow error.
+_MIN_EMBED_PART_CHARS = 200
+
+
+def _is_context_overflow(exc: BaseException) -> bool:
+    text_ = str(exc).lower()
+    return any(marker in text_ for marker in _CONTEXT_OVERFLOW_MARKERS)
+
+
+def split_for_embedding(text_: str, max_chars: int) -> list[str]:
+    """Cut ``text_`` into parts of at most ``max_chars``, at whitespace where
+    possible, losing nothing: ``"".join`` of the parts' content (whitespace at
+    the cuts aside) is the input. A single word longer than ``max_chars`` is
+    cut hard."""
+    if len(text_) <= max_chars:
+        return [text_]
+    parts: list[str] = []
+    rest = text_
+    while len(rest) > max_chars:
+        cut = rest.rfind("\n", 0, max_chars + 1)
+        if cut < max_chars // 2:
+            cut = rest.rfind(" ", 0, max_chars + 1)
+        if cut < max_chars // 2:
+            cut = max_chars
+        parts.append(rest[:cut])
+        rest = rest[cut:].lstrip()
+    if rest:
+        parts.append(rest)
+    return parts
+
+
+def mean_embedding(vectors: list[list[float]]) -> list[float]:
+    """Mean of the part embeddings, L2-normalised (cosine is what retrieval
+    compares, so a pooled vector keeps the scale of a single one)."""
+    if len(vectors) == 1:
+        return vectors[0]
+    dim = len(vectors[0])
+    mean = [sum(v[i] for v in vectors) / len(vectors) for i in range(dim)]
+    norm = sum(x * x for x in mean) ** 0.5
+    return [x / norm for x in mean] if norm else mean
 from sqlalchemy.orm import selectinload
 
 from models.database import (
@@ -229,6 +304,31 @@ class RAGService(AtomOwnerResolverMixin):
     # ==========================================================================
     # Embedding Generation
     # ==========================================================================
+
+    async def embed_chunk_text(self, text: str) -> list[float]:
+        """Embedding for a chunk of ANY length (#1825 review): a text longer than
+        ``RAG_EMBED_MAX_CHARS`` is embedded in parts and the vectors pooled
+        (``mean_embedding``), and a part the server still rejects as too long
+        for its context is halved and retried. The stored chunk keeps its full
+        text — nothing is dropped; an oversized chunk can no longer fail a
+        document deterministically, nor be truncated by the server unseen.
+        """
+        parts = split_for_embedding(text, settings.rag_embed_max_chars)
+        vectors = [await self._embed_part(part) for part in parts]
+        return mean_embedding(vectors)
+
+    async def _embed_part(self, text: str) -> list[float]:
+        try:
+            return await self.get_embedding(text)
+        except Exception as e:
+            if not _is_context_overflow(e) or len(text) < 2 * _MIN_EMBED_PART_CHARS:
+                raise
+            halves = split_for_embedding(text, (len(text) + 1) // 2)
+            logger.info(
+                f"embedding input over the server's context ({len(text)} chars) — "
+                f"embedding it in {len(halves)} parts"
+            )
+            return mean_embedding([await self._embed_part(h) for h in halves])
 
     async def get_embedding(self, text: str) -> list[float]:
         """
@@ -800,12 +900,25 @@ class RAGService(AtomOwnerResolverMixin):
         done. A file that cannot be parsed any more is marked done with a
         warning: it can never yield field text, and leaving it NULL would put
         it at the head of every sweep.
-        """
 
+        🛑 No transaction is held across the parse (minutes of Docling): the
+        row is read and the transaction committed BEFORE it, then re-read. An
+        idle-in-transaction session blocks DDL and every ``CONCURRENTLY``.
+        A run that replaced this one meanwhile (``processed_at`` moved) owns
+        its own chain — nothing is started then.
+        """
         doc = await self.db.get(Document, document_id)
         if doc is None or doc.status != DOC_STATUS_COMPLETED:
             return False
-        result = await self.processor.process_document(doc.file_path, force_ocr=False)
+        file_path, processed_at = doc.file_path, doc.processed_at
+        await self.db.commit()  # end the read transaction before the long parse
+
+        result = await self.processor.process_document(file_path, force_ocr=False)
+
+        await self.db.refresh(doc)
+        if doc.status != DOC_STATUS_COMPLETED or doc.processed_at != processed_at:
+            await self.db.commit()
+            return False
         if result.get("status") == "failed":
             logger.warning(
                 f"post-ingest catch-up: doc {document_id} could not be parsed again "
@@ -825,6 +938,7 @@ class RAGService(AtomOwnerResolverMixin):
             .order_by(DocumentChunk.chunk_index, DocumentChunk.id)
         )
         kg_chunks = [c for (c,) in rows.all() if c]
+        await self.db.commit()
         await self._fire_post_ingest(
             doc,
             kg_chunks=kg_chunks,
@@ -906,7 +1020,7 @@ class RAGService(AtomOwnerResolverMixin):
             # No try/except: a failed embedding fails the document (#1825),
             # see _raise_embedding_failures.
             async with sem:
-                embedding = await self.get_embedding(embed_text)
+                embedding = await self.embed_chunk_text(embed_text)
             return DocumentChunk(
                 document_id=doc_id,
                 content=text_content,  # Store original text for display
@@ -1035,7 +1149,7 @@ class RAGService(AtomOwnerResolverMixin):
             embed_text = chunk_data.get("text_for_embedding", text_content)
             # No try/except: a failed embedding fails the document (#1825).
             async with sem:
-                embedding = await self.get_embedding(embed_text)
+                embedding = await self.embed_chunk_text(embed_text)
             return DocumentChunk(
                 document_id=doc_id,
                 content=text_content,
