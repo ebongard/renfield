@@ -51,6 +51,9 @@ Long form: `docs/FOLDER_INGEST.md`, `docs/EMAIL_INGEST.md`.
 - 🛑 Chat uploads and meeting transcripts too: KB per uploader / meeting owner. An OWNERLESS shared KB is no fix — the
   tier-reach branch keys on `kb.owner_id` (NULL → nobody). Pre-deploy SQL + consequences: `docs/CIRCLES.md`.
 
+- 🛑 A configured owner that is no user fails CLOSED (`UnknownOwnerError` → `failed`/`unknown_owner`, #1832); only "" = ownerless.
+- A stale `pending` row (lost enqueue) is re-enqueued on RETRY: Redis claim + `FOR UPDATE` re-check (#1836, `ingest_requeue`).
+
 ## Email sphere routing is SERVER-authoritative
 - The backend maps `mailbox_id` → owner/tier/kb. Never accept owner, tier or KB from the push payload — a leaked push
   token must not be able to escalate tier.

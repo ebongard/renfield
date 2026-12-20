@@ -1136,6 +1136,9 @@ class Settings(BaseSettings):
     folder_ingest_target_user: str = ""  # owner username/id; empty → admin/first user
     folder_ingest_default_tier: int = Field(default=0, ge=0, le=4)  # circle tier at create
     folder_ingest_to_paperless: bool = True
+    # #1836: a re-pushed document still `pending` after this many minutes lost its
+    # worker enqueue — it is re-enqueued once per window (atomic claim). 0 = never.
+    ingest_pending_requeue_minutes: int = Field(default=30, ge=0)
     # xidra-only: watch-folder PDFs also go to the Simba tax portal — but via a
     # REVIEW queue (owner confirms category/type before the irreversible upload),
     # never automatically. Off elsewhere. See services/simba_ingest_review.py.

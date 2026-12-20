@@ -29,7 +29,7 @@ from models.permissions import Permission
 from services.api_rate_limiter import limiter
 from services.auth_service import require_permission
 from services.database import get_db
-from services.ingest_common import resolve_user_id
+from services.ingest_common import UnknownOwnerError, resolve_user_id
 from services.ingest_credentials import (
     ROUTE_EMAIL,
     ROUTE_FOLDER,
@@ -113,16 +113,17 @@ def _iso(value) -> str | None:
 async def _validated_owner(db: AsyncSession, owner: str | None) -> str | None:
     """Reject an owner that does not resolve to a real user.
 
-    resolve_user_id returns None for an unknown username, which the ingest path
-    treats as "ownerless" — so a typo would silently produce unowned documents
-    while the admin believed they had assigned an owner. Fail here, where a
-    human is present to read the message.
+    The ingest path refuses every delivery of a client whose owner names no
+    user (#1832). Fail here already, where a human is present to read the
+    message, instead of letting the documents pile up in failed/.
     """
     value = (owner or "").strip()
     if not value:
         return None
-    if await resolve_user_id(db, value) is None:
-        raise HTTPException(status_code=400, detail=f"unknown owner: {value!r}")
+    try:
+        await resolve_user_id(db, value)
+    except UnknownOwnerError:
+        raise HTTPException(status_code=400, detail=f"unknown owner: {value!r}") from None
     return value
 
 
