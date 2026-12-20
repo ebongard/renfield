@@ -1,0 +1,28 @@
+// Keep the NVIDIA driver out of unattended-upgrades on the 5090 host
+// (gpu-server.local).
+//
+// An unattended upgrade replaces the userspace libraries but leaves the old
+// kernel module loaded until the next reboot. From then on every NEW GPU
+// container fails ("Driver/library version mismatch"); only the already
+// running llama-server keeps working. One stop or crash and the LLM for both
+// instances stays down until a reboot (2026-12-04, 580.178 -> 580.196).
+//
+// Matching: each entry is a Python regex applied with re.match, i.e. anchored
+// at the START of the package name (a prefix match, not a full match and not a
+// search). "nvidia-" therefore does not cover "libnvidia-*" - hence its own
+// entry. "cuda-drivers" is the CUDA-repo meta package that pins an exact
+// driver version (a no-op while that repo is not an allowed origin).
+// Deliberately NOT listed: linux-modules-nvidia-* (kernel-ABI-bound, must move
+// with linux-image-*; see README).
+//
+// apt appends list values from several apt.conf.d files, so the blacklist of
+// 50unattended-upgrades stays in force. Never "#clear" this list elsewhere.
+//
+// Upgrade the driver by hand, together with a planned reboot (README).
+// Install: /etc/apt/apt.conf.d/52unattended-upgrades-no-nvidia
+Unattended-Upgrade::Package-Blacklist {
+    "nvidia-";
+    "libnvidia-";
+    "xserver-xorg-video-nvidia-";
+    "cuda-drivers";
+};

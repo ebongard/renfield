@@ -71,6 +71,14 @@ The `release.yml` workflow on tag-push **does not actually build images** (CI is
 > never migrates on its own, and it never passes on an unreadable probe;
 > `--skip-migration-gate` is the deliberate, typed bypass. Details:
 > `.claude/rules/deploy.md`.
+> **Step 2a, lock parity (#1788, always, ~2 s):** right after the backend
+> build and BEFORE the push, the image is checked against its own
+> `/app/constraints.lock.txt`; `MOVED`/`UNLOCKED` packages or a probe without
+> its closing line → nothing is pushed (fix: `bin/refresh-backend-lock.sh`,
+> commit the lock). No bypass flag. **`--test-in-image`** (opt-in, ~8 min)
+> additionally runs the full backend suite inside the built image before the
+> push (`bin/test-in-image.sh`); without it the script prints
+> `in-image suite: skipped`.
 > It has `--dry-run`, `--skip-backend`/`--skip-frontend`, and takes the
 > tags as args (backend date-tag, frontend semver). It deliberately does NOT
 > touch satellites (SD-card brick risk), voice-server/dlna/samsung images, or
@@ -160,8 +168,10 @@ docker login your-registry.example
 #   - Python source only: ~2-4 min (all deps layers cached)
 #   - requirements.txt change (incl. MCP-server github pin bump): ~3-5 min —
 #     rebuilds only Layers 4-5 (pypi + github); torch/ML/audio stay cached.
-#   - constraints.txt change OR Dockerfile deps-section edit: 10-20 min (full
-#     deps rebuild, the only case that re-pulls torch).
+#   - constraints.txt / constraints.lock.txt change OR Dockerfile deps-section
+#     edit: 5-20 min (full deps rebuild, the only case that re-pulls torch;
+#     measured 2026-12-17: ~5 min). A lock refresh is therefore always a full
+#     rebuild — rare and deliberate (bin/refresh-backend-lock.sh).
 cd /tmp/renfield-build-vX.Y.Z/src/backend
 docker build \
   -t your-registry.example/renfield/backend:latest \
@@ -597,7 +607,7 @@ An nginx-only change needs no backend rebuild — roll `deploy/frontend` only.
 4. ✅ Verify staging — `Dockerfile`, `.dockerignore`, `wakeword-models/` (~9 files), `satellite/renfield_satellite/__init__.py` all present; `config/mcp_servers.yaml` etc. NOT present (else the configmap mount breaks).
 5. ✅ Build backend (long if requirements.txt changed) and frontend (fast); build voice-server ONLY if `voice-server/` changed (its own `v0.1.x` tag).
 6. ✅ Push `:latest` + the pinned tag for each image built — verify each `digest:` line in the push output.
-6b. ✅ **Supply-chain audit (#684):** `bin/pip-audit.sh $REGISTRY/backend:<backend-tag>` (or `make audit-backend` for `:latest`) — pip-audit the just-built backend image. Exit 0 = clean; the backend keeps `>=`-ranges (auto-patching) so this is the gate that catches a build landing on a version with a known advisory. Reviewed-accepted advisories are ignored in the script; a NEW finding means review before rollout (bump the offending dep's floor + rebuild, or add a justified ignore). See docs/SECURITY.md → "Supply-chain posture".
+6b. ✅ **Supply-chain audit (#684):** `bin/pip-audit.sh $REGISTRY/backend:<backend-tag>` (or `make audit-backend` for `:latest`) — pip-audit the just-built backend image. Exit 0 = clean. Since #1788 the set is fixed by `constraints.lock.txt`, so a build no longer floats into (or out of) an advisory; this gate catches an advisory published against the locked set. Reviewed-accepted advisories are ignored in the script; a NEW finding means review before rollout — answer it with `bin/refresh-backend-lock.sh --upgrade` (or a raised floor + `--keep`), commit the lock, rebuild; or add a justified ignore. See docs/SECURITY.md → "Supply-chain posture".
 7. ✅ Roll out: `rollout restart` backend, dlna-mcp, document-worker; `kubectl set image` for frontend (and voice-server if rebuilt) — both run pinned tags, so `rollout restart` is a no-op for them.
 8. ✅ `kubectl rollout status` per rolled deploy with 600s timeout.
 9. ✅ Verify image digests across the rolled deploys match what was pushed.

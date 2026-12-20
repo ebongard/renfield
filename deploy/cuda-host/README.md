@@ -10,6 +10,8 @@ container definition are in [`docs/GPU_TOPOLOGY.md`](../../docs/GPU_TOPOLOGY.md)
 | `llm-ab.sh` | A/B of the installed image against a candidate, on port 8082, while the unit is stopped |
 | `llm-check.py` | the check `llm-ab.sh` runs: plain chat, one tool call, decode speed (3 runs) |
 | `llm-longctx.sh` | `llama-bench` prefill + decode at 0–128k context, two `full-cuda` images (unit stopped) |
+| `52unattended-upgrades-no-nvidia` | apt.conf snippet that keeps the NVIDIA packages out of unattended-upgrades |
+| `check-after-upgrade.sh` | read-only boot-safety check after an unattended run / before a reboot: packages, DKMS, initrd |
 
 ## Why a systemd unit
 
@@ -74,3 +76,89 @@ the pulled image a short local name first (`docker tag <image@digest> llama-new:
 
 Never `docker restart` / `docker run` the container by hand while the unit is active: the
 unit owns it and recreates it with `--rm`.
+
+## NVIDIA driver: no unattended upgrades
+
+Without the snippet, unattended-upgrades replaces the NVIDIA libraries while the old kernel module
+stays loaded: every new GPU container then fails with "Driver/library version mismatch", and a
+stop or crash of `llama-server` keeps the LLM down until a reboot (2026-12-04).
+
+Install (on `gpu-server.local`, needs sudo):
+
+```bash
+sudo install -m 0644 52unattended-upgrades-no-nvidia /etc/apt/apt.conf.d/
+# the NVIDIA packages now show up as blacklisted
+sudo unattended-upgrade --dry-run -d 2>&1 | grep -i nvidia
+```
+
+apt appends list values from several `apt.conf.d` files, so the blacklist of
+`50unattended-upgrades` stays in force. Never `#clear Unattended-Upgrade::Package-Blacklist`
+in a later file — that would wipe this list too.
+
+**What it covers.** unattended-upgrades applies every entry as a Python regex with `re.match`,
+i.e. as a prefix of the package name. The four entries cover:
+
+- driver metas: `nvidia-driver-*` (incl. `-open`), `nvidia-headless-*`;
+- utils: `nvidia-utils-*`, `nvidia-compute-utils-*`;
+- DKMS and kernel parts: `nvidia-dkms-*`, `nvidia-kernel-source-*`, `nvidia-kernel-common-*`,
+  `nvidia-firmware-*`;
+- every userspace library `libnvidia-*`, incl. `libnvidia-compute-*` (libcuda);
+- the X driver `xserver-xorg-video-nvidia-*`;
+- the CUDA-repo meta package `cuda-drivers` / `cuda-drivers-<series>` (a no-op while that repo is
+  not an allowed origin; `cuda-toolkit-*` is not matched);
+- deliberately also the container toolkit (`nvidia-container-toolkit*`, `libnvidia-container*`):
+  it talks to the driver and moves only in the window as well.
+
+**What it deliberately does not cover.** `linux-modules-nvidia-*`, `linux-objects-nvidia-*` and
+`linux-signatures-nvidia-*` (Ubuntu's precompiled modules) are bound to the kernel ABI and must
+move together with `linux-image-*`. Blacklisting them while the kernel still upgrades unattended
+would boot a new kernel without an NVIDIA module. This host uses DKMS: a kernel upgrade builds the
+installed driver version for the new kernel inside the kernel package's postinst.
+
+That build can fail, and then the host does not boot. On 2026-10-26 a new kernel changed a
+function signature the older driver (575) still called; the DKMS build broke off, the
+postinst of the kernel packages stopped half-way (dpkg `iF`/`iU`), `update-initramfs` never ran,
+`/boot/initrd.img-<new kernel>` was missing and the next boot panicked. While the machine runs
+nothing of this is visible. So the blacklist does not make unattended runs safe by itself —
+after every unattended run, and before every reboot, run the check below.
+
+The only way to keep a kernel update from breaking the driver build is to blacklist the kernel
+too (`linux-image-`, `linux-headers-`, `linux-modules-`, the `linux-generic` metas). That stops
+kernel security updates on this host and turns every kernel update into a manual window as
+well — an owner decision, not made here. The snippet leaves the kernel on the unattended path.
+
+**Check after an unattended run and before every reboot.** `check-after-upgrade.sh` (read-only,
+no sudo) fails on any of the three signs of 2026-10-26; all three must hold, two are not enough:
+
+```bash
+sh check-after-upgrade.sh
+```
+
+1. every package fully installed — `dpkg-query` status `ii` or `rc` only (the same as
+   `dpkg -l | awk 'NR > 5 && $1 !~ /^(ii|rc)$/'` printing nothing);
+2. `dkms status` lists the nvidia module as `installed` for every kernel in `/boot`;
+3. `/boot/initrd.img-<kernel>` exists for every kernel in `/boot`, the newest included.
+
+On a finding, do not reboot: `sudo dpkg --configure -a` shows the error that stopped the
+postinst; a driver that no longer builds against the new kernel needs a newer driver branch
+(manual upgrade below) before the reboot. Unattended runs leave their trace in
+`/var/log/unattended-upgrades/` and `/var/log/dpkg.log`.
+
+**Why a blacklist and not `apt-mark hold`.** A hold also blocks the deliberate manual upgrade and
+has to be lifted and re-set every time. The blacklist stops only the unattended path — the one
+that caused 2026-12-04.
+
+**Manual upgrade (planned window).**
+
+1. See what is pending: `apt list --upgradable 2>/dev/null | grep -iE 'nvidia|cuda-drivers'`
+2. Dry run: `sudo apt-get -s install --only-upgrade 'nvidia-*' 'libnvidia-*' 'xserver-xorg-video-nvidia-*'`
+   (`--only-upgrade` restricts the globs to installed packages, so no other driver series is
+   pulled in). Add `'cuda-drivers*'` only when the NVIDIA CUDA repo is configured
+   (`apt-cache policy cuda-drivers` shows a candidate): without it the glob matches no package
+   at all and apt-get aborts the whole command with "Unable to locate package".
+3. `sudo systemctl stop llama-server`, then the same command without `-s`.
+4. `sh check-after-upgrade.sh` passes: all packages `ii`, `dkms status` lists the new version
+   for every kernel, AND `/boot/initrd.img-<kernel>` exists (a missing initrd means a kernel
+   panic at boot).
+5. Reboot. Afterwards `nvidia-smi` works, `systemctl status llama-server` is active and
+   `curl -fsS http://gpu-server.local:8081/health` answers.

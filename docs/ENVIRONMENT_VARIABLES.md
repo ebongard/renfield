@@ -865,6 +865,21 @@ immer vorhanden (harmlos), daher braucht das Umschalten **kein** Backend-Redeplo
 nur die Migration `pc20260617_messages_search_vector` muss angewendet sein. Suche ist
 strikt nach Konversations-Eigentümerschaft gefiltert (nicht über `circle_sql`).
 
+### Letztes Gespräch fortsetzen
+
+```bash
+CHAT_CONTINUE_LAST_ENABLED=false
+CHAT_CONTINUE_LAST_WINDOW_MINUTES=60
+```
+
+**Default:** `false` (Frontend-Gate via `/api/config/features`, kein Backend-Redeploy
+nötig). Zeigt im leeren Zustand eines neuen Chats den Button „Letztes Gespräch
+fortsetzen: <Titel>“, wenn der Nutzer eine andere Konversation hat, deren letzte
+Aktivität höchstens `CHAT_CONTINUE_LAST_WINDOW_MINUTES` Minuten zurückliegt (1–10080,
+Default 60). Ein Klick wechselt nur in diese Konversation (wie die Seitenleiste);
+es wird nichts gesendet und nichts in den neuen Chat kopiert. Datenquelle ist das
+bestehende `GET /api/chat/conversations`.
+
 ### Projekte (Business-Instanz, Phase 1)
 
 ```bash
@@ -4486,9 +4501,31 @@ PLUGIN_MCP_BINDINGS=some_adapter=some_server
 - `PLUGIN_MCP_BINDINGS`: `""` (keine Plugin→MCP-Health-Bindung)
 - `PLUGIN_UI_ENABLED`: `false` (no plugin pages; the routes answer 404)
 
-**Hook Events:** `startup`, `shutdown`, `register_routes`, `register_tools`, `post_message`, `retrieve_context`
+**Hook Events:** `startup`, `shutdown`, `register_routes`, `register_tools`, `post_message`, `retrieve_context` (vollständige Liste mit Verträgen: `HOOK_EVENTS` in `src/backend/utils/hooks.py`)
 
 **Hinweis:** Das Hook-System ist der empfohlene Weg für tiefe Integrationen (Kontext-Injektion, Post-Processing, Custom Routes). Für einfache Tool-Integrationen sind MCP-Server weiterhin der bevorzugte Weg.
+
+### Private Gesprächsschritte (Turn Privacy)
+
+```bash
+# Jeder Gesprächsschritt trägt ein TurnContext-Objekt (unknown/normal/private,
+# nur in Richtung private veränderbar; src/backend/services/turn_privacy.py).
+# An: open_turn() fragt die `classify_turn`-Hooks; ein Hook-Fehler oder eine
+# unbekannte Antwort macht DIESEN Schritt privat. Aus: kein Hook wird gerufen,
+# der Schritt bleibt "unknown".
+TURN_PRIVACY_ENABLED=false
+```
+
+**Default:** `false`. Stand: nur Grundtypen und die Hook-Events `classify_turn`
+und `tool_policy` — noch an keinen Einstiegspunkt und keinen Tool-Pfad
+angeschlossen; der Schalter hat im laufenden System derzeit keine Wirkung.
+
+Handler beider Events sehen den Inhalt des Schritts und müssen mit
+`register_hook(..., local_only=True)` angemeldet werden; ohne die Markierung
+wirft `register_hook` schon beim Laden des Plugins. Die Klassifizierung ist auf
+5 s begrenzt (`CLASSIFY_TIMEOUT_SECONDS`, kein Schalter); läuft sie ab, wird
+der Schritt privat — wie bei einem Hook-Fehler. Entwurf:
+`docs/design/turn-privacy.md`.
 
 ### Digital-Twin-Adapter (privates Plugin `twin_adapter`)
 

@@ -6,6 +6,7 @@ lifecycle events. Renfield never crashes due to a plugin error — each
 hook is wrapped in try/except.
 """
 
+import asyncio
 from collections import defaultdict
 from collections.abc import Callable, Coroutine
 from typing import Any
@@ -418,6 +419,46 @@ HOOK_EVENTS: frozenset[str] = frozenset({
     # NOT the calendar auto-push (its ledger is keyed on fact ids). Platform
     # default (no handler): nothing changes anywhere.
     "collect_obligations",
+    # ---------- Turn privacy (services/turn_privacy.py) ----------
+    # Declared ahead of their call sites; with TURN_PRIVACY_ENABLED=false
+    # neither event is ever fired.
+    #
+    # Turn classification — fired once per conversational turn by
+    # ``services.turn_privacy.open_turn`` (via ``run_hooks_with_errors``)
+    # BEFORE retrieval, routing or any tool runs. Kwargs: ``turn:
+    # TurnContext`` (the live per-turn object, shared by reference with
+    # everything else in the turn), ``message: str``, ``user_id: int |
+    # None``, ``session_id: str | None``, ``channel: str``, ``lang: str``.
+    # Handlers return ``"private"``, ``"normal"`` or None (no opinion;
+    # ``"unknown"`` counts as None).
+    # Resolution: any ``"private"`` → the turn is private; every non-None
+    # answer ``"normal"`` (at least one) → normal; otherwise unknown.
+    # FAIL-CLOSED: a handler that RAISES, or returns anything else, makes
+    # THIS turn private (not the conversation; nothing is persisted by the
+    # classifier). A handler may also call ``turn.mark_private(source=...)``
+    # itself. A classification that takes longer than
+    # ``turn_privacy.CLASSIFY_TIMEOUT_SECONDS`` (5 s) is cancelled and makes
+    # the turn private, the same as a raising handler — also when a handler
+    # swallows the cancellation and answers late; no further handler starts
+    # once the bound has run out. The handler sees the
+    # user's message: it must not send it off the host — classify locally.
+    # Register with ``local_only=True``; ``register_hook`` raises otherwise.
+    "classify_turn",
+    # Per-tool admission policy — fired at the tool seam (``ActionExecutor``)
+    # before a tool runs, AFTER the host's own checks (flag, private turn vs.
+    # host-local tools) and BEFORE ``verify_tool_call``. Kwargs: ``turn:
+    # TurnContext | None``, ``intent: str`` (the tool name), ``parameters:
+    # dict``, ``user_id: int | None``. Handlers return ``{"allow": bool,
+    # "reason_code": str}`` or None (no opinion). Policies only TIGHTEN:
+    # ``allow: False`` refuses, ``allow: True`` never overrides a host
+    # refusal or another policy's refusal. FAIL-CLOSED: a handler that
+    # raises refuses the tool (``run_hooks_with_errors``). A handler may
+    # call ``turn.mark_private(source=...)``; the host re-checks the
+    # private-turn rule after the policies ran. ``reason_code`` is a short
+    # code for logs and the refusal text, never content. The parameters carry
+    # the turn's content: register with ``local_only=True``;
+    # ``register_hook`` raises otherwise.
+    "tool_policy",
 })
 
 HookFn = Callable[..., Coroutine[Any, Any, Any]]
@@ -431,6 +472,13 @@ _hooks: dict[str, list[HookFn]] = defaultdict(list)
 # list removal is harmless (keyed by fn identity, re-registration overwrites).
 _hook_priorities: dict[tuple[str, int], int] = {}
 
+# (event, fn) -> fn for handlers registered with ``local_only=True``. Kept
+# beside _hook_priorities for the same reason. The value holds the function
+# itself so ``is_local_only`` can check identity: a bare ``id(fn)`` key could
+# be reused by a different function after the first one is garbage-collected,
+# and a stale "local" mark is the fail-OPEN direction for a privacy filter.
+_hook_local_only: dict[tuple[str, int], HookFn] = {}
+
 # Events with a registration function of their own, which records something
 # register_hook cannot (the source a handler speaks for). A handler registered
 # past it would count as "a plugin is there" without ever being asked, so
@@ -442,17 +490,32 @@ _DEDICATED_REGISTRATION: dict[str, str] = {
 
 _clear_callbacks: list[Callable[[], None]] = []
 
+# Events whose handlers receive the turn's content by contract (the message,
+# a tool's parameters) on turns that may be private. A handler that sends that
+# content off the host would defeat the feature, so register_hook refuses an
+# unmarked handler for these events — at plugin load, not on the first turn.
+_LOCAL_ONLY_REQUIRED: frozenset[str] = frozenset({"classify_turn", "tool_policy"})
 
-def register_hook(event: str, fn: HookFn, *, priority: int = 0) -> None:
+
+def register_hook(
+    event: str, fn: HookFn, *, priority: int = 0, local_only: bool = False,
+) -> None:
     """Register an async callback for *event*. Raises ValueError for unknown events.
 
     ``priority`` orders handlers for callers that consume them via
     ``get_hook_handlers`` (higher runs LATER; ties keep registration order).
     Security handlers that must have the last word in a CHAINED consumer
-    (e.g. the twin self-access guard on ``pre_mcp_call``) register with a
+    (e.g. the self-access guard on ``pre_mcp_call``) register with a
     high priority so no later-loaded plugin can sit behind them by accident.
     ``run_hooks`` deliberately ignores priority (its results are unordered
     contributions, not a chain).
+
+    ``local_only`` declares that the handler keeps everything it receives on
+    this host (no network egress with the kwargs' content). On a private turn
+    only handlers marked this way are meant to receive content; query it with
+    ``is_local_only``. The mark is stored only — dispatch does not read it yet.
+    For the events in ``_LOCAL_ONLY_REQUIRED`` (``classify_turn``,
+    ``tool_policy``) the mark is mandatory: an unmarked handler raises.
     """
     if event not in HOOK_EVENTS:
         raise ValueError(f"Unknown hook event {event!r}. Valid: {sorted(HOOK_EVENTS)}")
@@ -461,13 +524,25 @@ def register_hook(event: str, fn: HookFn, *, priority: int = 0) -> None:
             f"Hook event {event!r} is not registered with register_hook: "
             f"use {_DEDICATED_REGISTRATION[event]}"
         )
-    _append_hook(event, fn, priority)
+    if event in _LOCAL_ONLY_REQUIRED and not local_only:
+        raise ValueError(
+            f"Hook event {event!r} receives the turn's content: register the "
+            f"handler with local_only=True (it must keep the content on this host)"
+        )
+    _append_hook(event, fn, priority, local_only)
 
 
-def _append_hook(event: str, fn: HookFn, priority: int = 0) -> None:
+def _append_hook(
+    event: str, fn: HookFn, priority: int = 0, local_only: bool = False,
+) -> None:
     _hooks[event].append(fn)
     if priority:
         _hook_priorities[(event, id(fn))] = priority
+    if local_only:
+        _hook_local_only[(event, id(fn))] = fn
+    else:
+        # A re-registration without the mark must not inherit an old one.
+        _hook_local_only.pop((event, id(fn)), None)
     logger.debug(f"Hook registered: {event} → {getattr(fn, '__qualname__', repr(fn))}")
 
 
@@ -484,6 +559,19 @@ def on_clear_hooks(reset: Callable[[], None]) -> None:
     next to the registry (the source of each obligation handler)."""
     if reset not in _clear_callbacks:
         _clear_callbacks.append(reset)
+
+
+def is_local_only(event: str, fn: HookFn) -> bool:
+    """True if *fn* is currently registered for *event* with ``local_only=True``.
+
+    False for an unmarked handler, for a handler registered for a different
+    event only, and for a handler no longer registered (fail-closed: an
+    unknown handler is treated as one that may send content off the host).
+    """
+    return (
+        _hook_local_only.get((event, id(fn))) is fn
+        and fn in _hooks.get(event, [])
+    )
 
 
 async def run_hooks(event: str, **kwargs: Any) -> list[Any]:
@@ -522,9 +610,33 @@ async def run_hooks_with_errors(
     Failures are still logged at warning level via the same path as
     ``run_hooks``; this only changes whether the caller can observe them.
     """
+    return await _collect_with_errors(event, None, kwargs)
+
+
+async def run_hooks_with_errors_until(
+    event: str, deadline: float, **kwargs: Any,
+) -> tuple[list[Any], list[tuple[HookFn, BaseException]]]:
+    """Like ``run_hooks_with_errors``, but starts no further handler once the
+    running loop's clock (``loop.time()``) has reached *deadline*.
+
+    For a caller that bounds a whole round: a handler that swallows the
+    cancellation of an outer ``asyncio.wait_for`` and returns would otherwise
+    let the remaining handlers run without any bound. Handlers that were not
+    started are simply missing from the results; the caller must check the
+    clock itself to tell an expired round from a complete one.
+    """
+    return await _collect_with_errors(event, deadline, kwargs)
+
+
+async def _collect_with_errors(
+    event: str, deadline: float | None, kwargs: dict[str, Any],
+) -> tuple[list[Any], list[tuple[HookFn, BaseException]]]:
     results: list[Any] = []
     errors: list[tuple[HookFn, BaseException]] = []
+    loop = asyncio.get_running_loop() if deadline is not None else None
     for fn in _hooks.get(event, []):
+        if loop is not None and loop.time() >= deadline:
+            break
         try:
             result = await fn(**kwargs)
             if result is not None:
@@ -581,5 +693,6 @@ def clear_hooks() -> None:
     """Remove all registered hooks. Used for test isolation."""
     _hooks.clear()
     _hook_priorities.clear()
+    _hook_local_only.clear()
     for reset in _clear_callbacks:
         reset()

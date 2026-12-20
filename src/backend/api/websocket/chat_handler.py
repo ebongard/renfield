@@ -966,6 +966,26 @@ def _format_memory_line(m: dict) -> str:
     return f"- [{tag}] {neutralize_delimiters(m.get('content', ''))}"
 
 
+# A question about the asker's OWN name (#1801). Two signals must meet in one message: a first-person
+# word and a naming word (de/en/it/fr). Deliberately biased towards a match: a false hit ("Wie heißt
+# mein Zahnarzt?") only puts the account name back in, which is the pre-#1801 state; a miss leaves
+# "Wie heiße ich?" unanswered on an account without memories. Not a classifier — the measured
+# alternative (embedding similarity to the anchor line) could not tell "Wie heiße ich?" from "Hallo".
+_SELF_WORD = re.compile(
+    r"(?<!\w)(?:ich|mich|mir|mein\w*|i|me|my|myself|mi|mio|mia|je|moi|mon|ma)(?!\w)", re.IGNORECASE,
+)
+_NAMING_WORD = re.compile(
+    r"(?<!\w)(?:hei(?:ss|ß)\w*|name\w*|called|nom|nome|chiam\w*|appel\w*"
+    r"|wer\s+bin|who\s+am|chi\s+sono|qui\s+suis)",
+    re.IGNORECASE,
+)
+
+
+def _asks_for_own_name(content: str) -> bool:
+    """True when the message asks for, or needs, the asker's own name (#1801)."""
+    return bool(_SELF_WORD.search(content) and _NAMING_WORD.search(content))
+
+
 async def _memory_speaker_name(db, user_id: int | None) -> str | None:
     """The asker's name from the ACCOUNT, to anchor the memory section.
 
@@ -1011,7 +1031,12 @@ async def _retrieve_memory_context(content: str, user_id: int | None, lang: str)
                     if m["id"] not in seen_ids:
                         combined.append(m)
 
-                speaker = await _memory_speaker_name(db, user_id)
+                # The account name goes in only when the turn needs it (#1801): with memories, to keep a
+                # named line from being read as the user's name (#1692); without, only for a question
+                # about the user's own name. Everywhere else it changed the answer — a greeting by name
+                # on every turn, and the length of a tool-result answer, in a direction set by the data.
+                needs_name = bool(combined) or _asks_for_own_name(content)
+                speaker = await _memory_speaker_name(db, user_id) if needs_name else None
                 speaker_line = (
                     prompt_manager.get("chat", "memory_speaker_line", lang=lang, name=speaker).strip()
                     if speaker else ""
@@ -1024,9 +1049,12 @@ async def _retrieve_memory_context(content: str, user_id: int | None, lang: str)
                         memories=memories_str, speaker_line=speaker_line,
                     ))
                 elif speaker_line:
-                    # No memories (yet) — the account name still goes in: without it "Wie heiße ich?"
-                    # had no answer on an instance where the user had no memories (xidra, 2026-12-01).
-                    sections.append(speaker_line)
+                    # No memories (yet), but a question about the user's own name: without the account
+                    # name it had no answer (xidra, 2026-12-01). Never BARE, always under its own
+                    # heading (#1799): in the agent prompt the block follows the last tool result.
+                    sections.append(prompt_manager.get(
+                        "chat", "memory_speaker_section", lang=lang, speaker_line=speaker_line,
+                    ))
         except Exception as e:
             logger.warning(f"Memory retrieval failed: {error_text_without_content(e)}")
 

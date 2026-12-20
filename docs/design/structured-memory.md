@@ -377,8 +377,86 @@ subject-tagged (`- [FACT · <name>] …`) so the LLM cannot conflate facts about
 The tag alone did not stop the model from reading a tagged name as the USER's (#1692: a dunning letter's
 recipient became the user's name, 25/30 replies on the live agent model). The section therefore names the asker
 from the ACCOUNT (`memory_speaker_line`, never from a memory) and states that a named line is about that person:
-0/30. Rewording without the anchor still left 15/30. When retrieval finds no memory at all, the anchor line is
-injected on its own (2026-12-04: on xidra, where the user had no memories, the agent could not name the user).
+0/30. Rewording without the anchor still left 15/30. When retrieval finds no memory at all, the anchor is
+injected anyway (2026-12-04: on xidra, where the user had no memories, the agent could not name the user).
+
+The anchor without memories is never a bare line (#1799, reported as reva#379). #1707 first emitted it alone, and
+in the agent step prompt `{memory_context}` stands right after the last `</tool_result>` — a lone sentence there,
+without a heading, reads like part of the tool output or a new instruction. Reva measured on qwen3.6 with an A/B
+replay that differed only in that line: 20/20 short summaries became 18/20 numbered lists, median ~20× longer;
+removing only the standalone occurrence restored 10/10 summaries. The line now sits under its own heading
+(`chat.memory_speaker_section`: "BENUTZER (aus dem Benutzerkonto):" / "USER (from the user account):"). With
+memories nothing changed — the anchor stays inside `memory_context_section`. At the same time the
+`list_my_memories` rule in `agent.yaml` (de) stopped substituting `{memory_context}` into its sentence (which
+rendered the whole block a second time, mid-rule) and names "den Erinnerungsblock" in words. The en agent prompt
+had no counterpart to that rule at all; it now names "the automatically injected memory block (MEMORIES)".
+`tests/backend/test_prompt_context_blocks.py` holds the class: every block-valued placeholder of every prompt
+catalogue stands alone on its line.
+
+Italian and French turns get the memory keys in the default language (de unless `DEFAULT_LANGUAGE=en`), on
+purpose. The prompt catalogues carry only `de` and `en` (`prompt_manager.SUPPORTED_LANGUAGES`); an it/fr turn
+falls back for EVERY prompt, the agent prompt included. The rule names the block's heading in words
+("ERINNERUNGEN" / "MEMORIES"), so translating only the memory keys would leave the German rule pointing at a
+"RICORDI" block that is not in the prompt. it/fr memory headings come with an it/fr agent prompt or not at all;
+the test pins, for de/en/it/fr, that the heading the rule names is the heading the block carries.
+
+A synthetic replay (invented ticket list, 284 total, 100 shown; invented user; no memories; qwen3.6,
+temperature 0.1, 10 runs per cell) did NOT reproduce Reva's direction — it showed the opposite flip, which
+confirms the line as a FORM switch but not the list effect itself. "Welche Tickets sind … offen?": before #1707
+10/10 long lists (≈87–100 items, ≈5 000 chars); bare line 10/10 short 10-item lists (≈900 chars); headed block
+9/10 back to the long list (≈5 400 chars). An open "Wie steht es um …?" stayed a summary in every variant.
+Moving the whole memory block above the task (also tried) changed the form more than the bare line did (9/10
+one-paragraph summary instead of the list) and was not taken.
+
+### The name only when the turn needs it (#1801, reported as reva#379)
+
+Reva re-measured after #1800 (qwen3.6, 20 runs per variant, a real request shape): before #1707 median
+3 414 characters, bare line 542, headed block 573 — and every answer opened with "Hallo <Vorname>,". A morning
+capture had gone the other way (~20× longer). The name's mere presence changed the answer shape, in a direction
+set by the data. So the account name now goes in only where it is needed:
+
+- **memories present → always**, the disambiguation of #1692;
+- **no memories → only for a question about the user's own name** (`chat_handler._asks_for_own_name`), under the
+  `memory_speaker_section` heading of #1799;
+- everything else gets no name at all.
+
+The decision is two signals in one message — a first-person word and a naming word, de/en/it/fr — and is
+deliberately biased towards a hit: a false hit ("Wie heißt mein Zahnarzt?") restores the pre-#1801 state, a miss
+leaves the name unknown on an account without memories. The signals checked first did not work: the role router has
+no "about me" class, nothing in the code handled a name question, and embedding similarity to the anchor line
+(qwen3-embedding, cosine) could not separate "Wie heiße ich?" (0.52) from "Hallo" (0.53) or "Wie heißt meine Frau?"
+(0.53).
+
+Measured A/B (synthetic: invented user, tickets 284 total / 100 shown, invoices, memories; real
+`_retrieve_memory_context` + `AgentService._build_agent_prompt`; qwen3.6, temperature 0.1, top_p 0.2, 10–12 runs
+per cell). "long" = answer over 2 000 characters (the 100-item list instead of a short one):
+
+| case | baseline (pre-#1707) | main (#1800) | (2) instruction only |
+|---|---|---|---|
+| 100/284 tickets, "Welche … offen?" | 6/11 long, greet 0 | 9/11 long, greet 11/11 | 11/11 long, greet 0 |
+| 100/284 invoices | 10/12 long, greet 0 | 9/12 long, greet 12/12 | 8/11 long, greet 0 |
+| 100/284 tickets, "Wie steht es …?" | median 468 chars | 408, greet 11/11 | 611 |
+| 4 tickets / 3 invoices | greet 0 | greet 11/11 each | greet 0 |
+| "Wie heiße ich?", no memories | 0/11 correct | 11/11 | 11/11 |
+
+Option (1), and (3) on these cases, renders byte-identical prompts to the baseline for every data turn and to main
+for the name question (checked by diffing the rendered requests) — it IS the baseline there, which neither the
+heading nor an instruction achieved. The instruction of option (2) ("dient nur der Zuordnung: nicht mit Namen
+begrüßen, ansprechen, Form nicht ändern") removed the greeting but not the shape shift, and next to the anchor it
+broke the anchor itself: with memories "Wie heiße ich?" became the other person's name 5/5, and a shorter
+no-greeting sentence made the model refuse to say the name ("ich soll dich nicht mit Namen ansprechen"). No
+instruction stands next to the name.
+
+The same measurement showed that the **#1692 case was no longer at zero on qwen3.6**: with "[FACT · Carlos Ruiz]
+Name ist Carlos Ruiz" among the memories, "Wie heiße ich?" got the other name 10/10 with tools listed in the agent
+prompt and 3–4/10 without (main, two rounds). The section therefore names the anchor BEFORE the memory lines and
+says a named line is about that person "auch wenn dort 'Name ist …' steht": 0/10 and 0/10 in two rounds; "Auf wen
+ist die Mahnung ausgestellt, und ist das mein Name?" stays 10/10 correct. The clause alone, the clause plus "(aus
+dem Benutzerkonto)", or the new last line alone each left 10/10 confusions with tools; the anchor order was only
+measured together with the clause. The last line of the section, "Nutze diese Erinnerungen um
+personalisierter zu antworten", was what brought the greeting into memory turns (4-ticket answer: 10/10 "Hallo
+<Vorname>,"); "Nutze diese Erinnerungen, wo sie zur Frage passen" — 0/10, with the long-list share unchanged
+(8/10 against 9/10). A reply to "Hallo, wie geht's?" still greets by name, as before #1707.
 
 Extraction also emits multi-type entities + tastes-as-relations and records `stated_by`.
 

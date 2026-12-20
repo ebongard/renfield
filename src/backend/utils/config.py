@@ -329,6 +329,12 @@ class Settings(BaseSettings):
     # `message_metadata.sources` are byte-identical to before
     # (`api/websocket/document_sources.py`). Env: CHAT_DOCUMENT_LINKS_ENABLED.
     chat_document_links_enabled: bool = False
+    # Turn privacy: each conversational turn carries a TurnContext whose state
+    # (unknown/normal/private) is decided by `classify_turn` hooks; a private
+    # turn later keeps its content on the host. Off: open_turn() calls no hook
+    # and returns an unknown turn (services/turn_privacy.py). Env:
+    # TURN_PRIVACY_ENABLED.
+    turn_privacy_enabled: bool = False
     followup_chips_model: str = ""              # "" → ollama_intent_model (small/fast tier)
     followup_chips_count: int = Field(default=3, ge=1, le=5)
     followup_chips_timeout_seconds: float = Field(default=5.0, ge=1.0, le=30.0)
@@ -781,6 +787,14 @@ class Settings(BaseSettings):
     # always present (harmless when unused), so flipping this needs no backend
     # redeploy. See docs/design/chat-ui-modernization.md.
     message_search_enabled: bool = False
+    # Chat "continue last conversation" button on the empty state of a new chat
+    # (frontend-only): offers the user's most recent OTHER conversation when its
+    # last activity lies within `chat_continue_last_window_minutes`. A click only
+    # switches to that conversation (the session_id is reused, ownership checked
+    # server-side as for the sidebar); nothing is sent and nothing is copied into
+    # the new chat. Uses the existing GET /api/chat/conversations.
+    chat_continue_last_enabled: bool = False
+    chat_continue_last_window_minutes: int = Field(default=60, ge=1, le=10080)
     # Chat artifacts Lane A (typed table/list/keyvalue/chart rendered as real
     # React components — zero model HTML, React's escape boundary is the security
     # story). Gates BOTH the backend `artifact` WS frame emit and the frontend

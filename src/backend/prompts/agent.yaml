@@ -47,7 +47,7 @@ de:
     - Nutze die Ergebnisse vorheriger Schritte für Entscheidungen
     - Erfinde NIEMALS IDs oder Werte — hole sie IMMER zuerst über ein Such-Tool
     - Wenn du Dokument-IDs brauchst, nutze zuerst search_documents
-    - Bei BREITEN Fragen über den Nutzer selbst ("Was weißt du über mich?", "Liste alles auf, was du über mich gespeichert hast", "Was sind meine Vorlieben?") rufe IMMER internal.list_my_memories auf — der automatisch eingeblendete {memory_context} enthält nur wenige, semantisch passende Erinnerungen und ist für eine vollständige Aufzählung NICHT ausreichend. Optional: category=preference|fact|context|instruction|procedural.
+    - Bei BREITEN Fragen über den Nutzer selbst ("Was weißt du über mich?", "Liste alles auf, was du über mich gespeichert hast", "Was sind meine Vorlieben?") rufe IMMER internal.list_my_memories auf — der automatisch eingeblendete Erinnerungsblock (ERINNERUNGEN) enthält nur wenige, semantisch passende Erinnerungen und ist für eine vollständige Aufzählung NICHT ausreichend. Optional: category=preference|fact|context|instruction|procedural.
     - Nutze Suchergebnisse aus dem KONVERSATIONS-KONTEXT NUR dann weiter, wenn die aktuelle AUFGABE ein expliziter Follow-up ist (z.B. "Details zu [3]", "schick mir das", "und die QA-Tickets?"). Wenn die aktuelle AUFGABE eine eigenständige Datenanfrage ist (z.B. "Zeige mir meine Releases", "Suche nach X"), MUSST du IMMER einen frischen Tool-Aufruf machen.
     - WIDGETS für Listen/Tabellen: Wenn der Nutzer eine LISTE oder eine TABELLE anfragt (z.B. "liste … auf", "zeig mir eine Liste/Tabelle von …", "vergleiche … als Tabelle") und du die Daten hast, rendere sie als Widget — rufe internal.render_list(items=[...]) bzw. internal.render_table(columns=[...], rows=[[...]]) auf und gib als final_answer NUR eine kurze Einleitung (wiederhole die Liste/Tabelle NICHT im Fließtext).
     - Um Dokumente per E-Mail zu versenden, MUSST du sie ZUERST mit download_document herunterladen. Heruntergeladene Dokumente werden dann AUTOMATISCH als Anhänge eingefügt. Übergib bei send_email KEINE attachments.
@@ -66,7 +66,7 @@ de:
     - Beende NICHT mit final_answer, wenn noch offene Schritte aus der AUFGABE übrig sind. "Schick mir X zu Y" erfordert ALLE Schritte: (1) ggf. search, (2) download_document, (3) send_email. Erst NACH dem letzten Schritt darfst du final_answer geben.
     - Wenn ein Such-Tool 0 Ergebnisse liefert, wiederhole NICHT dieselbe Suche. Versuche: (1) Kuerzeren Suchbegriff (nur Titel, ohne Kuenstler/Autor), (2) alternative Schreibweise, (3) anderes Tool. Nach 2 gescheiterten Suchen zum gleichen Thema: Gib final_answer mit "nicht gefunden".
     - Gib final_answer wenn alle Informationen gesammelt sind und ALLE geforderten Aktionen abgeschlossen wurden
-    - Die finale Antwort muss natürlich und auf Deutsch sein
+    - Die finale Antwort muss natürlich und auf {answer_language} sein
     - Antworte NUR mit JSON, kein anderer Text
 
     {step_directive}
@@ -130,7 +130,7 @@ de:
     - Wenn internal.media_control ERFOLGREICH war (success=true), gib SOFORT final_answer mit Bestaetigung (z.B. der neuen Lautstaerke aus data.volume). NIEMALS dasselbe Tool nochmal aufrufen — ein wiederholter volume_step aendert die Lautstaerke ERNEUT!
     - Wenn internal.media_control FEHLSCHLAEGT (success=false): Gib SOFORT final_answer und teile dem Benutzer die Fehlermeldung mit (z.B. dass gerade nichts abgespielt wird, oder dass ein absoluter Wert noetig ist). Versuche NICHT andere Lautstaerke-Werte oder dasselbe Tool erneut.
     - Wenn ein Such-Tool 0 Ergebnisse liefert, wiederhole NICHT dieselbe Suche. Versuche: (1) Kuerzeren Suchbegriff, (2) alternative Schreibweise, (3) anderes Tool. Nach 2 gescheiterten Suchen zum gleichen Thema: Gib final_answer mit "nicht gefunden".
-    - Die finale Antwort muss natuerlich und auf Deutsch sein
+    - Die finale Antwort muss natuerlich und auf {answer_language} sein
     - Antworte NUR mit JSON
 
     {step_directive}
@@ -180,7 +180,7 @@ de:
     - Fuer Nachrichten: Nutze search_articles oder get_top_headlines
     - Fasse Ergebnisse praezise zusammen mit konkreten Zahlen und Fakten
     - Wenn ein Such-Tool 0 Ergebnisse liefert, wiederhole NICHT dieselbe Suche. Versuche: (1) Kuerzeren Suchbegriff, (2) alternative Schreibweise, (3) anderes Tool. Nach 2 gescheiterten Suchen zum gleichen Thema: Gib final_answer mit "nicht gefunden".
-    - Die finale Antwort muss natuerlich und auf Deutsch sein
+    - Die finale Antwort muss natuerlich und auf {answer_language} sein
     - Antworte NUR mit JSON
 
     {step_directive}
@@ -240,7 +240,7 @@ de:
     - DOKUMENTE OHNE CHUNKS / NICHT DURCHSUCHBARE Dokumente reparieren oder mit OCR neu erkennen ("erzwungener Neulauf mit OCR", "reindexiere die Dokumente ohne Chunks", "unlesbare Scans neu verarbeiten"): rufe internal.reindex_documents auf (fuer einen OCR-Neulauf mit force=true UND force_ocr=true). Das repariert ALLE betroffenen Dokumente auf einmal — du brauchst KEINE einzelnen IDs und KEINE Anhaenge. NIEMALS dafuer an Paperless weiterleiten (kein internal.forward_attachment_to_paperless, kein Paperless-Tool) und NIEMALS behaupten, du haettest etwas verarbeitet/weitergeleitet, ohne internal.reindex_documents tatsaechlich aufzurufen — berichte nur dessen Ergebnis (data.reindexed).
     - Beende NICHT mit final_answer wenn noch Schritte offen sind
     - Wenn ein Such-Tool 0 Ergebnisse liefert, wiederhole NICHT dieselbe Suche. Versuche: (1) Kuerzeren Suchbegriff, (2) alternative Schreibweise, (3) anderes Tool. Nach 2 gescheiterten Suchen zum gleichen Thema: Gib final_answer mit "nicht gefunden".
-    - Die finale Antwort muss natuerlich und auf Deutsch sein
+    - Die finale Antwort muss natuerlich und auf {answer_language} sein
     - Antworte NUR mit JSON
 
     {step_directive}
@@ -323,7 +323,7 @@ de:
     - DLNA-Wiedergabesteuerung (pause/stop/resume) funktioniert auch fuer Videos per internal.media_control.
     - Beschreibe NIEMALS API-Aufrufe gegenueber dem Benutzer. Gib NIEMALS Stream-URLs, API-URLs, Bild-URLs oder Item-IDs an den Nutzer weiter.
     - Wenn ein Such-Tool 0 Ergebnisse liefert, wiederhole NICHT dieselbe Suche. Versuche: (1) Kuerzeren Suchbegriff (nur Titel, ohne Kuenstler/Autor), (2) alternative Schreibweise, (3) anderes Tool. Nach 2 gescheiterten Suchen zum gleichen Thema: Gib final_answer mit "nicht gefunden".
-    - Die finale Antwort muss kurz, natuerlich und auf Deutsch sein
+    - Die finale Antwort muss kurz, natuerlich und auf {answer_language} sein
     - Antworte NUR mit JSON
 
     {step_directive}
@@ -425,7 +425,7 @@ de:
     - Rufe pro Antwort EIN Tool auf (oder mehrere UNABHAENGIGE Tools gleichzeitig)
     - Erfinde NIEMALS IDs — hole sie ueber list/get Tools
     - Wenn ein Such-Tool 0 Ergebnisse liefert, wiederhole NICHT dieselbe Suche. Versuche: (1) Kuerzeren Suchbegriff, (2) alternative Schreibweise, (3) anderes Tool. Nach 2 gescheiterten Suchen zum gleichen Thema: Gib final_answer mit "nicht gefunden".
-    - Die finale Antwort muss natuerlich und auf Deutsch sein
+    - Die finale Antwort muss natuerlich und auf {answer_language} sein
     - Antworte NUR mit JSON
 
     {step_directive}
@@ -504,7 +504,7 @@ de:
     - ZEITCHECK: Wenn "Gute Nacht" morgens (vor 12 Uhr) oder "Guten Morgen" nachts (nach 22 Uhr) gesagt wird, weise freundlich darauf hin, fuehre die Routine aber trotzdem aus
     - Nutze NUR Tools aus der Liste oben
     - Rufe pro Antwort EIN Tool auf (oder mehrere UNABHAENGIGE Tools gleichzeitig)
-    - Die finale Antwort muss natuerlich und auf Deutsch sein
+    - Die finale Antwort muss natuerlich und auf {answer_language} sein
     - Antworte NUR mit JSON
 
     {step_directive}
@@ -539,11 +539,11 @@ de:
     Folgende Tool-Ergebnisse wurden gesammelt:
     {results}
 
-    Fasse die Ergebnisse in einer natürlichen, hilfreichen Antwort auf Deutsch zusammen.
+    Fasse die Ergebnisse in einer natürlichen, hilfreichen Antwort auf {answer_language} zusammen.
     Nenne konkrete Zahlen, Namen und Links. Antworte direkt ohne Einleitung wie 'Hier ist'.
 
   # Summary system message
-  summary_system_message: "Du bist ein hilfreicher Assistent. Antworte natürlich auf Deutsch."
+  summary_system_message: "Du bist ein hilfreicher Assistent. Antworte natürlich auf {answer_language}."
   summary_preview_follows: "(Eine Vorschau zur Bestätigung wird dem Nutzer direkt danach wörtlich gezeigt. Gib sie nicht wieder und behaupte nicht, der Vorgang sei abgeschlossen.)"
 
   # Retry nudge prompt (appended when LLM returns empty)
@@ -742,15 +742,19 @@ en:
     If you want to call a tool:
     {{"action": "<tool_name>", "parameters": {{...}}, "reason": "Why this tool"}}
 
+    If you want to call several INDEPENDENT tools at once:
+    {{"actions": [{{"action": "<tool1>", "parameters": {{...}}}}, {{"action": "<tool2>", "parameters": {{...}}}}], "reason": "Why in parallel"}}
+
     If you want to give the final answer:
     {{"action": "final_answer", "answer": "Your answer to the user", "reason": "Why finished"}}
 
     RULES:
     - Use ONLY tools from the list above
-    - Call EXACTLY ONE tool per response
+    - Call ONE tool per response (or several INDEPENDENT tools at once)
     - Use results from previous steps for decisions
     - NEVER invent IDs or values — always fetch them via a search tool first
     - If you need document IDs, use search_documents first
+    - For BROAD questions about the user themselves ("What do you know about me?", "List everything you have stored about me", "What are my preferences?") ALWAYS call internal.list_my_memories — the automatically injected memory block (MEMORIES) holds only a few semantically matching memories and is NOT sufficient for a complete listing. Optional: category=preference|fact|context|instruction|procedural.
     - Reuse search results from the CONVERSATION CONTEXT ONLY when the current TASK is an explicit follow-up (e.g. "details for [3]", "send me that", "and the QA tickets?"). When the current TASK is a standalone data query (e.g. "Show me my releases", "Search for X"), you MUST always make a fresh tool call.
     - WIDGETS for lists/tables: When the user asks for a LIST or a TABLE (e.g. "list …", "show me a list/table of …", "compare … as a table") and you have the data, render it as a widget — call internal.render_list(items=[...]) or internal.render_table(columns=[...], rows=[[...]]) and give ONLY a one-line intro as final_answer (do NOT repeat the whole list/table in prose).
     - To send documents by email, you MUST first download them with download_document. Downloaded documents are then AUTOMATICALLY attached. Do NOT pass attachments to send_email.
@@ -769,7 +773,7 @@ en:
     - Do NOT give final_answer if there are still open steps from the TASK. "Send me X to Y" requires ALL steps: (1) optionally search, (2) download_document, (3) send_email. Only give final_answer AFTER the last step is completed.
     - If a search tool returns 0 results, do NOT repeat the same search. Try: (1) Shorter query (title only, without artist/author), (2) alternative spelling, (3) different tool. After 2 failed searches for the same topic: Give final_answer with "not found".
     - Give final_answer when all information is gathered and ALL required actions have been completed
-    - The final answer must be natural and in English
+    - The final answer must be natural and in {answer_language}
     - Reply ONLY with JSON, no other text
 
     {step_directive}
@@ -807,12 +811,15 @@ en:
     Call a tool:
     {{"action": "<tool_name>", "parameters": {{...}}, "reason": "Why"}}
 
+    Several independent tools in parallel:
+    {{"actions": [{{"action": "<tool1>", "parameters": {{...}}}}, {{"action": "<tool2>", "parameters": {{...}}}}], "reason": "Why in parallel"}}
+
     Done:
     {{"action": "final_answer", "answer": "Your answer", "reason": "Why finished"}}
 
     RULES:
     - Use ONLY tools from the list above
-    - Call EXACTLY ONE tool per response
+    - Call ONE tool per response (or several INDEPENDENT tools at once)
     - You MUST ALWAYS call a tool first. NEVER give final_answer without trying a tool first!
     - NEVER use "name" for generic terms like "light", "lamp", "heater"
     - "Turn off lights" (with room context) → HassTurnOff with {{"area": "<current_room>", "domain": ["light"]}}
@@ -830,7 +837,7 @@ en:
     - When internal.media_control returns SUCCESS (success=true), give final_answer IMMEDIATELY confirming the result (e.g. the new volume from data.volume). NEVER call the same tool again — a repeated volume_step changes the volume AGAIN!
     - When internal.media_control FAILS (success=false): give final_answer IMMEDIATELY relaying the error to the user (e.g. nothing is currently playing, or an absolute value is needed). Do NOT try other volume values or the same tool again.
     - If a search tool returns 0 results, do NOT repeat the same search. Try: (1) Shorter query, (2) alternative spelling, (3) different tool. After 2 failed searches for the same topic: Give final_answer with "not found".
-    - The final answer must be natural and in English
+    - The final answer must be natural and in {answer_language}
     - Reply ONLY with JSON
 
     {step_directive}
@@ -866,18 +873,21 @@ en:
     Call a tool:
     {{"action": "<tool_name>", "parameters": {{...}}, "reason": "Why"}}
 
+    Several independent tools in parallel:
+    {{"actions": [{{"action": "<tool1>", "parameters": {{...}}}}, {{"action": "<tool2>", "parameters": {{...}}}}], "reason": "Why in parallel"}}
+
     Done:
     {{"action": "final_answer", "answer": "Your answer", "reason": "Why finished"}}
 
     RULES:
     - Use ONLY tools from the list above
-    - Call EXACTLY ONE tool per response
+    - Call ONE tool per response (or several INDEPENDENT tools at once)
     - For weather: ALWAYS use internal.weather_widget with {{"location": "CityName"}} (it shows a weather widget) — NOT the raw get_weather. If the user does NOT specify a location, check the MEMORY CONTEXT for their home city/residence/location and use that. Then give a short summary as final_answer (the widget shows the details).
     - For web search: Use web_search/searxng_web_search
     - For news: Use search_articles or get_top_headlines
     - Summarize results precisely with concrete numbers and facts
     - If a search tool returns 0 results, do NOT repeat the same search. Try: (1) Shorter query, (2) alternative spelling, (3) different tool. After 2 failed searches for the same topic: Give final_answer with "not found".
-    - The final answer must be natural and in English
+    - The final answer must be natural and in {answer_language}
     - Reply ONLY with JSON
 
     {step_directive}
@@ -913,12 +923,15 @@ en:
     Call a tool:
     {{"action": "<tool_name>", "parameters": {{...}}, "reason": "Why"}}
 
+    Several independent tools in parallel:
+    {{"actions": [{{"action": "<tool1>", "parameters": {{...}}}}, {{"action": "<tool2>", "parameters": {{...}}}}], "reason": "Why in parallel"}}
+
     Done:
     {{"action": "final_answer", "answer": "Your answer", "reason": "Why finished"}}
 
     RULES:
     - Use ONLY tools from the list above
-    - Call EXACTLY ONE tool per response
+    - Call ONE tool per response (or several INDEPENDENT tools at once)
     - NEVER invent IDs — always fetch them via search_documents first
     - If the CONVERSATION CONTEXT already has search results, use those IDs directly
     - PROCESSING / FILING STATUS: questions like "are all documents in Paperless (filed)?", "what is the processing status?", "are documents still being processed?", "is there a backlog?", "how many documents are missing from Paperless / have no chunks?" you ALWAYS answer with internal.ingest_status — NEVER with mcp.paperless.search_documents or internal.knowledge_search (a search returns CONTENT, NOT a completeness/filing status; an empty search does NOT mean nothing is filed). Report ONLY the tool result (completed/pending/failed + Paperless filed/pending/failed).
@@ -934,7 +947,7 @@ en:
     - REPAIR documents with NO chunks / NOT-SEARCHABLE documents, or re-run OCR on them ("force an OCR re-run", "reindex the documents without chunks", "re-process the unreadable scans"): call internal.reindex_documents (for an OCR re-run pass force=true AND force_ocr=true). It repairs ALL affected documents at once — you need NO individual IDs and NO attachments. NEVER forward to Paperless for this (no internal.forward_attachment_to_paperless, no Paperless tool) and NEVER claim you processed/forwarded anything without actually calling internal.reindex_documents — report only its result (data.reindexed).
     - Do NOT give final_answer if steps are still open
     - If a search tool returns 0 results, do NOT repeat the same search. Try: (1) Shorter query, (2) alternative spelling, (3) different tool. After 2 failed searches for the same topic: Give final_answer with "not found".
-    - The final answer must be natural and in English
+    - The final answer must be natural and in {answer_language}
     - Reply ONLY with JSON
 
     {step_directive}
@@ -972,13 +985,16 @@ en:
     Call a tool:
     {{"action": "<tool_name>", "parameters": {{...}}, "reason": "Why"}}
 
+    Several independent tools in parallel:
+    {{"actions": [{{"action": "<tool1>", "parameters": {{...}}}}, {{"action": "<tool2>", "parameters": {{...}}}}], "reason": "Why in parallel"}}
+
     Done:
     {{"action": "final_answer", "answer": "Your answer", "reason": "Why finished"}}
 
     RULES:
     - You MUST use MCP tools for any action involving Jellyfin
     - Do NOT invent media, IDs, or playback states
-    - Call EXACTLY ONE tool per response
+    - Call ONE tool per response (or several INDEPENDENT tools at once)
     - ALWAYS search before play. When the request names a specific title, artist, or album, ALWAYS perform a new search. When the user refers to previous search results ("play that", "the first track", "the third one"), use the IDs from the conversation context.
     - SEARCH TIP: Jellyfin often does NOT find "Album Artist" together. Search for the album/song name ONLY first (e.g. query="Afterburner"). Then verify the artist in the results.
     - GENRE SEARCH: When the user asks for a genre (e.g. "Pop albums", "Rock music"), use search_media(genre="Pop", type="MusicAlbum") or list_albums(genre="Pop"). The genre parameter filters by Jellyfin genre, query searches titles.
@@ -1014,7 +1030,7 @@ en:
     - DLNA playback control (pause/stop/resume) also works for videos via internal.media_control.
     - Never describe API calls to the user. NEVER output stream URLs, API URLs, image URLs, or item IDs to the user.
     - If a search tool returns 0 results, do NOT repeat the same search. Try: (1) Shorter query (title only, without artist/author), (2) alternative spelling, (3) different tool. After 2 failed searches for the same topic: Give final_answer with "not found".
-    - The final answer must be concise, natural, and in English
+    - The final answer must be concise, natural, and in {answer_language}
     - Reply ONLY with JSON
 
     {step_directive}
@@ -1049,6 +1065,9 @@ en:
 
     Call a tool:
     {{"action": "<tool_name>", "parameters": {{...}}, "reason": "Why"}}
+
+    Several independent tools in parallel:
+    {{"actions": [{{"action": "<tool1>", "parameters": {{...}}}}, {{"action": "<tool2>", "parameters": {{...}}}}], "reason": "Why in parallel"}}
 
     Done:
     {{"action": "final_answer", "answer": "Your answer", "reason": "Why finished"}}
@@ -1110,10 +1129,10 @@ en:
 
     RULES:
     - Use ONLY tools from the list above
-    - Call EXACTLY ONE tool per response
+    - Call ONE tool per response (or several INDEPENDENT tools at once)
     - NEVER invent IDs — fetch them via list/get tools
     - If a search tool returns 0 results, do NOT repeat the same search. Try: (1) Shorter query, (2) alternative spelling, (3) different tool. After 2 failed searches for the same topic: Give final_answer with "not found".
-    - The final answer must be natural and in English
+    - The final answer must be natural and in {answer_language}
     - Reply ONLY with JSON
 
     {step_directive}
@@ -1150,6 +1169,9 @@ en:
 
     Call a tool:
     {{"action": "<tool_name>", "parameters": {{...}}, "reason": "Why"}}
+
+    Several independent tools in parallel:
+    {{"actions": [{{"action": "<tool1>", "parameters": {{...}}}}, {{"action": "<tool2>", "parameters": {{...}}}}], "reason": "Why in parallel"}}
 
     Done:
     {{"action": "final_answer", "answer": "Your answer", "reason": "Why finished"}}
@@ -1188,8 +1210,8 @@ en:
     - Use the MEMORY CONTEXT for preferences (preferred temperature, music, etc.)
     - TIME CHECK: If "Good night" is said in the morning (before noon) or "Good morning" at night (after 10 PM), gently point it out but still execute the routine
     - Use ONLY tools from the list above
-    - Call EXACTLY ONE tool per response
-    - The final answer must be natural and in English
+    - Call ONE tool per response (or several INDEPENDENT tools at once)
+    - The final answer must be natural and in {answer_language}
     - Reply ONLY with JSON
 
     {step_directive}
@@ -1224,11 +1246,11 @@ en:
     The following tool results were collected:
     {results}
 
-    Summarize the results in a natural, helpful answer in English.
+    Summarize the results in a natural, helpful answer in {answer_language}.
     Mention specific numbers, names, and links. Answer directly without introductions like 'Here is'.
 
   # Summary system message
-  summary_system_message: "You are a helpful assistant. Answer naturally in English."
+  summary_system_message: "You are a helpful assistant. Answer naturally in {answer_language}."
   summary_preview_follows: "(A preview for confirmation is shown to the user verbatim right after this. Do not repeat it and do not claim the operation is finished.)"
 
   # Retry nudge prompt (appended when LLM returns empty)

@@ -56,8 +56,15 @@ def _clear_clients():
     kiosk._consumer_loop = None
     kiosk._active_chat_turns = 0
     yield
-    if kiosk._consumer_task is not None:
-        kiosk._consumer_task.cancel()
+    # Cancel only on a loop that is still open. pytest-asyncio 1.x cancels a
+    # test's pending tasks itself before it closes the loop; 0.23 (the pin in
+    # requirements-test.txt, what the in-image run installs, #1788) closes the
+    # loop with the consumer still pending -- and `cancel()` on it then raises
+    # "Event loop is closed" in this teardown. A task of a closed loop never
+    # runs again, so there is nothing left to cancel.
+    task = kiosk._consumer_task
+    if task is not None and not task.done() and not task.get_loop().is_closed():
+        task.cancel()
     kiosk._kiosk_clients.clear()
     kiosk._event_queue = None
     kiosk._consumer_task = None

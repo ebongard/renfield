@@ -123,6 +123,8 @@ Befunde:
   aus als qwen3.6. Gemessen wurde mit einer Schleife, die diese Form durchlässt; ins Backend
   ist das NICHT übernommen, weil dem Parallelzweig die Riegel des Einzelpfads fehlen (#1722).
   Die Zeile „Agent: Schleife" gilt also für den Stand nach #1722, nicht für main.
+  Nachtrag: mit #1725 hat der Parallelzweig die Riegel bekommen und die Form läuft durch; seither
+  lehren auch die englischen Agent-Prompts sie (zuvor nur die deutschen).
 - **Qwen4 setzt JSON gern in Code-Blöcke** und schreibt in JSON-Zeichenketten „…" mit einem
   ASCII-Schlusszeichen. Die Parser kommen damit zurecht; „gültiges JSON" im strengen Sinn
   fällt deshalb in einigen Extraktionsreihen ab, der Inhalt stimmt.

@@ -5,6 +5,10 @@ paths:
   - "bin/update-compose-instance.sh"
   - "bin/k8s-drift-check.sh"
   - "src/backend/Dockerfile"
+  - "src/backend/constraints.lock.txt"
+  - "bin/test-in-image.sh"
+  - "bin/refresh-backend-lock.sh"
+  - "bin/lib/run-suite-in-image.sh"
   - "src/frontend/nginx.conf"
 ---
 # Deploy & manifests
@@ -74,9 +78,22 @@ neue Bild). Ein grüner Testlauf beweist hier nichts.
 0.165 — dort stehen eingebundene Router nicht mehr in `app.routes`, und eine Suche nach `route.path` meldete in
 Produktion „nicht eingebunden", während die Suite grün blieb. Routen fragt man über `utils/route_table.py` ab,
 nie über `app.routes` (auch das Test-Geschirr hängte so jeden Router bei jedem Aufruf neu ein).
-Der Lauf, der zählt, ist **die Suite IM NEUEN Bild**: Wegwerf-Container aus dem gebauten Bild mit
-`--volumes-from renfield-backend`, dessen Netz und Umgebung, Testpakete nachinstalliert, dann
-`bin/run-backend-tests.sh` wie gewohnt.
+Der Lauf, der zählt, ist **die Suite IM GEBAUTEN Bild**: `bin/test-in-image.sh --image <bild> [--workers 4]`
+(Wegwerf-Container je Lauf, Netz + Compose-Umgebung des Dev-Containers, dessen `/run/secrets/*` und
+Modell-Caches read-only, eigene Testdatenbank; NIE
+`--volumes-from` — das legte den Box-Checkout über `/app`). `bin/run-backend-tests.sh` warnt laut, wenn der
+Container nicht den gesperrten Satz fährt.
+
+## Lockdatei `src/backend/constraints.lock.txt` (#1788)
+- Zweites `--constraint` der Dockerfile-Schichten 1-4: jeder Bau reproduziert den getesteten Satz. Erzeugt NUR
+  von `bin/refresh-backend-lock.sh` (`--keep` nach neuer Anforderung, `--upgrade` alles neu, `--from-image`
+  übernimmt ein Bild) — nie von Hand. Die Auffrischung schreibt erst nach grüner Suite IM Bild und pip-audit.
+- 🛑 **Lock-Parität vor dem Push, fail-closed** (Schritt 2a, immer, ~2 s): Bild gegen sein eigenes
+  `/app/constraints.lock.txt`. `MOVED`/`UNLOCKED` → nicht gepusht; keine Schlusszeile → nicht gepusht. Kein
+  Umgehungsschalter: jede Ursache behebt ein Commit. Die volle Suite im Bild ist opt-in (`--test-in-image`,
+  ~8 min), weil sich der Satz nur bei einer Auffrischung ändert — dort läuft sie immer.
+- Der Dev-Container der Box ist NICHT die Referenz (Neubau: Betreiberschritt). Eine Lock-Änderung baut alle
+  Schichten neu (~5-20 min). Hintergrund + Messwerte: `docs/design/backend-dependency-lock.md`.
 
 ## Das Vorflug-Tor: Alembic-Kopf im BILD gegen die laufende Datenbank
 🛑 `--migrate` ist ein Schalter, den der Bediener setzen muss — also prüft `bin/deploy-production.sh` ihn nicht
@@ -136,6 +153,6 @@ betroffen: dort stehen überall konkrete Marken, und die werden nachgezogen wie 
 zählte vorher als Erfolg, und der Betreiber las „5 Manifeste geschrieben", während nichts geschrieben war.
 Bei Teilerfolg nennt die Ausgabe beide Hälften: was steht und was von Hand nachzuziehen ist.
 
-🛑 `RENFIELD_REGISTRY` und `RENFIELD_BUILD_HOST` sind in allen vier Skripten (`deploy-production`, `release-voice-server`,
-`update-compose-instance`, `pip-audit`) Pflicht, ohne Default: echte Hosts und Logins stehen nicht im Repo. Geprüft wird
+🛑 `RENFIELD_REGISTRY` und `RENFIELD_BUILD_HOST` sind in den Release-Skripten (`deploy-production`, `release-voice-server`,
+`update-compose-instance`, `pip-audit`, `refresh-backend-lock`; `test-in-image` braucht nur den Build-Host) Pflicht, ohne Default: echte Hosts und Logins stehen nicht im Repo. Geprüft wird
 NACH der Argumentauswertung (`--help` geht ohne), vor dem ersten Schritt (`test_release_scripts_help.py`).

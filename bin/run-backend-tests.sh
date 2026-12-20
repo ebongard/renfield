@@ -81,6 +81,20 @@ export RENFIELD_TEST_PG_URL
 echo "TEST_PG_URL set: $(printf '%s' "$RENFIELD_TEST_PG_URL" | sed 's#//.*@#//<redacted>@#')"
 cd "$ROOT/src/backend"
 
+# Does THIS container run the package set that ships (#1788)? The dev container
+# on the build box drifts from the shipped image by months; a green run in it
+# proves the code against the wrong packages. Loud, never fatal -- the result
+# that counts for package-sensitive changes is bin/test-in-image.sh. Silent
+# when the tree has no lock (an older checkout). Only MOVED packages count
+# (--allow-unlocked): the test tools (pytest, xdist, ...) are installed on top
+# of every test container and are in no lock. stdin is NOT the checker's: it
+# belongs to pytest.
+LOCK="$ROOT/src/backend/constraints.lock.txt"
+if [ -f "$LOCK" ]; then
+  python "$ROOT/src/backend/utils/dependency_lock.py" check "$LOCK" --allow-unlocked --max-lines 10 </dev/null >&2 \
+    || echo "WARNING: this container does not run the package set that ships (constraints.lock.txt) -- the result that counts is bin/test-in-image.sh" >&2
+fi
+
 # NEVER pipe this through `tail -N` or `grep` at the call site. On 2026-10-30
 # that discarded the very thing being measured seven times in one session: the
 # summary line and the `-rE` error list sit ABOVE pytest's teardown noise, so a

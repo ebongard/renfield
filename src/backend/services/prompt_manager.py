@@ -39,6 +39,23 @@ from loguru import logger
 SUPPORTED_LANGUAGES = ["de", "en"]
 DEFAULT_LANGUAGE = "de"
 
+#: A prompt states the reply language as ``{answer_language}``, never as a
+#: fixed word. get() fills it with the REQUESTED language, named in the language
+#: of the catalogue actually served: an it/fr turn reads the de/en catalogue
+#: (fallback) and is still told to answer in Italian/French (#1799). A code with
+#: no name here gets the served catalogue's own language, as before.
+ANSWER_LANGUAGE_PLACEHOLDER = "{answer_language}"
+LANGUAGE_NAMES: dict[str, dict[str, str]] = {
+    "de": {"de": "Deutsch", "en": "Englisch", "it": "Italienisch", "fr": "Französisch"},
+    "en": {"de": "German", "en": "English", "it": "Italian", "fr": "French"},
+}
+
+
+def answer_language_name(requested: str, served: str) -> str:
+    """``requested`` named in the language of the ``served`` catalogue."""
+    names = LANGUAGE_NAMES.get(served) or LANGUAGE_NAMES[DEFAULT_LANGUAGE]
+    return names.get(requested) or names.get(served) or names[DEFAULT_LANGUAGE]
+
 
 class PromptManager:
     """
@@ -130,14 +147,17 @@ class PromptManager:
         lang = lang or self._default_lang
 
         # Try language-specific lookup first
+        served = lang
         prompt = self._get_localized(file_data, key, lang)
 
         # Fall back to default language if not found
         if prompt is None and lang != self._default_lang:
+            served = self._default_lang
             prompt = self._get_localized(file_data, key, self._default_lang)
 
         # Fall back to root-level key (backwards compatibility)
         if prompt is None:
+            served = self._default_lang
             prompt = file_data.get(key)
 
         if prompt is None:
@@ -147,6 +167,11 @@ class PromptManager:
         if not isinstance(prompt, str):
             logger.warning(f"Prompt {file}.{key} is not a string: {type(prompt)}")
             return str(prompt)
+
+        # A plain replace, not format_map: it also works on prompts fetched
+        # without kwargs, whose literal braces format_map would trip over.
+        if ANSWER_LANGUAGE_PLACEHOLDER in prompt:
+            prompt = prompt.replace(ANSWER_LANGUAGE_PLACEHOLDER, answer_language_name(lang, served))
 
         if kwargs:
             try:

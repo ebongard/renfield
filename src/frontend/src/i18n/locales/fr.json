@@ -360,6 +360,7 @@
     "intent": "Intention",
     "startConversation": "Démarrez une conversation avec {{appName}}",
     "useTextOrMic": "Vous pouvez saisir du texte ou utiliser le microphone",
+    "continueLast": "Reprendre la dernière conversation : {{title}}",
     "loadingConversation": "Chargement de la conversation...",
     "deleteConversation": "Cette conversation sera définitivement supprimée.",
     "deleteConversationTitle": "Supprimer la conversation\u00a0?",

@@ -172,9 +172,15 @@ nicht mehr aus: Ergebnis `success=True` mit `background_job_already_started` aus
   in the chat language instead of "Fehler: Circuit Breaker aktiv".
 
 ## Formtreue einer Antwort ist modellabhängig — was ein neueres Modell aufdeckte
-- **`{"actions": [...]}` ohne `action` wird weiter NACHGEFRAGT, und das ist Absicht (#1722).** Die Prompts lehren
-  die Form, aber der Parallelzweig hat die Riegel des Einzelpfads nicht (Hintergrundauftrag nur einmal,
-  `$blob:`-Auflösung, Schleifenerkennung). Wer die Form durchlässt, schaltet den Zweig erstmals wirklich ein.
+- 🛑 **Ein Kontextblock steht als BLOCK im Prompt: eigene Zeile, eigene Überschrift (#1799).** Was hinter
+  `{history_prompt}` folgt, steht direkt nach dem letzten `</tool_result>`; eine nackte Zeile dort kippte die
+  Antwortform (reva#379, Namensanker ohne Erinnerungen — seit #1801 steht er dort nur noch bei einer Frage nach dem
+  eigenen Namen, `memory-extraction.md`). Kein Block-Platzhalter mitten in einem Satz — eine Regel
+  nennt den Block in Worten. `test_prompt_context_blocks.py` prüft alle Kataloge.
+- **`{"actions": [...]}` ohne `action` läuft seit #1725 ohne Nachfrage durch den Parallelzweig** — erst nachdem
+  der die Riegel des Einzelpfads bekam (Abschnitt unten). Alle sieben `agent_prompt*`-Varianten lehren die Form in
+  de UND en an derselben Stelle, mit derselben Regel („EIN Tool, oder mehrere UNABHÄNGIGE gleichzeitig");
+  `test_agent_prompt_parallel_form.py` hält beide Sprachen und den Parser im Gleichschritt.
 - **„…" mit ASCII-Schlusszeichen beendet den JSON-String zu früh.** `_parse_agent_json` setzt das Schlusszeichen
   auf dem ROHTEXT um (einzeilig, höchstens 300 Zeichen), nicht nach `_fix_json_control_chars`: der zählt
   Anführungszeichen und maskiert sonst die Umbrüche um einen Codeblock. 🛑 Als LETZTE Methode: früher eingereiht

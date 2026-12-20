@@ -4,7 +4,7 @@
 # Orangepizero3w_1.0.0_ubuntu_jammy_server_linux6.6.98 (Küche, Esszimmer).
 #
 # Run AS ROOT on the board (root needs your SSH key in authorized_keys):
-#   ./orangepi-first-boot.sh <hostname> [ansible_user]
+#   ./orangepi-first-boot.sh <hostname> <ansible_user>
 # Then add the board to inventory.yml + host_vars (satellite_platform: orangepi)
 # and run provision.yml. Idempotent.
 #
@@ -16,8 +16,10 @@
 #    user as on the Pis, with passwordless sudo.
 set -euo pipefail
 
-NEW_HOSTNAME="${1:?usage: $0 <hostname> [ansible_user]}"
-ANSIBLE_USER="${2:-evdb}"
+NEW_HOSTNAME="${1:?usage: $0 <hostname> <ansible_user>}"
+# No default: the user must be the inventory's ansible_user (the one the Pis
+# use), and a guessed name would create a wrong account silently.
+ANSIBLE_USER="${2:?usage: $0 <hostname> <ansible_user>}"
 
 [ "$(id -u)" -eq 0 ] || { echo "must run as root" >&2; exit 1; }
 [ -s /root/.ssh/authorized_keys ] || { echo "/root/.ssh/authorized_keys is empty" >&2; exit 1; }
