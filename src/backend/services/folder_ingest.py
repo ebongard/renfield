@@ -286,13 +286,12 @@ async def ingest_document(
         # double-enqueue; the MCP leaves the file in the inbox and re-pushes.
         # Exception (#1836): a stale `pending` row whose enqueue was lost is
         # re-enqueued once per window under an atomic claim (ingest_requeue).
-        doc_id = existing.id
         requeued = await requeue_stale_pending(
-            db, existing, redis=get_redis(), user_id=owner_user_id, force_ocr=force_ocr
+            existing, get_redis=get_redis, user_id=owner_user_id, force_ocr=force_ocr
         )
         return IngestResult(
             IngestStatus.RETRY,
-            document_id=doc_id,
+            document_id=existing.id,
             detail="requeued" if requeued else "in_progress",
         )
 

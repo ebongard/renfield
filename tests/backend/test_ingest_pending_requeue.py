@@ -4,15 +4,18 @@
 ``pending`` with no task, and every re-push answered RETRY forever. Now a re-push
 that finds such a row older than ``INGEST_PENDING_REQUEUE_MINUTES`` re-enqueues
 it — once per window, under an atomic claim, and never when the document worker
-has already picked it up. Real Postgres; Redis is a fake whose ``SET NX`` is
-atomic the way Redis's is.
+has already picked it up. It never raises (Redis down → RETRY as before), never
+touches the caller's session, and never holds the row lock unboundedly.
+Real Postgres; Redis is a fake whose ``SET NX`` is atomic the way Redis's is.
 """
 
 import asyncio
+import hashlib
+import time
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -37,15 +40,19 @@ class FakeRedis:
     """SET NX / compare-and-delete / XADD. The awaits before the atomic section
     let concurrent callers interleave right up to the claim, like real clients."""
 
-    def __init__(self, *, fail_xadd: bool = False, on_xadd=None):
+    def __init__(self, *, fail_xadd=False, fail_set=False, hang_xadd=False, on_xadd=None):
         self.store: dict[str, str] = {}
         self.ttl: dict[str, int | None] = {}
         self.entries: list[dict] = []
         self.fail_xadd = fail_xadd
+        self.fail_set = fail_set
+        self.hang_xadd = hang_xadd
         self.on_xadd = on_xadd
 
     async def set(self, key, value, nx=False, ex=None):
         await asyncio.sleep(0)
+        if self.fail_set:
+            raise ConnectionError("redis down")
         if nx and key in self.store:
             return None
         self.store[key] = value
@@ -62,6 +69,8 @@ class FakeRedis:
         await asyncio.sleep(0)
         if self.fail_xadd:
             raise ConnectionError("redis down")
+        if self.hang_xadd:
+            await asyncio.sleep(3600)
         if self.on_xadd is not None:
             await self.on_xadd()
         self.entries.append({"stream": stream, **fields})
@@ -81,13 +90,11 @@ def sessions(async_engine):
     return async_sessionmaker(async_engine, class_=AsyncSession, expire_on_commit=False)
 
 
-async def _doc(db, *, status=DOC_STATUS_PENDING, age_min=THRESHOLD_MIN + 5, file_hash=None):
-    import hashlib
-
+async def _doc(db, *, status=DOC_STATUS_PENDING, age_min=THRESHOLD_MIN + 5, content=PDF):
     doc = Document(
         filename="scan.pdf",
         file_path="/uploads/scan.pdf",
-        file_hash=file_hash or hashlib.sha256(PDF).hexdigest(),
+        file_hash=hashlib.sha256(content).hexdigest(),
         status=status,
         knowledge_base_id=None,
         created_at=_utcnow() - timedelta(minutes=age_min),
@@ -105,75 +112,163 @@ async def _status(sessions, doc_id):
         )).scalar_one()
 
 
+async def _run(requeue, doc, redis, sessions):
+    return await requeue.requeue_stale_pending(
+        doc, get_redis=lambda: redis, user_id=None, session_factory=sessions,
+    )
+
+
+async def _row_is_unlocked(sessions, doc_id):
+    """True when another session can take the row lock at once."""
+    async with sessions() as other:
+        await other.execute(text("SET LOCAL lock_timeout = '200ms'"))
+        try:
+            await other.execute(
+                text("SELECT id FROM documents WHERE id = :id FOR UPDATE"), {"id": doc_id}
+            )
+            return True
+        except DBAPIError:
+            return False
+        finally:
+            await other.rollback()
+
+
 # --- the helper --------------------------------------------------------------
 
-async def test_a_stale_pending_row_is_reenqueued_once(db_session, requeue):
+async def test_a_stale_pending_row_is_reenqueued_once(db_session, requeue, sessions):
     doc = await _doc(db_session)
     redis = FakeRedis()
-    assert await requeue.requeue_stale_pending(db_session, doc, redis=redis, user_id=None) is True
+    assert await _run(requeue, doc, redis, sessions) is True
     assert len(redis.entries) == 1
     assert redis.entries[0]["stream"] == "renfield:tasks:document"
     key = requeue.REQUEUE_CLAIM_KEY.format(doc_id=doc.id)
     assert redis.ttl[key] == THRESHOLD_MIN * 60  # the claim spans one window
+    assert await _row_is_unlocked(sessions, doc.id)  # committed, lock gone
 
     # The next redelivery inside the window adds nothing.
-    assert await requeue.requeue_stale_pending(db_session, doc, redis=redis, user_id=None) is False
+    assert await _run(requeue, doc, redis, sessions) is False
     assert len(redis.entries) == 1
 
 
-async def test_a_young_pending_row_is_left_to_the_queue(db_session, requeue):
+async def test_a_young_pending_row_is_left_to_the_queue(db_session, requeue, sessions):
     doc = await _doc(db_session, age_min=THRESHOLD_MIN - 5)
     redis = FakeRedis()
-    assert await requeue.requeue_stale_pending(db_session, doc, redis=redis, user_id=None) is False
+    assert await _run(requeue, doc, redis, sessions) is False
     assert redis.entries == [] and redis.store == {}
 
 
 @pytest.mark.parametrize(
     "status", [DOC_STATUS_PROCESSING, DOC_STATUS_COMPLETED, DOC_STATUS_SPLIT_PENDING]
 )
-async def test_only_pending_is_ever_requeued(db_session, requeue, status):
+async def test_only_pending_is_ever_requeued(db_session, requeue, sessions, status):
     doc = await _doc(db_session, status=status)
     redis = FakeRedis()
-    assert await requeue.requeue_stale_pending(db_session, doc, redis=redis, user_id=None) is False
+    assert await _run(requeue, doc, redis, sessions) is False
     assert redis.entries == []
 
 
-async def test_threshold_zero_never_requeues(db_session, requeue, monkeypatch):
+async def test_threshold_zero_never_requeues(db_session, requeue, sessions, monkeypatch):
     monkeypatch.setattr(requeue.settings, "ingest_pending_requeue_minutes", 0)
     doc = await _doc(db_session, age_min=10_000)
     redis = FakeRedis()
-    assert await requeue.requeue_stale_pending(db_session, doc, redis=redis, user_id=None) is False
+    assert await _run(requeue, doc, redis, sessions) is False
     assert redis.entries == []
 
 
 async def test_a_failed_enqueue_releases_the_claim(db_session, requeue, sessions):
     doc = await _doc(db_session)
-    doc_id = doc.id
     redis = FakeRedis(fail_xadd=True)
-    assert await requeue.requeue_stale_pending(db_session, doc, redis=redis, user_id=None) is False
+    assert await _run(requeue, doc, redis, sessions) is False
     assert redis.store == {}, "a lost enqueue must not block the next redelivery"
-    assert await _status(sessions, doc_id) == DOC_STATUS_PENDING
+    assert await _status(sessions, doc.id) == DOC_STATUS_PENDING
+    assert await _row_is_unlocked(sessions, doc.id)
 
     redis.fail_xadd = False
-    async with sessions() as db:
-        fresh = await db.get(Document, doc_id)
-        assert await requeue.requeue_stale_pending(db, fresh, redis=redis, user_id=None) is True
+    assert await _run(requeue, doc, redis, sessions) is True
     assert len(redis.entries) == 1
+
+
+async def test_a_claim_release_failure_is_only_logged(db_session, requeue, sessions):
+    """The TTL frees the claim anyway: a Redis error while releasing it never
+    turns the RETRY answer into a 5xx."""
+
+    class _BrokenEval(FakeRedis):
+        async def eval(self, *args):
+            raise ConnectionError("redis gone")
+
+    doc = await _doc(db_session)
+    redis = _BrokenEval(fail_xadd=True)
+    assert await _run(requeue, doc, redis, sessions) is False
+    assert redis.entries == []
+
+
+# --- review #1: Redis down never raises ------------------------------------------
+
+async def test_redis_down_at_the_claim_returns_false(db_session, requeue, sessions):
+    doc = await _doc(db_session)
+    assert await _run(requeue, doc, FakeRedis(fail_set=True), sessions) is False
+
+
+async def test_a_redis_client_that_cannot_be_built_returns_false(db_session, requeue, sessions):
+    doc = await _doc(db_session)
+
+    def broken():
+        raise ValueError("bad REDIS_URL")
+
+    assert await requeue.requeue_stale_pending(
+        doc, get_redis=broken, user_id=None, session_factory=sessions,
+    ) is False
+
+
+async def test_redis_down_keeps_the_old_retry_answer_through_the_bridge(
+    db_session, monkeypatch, own_session_to_test_db,
+):
+    monkeypatch.setattr(fi.settings, "ingest_pending_requeue_minutes", THRESHOLD_MIN)
+    monkeypatch.setattr(fi, "get_redis", lambda: FakeRedis(fail_set=True))
+    doc_id = (await _doc(db_session)).id
+
+    out = await ingest_document(PDF, IngestMeta(filename="scan.pdf"), db=db_session, kb_id=None)
+    assert (out.status, out.document_id, out.detail) == (IngestStatus.RETRY, doc_id, "in_progress")
+
+
+# --- review #4: the row lock is bounded -------------------------------------------
+
+async def test_a_hung_redis_cannot_keep_the_row_lock(db_session, requeue, sessions, monkeypatch):
+    monkeypatch.setattr(requeue, "ENQUEUE_TIMEOUT_S", 0.2)
+    doc = await _doc(db_session)
+    redis = FakeRedis(hang_xadd=True)
+    started = time.monotonic()
+    assert await _run(requeue, doc, redis, sessions) is False
+    assert time.monotonic() - started < 5
+    assert await _row_is_unlocked(sessions, doc.id)
+    assert redis.store == {}  # claim released: the next re-push may try again
+
+
+async def test_a_lock_held_elsewhere_cannot_hang_the_push(
+    db_session, requeue, sessions, monkeypatch,
+):
+    monkeypatch.setattr(requeue, "LOCK_TIMEOUT_MS", 200)
+    doc = await _doc(db_session)
+    redis = FakeRedis()
+    async with sessions() as holder:
+        await holder.execute(
+            text("SELECT id FROM documents WHERE id = :id FOR UPDATE"), {"id": doc.id}
+        )
+        started = time.monotonic()
+        assert await _run(requeue, doc, redis, sessions) is False
+        assert time.monotonic() - started < 5
+        await holder.rollback()
+    assert redis.entries == [] and redis.store == {}
 
 
 # --- the races -----------------------------------------------------------------
 
 async def test_concurrent_redeliveries_enqueue_exactly_once(db_session, requeue, sessions):
     """Several pods / a watcher retry racing the next poll: one task, not N."""
-    doc_id = (await _doc(db_session)).id
+    doc = await _doc(db_session)
     redis = FakeRedis()
 
-    async def redeliver():
-        async with sessions() as db:
-            row = await db.get(Document, doc_id)
-            return await requeue.requeue_stale_pending(db, row, redis=redis, user_id=None)
-
-    results = await asyncio.gather(*(redeliver() for _ in range(5)))
+    results = await asyncio.gather(*(_run(requeue, doc, redis, sessions) for _ in range(5)))
     assert sorted(results) == [False] * 4 + [True]
     assert len(redis.entries) == 1
 
@@ -187,7 +282,7 @@ async def test_a_row_the_worker_already_took_is_not_requeued(db_session, requeue
         )
         await worker.commit()
     redis = FakeRedis()
-    assert await requeue.requeue_stale_pending(db_session, doc, redis=redis, user_id=None) is False
+    assert await _run(requeue, doc, redis, sessions) is False
     assert redis.entries == []
     assert redis.store == {}  # claim released — nothing was orphaned
 
@@ -214,7 +309,7 @@ async def test_the_worker_flip_waits_until_the_entry_is_in_the_stream(
             await worker.rollback()
 
     redis = FakeRedis(on_xadd=worker_tries_to_flip)
-    assert await requeue.requeue_stale_pending(db_session, doc, redis=redis, user_id=None) is True
+    assert await _run(requeue, doc, redis, sessions) is True
     assert blocked == {"lock_timeout": True}, blocked
     assert len(redis.entries) == 1
 
@@ -222,7 +317,7 @@ async def test_the_worker_flip_waits_until_the_entry_is_in_the_stream(
 # --- through the bridge --------------------------------------------------------
 
 async def test_a_repush_of_an_orphaned_row_requeues_it_through_the_bridge(
-    db_session, monkeypatch, sessions,
+    db_session, monkeypatch, sessions, own_session_to_test_db,
 ):
     """Negative control for the old code: it answered RETRY/in_progress forever
     and never added a task."""
@@ -243,15 +338,30 @@ async def test_a_repush_of_an_orphaned_row_requeues_it_through_the_bridge(
     assert await _status(sessions, doc_id) == DOC_STATUS_PENDING
 
 
-async def test_a_claim_release_failure_is_only_logged(db_session, requeue):
-    """The TTL frees the claim anyway: a Redis error while releasing it never
-    turns the RETRY answer into a 5xx."""
+# --- review #2: the caller's session is never rolled back ------------------------
 
-    class _BrokenEval(FakeRedis):
-        async def eval(self, *args):
-            raise ConnectionError("redis gone")
+async def test_splitter_path_keeps_the_callers_objects_usable(
+    db_session, monkeypatch, own_session_to_test_db,
+):
+    """The PDF splitter re-enters ``ingest_document`` with the WORKER's session.
+    A child found stale-pending whose re-enqueue fails must leave that session's
+    instances loaded — a rollback there expires them, and the next attribute
+    access lazy-loads outside a greenlet (``MissingGreenlet``)."""
+    monkeypatch.setattr(fi.settings, "ingest_pending_requeue_minutes", THRESHOLD_MIN)
+    monkeypatch.setattr(fi, "get_redis", lambda: FakeRedis(fail_xadd=True))
+    parent = await _doc(db_session, status=DOC_STATUS_PROCESSING, content=b"%PDF parent")
+    child_bytes = b"%PDF-1.4 child 1"
+    child = await _doc(db_session, content=child_bytes)
 
-    doc = await _doc(db_session)
-    redis = _BrokenEval(fail_xadd=True)
-    assert await requeue.requeue_stale_pending(db_session, doc, redis=redis, user_id=None) is False
-    assert redis.entries == []
+    out = await ingest_document(
+        child_bytes, IngestMeta(filename="child-1.pdf"), db=db_session, kb_id=None,
+        owner_user_id=None,
+    )
+
+    assert (out.status, out.document_id, out.detail) == (IngestStatus.RETRY, child.id, "in_progress")
+    # Column attributes still loaded (a rollback would expire every one of them).
+    assert {"id", "filename", "status"}.isdisjoint(inspect(parent).unloaded), (
+        "the caller's session was rolled back")
+    assert parent.filename == "scan.pdf" and parent.status == DOC_STATUS_PROCESSING
+    # The worker's session goes on working.
+    assert (await db_session.execute(text("SELECT 1"))).scalar_one() == 1

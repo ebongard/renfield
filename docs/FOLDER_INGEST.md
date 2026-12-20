@@ -172,9 +172,14 @@ the role descriptions in `config/agent_roles.yaml`.
   (`services/ingest_requeue.py`): one task per window under the Redis claim
   `renfield:ingest:requeue:<id>` (`SET NX`, TTL = the window, released on a failed
   enqueue), and only if `SELECT … FOR UPDATE` still finds it `pending` — the row lock spans
-  the enqueue, so the worker's `pending → processing` flip cannot slip in between. A row
-  that merely sat in a long backlog can get one surplus entry per window; the worker's
-  idempotent consumer drops it (`initial ingest already completed`).
+  the enqueue, so the worker's `pending → processing` flip cannot slip in between. Lock
+  and enqueue run on a short-lived OWN session (the PDF splitter passes the worker's
+  session; a rollback there would expire its instances), both waits are bounded
+  (`lock_timeout` 2 s, enqueue deadline 5 s), and any failure — Redis down included —
+  only means `retry` as before, never an exception. A row that merely sat in a long
+  backlog, or a REINGEST (an old `failed` row flipped back to `pending` keeps its old
+  `created_at`; `documents` has no `updated_at`), can get one surplus entry per window;
+  the worker's idempotent consumer drops it (`initial ingest already completed`).
 - **One inbox per person.** The circle filter grants the KB owner access to EVERY
   document in the KB (`circle_sql` owner branch on `kb.owner_id`), and every client
   defaults to the same name `Eingang`. So the target KB is resolved by **(name, owner)**
