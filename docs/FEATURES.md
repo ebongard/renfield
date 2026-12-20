@@ -357,6 +357,13 @@ Renfield lernt aus Nutzer-Korrekturen und verbessert die Intent-Erkennung über 
 3. **Ähnlichkeitssuche** — Bei zukünftigen Nachrichten werden semantisch ähnliche Korrekturen abgerufen (Cosine Similarity ≥ 0.75)
 4. **Few-Shot Injection** — Gefundene Korrekturen werden als Beispiele in den Intent-Prompt injiziert
 
+**Nur eigene Korrekturen.** Ein Treffer geht mit dem Anfang der korrigierten Nachricht in den
+Prompt. Mit eingeschalteter Anmeldung zählen deshalb nur die Korrekturen des Fragenden (Intent,
+Agent-Tool und die Komplexitätsweiche); ohne erkannten Nutzer, etwa bei einem unbekannten
+Sprecher am Satelliten, gibt es keine. `GET`/`DELETE /api/feedback/corrections` zeigen und löschen
+für einen normalen Nutzer nur die eigenen, für einen Admin alle; eine fremde Korrektur antwortet
+mit 404. Ohne Anmeldung (ein Haushalt, eine Identität) gilt jede Zeile wie bisher.
+
 ### Konfiguration
 
 ```env

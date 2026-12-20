@@ -68,7 +68,7 @@ class _Ollama:
     def __init__(self):
         self.histories: list[list[dict]] = []
 
-    async def extract_ranked_intents(self, _text, room_context=None, conversation_history=None):
+    async def extract_ranked_intents(self, _text, room_context=None, conversation_history=None, user_id=None):
         return [{"intent": "general.conversation", "parameters": {}, "confidence": 1.0}]
 
     async def chat_stream(self, _prompt, history=None):

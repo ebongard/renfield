@@ -240,7 +240,9 @@ async def send_message(
         # === Agent Loop Check ===
         if settings.agent_enabled:
             from services.complexity_detector import ComplexityDetector
-            if await ComplexityDetector.needs_agent_with_feedback(chat_request.message):
+            if await ComplexityDetector.needs_agent_with_feedback(
+                chat_request.message, user_id=user_id,
+            ):
                 logger.info(f"🤖 Agent loop (REST) enabled for: {logged_content(chat_request.message, 80)}")
 
                 from services.action_executor import ActionExecutor
@@ -326,7 +328,9 @@ async def send_message(
 
         # === Ranked Intent Path with Fallback Chain ===
         logger.info("🔍 Extracting ranked intents...")
-        ranked_intents = await ollama.extract_ranked_intents(chat_request.message)
+        ranked_intents = await ollama.extract_ranked_intents(
+            chat_request.message, user_id=user_id,
+        )
 
         from services.action_executor import ActionExecutor
         mcp_mgr = getattr(app.state, 'mcp_manager', None)

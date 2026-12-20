@@ -697,3 +697,287 @@ class TestIntentCorrectionModel:
         assert correction.embedding is None
         assert correction.context is None
         assert correction.user_id is None
+
+
+# ============================================================================
+# Owner scope: a correction never reaches another user (auth on)
+# ============================================================================
+
+_VEC = [0.01] * EMBEDDING_DIMENSION
+
+
+async def _correction(db_session, *, text, user_id, feedback_type="agent_tool"):
+    row = IntentCorrection(
+        message_text=text,
+        feedback_type=feedback_type,
+        original_value="tool.a",
+        corrected_value="tool.b",
+        embedding=_VEC,
+        user_id=user_id,
+    )
+    db_session.add(row)
+    await db_session.commit()
+    await db_session.refresh(row)
+    return row
+
+
+async def _loaded(db_session, user):
+    """The user with the role loaded, the way get_current_user returns it."""
+    from sqlalchemy.orm import selectinload
+
+    from models.database import User
+    res = await db_session.execute(
+        select(User).options(selectinload(User.role)).where(User.id == user.id)
+    )
+    return res.scalar_one()
+
+
+@pytest.fixture
+async def admin_user(db_session):
+    from models.database import Role, User
+    role = Role(name="admin-fixture", permissions=["admin"], is_system=False)
+    db_session.add(role)
+    await db_session.flush()
+    user = User(id=903, username="verwaltung903", password_hash="x", role_id=role.id)
+    db_session.add(user)
+    await db_session.commit()
+    return await _loaded(db_session, user)
+
+
+@pytest.fixture
+def auth_as(app_with_test_db):
+    from services.auth_service import get_current_user
+
+    def _set(user):
+        app_with_test_db.dependency_overrides[get_current_user] = lambda: user
+
+    yield _set
+    app_with_test_db.dependency_overrides.pop(get_current_user, None)
+
+
+class TestCorrectionOwnerScope:
+    """A match goes into the prompt with the start of the corrected message,
+    so under auth on only the asker's own corrections may match."""
+
+    @pytest.mark.database
+    async def test_auth_on_matches_only_own_corrections(
+        self, feedback_service, db_session, make_user, monkeypatch,
+    ):
+        from utils.config import settings
+        monkeypatch.setattr(settings, "auth_enabled", True)
+        alice = await make_user(901)
+        bob = await make_user(902)
+        own = await _correction(db_session, text="eigene Frage", user_id=alice.id)
+        await _correction(db_session, text="fremde Frage", user_id=bob.id)
+        await _correction(db_session, text="ohne Besitzer", user_id=None)
+
+        with patch.object(feedback_service, "_get_embedding", AsyncMock(return_value=_VEC)):
+            found = await feedback_service.find_similar_corrections(
+                "Frage", feedback_type="agent_tool", user_id=alice.id,
+            )
+
+        assert [c["id"] for c in found] == [own.id]
+
+    @pytest.mark.database
+    async def test_auth_on_without_user_matches_nothing(
+        self, feedback_service, db_session, make_user, monkeypatch,
+    ):
+        from utils.config import settings
+        monkeypatch.setattr(settings, "auth_enabled", True)
+        alice = await make_user(901)
+        await _correction(db_session, text="eigene Frage", user_id=alice.id)
+        embed = AsyncMock(return_value=_VEC)
+
+        with patch.object(feedback_service, "_get_embedding", embed):
+            found = await feedback_service.find_similar_corrections(
+                "Frage", feedback_type="agent_tool", user_id=None,
+            )
+
+        assert found == []
+        embed.assert_not_awaited()
+
+    @pytest.mark.database
+    async def test_auth_off_matches_every_row(
+        self, feedback_service, db_session, make_user, monkeypatch,
+    ):
+        """Negative control: one household identity, behaviour unchanged."""
+        from utils.config import settings
+        monkeypatch.setattr(settings, "auth_enabled", False)
+        alice = await make_user(901)
+        await _correction(db_session, text="eigene Frage", user_id=alice.id)
+        await _correction(db_session, text="ohne Besitzer", user_id=None)
+
+        with patch.object(feedback_service, "_get_embedding", AsyncMock(return_value=_VEC)):
+            found = await feedback_service.find_similar_corrections(
+                "Frage", feedback_type="agent_tool",
+            )
+
+        assert len(found) == 2
+
+    @pytest.mark.database
+    async def test_complexity_override_uses_only_own_correction(
+        self, feedback_service, db_session, make_user, monkeypatch,
+    ):
+        from utils.config import settings
+        monkeypatch.setattr(settings, "auth_enabled", True)
+        alice = await make_user(901)
+        bob = await make_user(902)
+        row = await _correction(
+            db_session, text="mach mehrere Dinge", user_id=bob.id,
+            feedback_type="complexity",
+        )
+        row.corrected_value = "complex"
+        await db_session.commit()
+
+        with patch.object(feedback_service, "_get_embedding", AsyncMock(return_value=_VEC)):
+            assert await feedback_service.check_complexity_override(
+                "mach mehrere Dinge", user_id=alice.id,
+            ) is None
+            assert await feedback_service.check_complexity_override(
+                "mach mehrere Dinge", user_id=bob.id,
+            ) is True
+
+    @pytest.mark.integration
+    async def test_list_shows_plain_user_only_own_rows(
+        self, async_client, db_session, make_user, auth_as, monkeypatch,
+    ):
+        from utils.config import settings
+        monkeypatch.setattr(settings, "auth_enabled", True)
+        alice = await make_user(901)
+        bob = await make_user(902)
+        own = await _correction(db_session, text="eigene", user_id=alice.id)
+        await _correction(db_session, text="fremde", user_id=bob.id)
+        auth_as(await _loaded(db_session, alice))
+
+        response = await async_client.get("/api/feedback/corrections")
+
+        assert response.status_code == 200
+        data = response.json()
+        assert [c["id"] for c in data["corrections"]] == [own.id]
+        assert data["total"] == 1
+
+    @pytest.mark.integration
+    async def test_list_shows_admin_every_row(
+        self, async_client, db_session, make_user, admin_user, auth_as, monkeypatch,
+    ):
+        from utils.config import settings
+        monkeypatch.setattr(settings, "auth_enabled", True)
+        alice = await make_user(901)
+        await _correction(db_session, text="eigene", user_id=alice.id)
+        await _correction(db_session, text="ohne Besitzer", user_id=None)
+        auth_as(admin_user)
+
+        response = await async_client.get("/api/feedback/corrections")
+
+        assert response.status_code == 200
+        assert response.json()["total"] == 2
+
+    @pytest.mark.integration
+    async def test_delete_foreign_row_is_404_and_row_survives(
+        self, async_client, db_session, make_user, auth_as, monkeypatch,
+    ):
+        from utils.config import settings
+        monkeypatch.setattr(settings, "auth_enabled", True)
+        alice = await make_user(901)
+        bob = await make_user(902)
+        foreign = await _correction(db_session, text="fremde", user_id=bob.id)
+        auth_as(await _loaded(db_session, alice))
+
+        response = await async_client.delete(f"/api/feedback/corrections/{foreign.id}")
+
+        assert response.status_code == 404
+        still = await db_session.execute(
+            select(IntentCorrection).where(IntentCorrection.id == foreign.id)
+        )
+        assert still.scalar_one_or_none() is not None
+
+    @pytest.mark.integration
+    async def test_delete_own_row_succeeds(
+        self, async_client, db_session, make_user, auth_as, monkeypatch,
+    ):
+        from utils.config import settings
+        monkeypatch.setattr(settings, "auth_enabled", True)
+        alice = await make_user(901)
+        own = await _correction(db_session, text="eigene", user_id=alice.id)
+        auth_as(await _loaded(db_session, alice))
+
+        response = await async_client.delete(f"/api/feedback/corrections/{own.id}")
+
+        assert response.status_code == 200
+
+    @pytest.mark.integration
+    async def test_list_without_user_under_auth_is_401(
+        self, async_client, auth_as, monkeypatch,
+    ):
+        from utils.config import settings
+        monkeypatch.setattr(settings, "auth_enabled", True)
+        auth_as(None)
+
+        response = await async_client.get("/api/feedback/corrections")
+
+        assert response.status_code == 401
+
+
+class TestCorrectionCallersForwardAsker:
+    """Every prompt path hands the asker to the correction lookup."""
+
+    @pytest.mark.unit
+    async def test_intent_path_forwards_user_id(self):
+        from services.ollama_service import OllamaService
+
+        svc = OllamaService.__new__(OllamaService)
+        seen = {}
+
+        async def fake_find(self, message, feedback_type, limit=3, threshold=None, user_id=None):
+            seen["user_id"] = user_id
+            return []
+
+        with patch(
+            "services.intent_feedback_service.IntentFeedbackService.find_similar_corrections",
+            fake_find,
+        ):
+            await svc._find_correction_examples("Frage", "de", user_id=77)
+
+        assert seen["user_id"] == 77
+
+    @pytest.mark.unit
+    async def test_complexity_path_forwards_user_id(self):
+        from services.complexity_detector import ComplexityDetector
+
+        mock_svc = AsyncMock()
+        mock_svc.check_complexity_override = AsyncMock(return_value=None)
+        mock_ctx = AsyncMock()
+        mock_ctx.__aenter__ = AsyncMock(return_value=AsyncMock())
+        mock_ctx.__aexit__ = AsyncMock(return_value=False)
+
+        with patch('services.database.AsyncSessionLocal', return_value=mock_ctx), \
+                patch('services.intent_feedback_service.IntentFeedbackService', return_value=mock_svc):
+            await ComplexityDetector.needs_agent_with_feedback("Wie ist das Wetter?", user_id=77)
+
+        mock_svc.check_complexity_override.assert_awaited_once_with(
+            "Wie ist das Wetter?", user_id=77,
+        )
+
+    @pytest.mark.unit
+    def test_every_call_site_passes_the_asker(self):
+        """Source check on the call bodies: a new call without user_id would
+        reopen the leak silently (it falls back to no corrections under auth,
+        and to every row with auth off)."""
+        import inspect
+
+        from api.routes import chat as chat_route
+        from api.websocket import chat_handler
+        from ha_glue.api.websocket import satellite_handler
+        from services import agent_service
+
+        for mod, needle in (
+            (chat_route, "extract_ranked_intents("),
+            (chat_route, "needs_agent_with_feedback("),
+            (chat_handler, "extract_ranked_intents("),
+            (satellite_handler, "extract_ranked_intents("),
+            (agent_service, 'feedback_type="agent_tool"'),
+        ):
+            src = inspect.getsource(mod)
+            idx = src.index(needle)
+            call = src[idx: src.index(")", idx + len(needle)) + 1]
+            assert "user_id=" in call, (mod.__name__, needle)

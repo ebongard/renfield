@@ -1459,7 +1459,8 @@ async def satellite_websocket(
                     ranked_intents = await ollama.extract_ranked_intents(
                         text,
                         room_context=room_context,
-                        conversation_history=satellite_conversation_history if satellite_conversation_history else None
+                        conversation_history=satellite_conversation_history if satellite_conversation_history else None,
+                        user_id=speaker_user_id,
                     )
 
                     # Fallback chain: try intents until one works
