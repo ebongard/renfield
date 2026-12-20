@@ -1264,3 +1264,78 @@ async def test_a_rerun_yields_to_a_newer_run(db_session, own_session_to_test_db,
     rag.processor.process_document = _parse
     assert await rag.rerun_post_ingest(doc.id) is False
     assert no_chain == []
+
+
+# ---------------------------------------------------------------------------
+# #1796 stays intact: Schicht A gets one window per page through the new chain
+# ---------------------------------------------------------------------------
+
+_PAGES = [
+    "Seite eins: Rechnung Nr. 4711 vom 01.12.2026",
+    "Seite zwei: Positionen und Beträge, Summe 120,00 EUR",
+    "Seite drei: Zahlbar bis 31.12.2026, IBAN folgt",
+]
+
+
+@pytest.fixture
+def recording_hook(monkeypatch):
+    """A REAL post_document_ingest hook in the real registry (run_hooks is not
+    stubbed); records the kwargs it receives."""
+    from utils import hooks
+
+    received: list[dict] = []
+
+    async def _record(**kwargs):
+        received.append(kwargs)
+
+    monkeypatch.setitem(hooks._hooks, "post_document_ingest", [_record])
+    return received
+
+
+def _paged_result(chunks: list[dict]) -> dict:
+    result = _result(chunks, "\n\n".join(_PAGES))
+    result["field_pages"] = list(_PAGES)
+    return result
+
+
+def _assert_pages(received: list[dict], doc_id: int) -> None:
+    assert len(received) == 1
+    call = received[0]
+    assert call["document_id"] == doc_id
+    pages = call["field_pages"]
+    assert pages is not None
+    assert len(pages) == 3
+    assert pages == _PAGES
+
+
+async def test_field_pages_reach_the_hook_on_ingest(
+    db_session, own_session_to_test_db, recording_hook, monkeypatch,
+):
+    monkeypatch.setattr(post_ingest_chain, "mark_done", AsyncMock(return_value=True))
+    doc = await _doc(db_session)
+    rag = _rag(db_session, _paged_result([_chunk(0, "Rechnung Nr. 4711")]))
+    await rag.process_existing_document(doc.id)
+    await post_ingest_chain.drain(5)
+    _assert_pages(recording_hook, doc.id)
+
+
+async def test_field_pages_reach_the_hook_on_reindex(
+    db_session, own_session_to_test_db, recording_hook, monkeypatch,
+):
+    monkeypatch.setattr(post_ingest_chain, "mark_done", AsyncMock(return_value=True))
+    doc, _old = await _indexed_doc(db_session)
+    rag = _rag(db_session, _paged_result([_chunk(0, "neue Rechnung Nr. 4711")]))
+    await rag.process_existing_document(doc.id, replace_chunks=True)
+    await post_ingest_chain.drain(5)
+    _assert_pages(recording_hook, doc.id)
+
+
+async def test_field_pages_reach_the_hook_on_catch_up(
+    db_session, own_session_to_test_db, recording_hook, monkeypatch,
+):
+    monkeypatch.setattr(post_ingest_chain, "mark_done", AsyncMock(return_value=True))
+    doc = await _doc(db_session, status=DOC_STATUS_COMPLETED, processed_at=_now() - timedelta(hours=2))
+    rag = _rag(db_session, _paged_result([]))
+    assert await rag.rerun_post_ingest(doc.id) is True
+    await post_ingest_chain.drain(5)
+    _assert_pages(recording_hook, doc.id)
