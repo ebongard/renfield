@@ -489,8 +489,10 @@ history, the tooling and the frontend wiring.
 - **Limits:**
   - Only NEWLY extracted documents follow the convention. Existing facts keep their old labels until the document is
     re-extracted; the existing path for that is the per-document reindex (`POST /api/knowledge/documents/{id}/reindex`,
-    the `user_reindex` worker task — rebuild including Schicht A; the new chunks replace the old ones in one transaction, a failed run keeps them). There is no bulk re-extraction of facts;
-    `internal.reindex_documents` only covers documents without a searchable chunk. Older `zaehlernummer` facts are
+    the `user_reindex` worker task — rebuild including Schicht A; the new chunks replace the old ones in one transaction, a failed run keeps them). For a list of documents, code that acts for a person (a plugin)
+    calls `services.fact_reextraction.request_fact_reextraction(db, user_id, document_ids)` (#1849, see "Re-extraction
+    seam" below); there is no user-facing bulk button. `internal.reindex_documents` only covers documents without a
+    searchable chunk. Older `zaehlernummer` facts are
     read as they are; older reading labels are not.
   - A local model may still miss a reading, use another label, attach a reading to the wrong meter or state the
     wrong language. The mapping checks the form, not the truth; `excerpt` remains the trust anchor, and a consumer
@@ -516,6 +518,18 @@ history, the tooling and the frontend wiring.
   the document is a lease or an amendment to one"): the MODEL decides, there is no keyword pre-gate. Every document
   pays for the block's characters (`bin/measure-lease-facts.py` prints how many), so it is measured before an
   instance switches it on. Documents extracted before carry no lease kinds until they are re-extracted.
+- **Re-extraction seam for plugins** (`services/fact_reextraction.py`, #1849). `request_fact_reextraction(db, user_id,
+  document_ids)` enqueues the same `user_reindex` task as the reindex route for every listed document that `user_id`
+  may WRITE (`knowledge.check_document_access(..., "write")`: atom owner, KB owner, KB share with write, `kb.all`;
+  auth off: all). The caller injects `user_id` from the session or turn, never from a model parameter. Result per id,
+  input order, a repeated id counted once, each id in exactly one list: `enqueued`, `already_queued` (already
+  `pending`/`processing`), `not_reindexable` (writable but owned by a PDF split), `refused` (no write access OR no
+  such document: indistinguishable), `failed` (the enqueue failed; the document stays as it was). The status check
+  and the flip to `pending` run under `SELECT … FOR UPDATE` held across the XADD, so concurrent callers enqueue a
+  document once; enqueue-then-flip leaves nothing stranded `pending`. No cap: the ids go through in batches of
+  `BATCH_SIZE` (100) per locked transaction, and the function COMMITS the caller's session once per batch. No worker
+  heartbeat → `DocumentWorkerUnavailableError` before any document is looked at. Logs carry ids and counts only. No
+  flag: nothing in the core calls it; a plugin gates its own caller.
 - **Convention, no schema change** (`services/lease_facts.py`, both ends in one module). All nine kinds go to the
   `universal` bucket whatever category the model picked; parts are `;`-separated in this fixed order and present
   only when known:

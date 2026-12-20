@@ -4,6 +4,7 @@ paths:
   - "src/backend/services/meter_facts.py"
   - "src/backend/services/lease_facts.py"
   - "src/backend/services/bank_facts.py"
+  - "src/backend/services/fact_reextraction.py"
   - "src/backend/services/document_date*.py"
   - "src/backend/services/document_search.py"
   - "src/backend/services/document_fact_retrieval.py"
@@ -47,6 +48,7 @@ Long form + history: `docs/SECOND_BRAIN.md`; access: `circles.md` / `docs/CIRCLE
 - 🛑 No DB session is held while the model runs: read doc/owner/tier, commit + close, extract, then a FRESH session
   that re-checks the document (deleted → nothing stored, counted).
 - Every fact goes through `fit_fact_columns` before the INSERT (too big an amount dropped, fact kept): never fail the set.
+- Re-extracting a LIST (`fact_reextraction`): reindex write rule; refused = no access OR missing; lock across the XADD.
 
 ## Fixed kinds + long texts (`meter_facts.py`, `lease_facts.py`, `bank_facts.py`, `schicht_a_windowing.py`)
 - Meter kinds always; 9 lease kinds only with `SCHICHT_A_LEASE_FACTS_ENABLED`, `buchung` only with
