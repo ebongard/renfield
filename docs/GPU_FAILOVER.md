@@ -47,8 +47,10 @@ Fällt der voice-server aus, hat xidra bis zur Reparatur keine Sprache.
    30 s, solange der LLM-Fallback an ist), `OLLAMA_EMBED_URL` (bis `WAIT_OLLAMA_MAX_SECONDS`,
    Vorgabe 120 s) und im meeting-worker `VOICE_SERVER_URL` (bis `WAIT_VOICE_MAX_SECONDS`,
    Vorgabe 120 s). Danach starten die Pods eingeschränkt, statt im Init zu hängen — mit
-   `strategy: Recreate` ist der alte Pod da schon weg. **Nur im Haushalt:** xidras Manifeste
-   liegen im `x-ren`-Repo und haben diese Änderung erst, wenn sie dort nachgezogen ist.
+   `strategy: Recreate` ist der alte Pod da schon weg. xidras Manifeste im `x-ren`-Repo
+   warten seit 2026-12-20 genauso (dort fällt der Ollama-Vorgabewert auf den FQDN über
+   Namespaces zurück, nie auf das bloße `ollama`); xidras meeting-worker wartet auf seine
+   authentifizierte `VOICE_SERVER_URL`, die der Fallback nie umstellt.
    **Läuft ein Rollout nicht durch** (`rollout status` nach 300 s), bricht das Skript nicht
    mittendrin ab: es schaltet trotzdem jede gewählte Instanz um (keine bleibt auf der
    ausgefallenen Karte), endet mit rc 1 und druckt die Wiederherstellung. Die ConfigMap ist
