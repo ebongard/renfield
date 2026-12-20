@@ -22,6 +22,8 @@ Long form: `docs/FOLDER_INGEST.md`, `docs/EMAIL_INGEST.md`.
   add a second ingest path.
 - The push route uses the higher `API_RATE_LIMIT_INGEST`. The filesystem MCP bounds its own fan-out
   (`FILES_MAX_CONCURRENT_PUSHES`) and re-reconciles on backend recovery (`FILES_HEALTH_POLL_SECONDS`).
+- 🛑 A pushed file's name is content: log it only via `logged_content`, an exception only via
+  `error_text_without_content` (it cuts an `OSError` to errno + reason, its `str()` ends in the path) — #1835.
 
 ## Paperless filing is decoupled (Design Z)
 - The push only stamps `documents.paperless_state='pending'` and returns; `services/paperless_reconciler.py` files

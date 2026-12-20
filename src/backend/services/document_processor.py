@@ -18,9 +18,33 @@ from typing import Any
 import aiofiles
 from loguru import logger
 
+from services.docling_conversion import (
+    FULL_PAGE_OCR,
+    STANDARD,
+    ConversionProcess,
+    ConversionTimeout,
+    run_in_thread,
+)
 from services.schicht_a_windowing import TEXT_LAYER_MARKER
 from utils.config import settings
-from utils.log_safety import logged_content
+from utils.log_safety import error_text_without_content, logged_content
+
+
+def _error_for_log(e: BaseException, file_path: str | None = None) -> str:
+    """An exception as a log line may show it (#1835): its type and primary
+    message, with the document's path and file name cut out.
+
+    🛑 The file name is content (a scan is named after what it is), and the
+    raw message carries it: an ``OSError`` ends in ``: '<path>'``, a
+    ``subprocess.TimeoutExpired`` quotes the whole command line, Docling's
+    ``ConversionError`` names the input file."""
+    text = str(e)
+    if file_path:
+        # Before the cut to MAX_LEN, so a path straddling the cut cannot survive.
+        for needle in (str(file_path), Path(file_path).name):
+            if needle:
+                text = text.replace(needle, "<file>")
+    return f"{type(e).__name__}: {error_text_without_content(Exception(text))}"
 
 
 @dataclass(frozen=True)
@@ -61,6 +85,7 @@ class DocumentProcessor:
         self._ocr_converter = None   # converter with force_full_page_ocr=True
         self._chunker = None
         self._initialized = False
+        self._conversion_process: ConversionProcess | None = None  # rag_conversion_subprocess_enabled
 
     def _build_full_page_ocr_options(self):
         """OCR options for the force_full_page_ocr re-run converter, per settings.
@@ -146,24 +171,8 @@ class DocumentProcessor:
 
         try:
             from docling.chunking import HybridChunker
-            from docling.datamodel.base_models import InputFormat
-            from docling.datamodel.pipeline_options import (  # noqa: F401 — availability probe, see the except below
-                OcrAutoOptions,
-                PdfPipelineOptions,
-            )
-            from docling.document_converter import DocumentConverter, PdfFormatOption
 
-            logger.info("Initialising Docling DocumentConverter (default)...")
-            self._converter = DocumentConverter()
-
-            ocr_pipeline_options = PdfPipelineOptions()
-            ocr_pipeline_options.ocr_options = self._build_full_page_ocr_options()
-            ocr_pipeline_options.images_scale = settings.rag_ocr_images_scale  # memory-vs-accuracy; see config
-            self._ocr_converter = DocumentConverter(
-                format_options={
-                    InputFormat.PDF: PdfFormatOption(pipeline_options=ocr_pipeline_options)
-                }
-            )
+            self._build_converters()
 
             logger.info("Initialising Docling HybridChunker...")
             self._chunker = HybridChunker(
@@ -176,14 +185,53 @@ class DocumentProcessor:
             logger.info("Docling initialised successfully")
 
         except ImportError as e:
-            logger.error(f"Docling is not installed: {e}")
+            logger.error(f"Docling is not installed: {_error_for_log(e)}")
             raise RuntimeError(
                 "Docling is not installed. "
                 "Run 'pip install docling docling-core'."
             ) from e
         except Exception as e:
-            logger.error(f"Error initialising Docling: {e}")
+            logger.error(f"Error initialising Docling: {_error_for_log(e)}")
             raise
+
+    def _build_converters(self):
+        """The two Docling converters: default, and force_full_page_ocr. Models
+        load on their first convert. Also run alone in the conversion child
+        process (``services/docling_conversion.py``), which needs no chunker."""
+        from docling.datamodel.base_models import InputFormat
+        from docling.datamodel.pipeline_options import (  # noqa: F401 — availability probe, see _ensure_initialized
+            OcrAutoOptions,
+            PdfPipelineOptions,
+        )
+        from docling.document_converter import DocumentConverter, PdfFormatOption
+
+        logger.info("Initialising Docling DocumentConverter (default)...")
+        self._converter = DocumentConverter()
+
+        ocr_pipeline_options = PdfPipelineOptions()
+        ocr_pipeline_options.ocr_options = self._build_full_page_ocr_options()
+        ocr_pipeline_options.images_scale = settings.rag_ocr_images_scale  # memory-vs-accuracy; see config
+        self._ocr_converter = DocumentConverter(
+            format_options={
+                InputFormat.PDF: PdfFormatOption(pipeline_options=ocr_pipeline_options)
+            }
+        )
+
+    async def _convert(self, file_path: str, *, full_page_ocr: bool):
+        """One Docling conversion, bounded by ``rag_conversion_timeout_s``
+        (#1828). Returns the ``DoclingDocument`` or None (conversion failed);
+        raises ``ConversionTimeout``. In a spawned child that a timeout kills
+        when ``rag_conversion_subprocess_enabled``, else in a thread that a
+        timeout abandons (it runs on -- see ``services/docling_conversion.py``)."""
+        timeout_s = settings.rag_conversion_timeout_s
+        if settings.rag_conversion_subprocess_enabled:
+            if self._conversion_process is None:
+                self._conversion_process = ConversionProcess()
+            return await self._conversion_process.convert(
+                FULL_PAGE_OCR if full_page_ocr else STANDARD, file_path, timeout_s
+            )
+        convert = self._convert_document_ocr if full_page_ocr else self._convert_document
+        return await run_in_thread(convert, file_path, timeout_s)
 
     _VOWELS = set("aeiouäöüAEIOUÄÖÜ")
 
@@ -220,7 +268,10 @@ class DocumentProcessor:
                 text = text[:cap]
             return text
         except Exception as e:  # subprocess timeout / decode / OS error
-            logger.warning(f"text-layer extraction failed for {logged_content(Path(file_path).name)}: {e}")
+            logger.warning(
+                f"text-layer extraction failed for {logged_content(Path(file_path).name)}: "
+                f"{_error_for_log(e, file_path)}"
+            )
             return ""
 
     @classmethod
@@ -312,20 +363,15 @@ class DocumentProcessor:
             # the deferred OCR-engine benchmark (group history by engine).
             ocr_engine = "docling_full_page_ocr" if use_ocr else "docling"
 
-            # Convert the document in a thread pool (CPU-intensive)
+            # Convert the document off the event loop (CPU-intensive), bounded
+            # by rag_conversion_timeout_s (#1828).
             loop = asyncio.get_event_loop()
 
             if use_ocr:
                 logger.info(f"OCR forced for: {logged_content(path.name)}")
-                result = await loop.run_in_executor(
-                    None, self._convert_document_ocr, file_path
-                )
-            else:
-                result = await loop.run_in_executor(
-                    None, self._convert_document, file_path
-                )
+            doc = await self._convert(file_path, full_page_ocr=use_ocr)
 
-            if result is None:
+            if doc is None:
                 return {
                     "metadata": {},
                     "chunks": [],
@@ -333,24 +379,23 @@ class DocumentProcessor:
                     "error": "conversion_failed"
                 }
 
-            doc = result.document
-
             # Auto-detect garbled text: if enabled and a PDF, check whether OCR is needed
             if (
                 not use_ocr
                 and settings.rag_ocr_auto_detect
                 and path.suffix.lower() == ".pdf"
             ):
-                # Quick check: look at the first chunk's text for spacing
-                sample_text = doc.export_to_text() if hasattr(doc, 'export_to_text') else ""
+                # Check the exported text for spacing -- in the executor: the
+                # export walks the whole document (blocking on a long one).
+                sample_text = (
+                    await loop.run_in_executor(None, doc.export_to_text)
+                    if hasattr(doc, 'export_to_text') else ""
+                )
                 if self._is_text_garbled(sample_text):
                     logger.info(f"Re-converting with force_full_page_ocr: {logged_content(path.name)}")
-                    ocr_result = await loop.run_in_executor(
-                        None, self._convert_document_ocr, file_path
-                    )
-                    if ocr_result is not None:
-                        result = ocr_result
-                        doc = result.document
+                    ocr_doc = await self._convert(file_path, full_page_ocr=True)
+                    if ocr_doc is not None:
+                        doc = ocr_doc
                         ocr_engine = "docling_full_page_ocr"
 
             # Extract the metadata
@@ -415,15 +460,14 @@ class DocumentProcessor:
                     }
 
                 # Both remaining branches discard the Standard conversion. Free it —
-                # plus any auto-detect re-OCR tree still held by ocr_result (lines
-                # ~263-268) — and gc.collect() BEFORE either chunking from the text
-                # layer or launching the force-OCR converter, so peak memory never
-                # holds two Docling document trees (the hybrid-doc OOM fix). collect()
-                # rather than relying on refcount drop because Docling trees are
+                # plus any auto-detect re-OCR tree still held by ocr_doc — and
+                # gc.collect() BEFORE either chunking from the text layer or
+                # launching the force-OCR converter, so peak memory never holds two
+                # Docling document trees (the hybrid-doc OOM fix). collect() rather
+                # than relying on refcount drop because Docling trees are
                 # cycle-heavy (parent<->child node refs) and won't free on rebind.
-                result = None
                 doc = None
-                ocr_result = None
+                ocr_doc = None
                 gc.collect()
 
                 if tl_usable:
@@ -439,7 +483,7 @@ class DocumentProcessor:
                     # A doc-level-usable text layer is overwhelmingly clean, so this
                     # rarely drops anything — it's defense-in-depth, not the main act.
                     from utils.content_quality import is_low_quality_text
-                    raw = self._simple_chunk(text_layer)
+                    raw = self._chunk_text_layer(text_layer, metadata.get("page_count"))
                     chunks = [c for c in raw if not is_low_quality_text(c.get("text", ""))]
                     dropped = len(raw) - len(chunks)
                     ocr_engine = "poppler_text_layer"
@@ -449,10 +493,8 @@ class DocumentProcessor:
                         f"{drop_rate:.0%} > {settings.rag_chunk_quality_drop_threshold:.0%}) "
                         f"— re-converting {logged_content(path.name)} with force_full_page_ocr"
                     )
-                    ocr_result = await loop.run_in_executor(
-                        None, self._convert_document_ocr, file_path
-                    )
-                    if ocr_result is None:
+                    ocr_doc = await self._convert(file_path, full_page_ocr=True)
+                    if ocr_doc is None:
                         # The retry converter itself raised — distinct from "retry
                         # produced still-bad chunks". This branch means the OCR engine
                         # choked on the file (corrupt PDF, OOM, unsupported variant),
@@ -467,7 +509,7 @@ class DocumentProcessor:
                             "status": "failed",
                             "error": "ocr_retry_conversion_failed",
                         }
-                    doc = ocr_result.document
+                    doc = ocr_doc
                     ocr_engine = "docling_full_page_ocr"
                     chunk_result = await loop.run_in_executor(
                         None, self._create_chunks, doc
@@ -570,8 +612,24 @@ class DocumentProcessor:
                 "field_pages": field_pages,
             }
 
+        except ConversionTimeout as e:
+            # A stable code like its siblings: it reaches error_message and the
+            # Knowledge page. Returned, not raised -- the worker would read a
+            # raised TimeoutError as transient and re-deliver the same document.
+            logger.error(
+                f"Conversion of {logged_content(Path(file_path).name)} timed out after "
+                f"{e.timeout_s:.0f}s (RAG_CONVERSION_TIMEOUT_S) -- marking it failed"
+            )
+            return {
+                "metadata": {},
+                "chunks": [],
+                "status": "failed",
+                "error": "conversion_timeout",
+            }
         except Exception as e:
-            logger.error(f"Error processing {file_path}: {e}")
+            logger.error(
+                f"Error processing {logged_content(Path(file_path).name)}: {_error_for_log(e, file_path)}"
+            )
             return {
                 "metadata": {},
                 "chunks": [],
@@ -660,7 +718,10 @@ class DocumentProcessor:
             if ext in self._IMAGE_EXTS:
                 return 1
         except Exception as e:
-            logger.warning(f"VLM re-OCR: page count failed for {file_path}: {e}")
+            logger.warning(
+                f"VLM re-OCR: page count failed for {logged_content(Path(file_path).name)}: "
+                f"{_error_for_log(e, file_path)}"
+            )
         return None
 
     def _render_page_b64(self, file_path: str, page_index: int) -> str | None:
@@ -694,7 +755,8 @@ class DocumentProcessor:
             return base64.b64encode(buf.getvalue()).decode()
         except Exception as e:
             logger.warning(
-                f"VLM re-OCR: render of page {page_index + 1} failed for {file_path}: {e}"
+                f"VLM re-OCR: render of page {page_index + 1} failed for "
+                f"{logged_content(Path(file_path).name)}: {_error_for_log(e, file_path)}"
             )
             return None
 
@@ -889,7 +951,10 @@ class DocumentProcessor:
             )
             return None
         except Exception as e:
-            logger.warning(f"VLM re-OCR fallback failed for {file_path}: {e}")
+            logger.warning(
+                f"VLM re-OCR fallback failed for {logged_content(Path(file_path).name)}: "
+                f"{_error_for_log(e, file_path)}"
+            )
             return None
 
     def _convert_document(self, file_path: str):
@@ -897,7 +962,7 @@ class DocumentProcessor:
         try:
             return self._converter.convert(file_path)
         except Exception as e:
-            logger.error(f"Conversion error: {e}")
+            logger.error(f"Conversion error: {_error_for_log(e, file_path)}")
             return None
 
     def _convert_document_ocr(self, file_path: str):
@@ -910,7 +975,7 @@ class DocumentProcessor:
         try:
             return self._ocr_converter.convert(file_path)
         except Exception as e:
-            logger.error(f"OCR conversion error: {e}")
+            logger.error(f"OCR conversion error: {_error_for_log(e, file_path)}")
             return None
 
     @staticmethod
@@ -953,7 +1018,7 @@ class DocumentProcessor:
                 metadata["page_count"] = doc.page_count
 
         except Exception as e:
-            logger.warning(f"Error extracting metadata: {e}")
+            logger.warning(f"Error extracting metadata: {_error_for_log(e, file_path)}")
 
         return metadata
 
@@ -983,10 +1048,10 @@ class DocumentProcessor:
                 text = chunk.text or ""
                 if is_low_quality_text(text):
                     dropped += 1
-                    preview = text.strip().replace("\n", " ")[:80]
+                    preview = text.strip().replace("\n", " ")
                     logger.warning(
                         f"🗑️ OCR-quality drop: chunk_idx={idx} "
-                        f"preview={preview!r}"
+                        f"preview={logged_content(preview, limit=80)}"
                     )
                     continue
                 chunks.append({
@@ -1000,7 +1065,7 @@ class DocumentProcessor:
                 })
 
         except Exception as e:
-            logger.error(f"Error during chunking: {e}")
+            logger.error(f"Error during chunking: {_error_for_log(e)}")
             # Fallback: simple text splitting (also gated).
             if hasattr(doc, 'export_to_text'):
                 text = doc.export_to_text()
@@ -1009,10 +1074,10 @@ class DocumentProcessor:
                 for c in fallback:
                     if is_low_quality_text(c.get("text", "")):
                         dropped += 1
-                        preview = (c.get("text") or "").strip().replace("\n", " ")[:80]
+                        preview = (c.get("text") or "").strip().replace("\n", " ")
                         logger.warning(
                             f"🗑️ OCR-quality drop (fallback): "
-                            f"chunk_idx={c.get('chunk_index')} preview={preview!r}"
+                            f"chunk_idx={c.get('chunk_index')} preview={logged_content(preview, limit=80)}"
                         )
                         continue
                     kept.append(c)
@@ -1057,8 +1122,26 @@ class DocumentProcessor:
         """Chunk a VLM transcription page by page, so every chunk carries the
         ``page_number`` it came from (chunks never span a page boundary, as with
         Docling). ``chunk_index`` runs on across pages."""
+        return self._chunk_pages(transcription.pages)
+
+    def _chunk_text_layer(self, text_layer: str, page_count: int | None) -> list[dict[str, Any]]:
+        """Chunk a poppler text layer page by page at pdftotext's form feeds
+        (``\\f``, one per page end), so the chunks carry ``page_number`` like
+        Docling's. A layer without any page break is one page only when the
+        document has one page; for a longer document the page is unknown
+        (``None``) rather than a wrong "1" on every chunk."""
+        pages = text_layer.split("\f")
+        if len(pages) > 1 or (page_count or 1) <= 1:
+            return self._chunk_pages(
+                (number, page) for number, page in enumerate(pages, start=1) if page.strip()
+            )
+        return self._simple_chunk(text_layer)
+
+    def _chunk_pages(self, pages) -> list[dict[str, Any]]:
+        """``_simple_chunk`` over ``(page_number, text)`` pairs; ``chunk_index``
+        runs on across pages and no chunk spans a page boundary."""
         chunks: list[dict[str, Any]] = []
-        for page_number, page_text in transcription.pages:
+        for page_number, page_text in pages:
             for c in self._simple_chunk(page_text, page_number=page_number):
                 c["chunk_index"] = len(chunks)
                 chunks.append(c)
@@ -1126,7 +1209,7 @@ class DocumentProcessor:
         try:
             path = Path(file_path)
             if not path.exists():
-                logger.warning(f"extract_text_only: file not found: {file_path}")
+                logger.warning(f"extract_text_only: file not found: {logged_content(path.name)}")
                 return None
 
             ext = path.suffix.lower().lstrip('.')
@@ -1142,16 +1225,15 @@ class DocumentProcessor:
 
             loop = asyncio.get_event_loop()
             use_ocr = force_ocr or settings.rag_force_ocr
-            if use_ocr:
-                result = await loop.run_in_executor(None, self._convert_document_ocr, file_path)
-            else:
-                result = await loop.run_in_executor(None, self._convert_document, file_path)
+            doc = await self._convert(file_path, full_page_ocr=use_ocr)
 
-            if result is None:
+            if doc is None:
                 return None
 
-            doc = result.document
-            text = doc.export_to_text() if hasattr(doc, 'export_to_text') else ""
+            text = (
+                await loop.run_in_executor(None, doc.export_to_text)
+                if hasattr(doc, 'export_to_text') else ""
+            )
 
             # Auto-detect garbled embedded text and re-run with full-page OCR
             # (PDF only) — the recovery path process_document uses, previously
@@ -1163,9 +1245,9 @@ class DocumentProcessor:
                 and self._is_text_garbled(text)
             ):
                 logger.info(f"extract_text_only: re-converting with force_full_page_ocr: {logged_content(path.name)}")
-                ocr_result = await loop.run_in_executor(None, self._convert_document_ocr, file_path)
-                if ocr_result is not None and hasattr(ocr_result.document, 'export_to_text'):
-                    text = ocr_result.document.export_to_text() or text
+                ocr_doc = await self._convert(file_path, full_page_ocr=True)
+                if ocr_doc is not None and hasattr(ocr_doc, 'export_to_text'):
+                    text = (await loop.run_in_executor(None, ocr_doc.export_to_text)) or text
 
             # VLM re-OCR fallback: OCR still garbled (rotated / poor scan) → let the
             # vision model transcribe the page(s). No-op unless enabled + still low
@@ -1176,8 +1258,17 @@ class DocumentProcessor:
 
             return text[:max_chars] if text else None
 
+        except ConversionTimeout as e:
+            logger.error(
+                f"extract_text_only: conversion of {logged_content(Path(file_path).name)} timed out "
+                f"after {e.timeout_s:.0f}s (RAG_CONVERSION_TIMEOUT_S)"
+            )
+            return None
         except Exception as e:
-            logger.error(f"extract_text_only error for {file_path}: {e}")
+            logger.error(
+                f"extract_text_only error for {logged_content(Path(file_path).name)}: "
+                f"{_error_for_log(e, file_path)}"
+            )
             return None
 
     def get_supported_formats(self) -> list[str]:

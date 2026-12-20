@@ -32,6 +32,23 @@ polling frontend drives it to `completed`. Backend memory limit dropped
 12 GiB → 8 GiB (would be 5 GiB if not for chat_upload, which still runs
 Docling inline — follow-up).
 
+**Conversion bound (#1828, 2026-12-20).** The worker is a single consumer, and
+a Docling conversion used to be an unbounded `await` on an executor thread: one
+pathological PDF held it for good while the heartbeat stayed green. Every
+conversion (standard, forced full-page OCR, the re-OCR retry — each on its own)
+now ends within `RAG_CONVERSION_TIMEOUT_S` (default 5400 s: 12.9 s/page measured
+for the slowest pipeline at the pod's 2 CPUs, ×200 pages, ×2 margin), and the
+document fails with `error_message=conversion_timeout`. The processor RETURNS
+that failure; it never raises a `TimeoutError` to the worker, whose
+`_TRANSIENT_EXC` would re-deliver the document forever. How the conversion
+ends (`services/docling_conversion.py`): by default the thread is abandoned and
+keeps running until Docling returns — the next document converts next to it,
+and `asyncio.run` at worker exit joins it. With
+`RAG_CONVERSION_SUBPROCESS_ENABLED=true` (dark) a spawned child per processor
+holds the converters and is killed on a timeout (measured: 5.4 s spawn + model
+load once and after each kill, 0.01 s IPC per call, ~0.6 GB for the second
+interpreter; an OOM-killed child fails one document instead of the worker).
+
 Merged PRs:
 
 - **PR A** (infra) — `4cb5800`: NFS-CSI, shared PVCs, DocumentTaskQueue
