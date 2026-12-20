@@ -390,7 +390,8 @@ history, the tooling and the frontend wiring.
   had the label drift back and missed the readings of three fixtures) —
   and `document_language` is the LAST key of the schema, so the answer starts with obligations and facts as before:
   every document pays for the block, and a noise run on short documents (3 reps) had the 23-line block below the
-  old prompt on amounts and identifiers in 2 of 3 reps. A test caps the block at 10 lines.
+  old prompt on amounts and identifiers in 2 of 3 reps. A test caps the block at 11 lines (the eleventh is the
+  consumption line, below).
   No feature flag (owner decision 2026-12-15): this is how the extractor works.
 - **Who reads it:** `parse_meter_facts(facts)` returns `Meter` / `MeterReading` records plus a `skipped` count. It
   takes the facts the caller fetched with `DocumentFactRetrieval.facts_for_document(document_id, asker_id=…)` and
@@ -442,6 +443,27 @@ history, the tooling and the frontend wiring.
   `preis`, `gebuehr`, `abschlag`, `cost`, `charge`, `fee` …) — unless the printed value itself names a currency
   (`33,82 €` under `verbrauch_strom` stays money). The printed value always stays. Counted as
   `amount_dropped_quantity`. Rows stored before the fix keep their amount until the document is re-extracted.
+- **Consumption: a label convention, not a fixed kind.** Consumption stays an ordinary fact; the block names its
+  label `verbrauch_<medium>`, on a meter exchange one per meter as `verbrauch_<medium>_alt` /
+  `verbrauch_<medium>_neu`, and a total the document prints as `verbrauch_<medium>_gesamt` — never the compound
+  `gesamtverbrauch`. Why: without the line the fixture eval had the meter-exchange total as `gesamterbrauch` (the
+  "v" missing) in 4 of 4 reps — a kind no "Verbrauch" search reaches (`search_vector` covers the kind) — while the
+  per-meter consumption came under drifting labels (`verbrauch_alt` / `verbrauch_strom_alt`). The `verbrauch_`
+  prefix keeps every consumption fact in one family. `_alt` / `_neu` are for an exchange only; several meters of one
+  medium side by side keep free labels. **No fold:** a misspelled label is not corrected (that is either a fuzzy
+  guess or a list of the one typo seen). **No derivation** (end minus start): it is not exact — a converter meter
+  multiplies by its Wandlerfaktor, gas is billed in kWh = m³ × Zustandszahl × Brennwert, a rollover meter goes
+  negative, a reading may be estimated — and a derived fact has no verbatim excerpt to ground it. The printed value
+  is the fact; the fixture `zaehlerwechsel` pins the total and both per-meter values. **Placement is measured:**
+  the line stands AFTER the fixed-label lines and ends with "the readings stay `zaehlerstand` with `meter`". In front
+  of them, the `_alt` / `_neu` suffixes spilled onto the readings (`zaehlerstand_alt_start` …, 2 of 2 reps) and one
+  rep dropped every reading's `meter` (readings 0/4). After the move (2 reps, all fixtures): total and both
+  per-meter values 2/2, readings 4/4 with meter, date, role and unit, no other fixture lost a keep family. Those
+  runs checked the VALUES only (the keep match is a label substring); the labels themselves are checked since the
+  fixture names each family's convention `kind` (`misnamed`, a trailing `!` in the keep column): 2026-12-20, 3
+  reps on the production model, all three under `verbrauch_strom_gesamt` / `_alt` / `_neu`, keep 6/6 without `!`. The era
+  suffixes on the meter kinds of an exchange (`zaehlernummer_alt`, `zaehlerstand_alt_start`) still come in part and
+  are folded back by `fold_meter_kind` (below).
 - **A reading without a meter takes the document's ONLY meter** (`assign_sole_meter`, before the merge across
   windows): only when the document names exactly one distinct meter — its `zaehlernummer` facts plus every meter a
   reading names, all admitted by grounding — and the reading's medium and unit do not contradict that meter's
@@ -626,9 +648,11 @@ was before the meter block (`bin/extraction-cases/meter-baseline-prompt.json`, k
 compares the non-meter facts. It extracts only: nothing is stored and no database is opened.
 
 The column that guards the REST of the extraction is `keep`: per fixture a list of non-meter fact families that must
-survive the meter block (consumption per medium, unit and base price where printed, total amount, date, issuer),
-matched leniently — a label substring in the kind plus the printed value — and printed as found/expected next to
-what the old prompt found. It exists because the first wording of the block ("a consumption is NOT a meter reading")
+survive the meter block (consumption per medium and per meter on a meter exchange, unit and base price where
+printed, total amount, date, issuer), matched leniently — a label substring in the kind plus the printed value — and
+printed as found/expected next to what the old prompt found. A family may also name its exact convention `kind`;
+found only under another label it is listed as `misnamed` and the keep column gets a trailing `!` (a swapped
+`_alt` / `_neu` or a `gesamtverbrauch` still counts as found, so values and labels are reported apart). It exists because the first wording of the block ("a consumption is NOT a meter reading")
 was read as "do not extract consumption": a first run against the production model found every meter and reading
 and lost the consumption, unit-price and base-price facts in both repetitions (56 of 78 families, the old prompt 74).
 The block now states positively that these stay ordinary facts and scopes its only prohibitions to the two meter

@@ -131,6 +131,18 @@ weiterhin (`replicas: 0`).
   gleicht dem alten in Image-ID, Argumenten, Einbindungen, Netz, GPUs und Healthcheck
   (`docker inspect` verglichen); verschieden sind nur `--rm` und die fehlende Docker-Restart-Policy.
   Den Neustart beim Booten deckt die Unit ab; ein Boot-Test steht noch aus.
+
+  Die NVIDIA-Pakete sind für unattended-upgrades gesperrt
+  ([`deploy/cuda-host/52unattended-upgrades-no-nvidia`](../deploy/cuda-host/52unattended-upgrades-no-nvidia)):
+  Ein unbeaufsichtigtes Update der Bibliotheken bei geladenem altem Kernelmodul ließ am
+  2026-12-04 jeden neuen GPU-Container scheitern. Den Treiber aktualisiert nur noch ein Mensch,
+  in einem geplanten Fenster mit Neustart; Ablauf, Abdeckung und bewusste Lücken im
+  [README](../deploy/cuda-host/README.md#nvidia-driver-no-unattended-upgrades).
+  Der Kernel bleibt auf dem unbeaufsichtigten Weg, und sein DKMS-Bau des Treibers kann
+  scheitern (2026-10-26: halb konfiguriertes Kernelpaket, keine initrd, Panik beim nächsten
+  Boot). Deshalb nach jedem unbeaufsichtigten Lauf und vor jedem Neustart
+  [`check-after-upgrade.sh`](../deploy/cuda-host/check-after-upgrade.sh): alle Pakete `ii`,
+  nvidia-Modul in `dkms status` für jeden Kernel, initrd für jeden Kernel.
 - **GPU-Node 1 (5070 Ti)** — Cluster-Ollama mit llama3.2:3b, qwen3:8b, qwen3-embedding:4b
   und nomic-embed-text, zusammen etwa 10,1 von 16,3 GB, geteilt mit Reva.
   `qwen3-vl:8b` lief früher hier und brauchte gemessen **11,9 GB** — es verdrängte alle
