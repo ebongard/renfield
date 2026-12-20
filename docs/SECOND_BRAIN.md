@@ -503,6 +503,60 @@ history, the tooling and the frontend wiring.
   was left out on purpose. `_parse_amount` still reads a STRING amount with one mark and three digits (`"1.234"`)
   as 1.234 — the prompt asks for a JSON number there, so a string is ambiguous between the print and the JSON form.
 
+### Lease facts — fixed labels behind a flag (#1847)
+
+- **Why:** the rental plugin assembles a utility-cost statement draft from documents. A lease left to the open
+  extraction arrives under drifting labels (`mietbeginn`, `beginn_mietverhaeltnis`, `vertragsbeginn` …) and with
+  the numbers a draft needs (area, prepayment, consumption share) only as printed text. As for meters, the core
+  fixes the labels and folds the data into `normalized_value`; the plugin never reads document text.
+- **Flag:** `SCHICHT_A_LEASE_FACTS_ENABLED` (default `false`). Off, the system prompt is the file's `system` key
+  byte for byte and the mapping is untouched — lease labels stay free labels. On, `_system_prompt` inserts the
+  file's `lease_block` in front of the line `lease_block_before` names (right after the meter block, before the
+  language section) and the mapping applies the convention below. The block is conditional in its wording ("only if
+  the document is a lease or an amendment to one"): the MODEL decides, there is no keyword pre-gate. Every document
+  pays for the block's characters (`bin/measure-lease-facts.py` prints how many), so it is measured before an
+  instance switches it on. Documents extracted before carry no lease kinds until they are re-extracted.
+- **Convention, no schema change** (`services/lease_facts.py`, both ends in one module). All nine kinds go to the
+  `universal` bucket whatever category the model picked; parts are `;`-separated in this fixed order and present
+  only when known:
+
+  | kind | `normalized_value` |
+  |---|---|
+  | `mietvertrag_partei` | `role=vermieter\|mieter` |
+  | `mietobjekt` | `unit_label=<as printed>;floor=<as printed>` |
+  | `wohnflaeche` | `area_sqm=<decimal>;scope=wohnung\|nutzflaeche\|gesamt` |
+  | `mietbeginn` / `mietende` | `date=<yyyy-mm-dd>` |
+  | `personenzahl` | `persons=<integer>` |
+  | `vorauszahlung` | `amount=<decimal>;art=betriebskosten\|heizkosten\|gesamt\|pauschale;valid_from=<yyyy-mm-dd>` |
+  | `umlage_betriebskosten` | `scope=betrkv_alle\|liste\|pauschale;items=<n,n,…>` (§ 2 BetrKV numbers 1–17) |
+  | `heizkosten_verbrauchsanteil` | `percent=<decimal>;part=heizung\|warmwasser` |
+
+  The `amount` column of a `vorauszahlung` keeps the model's amount as for any fact; a money amount on an area, a
+  person count or a percentage is dropped (`amount_dropped_quantity`).
+- **Nothing is guessed** (`compose_lease_fact`): a number only when the printed value holds ONE number, or the
+  model's own number equals the reading of exactly one of several (`2 Erwachsene, 1 Kind` gives no person count;
+  `150,00 EUR ab 01.01.2024` gives 150.00 only with the model's amount); `1.250` by the document language as for
+  meters. A start/end date the model states must be the date printed in the value; a printed date alone needs a
+  four-digit year (`01.03.98` is no 2098). Tokens outside the closed lists are dropped; an item list with one entry
+  that is no § 2 BetrKV number is dropped whole. Counted by reason (`ExtractionRun.lease_unread`, content-free).
+- **Grounding of parts** (`ground_lease_parts`, at admission): a `unit_label` / `floor` must occur in the text, a
+  `date` / `valid_from` must be a date printed in it — so a lease is never tied to a phantom flat or a computed
+  date (`ExtractionRun.lease_parts_dropped`).
+- **Drift:** `fold_lease_kind` folds a CLOSED list of variants (`vermieter` → party with `role=vermieter`,
+  `mietbeginn_datum`, `betriebskostenvorauszahlung` → `art=betriebskosten`, umlaut spellings …); a label implies a key
+  only where unambiguous (`nebenkostenvorauszahlung` names no `art`). Generic contract labels (`vertragsbeginn`,
+  `vertragspartei`) stay. The model's own key wins. Counted per target kind (`ExtractionRun.lease_folded`).
+- **Who reads it:** `parse_lease_facts(facts)` over facts the caller fetched with
+  `DocumentFactRetrieval.facts_for_document(document_id, asker_id=…)` — it never queries. Every record is kept
+  (two printed start dates are two records; which applies is the caller's question); a lease-kind fact without the
+  datum its kind needs is counted in `skipped`. Facts of two documents raise.
+- **Measuring:** `bin/measure-lease-facts.py` (same conventions as the meter script: `--url` / `--model` without
+  default, `--dry-run`, `--json-out`) runs the real extractor on invented documents
+  (`bin/extraction-cases/lease-documents.json`: a lease, an amendment raising the prepayment, and two negative
+  controls — a utility statement and an electricity bill that must yield NO lease record) with the flag on and off,
+  and prints found/expected per lease class, lease records on the controls, drifted labels and the non-lease `keep`
+  families against the flag-off run. Not yet run against a real model (#1847: required before activation).
+
 ### Long texts — windows instead of a cut at 12,000 characters (#1742)
 
 - **Before:** the model saw `field_text[:12000]` and nothing else, silently. Household 2026-12 (text lengths only):

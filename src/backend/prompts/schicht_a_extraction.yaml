@@ -21,7 +21,10 @@
 # meter. Consumption stays an ordinary fact under the label convention
 # verbrauch_<medium>, with _alt / _neu per meter on a meter exchange and _gesamt
 # for a printed total (never the compound gesamtverbrauch, which the model
-# misspelled as gesamterbrauch in 4 of 4 fixture reps). The answer also states
+# misspelled as gesamterbrauch in 4 of 4 fixture reps). Lease data has nine
+# fixed kinds of its own (services/lease_facts.py) in the separate key
+# `lease_block`, which the extractor inserts only while
+# SCHICHT_A_LEASE_FACTS_ENABLED is on (off: "system" is sent unchanged). The answer also states
 # `document_language` (the language of the DOCUMENT, not of this prompt): it
 # decides how an ambiguous printed number such as 12.345 is read.
 #
@@ -119,6 +122,24 @@ de:
     ---
     Gib das JSON-Objekt zurueck.
 
+  # Lease block (SCHICHT_A_LEASE_FACTS_ENABLED): inserted into "system" right
+  # before the line "lease_block_before" names -- only while the flag is on, so
+  # the prompt above stays byte-identical while it is off. The fixed kinds and
+  # their extra keys are services/lease_facts.py.
+  lease_block_before: "Sprache des Dokuments:"
+  lease_block: |
+    Mietvertrag — NUR wenn das Dokument ein Mietvertrag oder ein Nachtrag dazu ist,
+    ZUSAETZLICH, ein Fakt je Angabe, genau diese Labels; Zusatzfelder nur, wenn gedruckt; nichts berechnen:
+    - {"category": "party", "kind": "mietvertrag_partei", "value": "<Name woertlich>", "role": "vermieter|mieter", "excerpt": "..."} je Partei
+    - {"category": "other", "kind": "mietobjekt", "value": "<Anschrift/Wohnung woertlich>", "unit_label": "...", "floor": "...", "excerpt": "..."}
+    - {"category": "other", "kind": "wohnflaeche", "value": "<woertlich>", "area_sqm": 0, "scope": "wohnung|nutzflaeche|gesamt", "excerpt": "..."}
+    - {"category": "date", "kind": "mietbeginn", "value": "<Datum woertlich>", "date": "yyyy-mm-dd", "excerpt": "..."}; "mietende" ebenso, nur wenn ein Ende oder eine feste Laufzeit gedruckt ist
+    - {"category": "other", "kind": "personenzahl", "value": "<woertlich>", "excerpt": "..."}
+    - {"category": "amount", "kind": "vorauszahlung", "value": "<Monatsbetrag woertlich>", "amount": {"value": 0, "currency": "EUR"}, "art": "betriebskosten|heizkosten|gesamt|pauschale", "valid_from": "yyyy-mm-dd", "excerpt": "..."} je Betrag
+    - {"category": "other", "kind": "umlage_betriebskosten", "value": "<woertlich>", "scope": "betrkv_alle|liste|pauschale", "items": [1, 2], "excerpt": "..."}; "items" = die gedruckten Nummern nach § 2 BetrKV
+    - {"category": "other", "kind": "heizkosten_verbrauchsanteil", "value": "<Prozent woertlich>", "part": "heizung|warmwasser", "excerpt": "..."}
+    - KEINE Varianten wie mietbeginn_datum, vermieter, betriebskostenvorauszahlung.
+
 en:
   system: |
     You extract from a document's text (1) OBLIGATIONS (deadlines, due dates)
@@ -198,3 +219,18 @@ en:
     {document_text}
     ---
     Return the JSON object.
+
+  # Lease block: see the de section.
+  lease_block_before: "Language of the document:"
+  lease_block: |
+    Lease — ONLY if the document is a lease (Mietvertrag) or an amendment to one,
+    IN ADDITION, one fact per datum, exactly these labels; extra fields only if printed; compute nothing:
+    - {"category": "party", "kind": "mietvertrag_partei", "value": "<name verbatim>", "role": "vermieter|mieter", "excerpt": "..."} per party
+    - {"category": "other", "kind": "mietobjekt", "value": "<address/flat verbatim>", "unit_label": "...", "floor": "...", "excerpt": "..."}
+    - {"category": "other", "kind": "wohnflaeche", "value": "<verbatim>", "area_sqm": 0, "scope": "wohnung|nutzflaeche|gesamt", "excerpt": "..."}
+    - {"category": "date", "kind": "mietbeginn", "value": "<date verbatim>", "date": "yyyy-mm-dd", "excerpt": "..."}; "mietende" likewise, only if an end or a fixed term is printed
+    - {"category": "other", "kind": "personenzahl", "value": "<verbatim>", "excerpt": "..."}
+    - {"category": "amount", "kind": "vorauszahlung", "value": "<monthly amount verbatim>", "amount": {"value": 0, "currency": "EUR"}, "art": "betriebskosten|heizkosten|gesamt|pauschale", "valid_from": "yyyy-mm-dd", "excerpt": "..."} per amount
+    - {"category": "other", "kind": "umlage_betriebskosten", "value": "<verbatim>", "scope": "betrkv_alle|liste|pauschale", "items": [1, 2], "excerpt": "..."}; "items" = the printed numbers under § 2 BetrKV
+    - {"category": "other", "kind": "heizkosten_verbrauchsanteil", "value": "<percent verbatim>", "part": "heizung|warmwasser", "excerpt": "..."}
+    - NO variants such as mietbeginn_datum, vermieter, betriebskostenvorauszahlung.

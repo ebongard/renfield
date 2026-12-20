@@ -2,6 +2,7 @@
 paths:
   - "src/backend/services/schicht_a_extractor.py"
   - "src/backend/services/meter_facts.py"
+  - "src/backend/services/lease_facts.py"
   - "src/backend/services/document_date*.py"
   - "src/backend/services/document_search.py"
   - "src/backend/services/document_fact_retrieval.py"
@@ -49,13 +50,12 @@ Long form + history: `docs/SECOND_BRAIN.md`; access model: `circles.md` / `docs/
 - Every fact goes through `fit_fact_columns` before the INSERT (amount beyond Numeric(14,2) → dropped, fact kept): one
   unstorable fact must never fail the flush of the whole set.
 
-## Meter facts + long texts (`meter_facts.py`, `schicht_a_windowing.py`, `schicht_a_progress.py`)
-- Fixed kinds `zaehlernummer` / `zaehlerstand`; `normalized_value` only via `compose_reading`. 🛑 `parse_meter_facts`
-  takes facts ALREADY fetched (`asker_id=…`); nothing guessed (`12.345` by document language).
-- 🛑 One window PER PAGE (`field_pages` → hook → `extract(pages=)`); a new extractor caller passes pages (without:
-  context-size cut, counted `page_info_missing`).
+## Meter/lease facts + long texts (`meter_facts.py`, `lease_facts.py`, `schicht_a_windowing.py`)
+- Meter kinds always; the 9 lease kinds only with `SCHICHT_A_LEASE_FACTS_ENABLED` (off = prompt + mapping unchanged).
+  `normalized_value` only via `compose_*`; 🛑 `parse_*_facts` take facts ALREADY fetched (`asker_id=…`); no guessing.
+- 🛑 One window PER PAGE (`field_pages` → hook → `extract(pages=)`); a new caller passes pages (else counted cut).
 - 🛑 NO fixed limits that cost content: every window read (size from the server's slot context, asked per document);
   no wall-clock bound — stop only on no progress on OUR slot (queue/prefill/growing chunks never count; seen
   then gone with no new chunk = no progress), a loop or no completed entry. No fact count cap: loosen the MATCHER, never add a cap.
-- CPU work (page texts, grounding) off the event loop; an early stop closes the stream down to the server.
-- A failed window → `llm_extraction_partial` (re-extraction keeps the prior model facts); fail-over pieces count apart.
+- CPU work off the event loop; an early stop closes the stream. A failed window → `llm_extraction_partial`
+  (re-extraction keeps the prior model facts); fail-over pieces count apart.

@@ -52,6 +52,15 @@ from services.fact_grounding import (
     GroundingText,
     admit,
 )
+from services.lease_facts import (
+    LEASE_ENTRY_KEYS,
+    LEASE_KINDS,
+    LEASE_PREPAYMENT_KIND,
+    LEASE_QUANTITY_KINDS,
+    compose_lease_fact,
+    fold_lease_kind,
+    ground_lease_parts,
+)
 from services.meter_facts import (
     METER_NUMBER_KIND,
     METER_READING_KIND,
@@ -248,6 +257,14 @@ class ExtractionRun:
     # Drifted meter labels folded to the fixed kinds, by suffix class
     # (start / end / no_role / compound) -> count (meter_facts.fold_meter_kind).
     kind_folded: dict[str, int] = field(default_factory=dict)
+    # Lease facts (only while SCHICHT_A_LEASE_FACTS_ENABLED is on, see
+    # services/lease_facts.py), content-free: drifted labels folded, by the
+    # fixed kind they were folded to; parts left out of the normalized form,
+    # by reason (lease_facts.UNREAD_*); parts dropped at admission because the
+    # text does not hold them (lease_facts.PART_*) -> count.
+    lease_folded: dict[str, int] = field(default_factory=dict)
+    lease_unread: dict[str, int] = field(default_factory=dict)
+    lease_parts_dropped: dict[str, int] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
@@ -567,6 +584,23 @@ class SchichtAExtractor:
         }
         if run.kind_folded:
             logger.info(f"Schicht A: drifted meter labels folded to the fixed kinds: {run.kind_folded}")
+        run.lease_folded = {
+            name.removeprefix("lease_folded_"): n for name, n in stats.items()
+            if name.startswith("lease_folded_")
+        }
+        run.lease_unread = {
+            name.removeprefix("lease_unread_"): n for name, n in stats.items()
+            if name.startswith("lease_unread_")
+        }
+        if run.lease_folded:
+            logger.info(f"Schicht A: drifted lease labels folded to the fixed kinds: {run.lease_folded}")
+        if run.lease_unread:
+            logger.info(f"Schicht A: lease-fact parts left out of the normalized form: {run.lease_unread}")
+        if run.lease_parts_dropped:
+            logger.info(
+                f"Schicht A: lease-fact parts not found in the text, dropped from the "
+                f"normalized form: {run.lease_parts_dropped}"
+            )
         if stats.get("amount_dropped_quantity"):
             logger.info(
                 f"Schicht A: money amount dropped on {stats['amount_dropped_quantity']} "
@@ -595,6 +629,12 @@ class SchichtAExtractor:
                 continue
             if reading is not None:
                 f.normalized_value = self._ground_reading_parts(f.normalized_value, reading, grounding)
+            elif f.kind in LEASE_KINDS and f.normalized_value and settings.schicht_a_lease_facts_enabled:
+                f.normalized_value, dropped = ground_lease_parts(
+                    f.kind, f.normalized_value, grounding.holds, grounding.dates)
+                parts = run.lease_parts_dropped
+                for label in dropped:
+                    parts[label] = parts.get(label, 0) + 1
             kept.append(f)
         return kept
 
@@ -690,10 +730,7 @@ class SchichtAExtractor:
     @staticmethod
     def _prompt_chars(lang: str) -> int:
         """The prompt of one call without the document text."""
-        system = prompt_manager.get(
-            "schicht_a_extraction", "system",
-            default="Extract obligations and facts as JSON.", lang=lang,
-        )
+        system = _system_prompt(lang)
         user = prompt_manager.get(
             "schicht_a_extraction", "user", default="{document_text}", lang=lang,
             document_text="",
@@ -703,10 +740,7 @@ class SchichtAExtractor:
     async def _call_llm(self, text_: str, *, lang: str, model: str, context_check: bool = True) -> dict:
         """One model call over one window; the parsed JSON object. Raises on a
         failed call and on an answer the parser cannot use."""
-        system = prompt_manager.get(
-            "schicht_a_extraction", "system",
-            default="Extract obligations and facts as JSON.", lang=lang,
-        )
+        system = _system_prompt(lang)
         user = prompt_manager.get(
             "schicht_a_extraction", "user",
             default="{document_text}", lang=lang,
@@ -933,6 +967,30 @@ def window_meter_stats(
     return stats
 
 
+def _system_prompt(lang: str) -> str:
+    """The system prompt of one extraction call.
+
+    Flag off (``SCHICHT_A_LEASE_FACTS_ENABLED``, the default): the prompt file's
+    ``system`` exactly as it is. Flag on: the lease block (``lease_block``)
+    inserted in front of the line ``lease_block_before`` names, right after the
+    meter block; a prompt file without that line gets the block at its end."""
+    system = prompt_manager.get(
+        "schicht_a_extraction", "system",
+        default="Extract obligations and facts as JSON.", lang=lang,
+    )
+    if not settings.schicht_a_lease_facts_enabled:
+        return system
+    block = prompt_manager.get("schicht_a_extraction", "lease_block", lang=lang)
+    if not block:
+        return system
+    block = block.rstrip("\n") + "\n\n"
+    anchor = prompt_manager.get("schicht_a_extraction", "lease_block_before", lang=lang)
+    at = system.find(anchor) if anchor else -1
+    if at < 0:
+        return system.rstrip("\n") + "\n\n" + block
+    return system[:at] + block + system[at:]
+
+
 async def _server_slot_context(model: str) -> int | None:
     """The context of one slot of the server this extraction talks to, or None.
 
@@ -1115,6 +1173,8 @@ def _facts_from_payload(
     facts: list[ExtractedFact] = []
     language = document_language or _document_language(payload)
     counts = stats if stats is not None else {}
+    # Off (the default): lease labels stay free labels, exactly as before.
+    lease_facts_on = settings.schicht_a_lease_facts_enabled
 
     def _count(name: str, n: int = 1) -> None:
         if n > 0:
@@ -1200,6 +1260,11 @@ def _facts_from_payload(
         # collapse with the fixed-label ones. The suffix's role only where the
         # model gave none (model wins).
         kind, suffix_role, suffix_class = fold_meter_kind(kind)
+        lease_implied: dict[str, str] = {}
+        if lease_facts_on and suffix_class is None:
+            kind, lease_implied, lease_folded = fold_lease_kind(kind)
+            if lease_folded:
+                _count(f"lease_folded_{kind}")
         kind = kind[:32]
         model_role = f.get("role")
         if suffix_class is not None:
@@ -1238,6 +1303,23 @@ def _facts_from_payload(
             for note in notes:
                 _count(f"read_with_{note}")
         amount = f.get("amount") if isinstance(f.get("amount"), dict) else {}
+        if lease_facts_on and kind in LEASE_KINDS:
+            # Lease data rides on the normalized form (services/lease_facts.py);
+            # the bucket does not depend on the category the model picked.
+            is_ident = False
+            entry = {**lease_implied,
+                     **{k: f.get(k) for k in LEASE_ENTRY_KEYS if f.get(k) not in (None, "")}}
+            lease_problems: list[str] = []
+            normalized = compose_lease_fact(
+                kind, value, entry,
+                amount_hint=amount.get("value") if kind == LEASE_PREPAYMENT_KIND else None,
+                language=language, problems=lease_problems,
+            )
+            for reason in lease_problems:
+                _count(f"lease_unread_{reason}")
+            if amount and kind in LEASE_QUANTITY_KINDS and not _CURRENCY_IN_TEXT_RE.search(value):
+                _count("amount_dropped_quantity")
+                amount = {}
         # A consumption or meter fact is a quantity: an amount the model put on
         # it would store kWh as money (#1812). The printed value stays in value.
         # A value that itself names a currency is money whatever the label says.

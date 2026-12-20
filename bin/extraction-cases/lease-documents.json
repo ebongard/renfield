@@ -1,0 +1,135 @@
+{
+  "_comment": "Invented documents for bin/measure-lease-facts.py. Every name, address, amount and date is made up. `expect` lists the lease records the read end (services/lease_facts.parse_lease_facts) should yield; `lease: false` marks a negative control that must yield none. `keep` lists NON-lease fact families the lease block must not cost (label substrings, value variants as printed).",
+  "cases": [
+    {
+      "id": "mietvertrag-wohnung",
+      "prompt_lang": "de",
+      "text": [
+        "Mietvertrag über Wohnraum",
+        "",
+        "Zwischen",
+        "Erika Beispiel, Musterweg 5, 12345 Beispielstadt",
+        "– nachfolgend Vermieterin genannt –",
+        "und",
+        "Max Muster und Moritz Muster, bisher wohnhaft Probeallee 12, 54321 Fiktivhausen",
+        "– nachfolgend Mieter genannt –",
+        "wird folgender Mietvertrag geschlossen:",
+        "",
+        "§ 1 Mietsache",
+        "Vermietet wird die Wohnung Nr. 3 im 2. OG des Hauses Musterweg 5, 12345 Beispielstadt,",
+        "bestehend aus 3 Zimmern, Küche, Bad und Balkon. Die Wohnfläche beträgt 72,5 m².",
+        "",
+        "§ 2 Mietzeit",
+        "Das Mietverhältnis beginnt am 01.03.2019 und läuft auf unbestimmte Zeit.",
+        "",
+        "§ 3 Miete und Betriebskosten",
+        "Die Nettokaltmiete beträgt monatlich 640,00 EUR.",
+        "Neben der Miete zahlt der Mieter monatliche Vorauszahlungen auf die Betriebskosten",
+        "in Höhe von 150,00 EUR und auf die Heiz- und Warmwasserkosten in Höhe von 85,00 EUR.",
+        "Umgelegt werden die Betriebskosten nach § 2 Nr. 1 bis 3, 8 und 17 BetrKV.",
+        "Die Heizkosten werden zu 70 % nach Verbrauch und zu 30 % nach Wohnfläche verteilt.",
+        "",
+        "§ 4 Personen",
+        "Die Wohnung wird von 2 Personen bewohnt.",
+        "",
+        "§ 5 Kaution",
+        "Der Mieter leistet eine Mietsicherheit von 1.920,00 EUR.",
+        "",
+        "Beispielstadt, den 15.01.2019"
+      ],
+      "expect": {
+        "lease": true,
+        "parties": [["Erika Beispiel", "vermieter"], ["Max Muster", "mieter"], ["Moritz Muster", "mieter"]],
+        "areas": ["72.5"],
+        "starts": ["2019-03-01"],
+        "ends": [],
+        "persons": [2],
+        "prepayments": [["150.00", "betriebskosten"], ["85.00", "heizkosten"]],
+        "allocations": [["liste", [1, 2, 3, 8, 17]]],
+        "heating_shares": [["70", "heizung"]]
+      },
+      "keep": [
+        {"family": "net rent", "label": ["miete"], "value": ["640,00"]},
+        {"family": "deposit", "label": ["kaution", "sicherheit"], "value": ["1.920,00"]},
+        {"family": "signing date", "label": ["datum"], "value": ["15.01.2019"]}
+      ]
+    },
+    {
+      "id": "nachtrag-vorauszahlung",
+      "prompt_lang": "de",
+      "text": [
+        "Nachtrag Nr. 1 zum Mietvertrag vom 15.01.2019",
+        "Mietobjekt: Musterweg 5, Wohnung Nr. 3, 12345 Beispielstadt",
+        "Vermieterin: Erika Beispiel",
+        "Mieter: Max Muster",
+        "",
+        "Anpassung der Vorauszahlungen nach § 560 BGB",
+        "Aufgrund der Betriebskostenabrechnung 2023 wird die monatliche Vorauszahlung auf die",
+        "Betriebskosten ab dem 01.07.2024 auf 175,00 EUR angepasst.",
+        "Alle übrigen Vereinbarungen des Mietvertrags bleiben unverändert.",
+        "",
+        "Beispielstadt, den 20.05.2024"
+      ],
+      "expect": {
+        "lease": true,
+        "parties": [["Erika Beispiel", "vermieter"], ["Max Muster", "mieter"]],
+        "areas": [],
+        "starts": [],
+        "ends": [],
+        "persons": [],
+        "prepayments": [["175.00", "betriebskosten", "2024-07-01"]],
+        "allocations": [],
+        "heating_shares": []
+      },
+      "keep": [
+        {"family": "signing date", "label": ["datum"], "value": ["20.05.2024"]}
+      ]
+    },
+    {
+      "id": "nebenkostenabrechnung-kein-mietvertrag",
+      "prompt_lang": "de",
+      "text": [
+        "Erika Beispiel · Musterweg 5 · 12345 Beispielstadt",
+        "Herrn Max Muster, Musterweg 5, 12345 Beispielstadt",
+        "",
+        "Betriebskostenabrechnung 2023",
+        "Abrechnungszeitraum: 01.01.2023 bis 31.12.2023",
+        "Ihre Wohnfläche: 72,5 m² von 410,0 m² Gesamtwohnfläche",
+        "",
+        "Grundsteuer            1.230,00 EUR   Ihr Anteil   217,50 EUR",
+        "Müllabfuhr               860,00 EUR   Ihr Anteil   152,07 EUR",
+        "Summe Ihrer Kosten                                1.912,40 EUR",
+        "Ihre Vorauszahlungen (12 x 150,00 EUR)            1.800,00 EUR",
+        "Nachzahlung                                         112,40 EUR",
+        "",
+        "Bitte überweisen Sie die Nachzahlung bis zum 31.03.2024."
+      ],
+      "expect": {"lease": false},
+      "keep": [
+        {"family": "period", "label": ["zeitraum"], "value": ["01.01.2023"]},
+        {"family": "balance due", "label": ["nachzahlung"], "value": ["112,40"]},
+        {"family": "cost total", "label": ["summe", "kosten", "gesamt"], "value": ["1.912,40"]}
+      ]
+    },
+    {
+      "id": "stromrechnung-kein-mietvertrag",
+      "prompt_lang": "de",
+      "text": [
+        "Stadtwerke Beispielstadt GmbH",
+        "Rechnung Nr. R-2024-0815 vom 20.01.2025",
+        "Kundennummer: K-4711",
+        "Lieferstelle: Musterweg 5, 12345 Beispielstadt",
+        "Abrechnungszeitraum 01.01.2024 – 31.12.2024",
+        "Verbrauch: 2.640 kWh",
+        "Rechnungsbetrag brutto: 912,30 EUR",
+        "Ihr neuer Abschlag ab Februar 2025: 78,00 EUR monatlich"
+      ],
+      "expect": {"lease": false},
+      "keep": [
+        {"family": "issuer", "label": ["aussteller", "absender", "versorger"], "value": ["Stadtwerke Beispielstadt"]},
+        {"family": "total", "label": ["betrag", "summe"], "value": ["912,30"]},
+        {"family": "customer number", "label": ["kunde"], "value": ["K-4711"]}
+      ]
+    }
+  ]
+}
