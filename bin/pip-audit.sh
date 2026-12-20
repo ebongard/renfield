@@ -86,4 +86,19 @@ IGNORE="--ignore-vuln PYSEC-2025-217 --ignore-vuln PYSEC-2026-2288 --ignore-vuln
 echo "pip-audit → $IMAGE (ignoring reviewed-accepted advisories; see script header)"
 # The local github-archive MCP packages and the +cpu torch wheels are not on
 # PyPI; pip-audit reports them as "skipped", which is not a failure.
-ssh "$BUILD_HOST" "docker run --rm --entrypoint sh '$IMAGE' -c 'pip install -q pip-audit && pip-audit --progress-spinner off $IGNORE'"
+#
+# pip-audit runs from its OWN venv and audits the image's environment by path.
+# `pip install pip-audit` into the image's /opt/venv would let pip-audit's own
+# dependency floors upgrade packages (e.g. requests) before the audit, which
+# then reports a patched set that bin/refresh-backend-lock.sh never freezes
+# (it freezes a clean container). The site-packages path is asked from the
+# image's own python, not hard-coded.
+read -r -d '' AUDIT_SCRIPT <<EOF || true
+set -e
+site=\$(python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')
+tool=\$(mktemp -d)/pip-audit
+python -m venv "\$tool"
+"\$tool/bin/pip" install -q --disable-pip-version-check pip-audit
+"\$tool/bin/pip-audit" --progress-spinner off --path "\$site" $IGNORE
+EOF
+ssh "$BUILD_HOST" "docker run --rm -i --entrypoint sh '$IMAGE' -s" <<<"$AUDIT_SCRIPT"

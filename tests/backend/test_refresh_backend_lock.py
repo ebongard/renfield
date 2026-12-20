@@ -243,5 +243,6 @@ def test_both_variables_are_required_help_needs_neither(unset, message):
     helped = subprocess.run(["bash", str(_SCRIPT), "--help"], capture_output=True, text=True, env=env, timeout=30,
                             stdin=subprocess.DEVNULL)
     assert helped.returncode == 0
-    assert "Usage:" in helped.stdout and "CLAUDE.md" in helped.stdout
+    # The header's last line: the whole header is printed, not cut short.
+    assert "Usage:" in helped.stdout and "no test-database lock dir needed" in helped.stdout
     assert "set -euo" not in helped.stdout

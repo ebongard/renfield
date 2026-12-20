@@ -25,8 +25,8 @@
 # Nothing is committed and nothing is pushed: the build image has a LOCAL name
 # (renfield-lockrefresh:<ts>) without the registry prefix.
 # A build rebuilds all layers (10-20 min). Needs RENFIELD_BUILD_HOST and
-# RENFIELD_REGISTRY (pip-audit). Take the test-database lock dir for the full
-# suite like any full run (CLAUDE.md "Testing").
+# RENFIELD_REGISTRY (pip-audit). The suite runs in its own renfield_test_<suffix>
+# databases (bin/test-in-image.sh): no test-database lock dir needed.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

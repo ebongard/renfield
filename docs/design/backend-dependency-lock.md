@@ -79,7 +79,8 @@ would let pip downgrade a runtime package. Without drift both are the same set.
 - After adding a requirement: `bin/refresh-backend-lock.sh --keep` (only additions resolve), commit the lock.
 - Monthly, and on any new pip-audit advisory: `bin/refresh-backend-lock.sh --upgrade`, review the printed diff,
   commit it with the diff in the message.
-- Take the test-database lock directory for the refresh's full suite like any full run.
+- The refresh's full suite needs no test-database lock directory: `bin/test-in-image.sh` runs it in its own
+  `renfield_test_<suffix>` databases (dropped afterwards), never in the shared `renfield_test`.
 
 ## Out of scope
 
