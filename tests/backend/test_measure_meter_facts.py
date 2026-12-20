@@ -100,7 +100,38 @@ def test_keep_scorer_misses_the_misspelled_total():
 def test_keep_scorer_finds_the_convention_labels():
     case = _case("zaehlerwechsel")
     verdict = mmf.score_keep(case, _meter_exchange_facts("verbrauch_strom_gesamt"))
-    assert verdict == {"found": len(case["keep"]), "expected": len(case["keep"]), "missing": []}
+    assert verdict == {"found": len(case["keep"]), "expected": len(case["keep"]), "missing": [],
+                       "misnamed": []}
+
+
+def test_keep_scorer_reports_the_compound_total_label():
+    """`gesamtverbrauch` carries the printed total, so the lenient check finds
+    it -- the strict one reports it is not the convention label."""
+    verdict = mmf.score_keep(_case("zaehlerwechsel"), _meter_exchange_facts("gesamtverbrauch"))
+    assert verdict["missing"] == []
+    assert verdict["misnamed"] == [
+        "consumption total: gesamtverbrauch (expected verbrauch_strom_gesamt)"]
+
+
+def test_keep_scorer_reports_swapped_meter_labels():
+    """The old meter's consumption under `_neu` and the new one's under `_alt`:
+    both values are found, both labels are wrong."""
+    facts = [f for f in _meter_exchange_facts("verbrauch_strom_gesamt")
+             if f.kind not in ("verbrauch_strom_alt", "verbrauch_strom_neu")]
+    facts += [_fact("verbrauch_strom_neu", "2.720,5"), _fact("verbrauch_strom_alt", "2.640,3")]
+    verdict = mmf.score_keep(_case("zaehlerwechsel"), facts)
+    assert verdict["missing"] == []
+    assert verdict["misnamed"] == [
+        "consumption old meter: verbrauch_strom_neu (expected verbrauch_strom_alt)",
+        "consumption new meter: verbrauch_strom_alt (expected verbrauch_strom_neu)",
+    ]
+
+
+def test_keep_scorer_label_check_is_off_without_a_kind():
+    """A family without `kind` stays lenient: any label substring is fine."""
+    case = {"keep": [{"family": "consumption", "label": ["verbrauch"], "value": ["1.234,5"]}]}
+    verdict = mmf.score_keep(case, [_fact("stromverbrauch", "1.234,5 kWh")])
+    assert verdict == {"found": 1, "expected": 1, "missing": [], "misnamed": []}
 
 
 def test_meter_reading_cannot_stand_in_for_consumption():
@@ -308,7 +339,10 @@ def test_run_baseline_swaps_the_old_prompt_for_one_call_only(offline_extractor):
     assert prompt_manager.get == original
     assert run["error"] is None
     assert recorder.calls[0]["messages"][0]["content"] == "ALTER PROMPT"
-    assert mmf.score_keep(case, run["facts"])["missing"] == []
+    verdict = mmf.score_keep(case, run["facts"])
+    assert verdict["missing"] == []
+    assert verdict["misnamed"] == [
+        "consumption total: gesamtverbrauch (expected verbrauch_strom_gesamt)"]
 
 
 def _run_main(monkeypatch, capsys, tmp_path, reply: str, *extra: str):
@@ -343,8 +377,10 @@ def test_main_reports_every_family_found_for_the_convention(offline_extractor, m
                               "--url", "http://fixture.invalid/v1", "--model", "m", "--reps", "1")
     assert "6/6 (old 6)" in out
     assert "NOT found" not in out
+    assert "NOT under the convention label" not in out
     job = json.loads(json_out.read_text(encoding="utf-8"))["jobs"][0]
     assert job["verdict"]["keep"]["missing"] == []
+    assert job["verdict"]["keep"]["misnamed"] == []
     assert job["verdict"]["readings"] == [4, 4]
 
 
@@ -356,6 +392,17 @@ def test_main_reports_the_misspelled_total(offline_extractor, monkeypatch, capsy
                        "--no-baseline")
     assert "NON-meter family NOT found: ['consumption total']" in out
     assert "5/6" in out
+
+
+def test_main_reports_the_compound_total_label(offline_extractor, monkeypatch, capsys, tmp_path):
+    """Negative control for the label check in the script: `gesamtverbrauch`
+    counts as found (6/6) and is flagged with `!` and a note."""
+    out, _ = _run_main(monkeypatch, capsys, tmp_path, _answer("gesamtverbrauch"),
+                       "--url", "http://fixture.invalid/v1", "--model", "m", "--reps", "1",
+                       "--no-baseline")
+    assert "6/6 !" in out
+    assert ("found, but NOT under the convention label: "
+            "['consumption total: gesamtverbrauch (expected verbrauch_strom_gesamt)']") in out
 
 
 def test_main_dry_run_calls_nothing(offline_extractor, monkeypatch, capsys, tmp_path):

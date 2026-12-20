@@ -303,9 +303,9 @@
     {
       "id": "zaehlerwechsel",
       "keep": [
-        {"family": "consumption total", "label": ["verbrauch", "used", "usage", "consumption"], "value": ["5.360,8"]},
-        {"family": "consumption old meter", "label": ["verbrauch", "used", "usage", "consumption"], "value": ["2.720,5"]},
-        {"family": "consumption new meter", "label": ["verbrauch", "used", "usage", "consumption"], "value": ["2.640,3"]},
+        {"family": "consumption total", "kind": "verbrauch_strom_gesamt", "label": ["verbrauch", "used", "usage", "consumption"], "value": ["5.360,8"]},
+        {"family": "consumption old meter", "kind": "verbrauch_strom_alt", "label": ["verbrauch", "used", "usage", "consumption"], "value": ["2.720,5"]},
+        {"family": "consumption new meter", "kind": "verbrauch_strom_neu", "label": ["verbrauch", "used", "usage", "consumption"], "value": ["2.640,3"]},
         {"family": "total amount", "label": ["betrag", "kosten", "summe", "total", "charges"], "value": ["1.930,22"]},
         {"family": "invoice date", "label": ["datum", "date", "vom", "erstellt"], "value": ["20.01.2025", "2025-01-20"]},
         {"family": "issuer", "label": [], "value": ["Stadtwerke Beispielstadt"]}

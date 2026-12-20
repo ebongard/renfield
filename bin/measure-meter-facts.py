@@ -24,7 +24,9 @@ merge), reads the result with the real `parse_meter_facts`, and prints
                 consumption per medium and per meter on a meter exchange,
                 unit and base price where printed,
                 total amount, date, issuer), and in brackets how many the OLD
-                prompt found in its run -- what the meter block must not cost
+                prompt found in its run -- what the meter block must not cost;
+                a trailing `!` when a family that names its convention label
+                (`kind`) was found only under another label (listed below)
 
 and, as a second run per fixture, what `origin/main` did: the OLD system prompt
 (a copy kept for this comparison only, `bin/extraction-cases/meter-baseline-prompt.json`),
@@ -130,23 +132,34 @@ def _words(text: Any) -> str:
 def score_keep(case: dict, facts: list) -> dict:
     """Which of the fixture's NON-meter fact families a run yielded. Lenient on
     purpose: any of the label substrings in the kind, any of the value variants
-    as whole words in the value, the normalized value or the amount."""
+    as whole words in the value, the normalized value or the amount.
+
+    A family that names an exact ``kind`` (the prompt's convention label) is
+    also checked strictly: found, but under none of the facts carrying that
+    kind, it lands in ``misnamed`` with the kinds it came under -- a swapped
+    `_alt` / `_neu` or a `gesamtverbrauch` still counts as found, so values
+    and labels are reported apart."""
     from services.meter_facts import METER_NUMBER_KIND, METER_READING_KIND
 
     rest = [f for f in facts if f.kind not in (METER_NUMBER_KIND, METER_READING_KIND)]
     missing: list[str] = []
+    misnamed: list[str] = []
     for family in case.get("keep", []):
         labels = [_squish(label) for label in family["label"]]
         wanted = [_words(value) for value in family["value"]]
-        hit = any(
-            (not labels or any(label in _squish(f.kind) for label in labels))
+        hits = [
+            f for f in rest
+            if (not labels or any(label in _squish(f.kind) for label in labels))
             and any(want in _words(part) for want in wanted
-                    for part in (f.value, f.normalized_value, getattr(f, "amount_value", None)))
-            for f in rest)
-        if not hit:
+                    for part in (f.value, f.normalized_value, getattr(f, "amount_value", None)))]
+        if not hits:
             missing.append(family["family"])
+        elif family.get("kind") and all(f.kind != family["kind"] for f in hits):
+            misnamed.append(f"{family['family']}: {', '.join(sorted({f.kind for f in hits}))}"
+                            f" (expected {family['kind']})")
     total = len(case.get("keep", []))
-    return {"found": total - len(missing), "expected": total, "missing": missing}
+    return {"found": total - len(missing), "expected": total, "missing": missing,
+            "misnamed": misnamed}
 
 
 def score(case: dict, facts: list) -> dict:
@@ -324,6 +337,10 @@ async def main() -> int:
             keep = f"{kept['found']}/{kept['expected']}"
             if kept["missing"]:
                 notes.append(f"{case['id']} rep {rep}: 🛑 NON-meter family NOT found: {kept['missing']}")
+            if kept["misnamed"]:
+                keep += " !"
+                notes.append(f"{case['id']} rep {rep}: found, but NOT under the convention label: "
+                             f"{kept['misnamed']}")
             other = "-"
             base = None
             if not args.no_baseline:

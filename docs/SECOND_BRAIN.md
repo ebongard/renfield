@@ -450,7 +450,10 @@ history, the tooling and the frontend wiring.
   the line stands AFTER the fixed-label lines and ends with "the readings stay `zaehlerstand` with `meter`". In front
   of them, the `_alt` / `_neu` suffixes spilled onto the readings (`zaehlerstand_alt_start` …, 2 of 2 reps) and one
   rep dropped every reading's `meter` (readings 0/4). After the move (2 reps, all fixtures): total and both
-  per-meter values 2/2, readings 4/4 with meter, date, role and unit, no other fixture lost a keep family. The era
+  per-meter values 2/2, readings 4/4 with meter, date, role and unit, no other fixture lost a keep family. Those
+  runs checked the VALUES only (the keep match is a label substring); the labels themselves are checked since the
+  fixture names each family's convention `kind` (`misnamed`, a trailing `!` in the keep column): 2026-12-20, 3
+  reps on the production model, all three under `verbrauch_strom_gesamt` / `_alt` / `_neu`, keep 6/6 without `!`. The era
   suffixes on the meter kinds of an exchange (`zaehlernummer_alt`, `zaehlerstand_alt_start`) still come in part and
   are folded back by `fold_meter_kind` (below).
 - **A reading without a meter takes the document's ONLY meter** (`assign_sole_meter`, before the merge across
@@ -637,9 +640,11 @@ was before the meter block (`bin/extraction-cases/meter-baseline-prompt.json`, k
 compares the non-meter facts. It extracts only: nothing is stored and no database is opened.
 
 The column that guards the REST of the extraction is `keep`: per fixture a list of non-meter fact families that must
-survive the meter block (consumption per medium, unit and base price where printed, total amount, date, issuer),
-matched leniently — a label substring in the kind plus the printed value — and printed as found/expected next to
-what the old prompt found. It exists because the first wording of the block ("a consumption is NOT a meter reading")
+survive the meter block (consumption per medium and per meter on a meter exchange, unit and base price where
+printed, total amount, date, issuer), matched leniently — a label substring in the kind plus the printed value — and
+printed as found/expected next to what the old prompt found. A family may also name its exact convention `kind`;
+found only under another label it is listed as `misnamed` and the keep column gets a trailing `!` (a swapped
+`_alt` / `_neu` or a `gesamtverbrauch` still counts as found, so values and labels are reported apart). It exists because the first wording of the block ("a consumption is NOT a meter reading")
 was read as "do not extract consumption": a first run against the production model found every meter and reading
 and lost the consumption, unit-price and base-price facts in both repetitions (56 of 78 families, the old prompt 74).
 The block now states positively that these stay ordinary facts and scopes its only prohibitions to the two meter
