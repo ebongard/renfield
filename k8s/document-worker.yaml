@@ -67,21 +67,31 @@ spec:
               # LLM_OPENAI_FALLBACK_ENABLED on → time-bounded cuda wait so the worker
               # boots during a cuda outage (runtime Ollama fallback covers LLM); off →
               # strict wait. See k8s/backend.yaml init container for rationale.
-              echo "waiting for cuda.local llama-server /health..."
+              # URLs from the ConfigMap (bin/gpu-failover.sh moves them), Ollama wait always
+              # time-bounded. See k8s/backend.yaml init container for rationale.
+              _llm="${LLM_OPENAI_BASE_URL:-http://cuda.local:8081/v1}"; _llm="${_llm%/}"; _llm_health="${_llm%/v1}/health"
+              echo "waiting for llama-server $_llm_health..."
               # Truthy match (Pydantic parses true/1/yes/on/t/y, any case); wall-clock
               # bound + wget -T so a down host can't balloon the wait. See backend.yaml.
               case "$LLM_OPENAI_FALLBACK_ENABLED" in [Tt][Rr][Uu][Ee]|1|[Yy][Ee][Ss]|[Oo][Nn]|[Tt]|[Yy]) _fb=1;; *) _fb=0;; esac
               if [ "$_fb" = "1" ]; then
                 _max="${WAIT_CUDA_MAX_SECONDS:-180}"; case "$_max" in ''|*[!0-9]*) _max=180;; esac
                 _start=$(date +%s)
-                until wget -T 5 -q -O- http://cuda.local:8081/health 2>/dev/null | grep -q '"ok"'; do
-                  [ $(( $(date +%s) - _start )) -ge "$_max" ] && { echo "cuda.local not ready after ~${_max}s — proceeding (fallback covers LLM)"; break; }
+                until wget -T 5 -q -O- "$_llm_health" 2>/dev/null | grep -q '"ok"'; do
+                  [ $(( $(date +%s) - _start )) -ge "$_max" ] && { echo "$_llm_health not ready after ~${_max}s — proceeding (fallback covers LLM)"; break; }
                   sleep 2
                 done
               else
-                until wget -q -O- http://cuda.local:8081/health 2>/dev/null | grep -q '"ok"'; do sleep 2; done
+                until wget -q -O- "$_llm_health" 2>/dev/null | grep -q '"ok"'; do sleep 2; done
               fi
-              echo "waiting for ollama embed endpoint...";           until wget -q -O- http://ollama:11434/api/version 2>/dev/null | grep -q '"version"'; do sleep 2; done
+              _ol="${OLLAMA_EMBED_URL:-${OLLAMA_URL:-http://ollama:11434}}"; _ol="${_ol%/}/api/version"
+              _omax="${WAIT_OLLAMA_MAX_SECONDS:-120}"; case "$_omax" in ''|*[!0-9]*) _omax=120;; esac
+              echo "waiting for ollama embed endpoint $_ol..."
+              _start=$(date +%s)
+              until wget -T 5 -q -O- "$_ol" 2>/dev/null | grep -q '"version"'; do
+                [ $(( $(date +%s) - _start )) -ge "$_omax" ] && { echo "$_ol not ready after ~${_omax}s — proceeding degraded"; break; }
+                sleep 2
+              done
               echo "deps ready"
               mkdir -p /app/data/cache-home/.cache /app/data/cache-home/.EasyOCR
           resources:
