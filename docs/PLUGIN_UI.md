@@ -353,6 +353,19 @@ The notifier and the digest only run where their switches are on
 (`OBLIGATION_NOTIFIER_ENABLED`, `OBLIGATION_DIGEST_ENABLED`, each with
 `PROACTIVE_ENABLED`); the agenda and the export need none.
 
+## Private turns (preparation)
+
+The core carries the types for a turn that must stay on this host
+(`services/turn_privacy.py`, #1718), dark behind `TURN_PRIVACY_ENABLED` and not
+yet wired to any entry point. A plugin may already register for the two hook
+events: `classify_turn` (decide whether a turn is private) and `tool_policy`
+(refuse a tool on a turn). Both receive the turn's content, so both must be
+registered with `register_hook(event, fn, local_only=True)` — without the mark
+the registration raises at plugin load. A classifier that raises, answers
+something other than `"private"`/`"normal"`/None, or takes longer than 5 s
+makes the turn private. Design and the follow-up plan:
+`docs/design/turn-privacy.md`.
+
 ## Security model
 
 - **A plugin page runs with the full authority of the session.** It is loaded

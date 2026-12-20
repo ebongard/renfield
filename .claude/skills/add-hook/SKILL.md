@@ -69,6 +69,17 @@ Hooks are called automatically at defined insertion points.
 | `presence_last_left` | Last occupant left |
 | `post_login_granted` | A login was granted (password, voice, SSO) — notification only |
 | `collect_obligations` | Contribute a user's open deadlines to notifier, digest, agenda — pull, registered with `register_obligation_source(source, handler)`; `register_hook` RAISES for this event. A failing handler must raise, not return `[]` (`docs/PLUGIN_UI.md`) |
+| `classify_turn` | Classify a turn as `"private"` / `"normal"` / None — **not fired yet** (`TURN_PRIVACY_ENABLED`, no entry point wired). `local_only=True` required; raise/odd answer/over 5 s = private (`docs/design/turn-privacy.md`) |
+| `tool_policy` | Per-tool admission policy on a turn (`{"allow": bool, "reason_code": str}`) — **not fired yet**. `local_only=True` required; a raising policy refuses |
+
+### `local_only`
+
+`register_hook(event, fn, local_only=True)` declares that the handler keeps
+everything it receives on this host (no network egress with the kwargs'
+content). `is_local_only(event, fn)` answers True only while `fn` is still
+registered for that event with the mark. For `classify_turn` and `tool_policy`
+the mark is mandatory: `register_hook` raises `ValueError` without it. For
+other events it is stored only; dispatch does not filter on it yet.
 
 ## See Also
 
