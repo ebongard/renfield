@@ -156,6 +156,12 @@ See `docs/design/mcp-self-detection.md`.
   owner): two mailboxes of different owners that both say `Eingang` get two KBs; an
   ownerless mailbox uses the shared ownerless KB of that name. See
   `docs/FOLDER_INGEST.md` → One inbox per person.
+- **Addressee rule (#1850).** A created document carries `documents.source =
+  'email_ingest'` (auto-ingested before the ledger row exists). With
+  `INGEST_ADDRESSEE_OWNERSHIP_ENABLED` it moves to its addressee; no (unambiguous)
+  match keeps it with the mailbox's configured `owner` (an ownerless mailbox: the
+  admin account). A re-delivered attachment after that move answers `duplicate`
+  with the moved document's id. See `docs/CIRCLES.md` → *Addressee ownership*.
 - **Paperless filing (async, Design Z).** Identical to folder-ingest: the push stamps
   `paperless_state='pending'`, the document worker files it after processing and the
   `paperless_reconciler` re-enqueues stragglers, via `services/folder_ingest_paperless.py` (non-blocking upload, consume-verdict

@@ -1,8 +1,9 @@
 /**
  * UsersPage — the admin-maintained addressee aliases (#1850). Shown in the
  * EDIT modal only (one per line), sent as the whole list on save, and a
- * single-word alias is refused before any request (the backend refuses it too:
- * an alias matches like first + last name and needs two words).
+ * single-word alias is refused before any request, folded like the server
+ * folds it (a salutation is no word), and a refusal the server still sends is
+ * shown translated. Hidden where the addressee rule is off.
  */
 import { createElement, Fragment } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -59,10 +60,13 @@ const person: AdminUser = {
   addressee_aliases: ['Familie Musterfrau', 'Erika Beispiel'],
 };
 
-function serveUsers() {
+function serveUsers(flag = true) {
   server.use(
     http.get(`${BASE_URL}/api/users`, () =>
       HttpResponse.json({ users: [person], total: 1, page: 1, page_size: 20 }),
+    ),
+    http.get(`${BASE_URL}/api/config/features`, () =>
+      HttpResponse.json({ ingest_addressee_ownership_enabled: flag }),
     ),
   );
 }
@@ -89,7 +93,7 @@ describe('UsersPage addressee aliases', () => {
 
   it('shows the stored aliases one per line in the edit modal', async () => {
     const { modal } = await openEdit();
-    const field = within(modal).getByLabelText('Weitere Namen als Adressat');
+    const field = await within(modal).findByLabelText('Weitere Namen als Adressat');
     expect(field).toHaveValue('Familie Musterfrau\nErika Beispiel');
   });
 
@@ -111,7 +115,7 @@ describe('UsersPage addressee aliases', () => {
       }),
     );
     const { user, modal } = await openEdit();
-    const field = within(modal).getByLabelText('Weitere Namen als Adressat');
+    const field = await within(modal).findByLabelText('Weitere Namen als Adressat');
     await user.clear(field);
     await user.type(field, 'Familie Musterfrau{enter}{enter}  Erika Muster-Beispiel  ');
     await user.click(within(modal).getByRole('button', { name: 'Benutzer aktualisieren' }));
@@ -128,11 +132,61 @@ describe('UsersPage addressee aliases', () => {
       }),
     );
     const { user, modal } = await openEdit();
-    const field = within(modal).getByLabelText('Weitere Namen als Adressat');
+    const field = await within(modal).findByLabelText('Weitere Namen als Adressat');
     await user.clear(field);
     await user.type(field, 'Musterfrau');
     await user.click(within(modal).getByRole('button', { name: 'Benutzer aktualisieren' }));
     expect(await within(modal).findByText('Jeder Name braucht mindestens zwei Wörter.')).toBeInTheDocument();
     expect(called).toBe(false);
+  });
+
+  it('folds salutations like the server: "Herr Muster" is one word', async () => {
+    let called = false;
+    server.use(
+      http.patch(`${BASE_URL}/api/users/5`, () => {
+        called = true;
+        return HttpResponse.json(person);
+      }),
+    );
+    const { user, modal } = await openEdit();
+    const field = await within(modal).findByLabelText('Weitere Namen als Adressat');
+    await user.clear(field);
+    await user.type(field, 'Herr Musterfrau{enter}Dr. Erika Musterfrau');
+    await user.click(within(modal).getByRole('button', { name: 'Benutzer aktualisieren' }));
+    expect(await within(modal).findByText('Jeder Name braucht mindestens zwei Wörter.')).toBeInTheDocument();
+    expect(called).toBe(false);
+  });
+
+  it("shows the server's refusal translated", async () => {
+    server.use(
+      http.patch(`${BASE_URL}/api/users/5`, () =>
+        HttpResponse.json(
+          { detail: [{ loc: ['body', 'addressee_aliases'], msg: 'Value error, alias_too_long', type: 'value_error' }] },
+          { status: 422 },
+        ),
+      ),
+    );
+    const { user, modal } = await openEdit();
+    const field = await within(modal).findByLabelText('Weitere Namen als Adressat');
+    await user.clear(field);
+    await user.type(field, 'Erika Musterfrau');
+    await user.click(within(modal).getByRole('button', { name: 'Benutzer aktualisieren' }));
+    expect(await within(modal).findByText('Ein Name darf höchstens 100 Zeichen lang sein.')).toBeInTheDocument();
+  });
+
+  it('is hidden and not sent where the addressee rule is off', async () => {
+    serveUsers(false);
+    let patch: UpdateUserInput['patch'] | null = null;
+    server.use(
+      http.patch(`${BASE_URL}/api/users/5`, async ({ request }) => {
+        patch = (await request.json()) as UpdateUserInput['patch'];
+        return HttpResponse.json(person);
+      }),
+    );
+    const { user, modal } = await openEdit();
+    expect(within(modal).queryByLabelText('Weitere Namen als Adressat')).toBeNull();
+    await user.click(within(modal).getByRole('button', { name: 'Benutzer aktualisieren' }));
+    await waitFor(() => expect(patch).not.toBeNull());
+    expect(patch!).not.toHaveProperty('addressee_aliases');
   });
 });

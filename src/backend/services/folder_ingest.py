@@ -31,7 +31,7 @@ from pathlib import Path
 
 import aiofiles
 from loguru import logger
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.database import (
@@ -165,6 +165,18 @@ async def classify_existing(
     return _Decision.RETRY, doc
 
 
+async def auto_ingested_duplicate(db: AsyncSession, file_hash: str) -> int | None:
+    """The completed auto-ingested document (any inbox, any owner) that already
+    holds these bytes, or None (#1850). Wherever the addressee rule put it."""
+    from services.obligation_bundles import AUTO_INGEST_PARAMS, AUTO_INGEST_SQL
+
+    return (await db.execute(text(
+        f"SELECT d.id FROM documents d WHERE d.file_hash = :h AND d.status IN (:done, :archived) "
+        f"AND {AUTO_INGEST_SQL} ORDER BY d.id LIMIT 1"
+    ), {"h": file_hash, "done": DOC_STATUS_COMPLETED, "archived": DOC_STATUS_SPLIT_ARCHIVED,
+        **AUTO_INGEST_PARAMS})).scalar()
+
+
 # A Paperless leg is an injected coroutine used by the document-worker's
 # ``post_document_ingest`` filing hook (and the retry/refile task) to file a
 # document into Paperless. It takes the worker's already-computed ``doc_text``
@@ -208,6 +220,7 @@ async def ingest_document(
     force_ocr: bool = False,
     source: str | None = None,
     grant_admins: bool = False,
+    dedupe_across_inboxes: bool = False,
 ) -> IngestResult:
     """Run the folder-ingest pipeline for one pushed file and return the
     4-state result (D9). See the module docstring for the contract.
@@ -234,6 +247,13 @@ async def ingest_document(
     rule is on. A created / re-ingested document then gets the role-following
     admin grant BEFORE it is enqueued, so while it waits for the rule under its
     provisional owner every admin already reaches it, not one account alone.
+
+    ``dedupe_across_inboxes`` (#1850, the auto-ingest bridges with the rule on):
+    the addressee rule moves a document OUT of the inbox it was delivered to, so
+    the ``(file_hash, kb)`` check no longer sees it. A re-delivery of the same
+    bytes is then answered with the auto-ingested document that already holds
+    them (:func:`auto_ingested_duplicate`) as DUPLICATE -- no new row, and no
+    Paperless re-stamp (it was filed, or is being filed, under that row).
     """
     # 1. Reject bad extension / empty / oversize up front (before touching
     # disk/DB).
@@ -267,6 +287,13 @@ async def ingest_document(
     # (Paperless is filed out of band by the reconciler — Design Z), so there is
     # no longer a PAPERLESS_ONLY branch running an inline leg on the request.
     decision, existing = await classify_existing(db, file_hash, kb_id)
+
+    if decision is _Decision.CREATE and dedupe_across_inboxes:
+        moved = await auto_ingested_duplicate(db, file_hash)
+        if moved is not None:
+            return IngestResult(
+                IngestStatus.DUPLICATE, document_id=moved, detail="already_ingested"
+            )
 
     if decision is _Decision.DUPLICATE:
         # Self-heal a completed-but-unstamped row: a filing-wanted doc that

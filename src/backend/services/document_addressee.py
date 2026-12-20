@@ -14,11 +14,13 @@ party facts (``empf*`` / ``recipient*`` / ``adressat*``, the same prefixes as
   it is never inferred from a surname;
 * exactly one person per matching recipient: the FIRST becomes the owner, the
   others get an explicit grant (``atom_explicit_grants``, ``origin='addressee'``);
-* no match: the owner is the admin account (the lowest-id active user whose
-  role holds ``admin``);
+* no match: an explicitly configured ingest owner (credential, mailbox,
+  ``FOLDER_INGEST_TARGET_USER``) keeps the document; the provisional owner of
+  an OWNERLESS credential hands it to the admin account (the lowest-id active
+  person whose role holds ``admin``) -- owner decision 2026-12-20;
 * a recipient that names more than one person (one line with two people, or a
-  name/alias two people share) is AMBIGUOUS: the admin account owns the
-  document and a review row (``document_addressee_reviews``) asks an admin on
+  name/alias two people share) is AMBIGUOUS: it stays with that same fallback
+  owner and a review row (``document_addressee_reviews``) asks an admin on
   ``/brain/review`` to pick the person; resolving it re-homes the document
   through this same rule, and the resolution is what a re-run follows;
 * the addressee already holds this very file (``target_duplicate``): the
@@ -44,7 +46,9 @@ derived under a previous owner are not moved.
 Idempotent: a re-run computes the same result and writes nothing new. A
 document somebody moved by hand after the rule ran (effective owner !=
 ``documents.addressee_owner_id``) keeps its owner; only the grants are kept in
-line.
+line. A document the rule never placed that no longer sits in an ingest inbox
+(:class:`IngestInboxes`) was moved by hand before the rule existed: it is left
+untouched altogether.
 
 Identity is server-side only. 🛑 No name ever reaches a log line: ids and
 counts only.
@@ -222,13 +226,60 @@ async def match_addressees(
 
 
 async def admin_account_id(db: AsyncSession) -> int | None:
-    """The instance's admin account: the lowest-id active user whose role holds
-    ``admin`` (the bootstrap admin on every real install)."""
+    """The instance's admin account: the lowest-id active PERSON (never a device
+    account) whose role holds ``admin`` (the bootstrap admin on every real install)."""
     return (await db.execute(text(
         "SELECT u.id FROM users u JOIN roles r ON r.id = u.role_id "
-        "WHERE u.is_active AND CAST(r.permissions AS jsonb) @> jsonb_build_array(CAST(:p AS text)) "
+        "WHERE u.is_active AND NOT u.is_device_account "
+        "AND CAST(r.permissions AS jsonb) @> jsonb_build_array(CAST(:p AS text)) "
         "ORDER BY u.id LIMIT 1"
     ), {"p": ADMIN_PERMISSION})).scalar()
+
+
+@dataclass
+class IngestInboxes:
+    """Where auto-ingest files documents, from the configuration (#1850).
+
+    ``names``: the inbox KB names (``FOLDER_INGEST_KB_NAME``, every credential's
+    ``kb_name``, every mailbox's ``kb``). ``explicit_owner_ids``: the owners
+    configured explicitly (``FOLDER_INGEST_TARGET_USER``, credential and mailbox
+    owners) -- the people who keep a document the rule finds no (unambiguous)
+    addressee for."""
+
+    names: set[str] = field(default_factory=set)
+    explicit_owner_ids: set[int] = field(default_factory=set)
+
+    def holds(self, row: Any, admin_id: int | None) -> bool:
+        """Whether the document still sits where ingest filed it: no KB, an
+        ownerless KB, or an inbox (by name) of a configured owner or of the
+        admin account (the provisional owner of an ownerless credential)."""
+        if row.knowledge_base_id is None or row.kb_owner_id is None:
+            return True
+        owners = self.explicit_owner_ids | ({admin_id} if admin_id is not None else set())
+        return row.kb_name in self.names and row.kb_owner_id in owners
+
+
+async def load_ingest_inboxes(db: AsyncSession) -> IngestInboxes:
+    """Read the inbox names and the explicitly configured owners."""
+    from utils.config import settings
+
+    names = {settings.folder_ingest_kb_name}
+    owners = {(settings.folder_ingest_target_user or "").strip()}
+    for row in (await db.execute(text("SELECT owner, kb_name FROM ingest_credentials"))).all():
+        owners.add((row.owner or "").strip())
+        if (row.kb_name or "").strip():
+            names.add(row.kb_name.strip())
+    for entry in settings.email_ingest_mailboxes:
+        if isinstance(entry, dict):
+            owners.add(str(entry.get("owner", "") or "").strip())
+            names.add(str(entry.get("kb") or "").strip() or "Eingang")
+    owners.discard("")
+    ids: set[int] = set()
+    if owners:
+        ids = {int(u) for u in (await db.execute(text(
+            "SELECT id FROM users WHERE username = ANY(:o) OR CAST(id AS text) = ANY(:o)"
+        ), {"o": sorted(owners)})).scalars()}
+    return IngestInboxes(names={n for n in names if n}, explicit_owner_ids=ids)
 
 
 @dataclass
@@ -273,6 +324,7 @@ async def apply_addressee_rule(
     index: PersonIndex | None = None,
     admin_id: int | None = None,
     rederive: bool = False,
+    inboxes: IngestInboxes | None = None,
 ) -> AddresseeOutcome:
     """Decide (and unless ``dry_run`` apply) the owner of one auto-ingested document.
 
@@ -300,11 +352,24 @@ async def apply_addressee_rule(
         match = AddresseeMatch((resolved,), False, match.recipients)
     if admin_id is None:
         admin_id = await admin_account_id(db)
-    desired = match.user_ids[0] if match.status == MATCHED else admin_id
+    if inboxes is None:
+        inboxes = await load_ingest_inboxes(db)
+    current = _effective_owner(row)
+    if row.addressee_owner_id is None and not inboxes.holds(row, admin_id):
+        # The rule never placed it and it no longer sits in an ingest inbox:
+        # somebody moved it by hand before the rule existed. Left untouched --
+        # no move, no grant, no review.
+        return AddresseeOutcome(
+            document_id, match.status, owner_id=current, kept_manual=True, previous_owner_id=current,
+        )
+    # No (unambiguous) addressee: an explicitly configured ingest owner keeps
+    # it; only the provisional owner of an ownerless credential hands it to the
+    # admin account (owner decision 2026-12-20).
+    fallback = current if current in inboxes.explicit_owner_ids else admin_id
+    desired = match.user_ids[0] if match.status == MATCHED else fallback
     if desired is None:
         return AddresseeOutcome(document_id, SKIPPED, reason="no_admin")
 
-    current = _effective_owner(row)
     kept_manual = row.addressee_owner_id is not None and current != row.addressee_owner_id
     held = not kept_manual and row.addressee_hold == HOLD_TARGET_DUPLICATE
     owner = current if (kept_manual or held) else desired
@@ -405,7 +470,8 @@ async def resolve_review(
 
     The decision is stored on the review row first (so a re-run of the rule
     follows it), then the rule re-homes the document through the same path as
-    at ingest, and re-derives its graph and contact points under the new owner.
+    at ingest, and its graph and contact points are derived under the owner it
+    ends up with -- also when it does not move (the KG deferred it).
     Raises :class:`ReviewError` (``not_found`` / ``not_pending`` /
     ``unknown_user``)."""
     review = (await db.execute(text(
@@ -427,7 +493,10 @@ async def resolve_review(
         "resolved_by = :by, resolved_at = now() AT TIME ZONE 'utc' WHERE id = :id"
     ), {"s": ADDRESSEE_REVIEW_RESOLVED, "u": int(user_id), "by": resolved_by, "id": int(review_id)})
     await db.commit()
-    outcome = await apply_addressee_rule(db, int(review.document_id), rederive=True)
+    outcome = await apply_addressee_rule(db, int(review.document_id))
+    # Always: the KG waited for this decision (it deferred the document while
+    # the review was pending), whether or not the document moves now.
+    outcome.rederived = await rederive_document(int(review.document_id))
     logger.info(
         f"addressee review {review_id} resolved: doc {review.document_id} owner={outcome.owner_id} "
         f"moved={outcome.moved}{'/' + outcome.reason if outcome.reason else ''}"
@@ -548,6 +617,12 @@ async def _move_to_owner(db: AsyncSession, row: Any, owner: int) -> str | None:
             text("UPDATE documents SET knowledge_base_id = :kb WHERE id = :d"),
             {"kb": target_kb_id, "d": int(row.id)},
         )
+    # Like RAGService.move_documents: a share-derived grant belonged to the KB
+    # the document leaves; a co-addressee grant (origin set) stays with it.
+    await db.execute(
+        text("DELETE FROM atom_explicit_grants WHERE atom_id = :a AND origin IS NULL"),
+        {"a": row.atom_id},
+    )
     stale = await AtomService(db).rehome_document(
         int(row.id), atom_id=row.atom_id, owner_user_id=owner,
         tier=int(row.circle_tier or 0), reset_fact_overrides=False,
@@ -679,11 +754,13 @@ async def backfill_addressee_ownership(
     ids = [int(r[0]) for r in (await db.execute(text(sql), params)).all()]
     index = await load_person_index(db)
     admin_id = await admin_account_id(db)
+    inboxes = await load_ingest_inboxes(db)
     totals = BackfillTotals()
     for doc_id in ids:
         try:
             outcome = await apply_addressee_rule(
                 db, doc_id, dry_run=not commit, index=index, admin_id=admin_id, rederive=commit,
+                inboxes=inboxes,
             )
         except Exception as e:
             await db.rollback()

@@ -1207,6 +1207,12 @@ PDF_SPLIT_CHILD_SOURCE = "pdf_split"
 # Used as the provenance gate for the xidra folder-ingest → Simba review flow.
 FOLDER_INGEST_SOURCE = "folder_ingest"
 
+# Document.source value for a document CREATED by an email-ingest push (#1850):
+# marks it as auto-ingested from the moment the row exists, independent of when
+# the email_ingest_log ledger row is written (after the enqueue). Older mailed
+# documents carry no source; AUTO_INGEST_SQL still finds them by the ledger.
+EMAIL_INGEST_SOURCE = "email_ingest"
+
 # simba_ingest_proposals.status values.
 SIMBA_PROPOSAL_PENDING = "pending"
 # Intermediate in-flight claim: a confirm() has claimed this row and is mid-upload

@@ -28,6 +28,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.database import (
+    EMAIL_INGEST_SOURCE,
     SETTING_EMAIL_INGEST_TOKEN,
     EmailIngestLog,
     KnowledgeBase,
@@ -215,6 +216,11 @@ async def ingest_email_document(
         default_tier=target.tier,
         file_to_paperless=file_to_paperless,
         grant_admins=settings.ingest_addressee_ownership_enabled,  # #1850
+        # #1850: auto-ingested from the moment the row exists -- the ledger
+        # below is written only after the enqueue, and the worker may already
+        # run the addressee rule by then.
+        source=EMAIL_INGEST_SOURCE,
+        dedupe_across_inboxes=settings.ingest_addressee_ownership_enabled,
     )
 
     # Record provenance + idempotency keyed by the CONTENT hash (matches

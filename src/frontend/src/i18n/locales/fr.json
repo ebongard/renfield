@@ -1180,8 +1180,9 @@
   "users": {
     "addresseeAliases": "Autres noms de destinataire",
     "addresseeAliasesPlaceholder": "Un nom par ligne, p. ex. Famille Muster",
-    "addresseeAliasesHint": "Le courrier adressé à l’un de ces noms appartient à cette personne. Chaque nom doit comporter au moins deux mots.",
+    "addresseeAliasesHint": "Le courrier adressé à l’un de ces noms appartient à cette personne. Chaque nom doit comporter au moins deux mots (les civilités comme « Madame » ne comptent pas).",
     "addresseeAliasesTwoWords": "Chaque nom doit comporter au moins deux mots.",
+    "addresseeAliasTooLong": "Un nom peut comporter au plus 100 caractères.",
     "title": "Gestion des utilisateurs",
     "subtitle": "Gérez les comptes utilisateur et les autorisations",
     "loading": "Chargement des utilisateurs...",

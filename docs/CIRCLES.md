@@ -279,14 +279,20 @@ only provisional. `services/document_addressee.py`, hook `post_document_ingest` 
   from the surname (two households can share it).
 - **Owner.** One person per matching recipient: the FIRST is the owner, further matched people get an explicit
   grant (`origin='addressee'`, synced: a person no longer named loses it, a share-derived grant of the same person
-  is never touched). No match: the admin account = the lowest-id active user whose role holds `admin`.
-- **Ambiguous → admin account + review.** ONE recipient reaching two people — one line naming two
+  is never touched). No match (owner decision 2026-12-20): an EXPLICITLY configured ingest owner keeps it
+  (`FOLDER_INGEST_TARGET_USER`, a credential's `owner`, a mailbox's `owner` — `load_ingest_inboxes`); only the
+  provisional owner of an OWNERLESS credential/mailbox hands it to the admin account = the lowest-id active person
+  (never a device account) whose role holds `admin`. Every admin reaches it either way (branch 6).
+- **Ambiguous → the same fallback owner + review.** ONE recipient reaching two people — one line naming two
   (`recipient_names_several`), or a name/alias two people share (`alias_claimed_by_several`) — makes the whole
-  document ambiguous: the admin account owns it and ONE row in `document_addressee_reviews` (ids + reason code +
+  document ambiguous: the configured owner keeps it (ownerless credential: the admin account) and ONE row in
+  `document_addressee_reviews` (ids + reason code +
   candidate ids, no name) asks an admin on `/brain/review` (`AddresseeReviewSection`, `GET/POST
   /api/addressee-reviews`, admin-only: a non-admin lists nothing and resolving answers 404; flag off = 404) to pick
   the person. Resolving stores the decision on the row FIRST, then re-homes through `apply_addressee_rule` — the
-  same path as at ingest — and a re-run follows the stored decision instead of calling it ambiguous again.
+  same path as at ingest — and a re-run follows the stored decision instead of calling it ambiguous again. A
+  resolution ALWAYS re-derives (`rederive_document`), also when nothing moves (decision = current owner,
+  `target_duplicate`, `concurrent_change`): the KG deferred the document while the review was pending.
 - **Admins, always.** Every document the rule handles gets `atom_permission_grants (d.atom_id, 'admin')` (branch 6).
   🛑 **Design choice: evaluated at QUERY time, not synced.** A synced per-admin grant would need every path that
   changes who is an admin (role change of a user, permissions of a role, deactivation, deletion, new users, an
@@ -295,7 +301,9 @@ only provisional. `services/document_addressee.py`, hook `post_document_ingest` 
   one indexed EXISTS (PK probe on `atom_permission_grants`, PK `users`/`roles`) in the document, chunk and fact
   filters only — never in KG/memory/notes. Facts ride on their document's atom like grants and shares.
 - **Move.** Through `AtomService.rehome_document(..., reset_fact_overrides=False)` into the new owner's KB of the
-  same name (`get_or_create_owned_kb`; the filters read `kb.owner_id`, one inbox per person), tier unchanged.
+  same name (`get_or_create_owned_kb`; the filters read `kb.owner_id`, one inbox per person), tier unchanged. Like
+  `RAGService.move_documents`, the move drops the share-derived grants (`atom_explicit_grants.origin IS NULL`, they
+  belonged to the KB it leaves) and keeps the co-addressee ones.
   Per-fact overrides stay sticky: they describe the fact (a public issuer), not the provisional owner's circles —
   unlike a manual move (#1460), which resets them. The addressee already holding the same file (`file_hash`, KB
   unique) → the document stays put (`target_duplicate`), the addressee gets an `origin='addressee'` grant on THIS
@@ -319,9 +327,21 @@ only provisional. `services/document_addressee.py`, hook `post_document_ingest` 
   after a reindex).
 - **Idempotent, and a hand move wins.** `documents.addressee_owner_id` records the owner the rule gave. A re-run
   computes the same and writes nothing new; if the effective owner differs from it, somebody moved the document by
-  hand — the owner stays, only the grants are kept in line.
+  hand — the owner stays, only the grants are kept in line. 🛑 A document the rule never placed
+  (`addressee_owner_id` NULL — every pre-#1850 document) moves ONLY while it still sits in an ingest inbox
+  (`IngestInboxes.holds`: no KB, an ownerless KB, or a KB named like an ingest inbox — `FOLDER_INGEST_KB_NAME`,
+  credential `kb_name`, mailbox `kb` — of a configured owner or the admin account). Anything else was moved by hand
+  before the rule existed: `kept_manual`, untouched (no move, no grant, no review), counted separately by the dry
+  run.
+- **A re-delivery after the move** (`ingest_document(dedupe_across_inboxes=True)`, both bridges with the rule on):
+  the `(file_hash, kb)` check no longer sees the moved document, so a CREATE first looks for a completed
+  auto-ingested document with the same `file_hash` in ANY KB (`auto_ingested_duplicate`) and answers DUPLICATE with
+  its id — no new row, no Paperless re-stamp. Flag off: the per-inbox dedup, unchanged.
+- **Mailed documents are marked at creation:** `documents.source = 'email_ingest'` (`EMAIL_INGEST_SOURCE`), so
+  `AUTO_INGEST_SQL` finds them before the ledger row (written after the enqueue) exists. Older mailed documents
+  are still found through `email_ingest_log`.
 - **A credential / mailbox WITHOUT an owner, auth on** (`ingest_common.resolve_ingest_owner`). Rule ON: the
-  admin account is the PROVISIONAL owner (whom the rule gives an unmatched document anyway), and the bridge writes
+  admin account is the PROVISIONAL owner (whom the rule gives an unmatched document of an ownerless credential), and the bridge writes
   the admin permission grant at creation (`ingest_document(grant_admins=True)`) so the provisional window is never
   one account alone; no admin account → `failed`/`no_owner`. Rule OFF: `failed`/`no_owner` (`NoOwnerError`, a
   subclass of #1832's `UnknownOwnerError`) — the security fix: no silent admin fallback (`AtomOwnerResolverMixin`)

@@ -1241,8 +1241,9 @@
     "stillReferenced": "„{{username}}\" kann nicht gelöscht werden: das Konto hält noch Daten ({{table}}). Das ist Wissen, das andere Mitglieder weiter lesen. Deaktiviere das Konto stattdessen — der Zugang geht, das Wissen bleibt.",
     "addresseeAliases": "Weitere Namen als Adressat",
     "addresseeAliasesPlaceholder": "Ein Name pro Zeile, z. B. Familie Muster",
-    "addresseeAliasesHint": "Eingegangene Post mit einem dieser Namen gehört dieser Person. Jeder Name braucht mindestens zwei Wörter.",
-    "addresseeAliasesTwoWords": "Jeder Name braucht mindestens zwei Wörter."
+    "addresseeAliasesHint": "Eingegangene Post mit einem dieser Namen gehört dieser Person. Jeder Name braucht mindestens zwei Wörter (Anreden wie „Herr“ zählen nicht).",
+    "addresseeAliasesTwoWords": "Jeder Name braucht mindestens zwei Wörter.",
+    "addresseeAliasTooLong": "Ein Name darf höchstens 100 Zeichen lang sein."
   },
   "roles": {
     "title": "Rollenverwaltung",

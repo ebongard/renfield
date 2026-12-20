@@ -16,6 +16,7 @@ import Alert from '../components/Alert';
 import Badge from '../components/Badge';
 import { useConfirmDialog } from '../components/ConfirmDialog';
 import { useFeatureFlags } from '../api/resources/brain';
+import { aliasErrorCode, aliasKey } from '../utils/addresseeAlias';
 import {
   Users, UserPlus, UserCog, Pencil, Trash2, Loader,
   Shield, ShieldCheck, User, Mic, Link2, Unlink, Eye, EyeOff, RefreshCw, Lock, LockOpen,
@@ -66,6 +67,9 @@ export default function UsersPage() {
   const rolesQuery = useRolesListQuery();
   const speakersQuery = useSpeakersListQuery();
   const featureFlags = useFeatureFlags();
+  // The aliases feed the addressee rule (#1850): only where it runs, and only
+  // when editing an existing person.
+  const aliasesEnabled = featureFlags.data?.ingest_addressee_ownership_enabled === true;
 
   const users = usersQuery.data ?? [];
   const roles = rolesQuery.data ?? [];
@@ -172,6 +176,16 @@ export default function UsersPage() {
     }
   };
 
+  const showAliases = editingUser !== null && aliasesEnabled;
+
+  // The server answers a refused alias with a code; show it in the user's language.
+  const aliasErrorText = (message: string): string => {
+    const code = aliasErrorCode(message);
+    if (code === 'alias_needs_two_words') return t('users.addresseeAliasesTwoWords');
+    if (code === 'alias_too_long') return t('users.addresseeAliasTooLong');
+    return message;
+  };
+
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const errors: Record<string, string> = {};
@@ -184,7 +198,7 @@ export default function UsersPage() {
     if (!formData.role_id) {
       errors.role_id = t('users.validationRoleRequired', { defaultValue: 'Rolle ist erforderlich' });
     }
-    if (editingUser && parseAliases(formData.addressee_aliases).some((alias) => alias.split(/\s+/).length < 2)) {
+    if (showAliases && parseAliases(formData.addressee_aliases).some((alias) => aliasKey(alias) === '')) {
       errors.addressee_aliases = t('users.addresseeAliasesTwoWords');
     }
     if (Object.keys(errors).length > 0) {
@@ -207,7 +221,7 @@ export default function UsersPage() {
             is_active: formData.is_active,
             personality_style: formData.personality_style,
             personality_prompt: formData.personality_prompt || null,
-            addressee_aliases: parseAliases(formData.addressee_aliases),
+            ...(showAliases ? { addressee_aliases: parseAliases(formData.addressee_aliases) } : {}),
           },
         });
 
@@ -691,7 +705,7 @@ export default function UsersPage() {
             </div>
           </div>
 
-          {editingUser && (
+          {showAliases && (
             <div>
               <label
                 htmlFor="user-addressee-aliases"
@@ -710,7 +724,7 @@ export default function UsersPage() {
               />
               <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">{t('users.addresseeAliasesHint')}</p>
               {fieldErrors.addressee_aliases && (
-                <p className="mt-1 text-sm text-red-600 dark:text-red-400">{fieldErrors.addressee_aliases}</p>
+                <p className="mt-1 text-sm text-red-600 dark:text-red-400">{aliasErrorText(fieldErrors.addressee_aliases)}</p>
               )}
             </div>
           )}

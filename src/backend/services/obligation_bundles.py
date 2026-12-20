@@ -25,7 +25,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from typing import Any, TypeVar
 
-from models.database import FOLDER_INGEST_SOURCE
+from models.database import EMAIL_INGEST_SOURCE, FOLDER_INGEST_SOURCE
 
 # services.folder_ingest.IngestStatus.INGESTED -- not imported: that module pulls
 # the whole ingest pipeline (RAG, Redis, task queue) into the obligation jobs.
@@ -47,18 +47,22 @@ def display_name(value: object) -> str:
     """A display name on one line (a generated title may hold line breaks)."""
     return " ".join(str(value or "").split()) or "Dokument"
 
-# A document came in unattended: from a watch folder (``documents.source``), or
-# from a mailbox (an ``email_ingest_log`` row whose push CREATED it, status
-# ``ingested`` -- email ingest records no source on the document). A row with
+# A document came in unattended: from a watch folder or a mailbox
+# (``documents.source``, the mailbox value since #1850), or -- for documents
+# mailed before that -- from a mailbox by an ``email_ingest_log`` row whose push
+# CREATED it, status ``ingested``. A row with
 # status ``duplicate`` points at a document that was already there (uploaded by
 # hand, then mailed): that one did not come by mail. A PDF-split child counts
 # like its parent. ``d`` is the ``documents`` alias of the surrounding query.
 AUTO_INGEST_SQL = (
-    "(d.source = :folder_source OR EXISTS ("
+    "(d.source IN (:folder_source, :email_source) OR EXISTS ("
     "SELECT 1 FROM email_ingest_log el WHERE el.status = :email_ingested "
     "AND (el.document_id = d.id OR el.document_id = d.split_from_document_id)))"
 )
-AUTO_INGEST_PARAMS = {"folder_source": FOLDER_INGEST_SOURCE, "email_ingested": EMAIL_LEDGER_INGESTED}
+AUTO_INGEST_PARAMS = {
+    "folder_source": FOLDER_INGEST_SOURCE, "email_source": EMAIL_INGEST_SOURCE,
+    "email_ingested": EMAIL_LEDGER_INGESTED,
+}
 
 
 def group_by_document(rows: Iterable[T], document_of: Callable[[T], Any]) -> list[list[T]]:

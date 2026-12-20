@@ -217,6 +217,7 @@ async def ingest_pushed_document(
             file_to_paperless=_should_file_paperless(),
             source=FOLDER_INGEST_SOURCE,  # provenance for the Simba review flow
             grant_admins=settings.ingest_addressee_ownership_enabled,  # #1850
+            dedupe_across_inboxes=settings.ingest_addressee_ownership_enabled,
         )
     except Exception as exc:
         logger.error(f"folder-ingest: unexpected error processing {logged_content(meta.filename)}: {error_text_without_content(exc)}")

@@ -8,7 +8,9 @@ were tier 0 and admin-only; the person a letter was addressed to saw nothing.
 Now (``services.document_addressee``), after Schicht A:
 - one matching addressee -> owner (document moved into her inbox via AtomService);
 - several -> the first is the owner, the others get a grant;
-- none, or ambiguous -> the admin account is the owner;
+- none, or ambiguous -> an explicitly configured ingest owner keeps it; the
+  provisional owner of an ownerless credential hands it to the admin account
+  (ambiguous also opens a review);
 - every admin always reaches document and facts through a ROLE-FOLLOWING grant,
   so a user who loses ``admin`` loses the access;
 - a credential without an owner is refused while auth is on (``no_owner``).
@@ -66,8 +68,12 @@ async def _user(db: AsyncSession, username: str, role: Role, first=None, last=No
 @pytest.fixture
 async def people(db_session: AsyncSession, monkeypatch):
     """The admin account (lowest id), a second admin, the scanner credential's
-    owner (the provisional owner) and three ordinary people."""
+    explicitly configured owner and three ordinary people. A document of the
+    admin account in its inbox stands for the provisional owner of an ownerless
+    credential."""
     monkeypatch.setattr(settings, "auth_enabled", True)
+    monkeypatch.setattr(settings, "folder_ingest_target_user", "scanner-dienst")
+    monkeypatch.setattr(settings, "email_ingest_mailboxes_json", "")
     admin_role = await _role(db_session, "rolle-admin", ADMIN_PERMS)
     plain_role = await _role(db_session, "rolle-mitglied", PLAIN_PERMS)
     p = {
@@ -105,6 +111,11 @@ async def _ingested_doc(
         await _fact(db, doc, "empfaenger", value)
     await _fact(db, doc, "aussteller", "Stadtwerke Beispielstadt")
     return doc
+
+
+async def _admin_doc(db: AsyncSession, people, label: str, recipients: list[str]) -> Document:
+    """A document of an OWNERLESS credential: provisionally the admin account's."""
+    return await _ingested_doc(db, people["admin"].id, label, recipients)
 
 
 async def _fact(db: AsyncSession, doc: Document, kind: str, value: str, *,
@@ -260,8 +271,9 @@ class TestSeveralAddressees:
 
 class TestNoMatch:
     async def test_the_admin_account_owns_it_and_every_admin_reaches_it(self, db_session, people):
+        """An ownerless credential: provisionally the admin account's, and it stays."""
         p = people
-        doc = await _ingested_doc(db_session, p["scanner"].id, "fremd", ["Hans Unbekannt"])
+        doc = await _admin_doc(db_session, p, "fremd", ["Hans Unbekannt"])
 
         outcome = await da.apply_addressee_rule(db_session, doc.id)
 
@@ -274,7 +286,7 @@ class TestNoMatch:
             assert not await _sees_doc(db_session, p[who].id, doc.id), who
 
     async def test_no_recipient_fact_at_all_is_no_match(self, db_session, people):
-        doc = await _ingested_doc(db_session, people["scanner"].id, "leer", [])
+        doc = await _admin_doc(db_session, people, "leer", [])
         outcome = await da.apply_addressee_rule(db_session, doc.id)
         assert outcome.status == da.NO_MATCH and outcome.owner_id == people["admin"].id
 
@@ -284,9 +296,7 @@ class TestAmbiguous:
         p = people
         await _user(db_session, "lena1", p["plain_role"], "Lena", "Gleich")
         await _user(db_session, "lena2", p["plain_role"], "Lena", "Gleich")
-        doc = await _ingested_doc(
-            db_session, p["scanner"].id, "doppelt", ["Lena Gleich", "Erika Musterfrau"],
-        )
+        doc = await _admin_doc(db_session, p, "doppelt", ["Lena Gleich", "Erika Musterfrau"])
 
         outcome = await da.apply_addressee_rule(db_session, doc.id)
 
@@ -512,7 +522,7 @@ class TestBackfill:
     async def test_counts_then_commit_then_converges(self, db_session, people):
         p = people
         await _ingested_doc(db_session, p["scanner"].id, "b1", ["Erika Musterfrau"])
-        await _ingested_doc(db_session, p["scanner"].id, "b2", ["Hans Unbekannt"])
+        await _admin_doc(db_session, p, "b2", ["Hans Unbekannt"])
         await _ingested_doc(db_session, p["scanner"].id, "b3", ["Max Mustermann", "Erika Musterfrau"])
         await _ingested_doc(db_session, p["paula"].id, "b4", ["Erika Musterfrau"], source=None)
 
@@ -523,11 +533,11 @@ class TestBackfill:
         assert dry.documents == 3
         assert dry.by_status == {da.MATCHED: 2, da.NO_MATCH: 1}
         assert dry.by_owner == {erika: 1, admin: 1, max_: 1}
-        assert dry.moved == 3 and dry.grants == 1
+        assert dry.moved == 2 and dry.grants == 1
         assert (await db_session.execute(text("SELECT count(*) FROM atom_permission_grants"))).scalar() == 0
 
         done = await da.backfill_addressee_ownership(db_session, commit=True)
-        assert done.by_owner == dry.by_owner and done.moved == 3
+        assert done.by_owner == dry.by_owner and done.moved == 2
         assert (await db_session.execute(text("SELECT count(*) FROM atom_permission_grants"))).scalar() == 3
 
         again = await da.backfill_addressee_ownership(db_session, commit=True, limit=10)
@@ -876,7 +886,7 @@ class TestAliases:
         assert (await da.apply_addressee_rule(db_session, doc2.id)).owner_id == p["erika"].id
 
     async def test_familie_is_never_inferred_from_the_surname(self, db_session, people):
-        doc = await _ingested_doc(db_session, people["scanner"].id, "kein-alias", ["Familie Musterfrau"])
+        doc = await _admin_doc(db_session, people, "kein-alias", ["Familie Musterfrau"])
         outcome = await da.apply_addressee_rule(db_session, doc.id)
         assert outcome.status == da.NO_MATCH and outcome.owner_id == people["admin"].id
 
@@ -890,7 +900,7 @@ class TestAliases:
         await _set_aliases(db_session, p["erika"], ["Familie Muster"])
         await _set_aliases(db_session, p["max"], ["Familie Muster"])
         erika, maxi, admin = p["erika"].id, p["max"].id, p["admin"].id
-        doc = await _ingested_doc(db_session, p["scanner"].id, "geteilt", ["Familie Muster"])
+        doc = await _admin_doc(db_session, p, "geteilt", ["Familie Muster"])
 
         outcome = await da.apply_addressee_rule(db_session, doc.id)
 
@@ -909,9 +919,7 @@ class TestAliases:
 
     async def test_a_line_naming_two_people_is_ambiguous(self, db_session, people):
         p = people
-        doc = await _ingested_doc(
-            db_session, p["scanner"].id, "beide", ["Erika Musterfrau und Max Mustermann"],
-        )
+        doc = await _admin_doc(db_session, p, "beide", ["Erika Musterfrau und Max Mustermann"])
         outcome = await da.apply_addressee_rule(db_session, doc.id)
         assert outcome.status == da.AMBIGUOUS and outcome.owner_id == p["admin"].id
         assert (await _review(db_session, doc.id)).reason == "recipient_names_several"
@@ -967,7 +975,7 @@ def quiet_derivation(monkeypatch):
 async def _ambiguous_doc(db: AsyncSession, people, label: str, owner_id: int | None = None):
     lena1 = await _user(db, f"{label}-1", people["plain_role"], "Lena", "Gleich")
     lena2 = await _user(db, f"{label}-2", people["plain_role"], "Lena", "Gleich")
-    doc = await _ingested_doc(db, owner_id or people["scanner"].id, label, ["Lena Gleich"])
+    doc = await _ingested_doc(db, owner_id or people["admin"].id, label, ["Lena Gleich"])
     await da.apply_addressee_rule(db, doc.id)
     review = await _review(db, doc.id)
     return doc, review.id, lena1.id, lena2.id
@@ -1282,3 +1290,284 @@ class TestDerivedDataFollows:
             [], document_id=doc.id, user_id=people["scanner"].id, field_text=LETTERHEAD,
         )
         assert spy.await_count == (0 if rule_on else 1)
+
+
+# ------------------------------------------------------- PR #1851 review findings
+class TestExplicitOwnerKeepsUnmatched:
+    """Owner decision 2026-12-20: an explicitly configured credential or mailbox
+    owner keeps what the rule finds no (unambiguous) addressee for."""
+
+    async def test_no_match_stays_with_the_configured_owner_and_admins_reach_it(self, db_session, people):
+        p = people
+        doc = await _ingested_doc(db_session, p["scanner"].id, "bleibt", ["Hans Unbekannt"])
+
+        outcome = await da.apply_addressee_rule(db_session, doc.id)
+
+        assert outcome.status == da.NO_MATCH and not outcome.moved
+        assert outcome.owner_id == p["scanner"].id
+        assert (await _owner_and_kb(db_session, doc.id))[:2] == (p["scanner"].id, p["scanner"].id)
+        assert await _sees_doc(db_session, p["admin2"].id, doc.id)
+        assert await _sees_doc(db_session, p["admin"].id, doc.id)
+        assert not await _sees_doc(db_session, p["paula"].id, doc.id)
+
+    async def test_ambiguous_stays_with_the_configured_owner_with_a_review(self, db_session, people):
+        p = people
+        await _user(db_session, "gleich-1", p["plain_role"], "Lena", "Gleich")
+        await _user(db_session, "gleich-2", p["plain_role"], "Lena", "Gleich")
+        doc = await _ingested_doc(db_session, p["scanner"].id, "zweifel", ["Lena Gleich"])
+
+        outcome = await da.apply_addressee_rule(db_session, doc.id)
+
+        assert outcome.status == da.AMBIGUOUS and not outcome.moved
+        assert outcome.owner_id == p["scanner"].id and outcome.review_opened
+        assert (await _owner_and_kb(db_session, doc.id))[0] == p["scanner"].id
+        assert (await _review(db_session, doc.id)).status == "pending"
+        assert await _sees_doc(db_session, p["admin2"].id, doc.id)
+
+    async def test_a_mailbox_owner_counts_as_configured(self, db_session, people, monkeypatch):
+        p = people
+        monkeypatch.setattr(settings, "email_ingest_mailboxes_json", json.dumps([
+            {"id": "box-p", "owner": "paula", "tier": 0, "kb": "Post"},
+        ]))
+        doc = await _ingested_doc(db_session, p["paula"].id, "postfach", ["Hans Unbekannt"])
+        inboxes = await da.load_ingest_inboxes(db_session)
+        assert p["paula"].id in inboxes.explicit_owner_ids and "Post" in inboxes.names
+        outcome = await da.apply_addressee_rule(db_session, doc.id, inboxes=inboxes)
+        assert outcome.owner_id == p["paula"].id and not outcome.moved
+
+    async def test_a_credential_owner_counts_as_configured(self, db_session, people):
+        from services import ingest_credentials as ic
+
+        await ic.mint_credential(db_session, client_id="paulas-scanner", label="P", route=ic.ROUTE_FOLDER)
+        await db_session.execute(text(
+            "UPDATE ingest_credentials SET owner = 'paula', kb_name = 'Scans' WHERE client_id = 'paulas-scanner'"))
+        await db_session.commit()
+        inboxes = await da.load_ingest_inboxes(db_session)
+        assert people["paula"].id in inboxes.explicit_owner_ids
+        assert {"Scans", "Eingang"} <= inboxes.names
+
+
+class TestLegacyHandMoves:
+    """A document the rule never placed (addressee_owner_id NULL) moves only
+    while it still sits in an ingest inbox."""
+
+    async def test_a_legacy_document_moved_by_hand_stays_on_commit_and_on_the_hook(
+        self, db_session, people, own_session_to_test_db, monkeypatch,
+    ):
+        p = people
+        doc = await _admin_doc(db_session, p, "alt-hand", ["Erika Musterfrau"])
+        paulas = await get_or_create_owned_kb(db_session, "Steuern", p["paula"].id, description="x")
+        await RAGService(db_session).move_documents([doc.id], paulas.id)
+        doc_id, paula = doc.id, p["paula"].id
+
+        dry = await da.backfill_addressee_ownership(db_session, commit=False)
+        assert dry.kept_manual == 1 and dry.moved == 0 and dry.grants == 0
+
+        done = await da.backfill_addressee_ownership(db_session, commit=True)
+        assert done.kept_manual == 1 and done.moved == 0
+        assert (await _owner_and_kb(db_session, doc_id))[:2] == (paula, paula)
+
+        monkeypatch.setattr(settings, "ingest_addressee_ownership_enabled", True)
+        await da.addressee_post_document_ingest_hook(chunks=[], document_id=doc_id)
+        await db_session.rollback()
+        assert (await _owner_and_kb(db_session, doc_id))[:2] == (paula, paula)
+        assert (await db_session.execute(text(
+            "SELECT addressee_owner_id FROM documents WHERE id = :d"), {"d": doc_id})).scalar() is None
+        assert (await db_session.execute(text("SELECT count(*) FROM atom_permission_grants"))).scalar() == 0
+
+    async def test_a_legacy_document_in_an_inbox_moves(self, db_session, people):
+        p = people
+        provisional = await _admin_doc(db_session, p, "alt-eingang", ["Erika Musterfrau"])
+        configured = await _ingested_doc(db_session, p["scanner"].id, "alt-scanner", ["Max Mustermann"])
+        assert (await da.apply_addressee_rule(db_session, provisional.id)).owner_id == p["erika"].id
+        assert (await da.apply_addressee_rule(db_session, configured.id)).owner_id == p["max"].id
+
+    async def test_a_legacy_document_in_an_ownerless_kb_moves(self, db_session, people):
+        p = people
+        doc = await _admin_doc(db_session, p, "alt-niemand", ["Erika Musterfrau"])
+        shared = await get_or_create_owned_kb(db_session, "Eingang", None, description="x")
+        await db_session.execute(text("UPDATE documents SET knowledge_base_id = :k WHERE id = :d"),
+                                 {"k": shared.id, "d": doc.id})
+        await db_session.commit()
+        outcome = await da.apply_addressee_rule(db_session, doc.id)
+        assert outcome.moved and outcome.owner_id == p["erika"].id
+
+
+class TestMoveDropsShareGrants:
+    async def test_a_share_derived_grant_goes_a_co_addressee_grant_stays(self, db_session, people):
+        p = people
+        doc = await _admin_doc(db_session, p, "geteilt", ["Erika Musterfrau", "Max Mustermann"])
+        await db_session.execute(text(
+            "INSERT INTO atom_explicit_grants (atom_id, granted_to_user_id, permission_level, granted_by) "
+            "VALUES (:a, :u, 'read', :b)"), {"a": doc.atom_id, "u": p["paula"].id, "b": p["admin"].id})
+        await db_session.commit()
+        assert await _sees_doc(db_session, p["paula"].id, doc.id)
+
+        outcome = await da.apply_addressee_rule(db_session, doc.id)
+
+        assert outcome.moved and outcome.owner_id == p["erika"].id
+        rows = dict((await db_session.execute(text(
+            "SELECT granted_to_user_id, origin FROM atom_explicit_grants WHERE atom_id = :a"),
+            {"a": doc.atom_id})).all())
+        assert rows == {p["max"].id: "addressee"}
+        assert not await _sees_doc(db_session, p["paula"].id, doc.id)
+
+
+class TestAdminAccountIsAPerson:
+    async def test_a_device_account_with_the_admin_role_is_never_the_admin_account(self, db_session, people):
+        p = people
+        await db_session.execute(text("UPDATE users SET is_device_account = true WHERE id = :u"),
+                                 {"u": p["admin"].id})
+        await db_session.commit()
+        assert await da.admin_account_id(db_session) == p["admin2"].id
+
+
+class TestResolutionAlwaysRederives:
+    async def test_a_resolution_that_moves_nothing_still_derives(self, db_session, people, monkeypatch):
+        p = people
+        await _user(db_session, "bleib-1", p["plain_role"], "Lena", "Gleich")
+        await _user(db_session, "bleib-2", p["plain_role"], "Lena", "Gleich")
+        doc = await _ingested_doc(db_session, p["scanner"].id, "bleib", ["Lena Gleich"])
+        await da.apply_addressee_rule(db_session, doc.id)
+        rid, doc_id, scanner = (await _review(db_session, doc.id)).id, doc.id, p["scanner"].id
+        derive = AsyncMock(return_value=True)
+        monkeypatch.setattr(da, "rederive_document", derive)
+
+        # The decision: it is the configured owner's after all -- nothing moves.
+        outcome = await da.resolve_review(db_session, rid, user_id=scanner, resolved_by=p["admin"].id)
+
+        assert not outcome.moved and outcome.owner_id == scanner
+        assert outcome.rederived
+        derive.assert_awaited_once_with(doc_id)
+
+    async def test_a_held_resolution_still_derives(self, db_session, people, monkeypatch):
+        p = people
+        lena = await _user(db_session, "halt-1", p["plain_role"], "Lena", "Gleich")
+        await _user(db_session, "halt-2", p["plain_role"], "Lena", "Gleich")
+        await _ingested_doc(db_session, lena.id, "halt-kopie", [])
+        doc = await _admin_doc(db_session, p, "halt", ["Lena Gleich"])
+        await db_session.execute(text("UPDATE documents SET file_hash = 'h-halt-kopie' WHERE id = :d"),
+                                 {"d": doc.id})
+        await db_session.commit()
+        await da.apply_addressee_rule(db_session, doc.id)
+        rid, doc_id, lena_id = (await _review(db_session, doc.id)).id, doc.id, lena.id
+        derive = AsyncMock(return_value=True)
+        monkeypatch.setattr(da, "rederive_document", derive)
+
+        outcome = await da.resolve_review(db_session, rid, user_id=lena_id, resolved_by=None)
+
+        assert outcome.reason == "target_duplicate" and not outcome.moved
+        derive.assert_awaited_once_with(doc_id)
+
+
+class _Queue:
+    def __init__(self, **_kw):
+        pass
+
+    async def enqueue(self, task):
+        pass
+
+
+class TestRedeliveryAfterTheMove:
+    """The rule moved the document out of the inbox it came to; a re-delivery
+    of the same bytes is the document that already holds them."""
+
+    async def _moved(self, db_session, people, monkeypatch):
+        from services import folder_ingest as bridge
+
+        monkeypatch.setattr(bridge, "DocumentTaskQueue", _Queue)
+        monkeypatch.setattr(bridge, "get_redis", lambda: None)
+        monkeypatch.setattr(bridge.settings, "upload_dir", "/tmp/addressee-uploads")
+        doc = await _admin_doc(db_session, people, "wieder", ["Erika Musterfrau"])
+        await db_session.execute(text(
+            "UPDATE documents SET file_hash = :h, paperless_state = 'done' WHERE id = :d"),
+            {"h": __import__("hashlib").sha256(b"%PDF-1.4 wieder").hexdigest(), "d": doc.id})
+        await db_session.commit()
+        await da.apply_addressee_rule(db_session, doc.id)
+        assert (await _owner_and_kb(db_session, doc.id))[0] == people["erika"].id
+        return doc.id, bridge
+
+    async def _count(self, db_session):
+        return (await db_session.execute(text("SELECT count(*) FROM documents"))).scalar()
+
+    async def test_a_folder_repush_is_the_moved_document(self, db_session, people, monkeypatch):
+        doc_id, bridge = await self._moved(db_session, people, monkeypatch)
+        admin_kb = (await get_or_create_owned_kb(db_session, "Eingang", people["admin"].id, description="x")).id
+        before = await self._count(db_session)
+
+        result = await bridge.ingest_document(
+            b"%PDF-1.4 wieder", bridge.IngestMeta(filename="wieder.pdf"), db=db_session,
+            kb_id=admin_kb, owner_user_id=people["admin"].id, file_to_paperless=True,
+            source=FOLDER_INGEST_SOURCE, grant_admins=True, dedupe_across_inboxes=True,
+        )
+
+        assert result.status is bridge.IngestStatus.DUPLICATE and result.document_id == doc_id
+        assert await self._count(db_session) == before
+        assert (await db_session.execute(text(
+            "SELECT paperless_state FROM documents WHERE id = :d"), {"d": doc_id})).scalar() == "done"
+
+    async def test_flag_off_keeps_the_per_inbox_dedup(self, db_session, people, monkeypatch):
+        _doc_id, bridge = await self._moved(db_session, people, monkeypatch)
+        admin_kb = (await get_or_create_owned_kb(db_session, "Eingang", people["admin"].id, description="x")).id
+        before = await self._count(db_session)
+        result = await bridge.ingest_document(
+            b"%PDF-1.4 wieder", bridge.IngestMeta(filename="wieder.pdf"), db=db_session,
+            kb_id=admin_kb, owner_user_id=people["admin"].id, source=FOLDER_INGEST_SOURCE,
+        )
+        assert result.status is bridge.IngestStatus.INGESTED
+        assert await self._count(db_session) == before + 1
+
+    async def test_a_hand_upload_of_the_same_bytes_is_no_duplicate(self, db_session, people, monkeypatch):
+        from services import folder_ingest as bridge
+
+        await _ingested_doc(db_session, people["paula"].id, "eigen", [], source=None)
+        assert await bridge.auto_ingested_duplicate(db_session, "h-eigen") is None
+
+    async def test_an_email_redelivery_is_the_moved_document(self, db_session, people, monkeypatch):
+        import services.email_ingest as svc
+
+        doc_id, _bridge = await self._moved(db_session, people, monkeypatch)
+        monkeypatch.setattr(settings, "ingest_addressee_ownership_enabled", True)
+        monkeypatch.setattr(svc.settings, "email_ingest_mailboxes_json", json.dumps([
+            {"id": "box-w", "owner": "", "tier": 0, "kb": "Eingang"},
+        ]))
+        before = await self._count(db_session)
+
+        result = await svc.ingest_email_document(
+            b"%PDF-1.4 wieder", db=db_session, mailbox_id="box-w",
+            message_id="<w@example.invalid>", filename="wieder.pdf",
+        )
+
+        assert result.status is svc.IngestStatus.DUPLICATE and result.document_id == doc_id
+        assert await self._count(db_session) == before
+
+
+class TestMailedDocumentIsMarked:
+    async def test_a_mailed_document_is_in_scope_before_its_ledger_row(self, db_session, people, monkeypatch):
+        import services.email_ingest as svc
+        from services import folder_ingest as bridge
+
+        monkeypatch.setattr(bridge, "DocumentTaskQueue", _Queue)
+        monkeypatch.setattr(bridge, "get_redis", lambda: None)
+        monkeypatch.setattr(bridge.settings, "upload_dir", "/tmp/addressee-uploads")
+        monkeypatch.setattr(settings, "ingest_addressee_ownership_enabled", True)
+        monkeypatch.setattr(svc.settings, "email_ingest_mailboxes_json", json.dumps([
+            {"id": "box-m", "owner": "", "tier": 0, "kb": "Eingang"},
+        ]))
+        # The ledger write never happens (the worker raced it, or it failed).
+        monkeypatch.setattr(svc, "_record_ledger", AsyncMock())
+
+        result = await svc.ingest_email_document(
+            b"%PDF-1.4 markiert", db=db_session, mailbox_id="box-m",
+            message_id="<mk@example.invalid>", filename="markiert.pdf",
+        )
+
+        assert result.status is svc.IngestStatus.INGESTED
+        doc = await db_session.get(Document, result.document_id)
+        assert doc.source == "email_ingest"
+        assert (await db_session.execute(text("SELECT count(*) FROM email_ingest_log"))).scalar() == 0
+        doc.status = "completed"
+        await db_session.commit()
+        await _fact(db_session, doc, "empfaenger", "Erika Musterfrau")
+        outcome = await da.apply_addressee_rule(db_session, doc.id)
+        assert outcome.status == da.MATCHED and outcome.owner_id == people["erika"].id

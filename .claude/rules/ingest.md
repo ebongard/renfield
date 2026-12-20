@@ -60,9 +60,13 @@ Long form: `docs/FOLDER_INGEST.md`, `docs/EMAIL_INGEST.md`.
   `INGEST_ADDRESSEE_OWNERSHIP_ENABLED`: code default off, ON in BOTH instances' ConfigMaps since #1850.
 - The credential owner is PROVISIONAL with `INGEST_ADDRESSEE_OWNERSHIP_ENABLED` (#1850): after Schicht A,
   `services/document_addressee.py` gives the document to its addressee (exact first+last name OR an admin-maintained
-  `users.addressee_aliases` entry; "Familie X" ONLY as an alias, never from a surname), the admin account otherwise;
-  every admin via `atom_permission_grants`. Ambiguous → admin account + a `document_addressee_reviews` row resolved on
-  `/brain/review` (the decision is what a re-run follows). `target_duplicate` → stays, addressee granted,
+  `users.addressee_aliases` entry; "Familie X" ONLY as an alias, never from a surname). No match / ambiguous: an
+  EXPLICIT credential/mailbox owner keeps it, only an ownerless credential's → the admin account (a person, never a
+  device account); every admin via `atom_permission_grants`. Ambiguous also opens a `document_addressee_reviews` row
+  resolved on `/brain/review` (the decision is what a re-run follows; a resolution always re-derives). 🛑 A document
+  the rule never placed (`addressee_owner_id` NULL) moves only while still in an ingest inbox, else `kept_manual`.
+  With the rule on both bridges dedup a re-delivery across inboxes (`auto_ingested_duplicate`); mail rows carry
+  `source='email_ingest'`. `target_duplicate` → stays, addressee granted,
   `addressee_hold` stops retries. Owner changes only via `AtomService.rehome_document`. 🛑 Never log a matched name.
 - 🛑 With the rule on, the hook ORDER is the guarantee that derived data lands with the right owner: Schicht A →
   addressee → KG → contact points (own hook). A move outside the chain re-derives (`rederive_document`). PDF-split
