@@ -237,4 +237,32 @@ describe('AttachmentQuickActions', () => {
     expect(onSendToSimba).not.toHaveBeenCalled();
     confirmSpy.mockRestore();
   });
+
+  // An upload without extractable text is 'failed' (#1830) — an image or a
+  // scan without any text included. Its file is stored, so it can still be
+  // forwarded; only the summary needs text.
+  it('failed (no text): forwarding stays available, the summary is hidden', async () => {
+    const user = userEvent.setup();
+    const { onSendToPaperless } = renderActions({
+      attachment: { ...baseAttachment, status: 'failed', extractError: 'No text could be extracted' },
+    });
+
+    await user.click(screen.getByRole('button', { name: 'chat.quickActions' }));
+    expect(screen.queryByText('chat.summarizeDocument')).not.toBeInTheDocument();
+    expect(screen.getByText('chat.sendViaEmail')).toBeInTheDocument();
+    await user.click(screen.getByText('chat.sendToPaperless'));
+    expect(onSendToPaperless).toHaveBeenCalledWith('upload-42');
+  });
+
+  it('control: a completed upload offers the summary', async () => {
+    const user = userEvent.setup();
+    renderActions();
+    await user.click(screen.getByRole('button', { name: 'chat.quickActions' }));
+    expect(screen.getByText('chat.summarizeDocument')).toBeInTheDocument();
+  });
+
+  it('still processing: no quick actions yet', () => {
+    renderActions({ attachment: { ...baseAttachment, status: 'processing' } });
+    expect(screen.queryByRole('button', { name: 'chat.quickActions' })).not.toBeInTheDocument();
+  });
 });
