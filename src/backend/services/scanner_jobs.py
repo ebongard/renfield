@@ -579,8 +579,18 @@ async def _unattended_requester(db: Any, ingest_client: Any, job_id: str) -> dic
 
     from models.database import Conversation
     from services.folder_ingest import resolve_owner_user_id
+    from services.ingest_common import UnknownOwnerError
 
-    owner_user_id = await resolve_owner_user_id(db, getattr(ingest_client, "owner", None))
+    try:
+        owner_user_id = await resolve_owner_user_id(db, getattr(ingest_client, "owner", None))
+    except UnknownOwnerError:
+        # The client files nothing at all (#1832: its pushes are refused), so it
+        # files nothing for this user either — final, like any other mismatch.
+        logger.warning(
+            f"scanner: button scan {job_id} refused — ingest client {client_id!r} has an "
+            f"owner that is no user"
+        )
+        return "refused"
     if owner_user_id != user_id:
         logger.warning(
             f"scanner: button scan {job_id} refused — {env_name} of ingest client "

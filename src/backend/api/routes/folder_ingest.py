@@ -46,6 +46,7 @@ from services.folder_ingest import (
     resolve_target_kb,
     target_kb_exists,
 )
+from services.ingest_common import UNKNOWN_OWNER, UnknownOwnerError
 from utils.config import settings
 from utils.log_safety import error_text_without_content, logged_content
 
@@ -188,7 +189,14 @@ async def ingest_pushed_document(
         # which is exactly what every client did before Phase 4.
         # The document's owner picks the inbox: one per person, never a KB
         # somebody else owns.
-        owner_user_id = await resolve_owner_user_id(db, ingest_client.owner)
+        try:
+            owner_user_id = await resolve_owner_user_id(db, ingest_client.owner)
+        except UnknownOwnerError:
+            # Fail closed (#1832): a configured owner that names no user refuses
+            # the delivery — no KB, no row, never the admin's by fallback.
+            return FolderIngestResponse(
+                status=IngestStatus.FAILED.value, detail=UNKNOWN_OWNER
+            )
         kb = await resolve_target_kb(
             db, ingest_client.kb_name, owner_user_id=owner_user_id
         )
@@ -220,6 +228,16 @@ async def ingest_pushed_document(
     )
 
 
+async def _target_kb_resolved(db: AsyncSession) -> bool:
+    """``kb_resolved`` for the handshake. An unknown configured owner (#1832)
+    means every push is refused, so the inbox counts as unresolved — the probe
+    reports it instead of failing with a 500."""
+    try:
+        return await target_kb_exists(db)
+    except UnknownOwnerError:
+        return False
+
+
 @router.get("/health", response_model=FolderIngestHealthResponse)
 @limiter.limit(settings.api_rate_limit_default)
 async def health(
@@ -244,7 +262,7 @@ async def health(
     return FolderIngestHealthResponse(
         enabled=settings.folder_ingest_enabled,
         kb_name=settings.folder_ingest_kb_name,
-        kb_resolved=await target_kb_exists(db),
+        kb_resolved=await _target_kb_resolved(db),
         token_ok=True,  # reaching here means the presented token matched
         max_file_size_mb=settings.max_file_size_mb,
         allowed_extensions=settings.allowed_extensions_list,

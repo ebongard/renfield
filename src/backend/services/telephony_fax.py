@@ -58,9 +58,14 @@ def _event_for(job, *, filed: bool, kb: str | None = None, document_id: int | No
 
 
 async def _owner_id(db) -> int | None:
-    from services.ingest_common import resolve_user_id
+    """The configured owner's id; None when unset OR naming no user (#1832) —
+    both callers already treat None as "no owner": the job waits, nothing is filed."""
+    from services.ingest_common import UnknownOwnerError, resolve_user_id
 
-    return await resolve_user_id(db, settings.telephony_fax_owner)
+    try:
+        return await resolve_user_id(db, settings.telephony_fax_owner)
+    except UnknownOwnerError:
+        return None
 
 
 async def notify_owner(event: dict) -> None:
