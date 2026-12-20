@@ -360,7 +360,8 @@ Renfield lernt aus Nutzer-Korrekturen und verbessert die Intent-Erkennung über 
 **Nur eigene Korrekturen.** Ein Treffer geht mit dem Anfang der korrigierten Nachricht in den
 Prompt. Mit eingeschalteter Anmeldung zählen deshalb nur die Korrekturen des Fragenden (Intent,
 Agent-Tool und die Komplexitätsweiche); ohne erkannten Nutzer, etwa bei einem unbekannten
-Sprecher am Satelliten, gibt es keine. `GET`/`DELETE /api/feedback/corrections` zeigen und löschen
+Sprecher am Satelliten, und unter einem Geräte-Konto (Raumpanel: es steht für jeden davor, #1568)
+gibt es keine. `GET`/`DELETE /api/feedback/corrections` zeigen und löschen
 für einen normalen Nutzer nur die eigenen, für einen Admin alle; eine fremde Korrektur antwortet
 mit 404. Ohne Anmeldung (ein Haushalt, eine Identität) gilt jede Zeile wie bisher.
 

@@ -797,6 +797,24 @@ class TestCorrectionOwnerScope:
         embed.assert_not_awaited()
 
     @pytest.mark.database
+    async def test_auth_on_device_account_matches_nothing(
+        self, feedback_service, db_session, make_user, monkeypatch,
+    ):
+        """A room panel's account is every person in front of it (#1568): a
+        correction made there must not reach whoever uses the panel next."""
+        from utils.config import settings
+        monkeypatch.setattr(settings, "auth_enabled", True)
+        panel = await make_user(904, is_device_account=True)
+        await _correction(db_session, text="am Panel korrigiert", user_id=panel.id)
+
+        with patch.object(feedback_service, "_get_embedding", AsyncMock(return_value=_VEC)):
+            found = await feedback_service.find_similar_corrections(
+                "korrigiert", feedback_type="agent_tool", user_id=panel.id,
+            )
+
+        assert found == []
+
+    @pytest.mark.database
     async def test_auth_off_matches_every_row(
         self, feedback_service, db_session, make_user, monkeypatch,
     ):
@@ -967,7 +985,7 @@ class TestCorrectionCallersForwardAsker:
 
         from api.routes import chat as chat_route
         from api.websocket import chat_handler
-        from ha_glue.api.websocket import satellite_handler
+        from ha_glue.api.websocket import device_handler, satellite_handler
         from services import agent_service
 
         for mod, needle in (
@@ -975,6 +993,7 @@ class TestCorrectionCallersForwardAsker:
             (chat_route, "needs_agent_with_feedback("),
             (chat_handler, "extract_ranked_intents("),
             (satellite_handler, "extract_ranked_intents("),
+            (device_handler, "extract_intent("),
             (agent_service, 'feedback_type="agent_tool"'),
         ):
             src = inspect.getsource(mod)

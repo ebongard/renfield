@@ -144,8 +144,8 @@ class IntentFeedbackService:
             user_id: The asking user. With auth on only this user's own
                 corrections match -- a match goes into the prompt with the
                 start of the corrected message, so another user's row would
-                leak that text. No user under auth on means no match
-                (fail-closed). With auth off every row matches (one household
+                leak that text. No user, or a device account, under auth on
+                means no match (fail-closed). With auth off every row matches (one household
                 identity, unchanged behaviour).
 
         Returns:
@@ -157,10 +157,16 @@ class IntentFeedbackService:
         owner_clause = ""
         owner_params: dict = {}
         if settings.auth_enabled:
-            if user_id is None:
+            # The asker, not the raw account (#1568): a device account (room
+            # panel, satellite) stands for every person in front of it, so its
+            # corrections would reach whoever uses the device next. One place
+            # for every caller.
+            from services.conversation_service import prompt_asker
+            asker = await prompt_asker(self.db, user_id)
+            if asker is None:
                 return []
             owner_clause = "AND user_id = :user_id"
-            owner_params["user_id"] = int(user_id)
+            owner_params["user_id"] = asker
 
         # Early exit if no corrections exist
         if not await self._has_corrections(feedback_type):

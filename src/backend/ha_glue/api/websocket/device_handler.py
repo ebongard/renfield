@@ -335,8 +335,16 @@ async def _process_text_input(
 
             logger.info(f"🏠 Room context: {device.room} (ID: {device.room_id})")
 
+        # The turn acts as the user of the handshake token (see
+        # _turn_identity); the identity is never taken from the model. Read
+        # once per turn: it scopes the correction examples and gates the action.
+        identity = await _turn_identity(auth_result)
+
         # Extract intent with room context
-        intent = await ollama.extract_intent(text, room_context=room_context)
+        intent = await ollama.extract_intent(
+            text, room_context=room_context,
+            user_id=identity[0] if identity is not None else None,
+        )
         logger.info(f"🎯 Intent: {intent.get('intent')}")
 
         # Execute action if needed
@@ -345,9 +353,6 @@ async def _process_text_input(
             from services.action_executor import ActionExecutor
             mcp_mgr = getattr(app.state, 'mcp_manager', None)
             executor = ActionExecutor(mcp_manager=mcp_mgr)
-            # The turn acts as the user of the handshake token (see
-            # _turn_identity); the identity is never taken from the model.
-            identity = await _turn_identity(auth_result)
             if identity is None:
                 logger.warning(f"🔒 Device turn refused: no active user behind the socket ({intent.get('intent')})")
                 action_result = {"success": False, "permission_denied": True, "message": _REFUSED["identity"]}
