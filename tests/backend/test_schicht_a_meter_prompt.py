@@ -99,17 +99,48 @@ def test_english_block_is_conditional_and_forbids_invention():
     assert "One fact per meter, one fact per reading" in block
 
 
+@pytest.mark.parametrize("lang,heading,schema_heading,printed_total,fixed_labels,readings_stay", [
+    ("de", "Zaehler (Strom", "JSON-Schema:", "gedruckte Summe", "Genau diese Labels",
+     'die Staende bleiben "zaehlerstand" mit "meter"'),
+    ("en", "Meters (electricity", "JSON schema:", "printed total", "Exactly these labels",
+     'the readings stay "zaehlerstand" with "meter"'),
+])
+def test_consumption_labels_named(lang, heading, schema_heading, printed_total, fixed_labels,
+                                  readings_stay):
+    """A meter exchange prints the consumption per meter and their total. With
+    no label convention the model wrote the total as `gesamterbrauch` (the "v"
+    missing) in 4 of 4 fixture reps, a kind no "Verbrauch" search or keep
+    family reaches. The block names `verbrauch_<medium>` with `_alt` / `_neu`
+    per meter and `_gesamt` for a total the document prints, and never the
+    compound `gesamtverbrauch` the model misspelled.
+
+    The line comes AFTER the fixed-label lines and says the readings stay
+    `zaehlerstand` with `meter`: placed in front of them, the `_alt` / `_neu`
+    suffixes spilled onto the readings (`zaehlerstand_alt_start` ...) and one
+    of two fixture reps dropped the reading's meter."""
+    block = _squash(_meter_block(_system(lang), heading, schema_heading))
+    for label in ("verbrauch_<medium>", "verbrauch_<medium>_alt",
+                  "verbrauch_<medium>_neu", "verbrauch_<medium>_gesamt"):
+        assert label in block, label
+    assert printed_total in block
+    assert "gesamtverbrauch" not in block.casefold()
+    assert readings_stay in block
+    assert block.index(fixed_labels) < block.index("verbrauch_<medium>_alt")
+
+
 @pytest.mark.parametrize("lang,heading,schema_heading", [
     ("de", "Zaehler (Strom", "JSON-Schema:"),
     ("en", "Meters (electricity", "JSON schema:"),
 ])
 def test_meter_block_stays_short(lang, heading, schema_heading):
     """Every line of the block is paid by every document. Heading, one shape
-    per kind and the fixed-label lines; growing it needs a measured reason.
-    (7 lines without the fixed-label lines brought the label drift back in
-    the fixture eval, so those three lines are measured, not decoration.)"""
+    per kind, the consumption line and the fixed-label lines; growing it needs
+    a measured reason. (7 lines without the fixed-label lines brought the
+    label drift back in the fixture eval, so those three lines are measured,
+    not decoration. The consumption line is measured too: without it the
+    meter-exchange total came as `gesamterbrauch` in 4 of 4 fixture reps.)"""
     block = _meter_block(_system(lang), heading, schema_heading)
-    assert len([line for line in block.splitlines() if line.strip()]) <= 10
+    assert len([line for line in block.splitlines() if line.strip()]) <= 11
 
 
 @pytest.mark.parametrize("lang,heading,schema_heading,must,additive", [
