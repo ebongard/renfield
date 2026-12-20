@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Render the runtime directory of the Host D test instance from a repo copy.
 
-usage: render.py <repo copy> <runtime dir> [--init --backend-image IMG --frontend-image IMG]
+usage: render.py <repo copy> <runtime dir> [--init --backend-image IMG --frontend-image IMG
+                                              --hostd-gpu-host ADDR]
 
 Every run (idempotent, safe to repeat after a repo update):
   - base.env           <- data of the renfield-env ConfigMap in k8s/configmap.yaml, so the
@@ -15,7 +16,8 @@ Every run (idempotent, safe to repeat after a repo update):
 
 --init (first install only; refuses to overwrite):
   - secrets.env with fresh random values (never printed)
-  - .env with the image refs (later written by bin/update-compose-instance.sh)
+  - .env with the image refs (later written by bin/update-compose-instance.sh) and
+    HOSTD_GPU_HOST, the LAN address of gpu-ct that the compose file maps `gpu-ct` to
 """
 import argparse
 import os
@@ -93,6 +95,7 @@ def main(argv=None):
     ap.add_argument("--init", action="store_true")
     ap.add_argument("--backend-image")
     ap.add_argument("--frontend-image")
+    ap.add_argument("--hostd-gpu-host")
     a = ap.parse_args(argv)
     src = os.path.join(a.repo, "deploy/hostd/renfield-test")
 
@@ -123,8 +126,10 @@ def main(argv=None):
         for name in ("secrets.env", ".env"):
             if os.path.exists(os.path.join(a.run, name)):
                 sys.exit(f"--init: {name} exists already, refusing to overwrite it")
-        if not (a.backend_image and a.frontend_image):
-            sys.exit("--init needs --backend-image and --frontend-image")
+        if not (a.backend_image and a.frontend_image and a.hostd_gpu_host):
+            sys.exit("--init needs --backend-image, --frontend-image and --hostd-gpu-host")
+        if not re.fullmatch(r"[A-Za-z0-9.:-]+", a.hostd_gpu_host):
+            sys.exit("--hostd-gpu-host: an address or host name, nothing else")
         pg, rd = secrets.token_hex(24), secrets.token_hex(24)
         write(os.path.join(a.run, "secrets.env"), "\n".join([
             "# GENERATED once by render.py --init. Never commit, never print.",
@@ -144,7 +149,8 @@ def main(argv=None):
             "PAPERLESS_API_TOKEN=",
         ]) + "\n", mode=0o600)
         write(os.path.join(a.run, ".env"),
-              f"RENFIELD_BACKEND_IMAGE={a.backend_image}\nRENFIELD_FRONTEND_IMAGE={a.frontend_image}\n")
+              f"RENFIELD_BACKEND_IMAGE={a.backend_image}\nRENFIELD_FRONTEND_IMAGE={a.frontend_image}\n"
+              f"HOSTD_GPU_HOST={a.hostd_gpu_host}\n")
 
     missing = [n for n in ("config/kg_scopes.yaml", "secrets.env", ".env")
                if not os.path.exists(os.path.join(a.run, n))]

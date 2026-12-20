@@ -51,7 +51,11 @@ refuses a URL that leaves the box (unless its feature is off or `secrets.env` re
    `kg_scopes.yaml` is not in git:
    `kubectl -n renfield get cm renfield-mcp-config -o jsonpath='{.data.kg_scopes\.yaml}' | ssh root@renfield-test.local 'cat > /opt/renfield-test/run/config/kg_scopes.yaml'`.
 4. Render with fresh secrets:
-   `python3 /opt/renfield-test/src/deploy/hostd/renfield-test/render.py /opt/renfield-test/src /opt/renfield-test/run --init --backend-image <reg>/renfield/backend:<tag> --frontend-image <reg>/renfield/frontend:<tag>`.
+   `python3 /opt/renfield-test/src/deploy/hostd/renfield-test/render.py /opt/renfield-test/src /opt/renfield-test/run --init --backend-image <reg>/renfield/backend:<tag> --frontend-image <reg>/renfield/frontend:<tag> --hostd-gpu-host <LAN address of gpu-ct>`.
+   `overrides.env` names the GPU tier `gpu-ct`; the compose file maps that name to
+   `HOSTD_GPU_HOST` from `.env` (`extra_hosts`), so no LAN address is committed. Compose
+   refuses to start without it. An install from before this change: add
+   `HOSTD_GPU_HOST=<address>` to `/opt/renfield-test/run/.env` once.
 5. `docker compose up -d postgres redis searxng paperless`, then create the Paperless API
    token (`manage.py shell`: `Token.objects.get_or_create(user=admin)`) and write it into
    `PAPERLESS_API_TOKEN=` in `secrets.env` without printing it.

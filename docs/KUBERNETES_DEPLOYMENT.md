@@ -24,7 +24,7 @@ compatibility limits that decide which cards can be bought at all:
 - Ingress: Traefik v3.3 with both the `kubernetesingress` and `kubernetescrd` providers enabled (lives in the sibling `private_k8s/` repo)
 - GPU: NVIDIA device plugin DaemonSet on gpu-node-3 (`nvidia.com/gpu: 1`); gpu-node-1 allocates via a **DRA claim** (`ollama-gpu-5070ti`) because the plugin could no longer allocate after the Xid 79 failure; gpu-node-2 has none
 - LLM models: NFS `192.0.2.9:/mnt/data/llm` → `/mnt/llm` on both workers, hostPath-mounted into Ollama pods
-- Chat/vision LLM: **not in the cluster** — llama.cpp on the 5090 host `gpu-server.local:8081` (systemd unit in `deploy/cuda-host/`, see `GPU_TOPOLOGY.md` §2); the backend's `wait-for-deps` init container waits for its `/health`
+- Chat/vision LLM: **not in the cluster** — llama.cpp on the 5090 host `gpu-server.local:8081` (systemd unit in `deploy/cuda-host/`, see `GPU_TOPOLOGY.md` §2); the backend's `wait-for-deps` init container waits for the `/health` of the configured `LLM_OPENAI_BASE_URL` (and, always time-bounded, for `OLLAMA_EMBED_URL`)
 - GPU fallback: Host D (V100 + RTX 4060 Ti) takes over the 5090, the cluster Ollama or the voice-server by hand — `bin/gpu-failover.sh`, runbook [`GPU_FAILOVER.md`](GPU_FAILOVER.md).
 
 Cluster-wide Traefik changes (entrypoints, TLS, CRDs) are tracked in `../private_k8s/traefik.yaml` and `../private_k8s/traefik-crds.yaml`; this document only covers the renfield-namespace workload.

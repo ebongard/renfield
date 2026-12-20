@@ -730,7 +730,19 @@ CARD_EMIT_INLINE=false
 # dann trotzdem — der Runtime-Fallback deckt LLM-Aufrufe, bis cuda zurück ist.
 # So kommt das Backend auch dann hoch, wenn cuda beim Deploy weg ist (Ausfall
 # 2026-08-08). Bei =false bleibt das strikte Warten (kein 503 beim ersten Call).
+# Gewartet wird auf ${LLM_OPENAI_BASE_URL%/v1}/health, nicht auf einen festen
+# Namen — bin/gpu-failover.sh verschiebt die URL nach Host D (docs/GPU_FAILOVER.md).
 # WAIT_CUDA_MAX_SECONDS=180
+
+# Derselbe Init wartet auf OLLAMA_EMBED_URL (sonst OLLAMA_URL) /api/version,
+# IMMER zeitbegrenzt: nach WAIT_OLLAMA_MAX_SECONDS startet der Pod eingeschränkt,
+# statt bei einem Ollama-Ausfall im Init zu hängen (strategy Recreate: der alte
+# Pod ist dann schon weg). Nur Manifest, kein Backend-Setting.
+# WAIT_OLLAMA_MAX_SECONDS=120
+
+# meeting-worker-Init: wartet per TCP auf Host:Port aus VOICE_SERVER_URL (leer =
+# kein Warten), höchstens WAIT_VOICE_MAX_SECONDS, danach eingeschränkt weiter.
+# WAIT_VOICE_MAX_SECONDS=120
 ```
 
 **Defaults:**

@@ -8,10 +8,14 @@
 # Env layering, later wins: base.env (rendered from k8s/configmap.yaml by render.py, so
 # the test instance follows the production settings) < overrides.env (committed: what
 # makes it the TEST instance) < secrets.env (generated on the box, never committed).
-# .env holds only the image refs (bin/update-compose-instance.sh writes them).
+# .env holds the image refs (bin/update-compose-instance.sh writes them) and HOSTD_GPU_HOST,
+# the LAN address of gpu-ct (written by render.py --init; no default, compose refuses without).
 
 x-backend-env: &backend-env
   env_file: [base.env, overrides.env, secrets.env]
+  # overrides.env names the GPU tier `gpu-ct`; the address stays out of the repo.
+  extra_hosts:
+    - "gpu-ct:${HOSTD_GPU_HOST:?HOSTD_GPU_HOST missing in .env (LAN address of gpu-ct, README.md)}"
 
 x-backend-config: &backend-config
   - uploads:/app/data/uploads

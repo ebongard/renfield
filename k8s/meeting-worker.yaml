@@ -46,6 +46,10 @@ spec:
         - name: wait-for-deps
           image: busybox:1.36
           command: ["sh", "-c"]
+          # Reads VOICE_SERVER_URL / WAIT_VOICE_MAX_SECONDS from the ConfigMap.
+          envFrom:
+            - configMapRef: {name: renfield-env}
+            - secretRef: {name: renfield-env-private, optional: true}
           args:
             - |
               echo "waiting for postgres..."; until nc -z postgres 5432; do sleep 1; done
@@ -54,8 +58,24 @@ spec:
               # (voice-server consolidation 2026-07). The household reaches it
               # via the NetworkPolicy-fenced anon Service; /transcribe-meeting
               # authenticates through anon_default_client (no X-Voice-Client
-              # needed). Matches the backend's VOICE_SERVER_URL.
-              echo "waiting for voice-server..."; until nc -z voice-server-anon.voice 8081; do sleep 2; done
+              # needed). The target is the backend's VOICE_SERVER_URL, NOT a fixed
+              # name: bin/gpu-failover.sh moves it to Host D while the voice-server
+              # is down, and the wait is time-bounded (WAIT_VOICE_MAX_SECONDS,
+              # default 120) so a voice outage leaves a degraded worker, not one
+              # stuck in Init — with strategy Recreate the old pod is gone (#1636).
+              if [ -z "$VOICE_SERVER_URL" ]; then
+                echo "VOICE_SERVER_URL empty (voice off) — no voice-server wait"
+              else
+                _hp="${VOICE_SERVER_URL#*://}"; _hp="${_hp%%/*}"; _vh="${_hp%:*}"; _vp="${_hp##*:}"
+                [ "$_vp" = "$_hp" ] && _vp=80
+                _vmax="${WAIT_VOICE_MAX_SECONDS:-120}"; case "$_vmax" in ''|*[!0-9]*) _vmax=120;; esac
+                echo "waiting for voice-server $_vh:$_vp..."
+                _start=$(date +%s)
+                until nc -z -w 5 "$_vh" "$_vp"; do
+                  [ $(( $(date +%s) - _start )) -ge "$_vmax" ] && { echo "$_vh:$_vp not reachable after ~${_vmax}s — proceeding degraded"; break; }
+                  sleep 2
+                done
+              fi
               echo "deps ready"
           resources:
             requests: {cpu: 10m, memory: 16Mi}

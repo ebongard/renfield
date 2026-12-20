@@ -92,7 +92,7 @@ def _place_kg_scopes(run: Path) -> None:
 
 def _init_args(repo: Path, run: Path) -> list[str]:
     return [str(repo), str(run), "--init", "--backend-image", "reg.example/b:1",
-            "--frontend-image", "reg.example/f:1"]
+            "--frontend-image", "reg.example/f:1", "--hostd-gpu-host", "192.0.2.137"]
 
 
 def _parse_env(text: str) -> dict[str, str]:
@@ -122,7 +122,8 @@ def test_render_writes_base_env_from_the_configmap(render, fake_repo, tmp_path, 
     for name in ("docker-compose.yml", "Caddyfile", "overrides.env"):
         assert (run / name).read_text() == f"# {name}\n"
     assert _parse_env((run / ".env").read_text()) == {
-        "RENFIELD_BACKEND_IMAGE": "reg.example/b:1", "RENFIELD_FRONTEND_IMAGE": "reg.example/f:1"}
+        "RENFIELD_BACKEND_IMAGE": "reg.example/b:1", "RENFIELD_FRONTEND_IMAGE": "reg.example/f:1",
+        "HOSTD_GPU_HOST": "192.0.2.137"}
 
 
 def test_render_into_a_fresh_directory_creates_config(render, fake_repo, tmp_path):
@@ -306,16 +307,35 @@ def test_secrets_differ_between_two_installs(render, fake_repo, tmp_path):
     assert a["SECRET_KEY"] != b["SECRET_KEY"] and a["POSTGRES_PASSWORD"] != b["POSTGRES_PASSWORD"]
 
 
-@pytest.mark.parametrize("missing", ["--backend-image", "--frontend-image"])
-def test_init_requires_both_images(render, fake_repo, tmp_path, missing):
+@pytest.mark.parametrize("missing", ["--backend-image", "--frontend-image", "--hostd-gpu-host"])
+def test_init_requires_both_images_and_the_gpu_host(render, fake_repo, tmp_path, missing):
     run = tmp_path / "run"
     args = _init_args(fake_repo, run)
     i = args.index(missing)
     del args[i:i + 2]
     with pytest.raises(SystemExit) as exc:
         render.main(args)
-    assert "--backend-image and --frontend-image" in str(exc.value)
+    assert "--init needs" in str(exc.value) and missing in str(exc.value)
     assert not (run / "secrets.env").exists()
+
+
+@pytest.mark.parametrize("bad", ["192.0.2.1\nEVIL=1", "a b", "x$y", ""])
+def test_init_refuses_a_gpu_host_that_is_not_an_address(render, fake_repo, tmp_path, bad):
+    run = tmp_path / "run"
+    _place_kg_scopes(run)
+    args = _init_args(fake_repo, run)
+    args[args.index("--hostd-gpu-host") + 1] = bad
+    with pytest.raises(SystemExit):
+        render.main(args)
+    assert not (run / ".env").exists()
+    # Control: a plain address and a host name are accepted.
+    for good in ("192.0.2.137", "gpu-ct.lan"):
+        ok = tmp_path / f"ok-{good}"
+        _place_kg_scopes(ok)
+        good_args = _init_args(fake_repo, ok)
+        good_args[good_args.index("--hostd-gpu-host") + 1] = good
+        render.main(good_args)
+        assert f"HOSTD_GPU_HOST={good}\n" in (ok / ".env").read_text()
 
 
 def test_missing_kg_scopes_is_reported(render, fake_repo, tmp_path):
@@ -574,6 +594,22 @@ def test_compose_services_layer_env_in_order():
     broken = {"services": dict(compose["services"],
                                evil={"image": _BACKEND_IMAGE, "env_file": ["overrides.env", "base.env"]})}
     assert env_layer_problems(broken) == {"evil"}
+
+
+_IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
+
+
+def test_gpu_tier_is_named_not_addressed():
+    """No LAN address in the repo: overrides.env says `gpu-ct`, compose maps it from .env."""
+    text = (SRC / "overrides.env").read_text()
+    assert _IPV4.findall(text) == []
+    assert _hostd(_real_overrides()) == "gpu-ct"
+    compose = yaml.safe_load((SRC / "docker-compose.yml").read_text())
+    for name in ("backend", "document-worker", "pdf-split-worker", "meeting-worker"):
+        hosts = compose["services"][name].get("extra_hosts") or []
+        assert any(h.startswith("gpu-ct:${HOSTD_GPU_HOST:?") for h in hosts), name
+    # Negative control: an address in overrides.env is found.
+    assert _IPV4.findall(text + "OLLAMA_URL=http://192.0.2.7:11434\n") == ["192.0.2.7"]
 
 
 _GPU_UUID = re.compile(r"GPU-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")

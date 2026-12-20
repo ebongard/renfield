@@ -5,7 +5,14 @@ ConfigMaps of both instances in a JSON file, and checks what the script did to
 them. What has to hold:
 - to-hostd moves exactly the keys of the part, to Host D, and restarts backend + workers;
 - an unhealthy Host D endpoint changes NOTHING (the probe gate bites);
-- a key that is empty in git (voice on xidra) is never switched on;
+- a key that is empty in git (a feature that is off) is never switched on;
+- voice fails over for the household ONLY: Host D's :8091 is the anonymous listener, and
+  xidra (authenticated listener in its own config) would count as the household client;
+- HOSTD_GPU_HOST is required (no LAN address in the repo) for status/to-hostd;
+- a rollout that does not finish in one instance does not leave the next instance on the
+  failed tier: every instance is switched, rc 1, recovery printed;
+- the wait-for-deps init containers wait on the CONFIGURED endpoints (not fixed names) and
+  are time-bounded, so a failover during an outage leaves a degraded pod, not one in Init;
 - to-prod puts the values from GIT back, so live == git afterwards, and the mark goes;
 - to-prod refuses while the production endpoint is down, unless --force;
 - the parser reads the real k8s/configmap.yaml (a wrong regex would restore garbage);
@@ -21,7 +28,14 @@ two probe tests fail; on the script before the workload check moved ahead of the
 patch, ``test_no_workload_found_changes_nothing`` fails (the ConfigMap was patched and
 marked, rc 0); on the script before the git values were read in phase 1, the three
 unreadable/missing-key cases fail (household patched + restarted);
-``_unmanaged_gpu_keys`` is fed a synthetic new GPU key inside its test.
+``_unmanaged_gpu_keys`` is fed a synthetic new GPU key inside its test. On the script
+before the voice/xidra exclusion ``test_voice_failover_is_household_only`` fails (xidra
+patched to Host D :8091); before HOSTD_GPU_HOST became required the missing-host test
+fails (rc 0, fallback LAN address); before rollout failures were collected
+``test_failed_rollout_still_switches_every_instance`` fails (set -e aborted after household,
+xidra stayed on production). On the manifests before the init waits read the ConfigMap,
+the init-container tests fail (wget on ``ollama:11434`` / ``cuda.local``, and the down
+case never ends — the subprocess timeout).
 """
 
 from __future__ import annotations
@@ -74,6 +88,8 @@ if "get" in a and "deploy" in a:
     if ns == os.environ.get("STUB_NO_DEPLOYS_NS"):
         sys.exit(1)
     sys.exit(0 if a[a.index("deploy") + 1] in os.environ.get("STUB_DEPLOYS", "").split() else 1)
+if "rollout" in a and "status" in a and ns == os.environ.get("STUB_ROLLOUT_FAIL_NS"):
+    sys.exit(1)
 if "patch" in a:
     cm["data"].update(json.loads(a[a.index("-p") + 1])["data"]); save(); sys.exit(0)
 if "annotate" in a:
@@ -95,6 +111,8 @@ _PROD = {
     "LLM_OPENAI_EMBED_BASE_URL": "http://ollama:11434/v1",
     "VOICE_SERVER_URL": "http://voice-server-anon.voice:8081",
 }
+# xidra reaches an AUTHENTICATED voice listener (its private config; invented value here).
+_XIDRA_VOICE = "http://voice-auth.xidra.example:8080"
 
 
 def _configmap_yaml(values: dict[str, str]) -> str:
@@ -114,7 +132,8 @@ def env(tmp_path):
     (repo / "k8s" / "configmap.yaml").write_text(_configmap_yaml(_PROD))
     xren = tmp_path / "x-ren"
     (xren / "k8s").mkdir(parents=True)
-    xidra = dict(_PROD, OLLAMA_URL="http://ollama.renfield.svc.cluster.local:11434", VOICE_SERVER_URL="")
+    xidra = dict(_PROD, OLLAMA_URL="http://ollama.renfield.svc.cluster.local:11434",
+                 VOICE_SERVER_URL=_XIDRA_VOICE)
     (xren / "k8s" / "configmap.yaml").write_text(_configmap_yaml(xidra))
     stubs = tmp_path / "stubs"
     stubs.mkdir()
@@ -136,6 +155,8 @@ def env(tmp_path):
         def run(self, *args, **extra):
             return subprocess.run(["bash", str(repo / "bin" / "gpu-failover.sh"), *args],
                                   env=dict(e, **extra), capture_output=True, text=True, timeout=60)
+
+        tmp = tmp_path
 
         def live(self, ns):
             return json.loads(state.read_text())[ns]
@@ -168,12 +189,70 @@ def test_unhealthy_hostd_changes_nothing(env):
     assert "patch" not in env.calls() and "rollout" not in env.calls()
 
 
-def test_voice_stays_off_where_git_has_it_off(env):
+def test_voice_failover_is_household_only(env):
     r = env.run("to-hostd", "voice", "--instance", "both")
     assert r.returncode == 0, r.stdout + r.stderr
-    assert env.live("renfield")["data"]["VOICE_SERVER_URL"] == f"http://{HOSTD}:8091"
-    assert env.live("renfield-xidra")["data"]["VOICE_SERVER_URL"] == ""
-    assert "-n renfield-xidra patch" not in env.calls()
+    assert env.live("renfield")["data"]["VOICE_SERVER_URL"] == f"http://{HOSTD}:8091"   # control
+    assert env.live("renfield-xidra")["data"]["VOICE_SERVER_URL"] == _XIDRA_VOICE
+    assert env.live("renfield-xidra")["annotations"] == {}
+    calls = env.calls()
+    assert "-n renfield-xidra patch" not in calls and "-n renfield-xidra rollout" not in calls
+    assert "household-only" in r.stdout.split("== xidra", 1)[1]
+    # Host D's anonymous voice listener is never even probed for xidra.
+    probes = [line for line in calls.splitlines() if "-n renfield-xidra exec" in line]
+    assert not any(":8091" in line for line in probes)
+
+
+def test_voice_household_only_also_for_all_and_xidra_alone(env):
+    r = env.run("to-hostd", "all", "--instance", "xidra")
+    assert r.returncode == 0, r.stdout + r.stderr
+    data = env.live("renfield-xidra")["data"]
+    assert data["LLM_OPENAI_BASE_URL"] == f"http://{HOSTD}:8081/v1"      # control: the rest moved
+    assert data["OLLAMA_URL"] == f"http://{HOSTD}:11434"
+    assert data["VOICE_SERVER_URL"] == _XIDRA_VOICE
+    assert "VOICE_SERVER_URL" not in next(iter(env.live("renfield-xidra")["annotations"].values()))
+
+
+def test_a_key_empty_in_git_stays_empty(env):
+    cm = env.tmp / "repo" / "k8s" / "configmap.yaml"
+    cm.write_text(_configmap_yaml(dict(_PROD, VOICE_SERVER_URL="")))
+    state = json.loads((env.tmp / "state.json").read_text())
+    state["renfield"]["data"]["VOICE_SERVER_URL"] = ""
+    (env.tmp / "state.json").write_text(json.dumps(state))
+    r = env.run("to-hostd", "voice", "--instance", "household")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "empty in git" in r.stdout
+    assert env.live("renfield")["data"]["VOICE_SERVER_URL"] == ""
+    assert " patch " not in env.calls()
+
+
+def test_hostd_address_is_required_for_to_hostd_and_status(env):
+    for args in (("to-hostd", "llm", "--instance", "household"), ("status",)):
+        r = env.run(*args, HOSTD_GPU_HOST="")
+        assert r.returncode == 2, r.stdout + r.stderr
+        assert "HOSTD_GPU_HOST" in r.stderr
+    assert env.calls() == ""
+    assert env.live("renfield")["data"] == _PROD
+    # to-prod needs no Host D address (it restores git) — control: it runs without one.
+    r = env.run("to-prod", "llm", "--instance", "household", HOSTD_GPU_HOST="")
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_failed_rollout_still_switches_every_instance(env):
+    """household's rollout times out: xidra must be switched anyway, rc 1, recovery printed."""
+    r = env.run("to-hostd", "ollama", "--instance", "both", STUB_ROLLOUT_FAIL_NS="renfield")
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert env.live("renfield")["data"]["OLLAMA_URL"] == f"http://{HOSTD}:11434"
+    assert env.live("renfield-xidra")["data"]["OLLAMA_URL"] == f"http://{HOSTD}:11434"
+    assert env.live("renfield-xidra")["annotations"]
+    assert "-n renfield-xidra rollout restart" in env.calls()
+    assert "rollout did not finish: renfield/backend" in r.stderr
+    assert "to-prod ollama --instance both" in r.stderr
+    assert "done." not in r.stdout
+    # Control: without the failing rollout the same run is clean.
+    assert env.run("to-prod", "ollama", "--instance", "both").returncode == 0
+    ok = env.run("to-hostd", "ollama", "--instance", "both")
+    assert ok.returncode == 0 and "rollout did not finish" not in ok.stderr
 
 
 def test_to_prod_restores_git_and_clears_the_mark(env):
@@ -297,9 +376,10 @@ def test_status_survives_an_unhealthy_endpoint_and_reports_it(env):
     assert r.returncode == 0, r.stdout + r.stderr
     assert f"FAIL http://{HOSTD}:8081/health" in r.stdout
     assert "OK   http://cuda.local:8081/health" in r.stdout   # control: prod probed and healthy
-    # xidra has voice off in git: its status probes no voice endpoint at all.
+    # Voice is household-only: xidra's status probes its own voice listener, never Host D's.
     xidra = r.stdout.split("== xidra", 1)[1]
-    assert ":8091" not in xidra and "voice-server" not in xidra
+    assert ":8091" not in xidra
+    assert f"{_XIDRA_VOICE}/health" in xidra.split("Host D endpoints", 1)[0]
     assert " patch " not in env.calls() and "rollout" not in env.calls()
 
 
@@ -399,3 +479,89 @@ def test_every_gpu_url_key_in_the_real_configmap_is_managed():
     assert _unmanaged_gpu_keys(data, managed) == set()
     # Negative control: a future GPU URL the failover would forget is reported.
     assert _unmanaged_gpu_keys(dict(data, NEW_LLM_URL="http://cuda.local:8082"), managed) == {"NEW_LLM_URL"}
+
+
+# ── wait-for-deps init containers: configured endpoints, time-bounded ────────────
+
+_WGET_STUB = """#!/bin/sh
+url=""; for a in "$@"; do url="$a"; done
+echo "wget $url" >> "$STUB_LOG"
+for up in $STUB_UP; do case "$url" in "$up"*) echo '{"status":"ok","version":"0"}'; exit 0;; esac; done
+exit 1
+"""
+_NC_STUB = """#!/bin/sh
+echo "nc $*" >> "$STUB_LOG"
+for up in postgres redis $STUB_NC_UP; do case " $* " in *" $up "*) exit 0;; esac; done
+exit 1
+"""
+
+
+def _init_script(manifest: str) -> str:
+    yaml = pytest.importorskip("yaml")
+    for doc in yaml.safe_load_all((_REPO / "k8s" / manifest).read_text()):
+        if doc and doc.get("kind") == "Deployment":
+            (init,) = [c for c in doc["spec"]["template"]["spec"]["initContainers"]
+                       if c["name"] == "wait-for-deps"]
+            return init["args"][0]
+    raise AssertionError(f"no Deployment in {manifest}")
+
+
+def _run_init(tmp_path, manifest: str, **env_vars: str):
+    """Run the init script under sh with stubbed network tools. None = it never finished."""
+    stubs = tmp_path / "init-stubs"
+    stubs.mkdir(exist_ok=True)
+    for name, body in (("wget", _WGET_STUB), ("nc", _NC_STUB),
+                       ("sleep", "#!/bin/sh\nexit 0\n"), ("mkdir", "#!/bin/sh\nexit 0\n")):
+        (stubs / name).write_text(body)
+        (stubs / name).chmod(0o755)
+    log = tmp_path / "init.log"
+    log.write_text("")
+    e = {"PATH": f"{stubs}:/usr/bin:/bin", "STUB_LOG": str(log), "STUB_UP": "", "STUB_NC_UP": "",
+         "LLM_OPENAI_FALLBACK_ENABLED": "true", "WAIT_CUDA_MAX_SECONDS": "0", **env_vars}
+    try:
+        r = subprocess.run(["sh", "-c", _init_script(manifest)], env=e,
+                           capture_output=True, text=True, timeout=10)
+    except subprocess.TimeoutExpired:
+        return None, log.read_text()
+    return r, log.read_text()
+
+
+_HOSTD_ENV = {"LLM_OPENAI_BASE_URL": "http://hostd.example:8081/v1",
+              "OLLAMA_EMBED_URL": "http://hostd.example:11434",
+              "OLLAMA_URL": "http://hostd.example:11434"}
+
+
+@pytest.mark.parametrize("manifest", ["backend.yaml", "document-worker.yaml"])
+def test_init_waits_on_the_configured_gpu_endpoints(tmp_path, manifest):
+    r, log = _run_init(tmp_path, manifest, STUB_UP="http://hostd.example:", **_HOSTD_ENV)
+    assert r is not None and r.returncode == 0, log
+    assert "wget http://hostd.example:8081/health" in log
+    assert "wget http://hostd.example:11434/api/version" in log
+    assert "ollama:11434" not in log and "cuda.local" not in log
+    assert "proceeding" not in r.stdout          # control: healthy endpoints, no timeout path
+
+
+@pytest.mark.parametrize("manifest", ["backend.yaml", "document-worker.yaml"])
+def test_init_proceeds_degraded_when_ollama_is_down(tmp_path, manifest):
+    """to-hostd during an Ollama outage: the init must end, not hold the pod in Init."""
+    r, log = _run_init(tmp_path, manifest, WAIT_OLLAMA_MAX_SECONDS="0",
+                       STUB_UP="http://hostd.example:8081", **_HOSTD_ENV)
+    assert r is not None, "init never finished: " + log[-300:]
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "hostd.example:11434/api/version not ready" in r.stdout
+    assert "deps ready" in r.stdout
+
+
+def test_meeting_worker_init_waits_on_the_configured_voice_server(tmp_path):
+    url = {"VOICE_SERVER_URL": "http://hostd.example:8091"}
+    r, log = _run_init(tmp_path, "meeting-worker.yaml", STUB_NC_UP="hostd.example", **url)
+    assert r is not None and r.returncode == 0, log
+    assert "nc -z -w 5 hostd.example 8091" in log and "voice-server-anon" not in log
+    # Voice down: bounded, the worker starts degraded.
+    r, log = _run_init(tmp_path, "meeting-worker.yaml", WAIT_VOICE_MAX_SECONDS="0", **url)
+    assert r is not None, "init never finished: " + log[-300:]
+    assert r.returncode == 0 and "proceeding degraded" in r.stdout
+    # Voice off (empty): no voice wait at all.
+    r, log = _run_init(tmp_path, "meeting-worker.yaml", VOICE_SERVER_URL="")
+    assert r is not None and r.returncode == 0
+    assert "8091" not in log and "voice-server" not in log

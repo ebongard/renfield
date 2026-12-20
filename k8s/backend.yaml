@@ -78,7 +78,11 @@ spec:
               # boot during a cuda outage (deploy 2026-08-08) instead of hanging in Init
               # forever. When the fallback is OFF this keeps the strict wait (no 503 on the
               # first LLM call). The flag comes from the renfield-env configMap (envFrom below).
-              echo "waiting for cuda.local llama-server /health..."
+              # The URLs come from the ConfigMap, not from fixed names: bin/gpu-failover.sh
+              # moves LLM_OPENAI_BASE_URL / OLLAMA_EMBED_URL to Host D, and a wait on the
+              # old (failed) endpoint would hold the pod in Init (docs/GPU_FAILOVER.md).
+              _llm="${LLM_OPENAI_BASE_URL:-http://cuda.local:8081/v1}"; _llm="${_llm%/}"; _llm_health="${_llm%/v1}/health"
+              echo "waiting for llama-server $_llm_health..."
               # Truthy match the flag the way Pydantic parses it (true/1/yes/on/t/y,
               # any case) — a shell exact "=true" would leave the boot-gate strict
               # while the runtime fallback is on, hanging Init during a cuda outage.
@@ -91,22 +95,33 @@ spec:
                 # the kernel connect timeout, so counting iterations would balloon
                 # the "180s" to many minutes — the exact hang this must avoid.
                 _start=$(date +%s)
-                until wget -T 5 -q -O- http://cuda.local:8081/health 2>/dev/null | grep -q '"ok"'; do
+                until wget -T 5 -q -O- "$_llm_health" 2>/dev/null | grep -q '"ok"'; do
                   if [ $(( $(date +%s) - _start )) -ge "$_max" ]; then
-                    echo "cuda.local not ready after ~${_max}s — proceeding (in-cluster fallback covers LLM)"; break
+                    echo "$_llm_health not ready after ~${_max}s — proceeding (in-cluster fallback covers LLM)"; break
                   fi
                   sleep 2
                 done
               else
-                until wget -q -O- http://cuda.local:8081/health 2>/dev/null | grep -q '"ok"'; do sleep 2; done
+                until wget -q -O- "$_llm_health" 2>/dev/null | grep -q '"ok"'; do sleep 2; done
               fi
               # Embeddings moved to the in-cluster ollama service on
               # 2026-05-13 (configmap OLLAMA_EMBED_URL=http://ollama:11434);
               # llama-server-embed is scaled to 0. /api/version confirms the
               # server is up — ollama lazy-loads the embed model on first
               # request and the backend has retry/fallback for the warm-up.
-              echo "waiting for ollama embed endpoint..."
-              until wget -q -O- http://ollama:11434/api/version 2>/dev/null | grep -q '"version"'; do sleep 2; done
+              # ALWAYS time-bounded (WAIT_OLLAMA_MAX_SECONDS, default 120): an Ollama
+              # outage must leave a degraded backend, not one stuck in Init — with
+              # strategy Recreate the old pod is already gone (#1636).
+              _ol="${OLLAMA_EMBED_URL:-${OLLAMA_URL:-http://ollama:11434}}"; _ol="${_ol%/}/api/version"
+              _omax="${WAIT_OLLAMA_MAX_SECONDS:-120}"; case "$_omax" in ''|*[!0-9]*) _omax=120;; esac
+              echo "waiting for ollama embed endpoint $_ol..."
+              _start=$(date +%s)
+              until wget -T 5 -q -O- "$_ol" 2>/dev/null | grep -q '"version"'; do
+                if [ $(( $(date +%s) - _start )) -ge "$_omax" ]; then
+                  echo "$_ol not ready after ~${_omax}s — proceeding degraded"; break
+                fi
+                sleep 2
+              done
               echo "deps ready"
               # Ensure the persistent HOME exists so Python libs can create
               # their cache dirs there on first run (EasyOCR, HF, torch, whisper).

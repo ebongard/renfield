@@ -7,6 +7,9 @@
 #   cluster first. Pinned to 0.30.8 like the 5090 host: 0.40.0 starts a `manifests-v2`
 #   migration in the store, which a read-only mount refuses and which would break the
 #   other readers (docs/GPU_TOPOLOGY.md §6).
+# - Image pinned by digest (the multi-arch index of tag 0.30.8, resolved 2026-12-20): a
+#   re-pushed tag cannot change what runs. The tag stays in the reference for readability;
+#   the digest wins.
 # - GPU by UUID (4060 Ti); the V100 belongs to llama-server.
 # - Same scheduling knobs as the cluster pod (k8s/ollama.yaml).
 
@@ -33,7 +36,7 @@ ExecStart=/usr/bin/docker run --rm --name ollama \
   -e OLLAMA_NUM_PARALLEL=1 \
   -e OLLAMA_MAX_LOADED_MODELS=4 \
   -v /mnt/llm/.ollama/models:/models:ro \
-  ollama/ollama:0.30.8
+  ollama/ollama:0.30.8@sha256:05b6fe5143ed006d6d4abd39bdd575f962a5822bdf81e6fbb5e6894eb984ab9c
 ExecStop=/usr/bin/docker stop ollama
 Restart=always
 RestartSec=10

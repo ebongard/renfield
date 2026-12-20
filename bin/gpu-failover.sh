@@ -11,6 +11,9 @@
 #   ollama  OLLAMA_URL, OLLAMA_EMBED_URL, AGENT_ROUTER_URL,
 #           LLM_OPENAI_EMBED_BASE_URL                       cluster Ollama    -> Host D :11434 (4060 Ti)
 #   voice   VOICE_SERVER_URL                                voice-server-anon -> Host D :8091 (4060 Ti)
+#           HOUSEHOLD ONLY: Host D's :8091 is an anonymous listener that counts every caller
+#           as the household client; xidra talks to the authenticated listener and is never
+#           pointed at it (to-hostd leaves xidra's voice alone and says so).
 #
 # Before ANY instance is changed, every instance must have backend/worker deployments to
 #   restart (wrong context or RBAC -> "nothing changed", rc 1), a readable committed ConfigMap
@@ -22,15 +25,21 @@
 #   so afterwards the live ConfigMap equals git again. Probes the production endpoints first
 #   and refuses while they are down (--force overrides).
 #
-# A key that is empty in git stays empty: voice is off on xidra and the failover does not
-# switch it on. This is the one sanctioned live edit of renfield-env (.claude/rules/deploy.md:
+# A key that is empty in git stays empty: a feature that is off is not switched on.
+# This is the one sanctioned live edit of renfield-env (.claude/rules/deploy.md:
 # git stays the source of truth — the failover is a temporary deviation and to-prod ends it).
 #
-# Env: HOSTD_GPU_HOST (default 192.168.1.137 = LXC 100 gpu-ct), KUBE_CONTEXT (renfield-private),
+# A rollout that does not finish (rollout status times out) does NOT abort the run: every
+# selected instance is still switched, so no instance is left behind on the failed tier,
+# and the run ends with rc 1 and the recovery steps (the ConfigMap stays switched + marked;
+# pods that come up later read the new values).
+#
+# Env: HOSTD_GPU_HOST (REQUIRED for status/to-hostd, no default: the LAN address of LXC 100
+#      gpu-ct — pods resolve no mDNS), KUBE_CONTEXT (renfield-private),
 #      X_REN_DIR (default ../x-ren next to this repo).
 set -euo pipefail
 
-HOSTD="${HOSTD_GPU_HOST:-192.168.1.137}"
+HOSTD="${HOSTD_GPU_HOST:-}"
 CTX="${KUBE_CONTEXT:-renfield-private}"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 X_REN_DIR="${X_REN_DIR:-$REPO/../x-ren}"
@@ -55,6 +64,15 @@ case "$ACTION" in status|to-hostd|to-prod) ;; *) usage ;; esac
 case "$PART" in ""|llm|ollama|voice|all) ;; *) echo "unknown part: $PART" >&2; usage ;; esac
 case "$INSTANCE" in household|xidra|both) ;; *) echo "unknown instance: $INSTANCE" >&2; usage ;; esac
 [[ "$ACTION" == status ]] && INSTANCE=both
+if [[ "$ACTION" != to-prod && -z "$HOSTD" ]]; then
+  echo "ERROR: HOSTD_GPU_HOST is not set (the LAN address of gpu-ct on Host D, no default)" >&2
+  exit 2
+fi
+
+# Voice fails over for the household only (header). True when <instance> <key> may go to Host D.
+hostd_allowed() { [[ "$2" != VOICE_SERVER_URL || "$1" == household ]]; }
+VOICE_HOUSEHOLD_ONLY="voice failover is household-only: Host D :8091 is the anonymous listener (it would count xidra as the household client)"
+ROLLOUT_FAILED=""
 
 kc() { kubectl --context "$CTX" "$@"; }
 
@@ -125,8 +143,8 @@ health_urls() {  # <part> <side: hostd|prod> <instance>
   fi
   if [[ "$part" == voice || "$part" == all ]]; then
     local v; v=$(git_value "$file" VOICE_SERVER_URL)
-    if [[ -n "$v" ]]; then
-      [[ $side == hostd ]] && urls+=("http://$HOSTD:8091/health") || urls+=("$v/health")
+    if [[ -n "$v" && $side == prod ]]; then urls+=("$v/health")
+    elif [[ -n "$v" ]] && hostd_allowed "$inst" VOICE_SERVER_URL; then urls+=("http://$HOSTD:8091/health")
     fi
   fi
   echo "${urls[@]:-}"
@@ -144,11 +162,17 @@ workloads_in() {
 }
 
 restart() {  # <ns> <workloads: "deploy/a deploy/b"> — never empty, see workloads_in
+  # A failure is recorded in ROLLOUT_FAILED, never fatal: the ConfigMap is already patched,
+  # and aborting here would leave the next instance on the failed tier.
   local ns="$1" w
   local present; read -r -a present <<<"$2"
   if (( DRY_RUN )); then echo "  [dry-run] rollout restart ${present[*]}"; return; fi
-  kc -n "$ns" rollout restart "${present[@]}"
-  for w in "${present[@]}"; do kc -n "$ns" rollout status "$w" --timeout=300s; done
+  if ! kc -n "$ns" rollout restart "${present[@]}"; then
+    ROLLOUT_FAILED+="${ROLLOUT_FAILED:+ }$ns:restart"; return
+  fi
+  for w in "${present[@]}"; do
+    kc -n "$ns" rollout status "$w" --timeout=300s || ROLLOUT_FAILED+="${ROLLOUT_FAILED:+ }$ns/${w#deploy/}"
+  done
 }
 
 switch() {  # <instance> <target: hostd|prod> <workloads>
@@ -158,6 +182,9 @@ switch() {  # <instance> <target: hostd|prod> <workloads>
   for k in $(keys_of "$PART"); do
     v=$(git_value "$file" "$k")
     if [[ -z "$v" ]]; then echo "  $k: empty in git (feature off) — left alone"; continue; fi
+    if [[ "$target" == hostd ]] && ! hostd_allowed "$inst" "$k"; then
+      echo "  $k: left alone — $VOICE_HOUSEHOLD_ONLY"; continue
+    fi
     [[ "$target" == hostd ]] && v=$(hostd_value "$k")
     cur=$(live_value "$ns" "$k")
     if [[ "$cur" == "$v" ]]; then echo "  $k: already $v"; continue; fi
@@ -236,4 +263,15 @@ for inst in $(instances); do
   wl_var="WL_$inst"
   if [[ "$ACTION" == to-hostd ]]; then switch "$inst" hostd "${!wl_var}"; else switch "$inst" prod "${!wl_var}"; fi
 done
+if [[ -n "$ROLLOUT_FAILED" ]]; then
+  {
+    echo "ERROR: rollout did not finish: $ROLLOUT_FAILED"
+    echo "  Every selected instance WAS switched: its renfield-env holds the new values and the"
+    echo "  $ANNOTATION mark; pods that come up later start on them. Nothing is half-switched."
+    echo "  Recovery: kubectl --context $CTX -n <ns> get pods / describe pod (Init? CrashLoop?);"
+    echo "  once the cause is fixed: kubectl --context $CTX -n <ns> rollout restart <deploy>."
+    echo "  To go back instead: bin/gpu-failover.sh $([[ $ACTION == to-hostd ]] && echo to-prod || echo to-hostd) $PART --instance $INSTANCE"
+  } >&2
+  exit 1
+fi
 echo "done. Check: bin/gpu-failover.sh status"

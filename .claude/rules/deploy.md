@@ -34,6 +34,9 @@ Loaded only when a manifest or the deploy script is read. The runbook is the `de
   apply, then restart backend + workers. A live change that is not in git is a bug. The ONE exception is the GPU
   fallback `bin/gpu-failover.sh` (marks the ConfigMap `renfield.io/gpu-failover`, `to-prod` restores git) — check
   `bin/gpu-failover.sh status` before a deploy: an apply during a fallback silently switches back to the dead card.
+- `wait-for-deps` init containers wait on the endpoints FROM THE CONFIGMAP (`LLM_OPENAI_BASE_URL`, `OLLAMA_EMBED_URL`,
+  `VOICE_SERVER_URL`), never a fixed name, and every wait on a GPU-tier service is time-bounded: with `Recreate` a hung
+  Init means no pod at all. Voice failover is household-only (Host D `:8091` is anonymous = household client).
 - A new `*_ENABLED` flag in `k8s/configmap.yaml` also reaches the Host D test box: classify it (`SAFE_ON` in
   `tests/backend/test_hostd_test_instance.py`, or off in `deploy/hostd/renfield-test/overrides.env`) — the test enforces it.
 - Never touch satellites from a deploy (Pi Zero SD cards brick on a bad restart) — see `.claude/rules/satellites.md`.
