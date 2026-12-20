@@ -115,6 +115,10 @@ markers = [
 
 [tool.coverage.run]
 source = ["src/backend"]
+# Async routes run on SQLAlchemy greenlets: without these, coverage loses the
+# trace after the first awaited DB call and reports executed route bodies as
+# missed (seen on /api/chat/send, 2026-12-20).
+concurrency = ["greenlet", "thread"]
 omit = [
     "*/alembic/*",
     "*/conftest.py",
