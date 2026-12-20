@@ -700,6 +700,113 @@ class TestOuterCancellation:
         assert turn.is_private_turn
 
 
+class TestSwallowedCancellation:
+    """A handler that catches the CancelledError of the round bound and
+    returns makes ``wait_for`` (Python 3.11) hand back its result instead of
+    raising TimeoutError. The clock, not the exception, must decide."""
+
+    @staticmethod
+    def _swallows(delay, answer, state):
+        async def classifier(**_):
+            try:
+                await asyncio.sleep(delay)
+            except asyncio.CancelledError:
+                state["swallowed"] = True
+            return answer
+
+        return classifier
+
+    async def test_late_normal_after_swallowed_cancel_is_private(
+        self, flag_on, monkeypatch,
+    ):
+        monkeypatch.setattr(turn_privacy, "CLASSIFY_TIMEOUT_SECONDS", 0.02)
+        state: dict = {}
+        register_hook(
+            "classify_turn", self._swallows(1.0, "normal", state), local_only=True,
+        )
+        turn, marks = await _private_source_of()
+        assert state == {"swallowed": True}  # the cancel really was swallowed
+        assert turn.is_private_turn
+        assert len(marks) == 1 and "source=classifier_timeout," in marks[0]
+
+    async def test_control_fast_normal_handler_stays_normal(self, flag_on, monkeypatch):
+        monkeypatch.setattr(turn_privacy, "CLASSIFY_TIMEOUT_SECONDS", 0.5)
+        state: dict = {}
+        register_hook(
+            "classify_turn", self._swallows(0.0, "normal", state), local_only=True,
+        )
+        turn, marks = await _private_source_of()
+        assert state == {}
+        assert turn.state is TurnPrivacy.NORMAL
+        assert marks == []
+
+    async def test_no_handler_starts_after_a_swallowed_cancel(self, flag_on, monkeypatch):
+        monkeypatch.setattr(turn_privacy, "CLASSIFY_TIMEOUT_SECONDS", 0.02)
+        state: dict = {}
+        later_calls = []
+
+        async def later(**_):
+            later_calls.append(1)
+            await asyncio.sleep(5)  # unbounded once the cancel is spent
+            return "normal"
+
+        register_hook(
+            "classify_turn", self._swallows(1.0, "normal", state), local_only=True,
+        )
+        register_hook("classify_turn", later, local_only=True)
+        start = time.monotonic()
+        turn = await _open()
+        assert time.monotonic() - start < 0.5
+        assert state == {"swallowed": True}
+        assert later_calls == []
+        assert turn.is_private_turn
+
+    async def test_control_later_handler_runs_within_the_bound(self, flag_on, monkeypatch):
+        monkeypatch.setattr(turn_privacy, "CLASSIFY_TIMEOUT_SECONDS", 0.5)
+        state: dict = {}
+        later_calls = []
+
+        async def later(**_):
+            later_calls.append(1)
+            return "normal"
+
+        register_hook(
+            "classify_turn", self._swallows(0.0, "normal", state), local_only=True,
+        )
+        register_hook("classify_turn", later, local_only=True)
+        turn = await _open()
+        assert later_calls == [1]
+        assert turn.state is TurnPrivacy.NORMAL
+
+
+class TestRunHooksWithErrorsUntil:
+    async def test_past_deadline_starts_no_handler(self):
+        calls = []
+
+        async def handler(**_):
+            calls.append(1)
+            return "x"
+
+        register_hook("classify_turn", handler, local_only=True)
+        now = asyncio.get_running_loop().time()
+        results, errors = await hooks.run_hooks_with_errors_until("classify_turn", now)
+        assert (results, errors, calls) == ([], [], [])
+
+    async def test_control_future_deadline_runs_handler(self):
+        calls = []
+
+        async def handler(**_):
+            calls.append(1)
+            return "x"
+
+        register_hook("classify_turn", handler, local_only=True)
+        deadline = asyncio.get_running_loop().time() + 60
+        results, errors = await hooks.run_hooks_with_errors_until(
+            "classify_turn", deadline,
+        )
+        assert (results, errors, calls) == (["x"], [], [1])
+
+
 class TestFlagOffTouchesNoHookMachinery:
     async def test_flag_off_never_enters_the_hook_runner(self, flag_off, monkeypatch):
         calls = []
@@ -708,7 +815,7 @@ class TestFlagOffTouchesNoHookMachinery:
             calls.append((args, kwargs))
             return [], []
 
-        monkeypatch.setattr(turn_privacy, "run_hooks_with_errors", runner)
+        monkeypatch.setattr(turn_privacy, "run_hooks_with_errors_until", runner)
         turn = await _open()
         assert calls == []
         assert turn.state is TurnPrivacy.UNKNOWN
@@ -720,10 +827,10 @@ class TestFlagOffTouchesNoHookMachinery:
             calls.append((args, kwargs))
             return [], []
 
-        monkeypatch.setattr(turn_privacy, "run_hooks_with_errors", runner)
+        monkeypatch.setattr(turn_privacy, "run_hooks_with_errors_until", runner)
         turn = await _open(message="invented text")
         assert len(calls) == 1
-        assert calls[0][0] == ("classify_turn",)
+        assert calls[0][0][0] == "classify_turn"
         assert calls[0][1]["message"] == "invented text"
         assert turn.state is TurnPrivacy.UNKNOWN
 

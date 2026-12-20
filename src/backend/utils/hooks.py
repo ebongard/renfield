@@ -6,6 +6,7 @@ lifecycle events. Renfield never crashes due to a plugin error — each
 hook is wrapped in try/except.
 """
 
+import asyncio
 from collections import defaultdict
 from collections.abc import Callable, Coroutine
 from typing import Any
@@ -437,7 +438,9 @@ HOOK_EVENTS: frozenset[str] = frozenset({
     # classifier). A handler may also call ``turn.mark_private(source=...)``
     # itself. A classification that takes longer than
     # ``turn_privacy.CLASSIFY_TIMEOUT_SECONDS`` (5 s) is cancelled and makes
-    # the turn private, the same as a raising handler. The handler sees the
+    # the turn private, the same as a raising handler — also when a handler
+    # swallows the cancellation and answers late; no further handler starts
+    # once the bound has run out. The handler sees the
     # user's message: it must not send it off the host — classify locally.
     # Register with ``local_only=True``; ``register_hook`` raises otherwise.
     "classify_turn",
@@ -607,9 +610,33 @@ async def run_hooks_with_errors(
     Failures are still logged at warning level via the same path as
     ``run_hooks``; this only changes whether the caller can observe them.
     """
+    return await _collect_with_errors(event, None, kwargs)
+
+
+async def run_hooks_with_errors_until(
+    event: str, deadline: float, **kwargs: Any,
+) -> tuple[list[Any], list[tuple[HookFn, BaseException]]]:
+    """Like ``run_hooks_with_errors``, but starts no further handler once the
+    running loop's clock (``loop.time()``) has reached *deadline*.
+
+    For a caller that bounds a whole round: a handler that swallows the
+    cancellation of an outer ``asyncio.wait_for`` and returns would otherwise
+    let the remaining handlers run without any bound. Handlers that were not
+    started are simply missing from the results; the caller must check the
+    clock itself to tell an expired round from a complete one.
+    """
+    return await _collect_with_errors(event, deadline, kwargs)
+
+
+async def _collect_with_errors(
+    event: str, deadline: float | None, kwargs: dict[str, Any],
+) -> tuple[list[Any], list[tuple[HookFn, BaseException]]]:
     results: list[Any] = []
     errors: list[tuple[HookFn, BaseException]] = []
+    loop = asyncio.get_running_loop() if deadline is not None else None
     for fn in _hooks.get(event, []):
+        if loop is not None and loop.time() >= deadline:
+            break
         try:
             result = await fn(**kwargs)
             if result is not None:

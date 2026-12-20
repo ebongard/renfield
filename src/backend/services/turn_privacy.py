@@ -26,7 +26,7 @@ from enum import StrEnum
 from loguru import logger
 
 from utils.config import settings
-from utils.hooks import run_hooks_with_errors
+from utils.hooks import run_hooks_with_errors_until
 
 # Logged codes (source, channel) are short identifiers, never content.
 _CODE_MAX_LEN = 40
@@ -115,8 +115,20 @@ async def open_turn(
     answer makes THIS turn private; any ``"private"`` makes it private;
     unanimous ``"normal"`` (None ignored) makes it normal; else unknown.
     The whole classification is bounded by ``CLASSIFY_TIMEOUT_SECONDS``; when
-    it runs out the hooks are cancelled and the turn is private
-    (``classifier_timeout``).
+    it runs out the hooks are cancelled, no further handler starts, and the
+    turn is private (``classifier_timeout``) — decided by the clock, so a
+    handler that swallows the cancellation and answers late cannot make the
+    turn normal.
+
+    Notes for the wiring PR (no behaviour here yet):
+
+    - ``sticky_private`` is honoured even with ``TURN_PRIVACY_ENABLED=false``.
+      The wiring must guarantee that nothing sets the conversation-level
+      sticky flag while the feature flag is off, or a switched-off feature
+      would still make conversations private.
+    - The ``tool_policy`` call order in its contract (``utils/hooks.py``:
+      host checks, then policies, then ``verify_tool_call``) must be pinned
+      by a test when the event is fired.
     """
     turn = TurnContext(channel=channel, session_id=session_id, user_id=user_id)
 
@@ -127,10 +139,18 @@ async def open_turn(
     if not settings.turn_privacy_enabled:
         return turn
 
+    # The clock decides whether the round ran out, not the TimeoutError: on
+    # Python 3.11 ``wait_for`` returns the inner result when a handler
+    # swallows the cancellation and returns after the deadline. The same
+    # deadline stops the runner from starting further handlers, so a
+    # swallowed cancellation cannot let the rest run unbounded.
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + CLASSIFY_TIMEOUT_SECONDS
     try:
         results, errors = await asyncio.wait_for(
-            run_hooks_with_errors(
+            run_hooks_with_errors_until(
                 "classify_turn",
+                deadline,
                 turn=turn,
                 message=message,
                 user_id=user_id,
@@ -141,6 +161,10 @@ async def open_turn(
             timeout=CLASSIFY_TIMEOUT_SECONDS,
         )
     except TimeoutError:
+        timed_out = True
+    else:
+        timed_out = loop.time() >= deadline
+    if timed_out:
         turn.mark_private(source="classifier_timeout")
         return turn
 

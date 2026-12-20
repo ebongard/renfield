@@ -47,7 +47,11 @@ Ins Protokoll gehen nur zwei kurze Codes: die Quelle (`source`) und der Kanal, b
    - irgendein Handler wirft → privat (`classifier_error`);
    - eine Antwort außer `"private"`/`"normal"`/`"unknown"`/None → privat (`classifier_malformed`);
    - die ganze Runde dauert länger als `CLASSIFY_TIMEOUT_SECONDS` (5 s) → Hooks werden abgebrochen, privat
-     (`classifier_timeout`);
+     (`classifier_timeout`). Entschieden wird über die Uhr (`loop.time()` gegen eine Frist), nicht über das
+     Eintreffen von `TimeoutError`: unter Python 3.11 gibt `asyncio.wait_for` das Ergebnis des Handlers zurück,
+     wenn dieser den `CancelledError` verschluckt und verspätet antwortet. Dieselbe Frist hält den Läufer
+     (`run_hooks_with_errors_until`) davon ab, danach noch einen Handler zu starten — sonst liefen die übrigen
+     Handler nach einem verschluckten Abbruch ohne Grenze;
    - irgendein `"private"` → privat (`classifier`);
    - alle Antworten (mindestens eine) `"normal"` → normal;
    - sonst `unknown`. Ein Handler darf `turn.mark_private()` auch selbst rufen.
@@ -97,14 +101,23 @@ kurzer Code, nie Inhalt.
 - [ ] Anzeige eines privaten Schritts in der Oberfläche.
 - [ ] `.claude/rules/turn-privacy.md` mit dem ersten Punkt, sobald Invarianten im laufenden Pfad liegen.
 
+Hinweise für den Anschluss-PR:
+
+- `sticky_private` gilt auch bei `TURN_PRIVACY_ENABLED=false` (§3). Der Anschluss muss daher sicherstellen,
+  dass bei ausgeschaltetem Schalter nichts das Kennzeichen auf Unterhaltungsebene setzt — sonst macht eine
+  abgeschaltete Funktion Unterhaltungen trotzdem privat.
+- Die Aufrufreihenfolge aus dem `tool_policy`-Vertrag in `utils/hooks.py` (Host-Prüfungen, dann Policies,
+  dann `verify_tool_call`) muss beim Anschließen durch einen Test festgenagelt werden.
+
 ## 7. Tests
 
 `tests/backend/test_turn_privacy.py`: Übergänge, Schalter, Klassifizierung, Registrierungsregel,
-`clear_hooks`, Zeitgrenze, Protokollhygiene, die Quelle jedes privaten Ausgangs, ein Abbruch der Runde von
+`clear_hooks`, Zeitgrenze (auch mit einem Handler, der den Abbruch verschluckt und verspätet `"normal"`
+antwortet, und ohne Start weiterer Handler nach Fristablauf), Protokollhygiene, die Quelle jedes privaten Ausgangs, ein Abbruch der Runde von
 außen (wird weitergereicht, nicht zu „privat durch Zeitgrenze"), die Identitätsprüfung der Markierung —
 jede Verhaltensprüfung mit Gegenprobe. Von Hand geprüfte Mutationen (nicht eingecheckt):
 Registrierungsregel entfernt, `wait_for` ohne Grenze, Markierungen beim `clear_hooks` nicht geleert,
 eigener Registrierungsweg mit Markierung, Kanal roh protokolliert, Identitätsprüfung durch reine
 Schlüsselprüfung ersetzt, `CancelledError` mit abgefangen, Markierung bei erneuter Registrierung nicht
-entfernt — jede lässt mindestens einen Test scheitern. Abdeckung: `services/turn_privacy.py` und
+entfernt, Zeitüberschreitung nur aus `TimeoutError` statt aus der Uhr, Fristprüfung im Läufer entfernt — jede lässt mindestens einen Test scheitern. Abdeckung: `services/turn_privacy.py` und
 `utils/hooks.py` je 100 %.
