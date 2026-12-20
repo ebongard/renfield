@@ -216,6 +216,9 @@ class TestFactsFromPayload:
     @pytest.mark.parametrize("kind", [
         "verbrauch", "verbrauch_strom", "verbrauch_gas_alt", "verbrauch_wasser_neu",
         "verbrauch_waerme_gesamt", "zaehlerstand", "zaehlernummer",
+        # drift and English labels the model also writes
+        "gesamtverbrauch_kwh", "stromverbrauch", "verbrauch_heizung", "consumption",
+        "electricity_usage", "consumption_amount",
         # a drifted meter label is folded first, then counts as a meter kind
         "zaehlerstand_neu",
     ])
@@ -235,6 +238,7 @@ class TestFactsFromPayload:
     @pytest.mark.parametrize("kind", [
         # negative control: money kinds and labels outside the closed list
         "verbrauchskosten", "gesamtbetrag", "verbrauch_strom_kosten", "abschlag_strom",
+        "consumption_charge", "verbrauchspreis", "verbrauch_gebuehr",
     ])
     def test_money_fact_keeps_its_amount(self, kind):
         stats: dict[str, int] = {}
@@ -245,6 +249,16 @@ class TestFactsFromPayload:
         assert facts[0].amount_value == Decimal("33.82")
         assert facts[0].amount_currency == "EUR"
         assert "amount_dropped_quantity" not in stats
+
+    @pytest.mark.parametrize("value", ["33,82 €", "EUR 33,82", "33,82 Euro"])
+    def test_consumption_label_with_a_money_value_keeps_its_amount(self, value):
+        """A value that names a currency is money even under a consumption label."""
+        facts = _facts_from_payload({"facts": [{
+            "category": "amount", "kind": "verbrauch_strom", "value": value,
+            "amount": {"value": 33.82, "currency": "EUR"},
+        }]})
+        assert facts[0].amount_value == Decimal("33.82")
+        assert facts[0].amount_currency == "EUR"
 
     def test_malformed_entries_skipped_not_fatal(self):
         facts = _facts_from_payload({

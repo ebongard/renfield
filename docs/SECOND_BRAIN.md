@@ -436,10 +436,12 @@ history, the tooling and the frontend wiring.
   `kind_folded_*` in the live run).
 - **Consumption and meter facts carry no money amount** (#1812, `is_quantity_kind`): the model sometimes put
   `{"currency": "EUR"}` on a `verbrauch_strom` (fixture eval for the meter exchange), and EUR is a valid code, so
-  2.720,5 kWh would have been stored and shown as 2.720,50 €. On `zaehlerstand`, `zaehlernummer` and the
-  consumption convention `verbrauch[_<medium>][_alt|_neu|_gesamt]` (closed list, after folding) the mapping drops
-  the amount (value and currency); the printed value stays. Counted as `amount_dropped_quantity`.
-  `verbrauchskosten` and other money labels keep theirs.
+  2.720,5 kWh would have been stored and shown as 2.720,50 €. The mapping drops the amount (value and currency) on
+  `zaehlerstand`, `zaehlernummer` and every consumption label — any kind containing `verbrauch`, `consumption` or
+  `usage` (so drift like `gesamtverbrauch_kwh` or `stromverbrauch` too) that names no money (`kosten`, `betrag`,
+  `preis`, `gebuehr`, `abschlag`, `cost`, `charge`, `fee` …) — unless the printed value itself names a currency
+  (`33,82 €` under `verbrauch_strom` stays money). The printed value always stays. Counted as
+  `amount_dropped_quantity`. Rows stored before the fix keep their amount until the document is re-extracted.
 - **A reading without a meter takes the document's ONLY meter** (`assign_sole_meter`, before the merge across
   windows): only when the document names exactly one distinct meter — its `zaehlernummer` facts plus every meter a
   reading names, all admitted by grounding — and the reading's medium and unit do not contradict that meter's

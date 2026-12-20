@@ -1240,7 +1240,8 @@ def _facts_from_payload(
         amount = f.get("amount") if isinstance(f.get("amount"), dict) else {}
         # A consumption or meter fact is a quantity: an amount the model put on
         # it would store kWh as money (#1812). The printed value stays in value.
-        if amount and is_quantity_kind(kind):
+        # A value that itself names a currency is money whatever the label says.
+        if amount and is_quantity_kind(kind) and not _CURRENCY_IN_TEXT_RE.search(value):
             _count("amount_dropped_quantity")
             amount = {}
         facts.append(ExtractedFact(
@@ -1366,6 +1367,11 @@ _CURRENCY_ALIASES: dict[str, str] = {
     "£": "GBP", "POUND": "GBP", "POUNDS": "GBP",
     "¥": "JPY", "FR": "CHF", "FR.": "CHF", "SFR": "CHF", "CHF.": "CHF",
 }
+
+
+# A currency named in a printed value ("33,82 €", "EUR 12,50"): such a value is
+# money even under a consumption label (#1812).
+_CURRENCY_IN_TEXT_RE = re.compile(r"[€$£]|\b(?:eur|euro|usd|chf|gbp)\b", re.IGNORECASE)
 
 
 def _clean_currency(value: Any) -> str | None:

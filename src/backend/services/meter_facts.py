@@ -461,17 +461,24 @@ _FOLD_COMPOUND_RE = re.compile(
 _ROLE_OF_CLASS = {FOLD_START: ROLE_START, FOLD_END: ROLE_END}
 
 
-# Kinds that are a quantity, never money: the two fixed meter kinds and the
-# consumption convention of the extraction prompt, verbrauch[_<medium>] with
-# _alt / _neu / _gesamt. A closed list, so `verbrauchskosten` (money) is not
-# one. The model sometimes attaches {"currency": "EUR"} to a consumption, and
-# EUR is a valid code -- kWh would be stored as euros (#1812).
-_CONSUMPTION_RE = re.compile(r"^verbrauch(?:_(?:strom|gas|wasser|waerme))?(?:_(?:alt|neu|gesamt))?$")
+# Kinds that are a quantity, never money: the two fixed meter kinds and any
+# consumption label (the prompt's `verbrauch_strom`, drift such as
+# `gesamtverbrauch_kwh` / `stromverbrauch`, English `consumption` / `usage`)
+# unless the label also names money (`verbrauchskosten`, `consumption_charge`).
+# The model sometimes attaches {"currency": "EUR"} to a consumption, and EUR is
+# a valid code -- kWh would be stored as euros (#1812). The extractor adds a
+# second guard on the printed value (a value naming a currency is money).
+_CONSUMPTION_WORD_RE = re.compile(r"verbrauch|consumption|usage")
+_MONEY_WORD_RE = re.compile(
+    r"kosten|betrag|preis|gebuehr|gebühr|abschlag|zahlung|rechnung|guthaben|erstattung"
+    r"|cost|charge|price|fee|payment|refund")
 
 
 def is_quantity_kind(kind: str) -> bool:
     """True for a kind whose value is a quantity and never a money amount."""
-    return kind in (METER_NUMBER_KIND, METER_READING_KIND) or _CONSUMPTION_RE.match(kind) is not None
+    if kind in (METER_NUMBER_KIND, METER_READING_KIND):
+        return True
+    return _CONSUMPTION_WORD_RE.search(kind) is not None and _MONEY_WORD_RE.search(kind) is None
 
 
 def fold_meter_kind(kind: str) -> tuple[str, str | None, str | None]:
