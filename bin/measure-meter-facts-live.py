@@ -1029,7 +1029,8 @@ async def window_counter(out: Out, *, probe: bool):
     size, fallback = S._FALLBACK_WINDOW_CHARS, True
     if probe:
         _S, _client, extractor = _counting_extractor()
-        size, fallback = await extractor._window_chars(_model_name(), lang="de")
+        size, fallback = await extractor._window_chars(
+            _model_name(), lang="de", lease_facts=False, bank_bookings=False)
     out.line("window-size", ("window_chars", size), ("window_size_fallback", int(fallback)))
 
     def count(text_: str, pages: list | None = None) -> int:

@@ -567,6 +567,67 @@ history, the tooling and the frontend wiring.
   and prints found/expected per lease class, lease records on the controls, drifted labels and the non-lease `keep`
   families against the flag-off run. Not yet run against a real model (#1847: required before activation).
 
+### Bank bookings — one fixed-kind fact per booking of a statement (#1848)
+
+- **Why:** a utility-cost statement needs the prepayments a tenant actually PAID, and those stand on the
+  landlord's bank statements. An open extraction answered a Kontoauszug with free facts (`umsatz_1`,
+  `gutschrift_maerz` …) that no code can sum. Owner decision 2026-12-20: in scope, from **PDF statements only**
+  (no CAMT/CSV import).
+- **Dark by default:** `SCHICHT_A_BANK_TRANSACTIONS_ENABLED=false`. The block is a separate key `bank_block` in
+  `prompts/schicht_a_extraction.yaml` that `services/schicht_a_extractor.py::_system_prompt` inserts in front of the
+  line `bank_block_before` names (the language section, after the lease block when both are on) only with the flag
+  on — off, the prompt the model receives is the `system` key byte for byte, and the mapping takes the generic path
+  exactly as before (a `buchung` the model offers on its own stays a free fact). The window size counts the block
+  (`_prompt_chars`).
+- **One prompt function for both blocks:** `_system_prompt(lang, lease_facts=…, bank_bookings=…)` collects the
+  enabled blocks in a fixed order (lease, bank), each in front of its anchor, both before the JSON schema; with
+  neither on it returns `system` unchanged. The flags are read ONCE per document into `ExtractionRun.lease_facts` /
+  `bank_bookings` and passed to the prompt, the window size and the mapping (`_facts_from_payload`), so one document
+  never sees two flag states. Mapping order: meter fold, lease fold (only for a label the meter fold left alone), bank
+  fold, then the 32-character column width.
+- **Convention, no schema change** (`services/bank_facts.py`, both ends in one module):
+
+  | kind | category | `value` | `amount_value` | `normalized_value` |
+  |---|---|---|---|---|
+  | `buchung` | `universal` | the amount as printed, e.g. `120,50 S` | signed: `-120.50` | `{"amount":"-120.50","booking_date":"2024-03-04","counterparty":"Stadtwerke Musterstadt","currency":"EUR","purpose":"Abschlag","sign":"printed","value_date":"2024-03-04"}` |
+
+  Compact JSON with sorted keys — not `key=value;…` like the meter form, because a counterparty or a purpose is
+  free text holding any separator. `amount` and `sign` are always present; `sign` says where the sign came from:
+  `printed` (a `-`/`+` in front of or behind the number, `S`/`H`, `Soll`/`Haben`, `DR`/`CR`) or `model` (the
+  model's signed number, for statements with separate debit and credit columns). No counterparty IBAN is asked for
+  or stored.
+- **Nothing is guessed:** the magnitude comes from the PRINT (an ambiguous `1.234` by the document language, as for
+  meter readings); a print with a debit AND a credit mark (`sign_contradiction`), no sign anywhere
+  (`sign_unknown`) or a zero amount leave no normalized form (counted as `booking_<reason>`). The print's sign wins
+  over the model's number, counted as `sign_model_disagreed`.
+- **Grounding of the parts** (`ground_booking_parts`, in the extractor's `_admit`): the fact itself is admitted as
+  every fact (value or excerpt in the text; the amount unsigned). The form loses a date the text does not print —
+  in full, or as day and month (`15.03.`, the usual booking line) with the year printed elsewhere, e.g. in the
+  statement period (`GroundingText.day_months`) — and a counterparty or purpose the text does not hold (purpose by
+  the excerpt rules: ellipsis, three-quarter coverage). An amount whose magnitude is neither printed as a number nor
+  held as the verbatim print takes the whole form (a column layout like `Ref 03      180,00 H` collapses to
+  `03 180,00`, which the number matcher reads as 3180, so the verbatim print is the second way). Counted by
+  `ExtractionRun.booking_parts_dropped`.
+- **Drifted labels** are folded back from closed lists (`fold_bank_kind`): `buchung_<n>`, `buchung_<soll|haben|
+  gutschrift|lastschrift|eingang|ausgang|ueberweisung|dauerauftrag>`, `kontobewegung`, `kontoumsatz`,
+  `bank_booking`, `bank_transaction`. `buchungsdatum`, `umsatz`, `transaction` stay as they are.
+- **No count cap:** a statement with hundreds of bookings yields hundreds of facts (one window per page, every
+  window read; tested with 360 bookings on three pages). Two equal bookings on one page stay two (the merge only
+  removes what the page OVERLAP duplicated).
+- **Who reads it:** `parse_bank_facts(facts)` over facts the caller already fetched with
+  `facts_for_document(document_id, asker_id=…)` — it never queries, so it cannot widen what the asker sees. The
+  rental plugin's bank importer (plugin phase P4) is the first consumer.
+- **Measured before switching on:** `bin/measure-bank-facts.py` on invented statements
+  (`bin/extraction-cases/bank-statements.json`: S/H marks, minus signs with Valuta, separate debit/credit columns, an
+  English statement, 240 generated bookings on four pages, and an invoice that must yield NO booking). It compares
+  every run with a run with the flag off (the production prompt) so a lost non-booking fact shows. Not yet run
+  against the production model. The block MOVED when it was merged with the lease block — from the end of the
+  prompt to the front of the language section, before the JSON schema — so any number taken before that is void:
+  re-run `bin/measure-bank-facts.py` (and, for an instance with both flags on, `bin/measure-lease-facts.py`).
+- **Limits:** only newly extracted documents carry the kind (re-extraction per document, see the meter limits). A
+  booking seen on two pages with differing parts (one page's copy lost its purpose) stays two facts. Whether the
+  model recognises a statement and reads every line is measured, not assumed.
+
 ### Long texts — windows instead of a cut at 12,000 characters (#1742)
 
 - **Before:** the model saw `field_text[:12000]` and nothing else, silently. Household 2026-12 (text lengths only):

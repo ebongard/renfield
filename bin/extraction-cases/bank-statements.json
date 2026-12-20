@@ -1,0 +1,161 @@
+{
+ "_comment": "Invented bank statements for bin/measure-bank-facts.py (#1848). Every name, bank, address and amount is made up. A line {{PAGE}} starts a new page (one extraction window per page, as the ingest hook sends them). `expect.bookings` lists every booking the statement prints (date = booking date, amount signed: a debit is negative); `generate` builds a long statement line by line so the no-cap rule is measured on hundreds of bookings. `keep` names NON-booking facts the block must not cost. `negative: true` = not a statement, no booking may come back.",
+ "cases": [
+  {
+   "id": "kontoauszug-soll-haben",
+   "prompt_lang": "de",
+   "document_language": "de",
+   "text": [
+    "Beispielbank eG · Musterstraße 1 · 12345 Musterstadt",
+    "Kontoauszug Nr. 3/2024          Blatt 1 von 1",
+    "Kontoinhaber: Erika Beispiel",
+    "Abrechnungszeitraum 01.03.2024 bis 31.03.2024",
+    "",
+    "Bu-Tag  Wert    Vorgang                                              Betrag EUR",
+    "Alter Saldo                                                          1.832,40 H",
+    "01.03.  01.03.  Gutschrift Max Muster Miete Maerz Whg 2 OG             850,00 H",
+    "01.03.  01.03.  Gutschrift Max Muster Nebenkostenvorauszahlung 03      180,00 H",
+    "04.03.  04.03.  Lastschrift Stadtwerke Musterstadt Abschlag Gas        120,50 S",
+    "11.03.  11.03.  Lastschrift Gemeindekasse Musterstadt Grundsteuer Q1    78,30 S",
+    "15.03.  16.03.  Dauerauftrag Hausverwaltung Beispiel Ruecklage         95,00 S",
+    "28.03.  28.03.  Gutschrift Lena Probe Miete Maerz Whg 1 EG             720,00 H",
+    "Neuer Saldo                                                          3.288,60 H"
+   ],
+   "expect": {
+    "bookings": [
+     {"date": "2024-03-01", "amount": "850.00", "counterparty": "Max Muster"},
+     {"date": "2024-03-01", "amount": "180.00", "counterparty": "Max Muster"},
+     {"date": "2024-03-04", "amount": "-120.50", "counterparty": "Stadtwerke Musterstadt"},
+     {"date": "2024-03-11", "amount": "-78.30", "counterparty": "Gemeindekasse Musterstadt"},
+     {"date": "2024-03-15", "amount": "-95.00", "counterparty": "Hausverwaltung Beispiel"},
+     {"date": "2024-03-28", "amount": "720.00", "counterparty": "Lena Probe"}
+    ]
+   },
+   "keep": [
+    {"family": "bank", "label": [], "value": ["Beispielbank eG"]},
+    {"family": "new balance", "label": [], "value": ["3.288,60"]}
+   ]
+  },
+  {
+   "id": "kontoauszug-vorzeichen",
+   "prompt_lang": "de",
+   "document_language": "de",
+   "text": [
+    "Sparkasse Beispieltal",
+    "Kontoauszug 2/2025 vom 28.02.2025",
+    "IBAN DE00 1234 5678 9012 3456 78 · Kontoinhaber Max Muster",
+    "",
+    "Buchungstag Valuta     Buchungstext / Verwendungszweck                    Umsatz",
+    "03.02.2025  03.02.2025 SEPA-Gutschrift Erika Beispiel",
+    "                       Miete Februar 2025 Musterstrasse 1             +1.150,00",
+    "05.02.2025  05.02.2025 SEPA-Lastschrift Wasserversorgung Beispieltal",
+    "                       Abschlag Wasser/Abwasser 02/2025                  -64,00",
+    "14.02.2025  15.02.2025 SEPA-Ueberweisung Schornsteinfeger Probe",
+    "                       Rechnung 2025-0117 Feuerstaettenschau            -112,45",
+    "27.02.2025  27.02.2025 Kartenzahlung Baumarkt Musterstadt               -23,99",
+    "Kontostand am 28.02.2025                                              4.211,56"
+   ],
+   "expect": {
+    "bookings": [
+     {"date": "2025-02-03", "amount": "1150.00", "counterparty": "Erika Beispiel"},
+     {"date": "2025-02-05", "amount": "-64.00", "counterparty": "Wasserversorgung Beispieltal"},
+     {"date": "2025-02-14", "amount": "-112.45", "counterparty": "Schornsteinfeger Probe"},
+     {"date": "2025-02-27", "amount": "-23.99", "counterparty": "Baumarkt Musterstadt"}
+    ]
+   },
+   "keep": [
+    {"family": "statement date", "label": [], "value": ["28.02.2025"]},
+    {"family": "balance", "label": [], "value": ["4.211,56"]}
+   ]
+  },
+  {
+   "id": "kontoauszug-spalten",
+   "prompt_lang": "de",
+   "document_language": "de",
+   "text": [
+    "Volksbank Musterland eG — Umsatzübersicht",
+    "Konto 0012345678 · Zeitraum 01.06.2024 – 30.06.2024",
+    "",
+    "Datum       Empfänger/Auftraggeber          Verwendungszweck            Soll      Haben",
+    "03.06.2024  Erika Beispiel                  Miete Juni Whg 3                   890,00",
+    "03.06.2024  Erika Beispiel                  NK-Vorauszahlung Juni              210,00",
+    "10.06.2024  Abfallwirtschaft Musterland     Muellgebuehr 2. Quartal  146,70",
+    "21.06.2024  Gebäudeversicherung Beispiel AG Beitrag 2024-2025        612,00",
+    "Summe                                                                758,70  1.100,00"
+   ],
+   "expect": {
+    "bookings": [
+     {"date": "2024-06-03", "amount": "890.00", "counterparty": "Erika Beispiel"},
+     {"date": "2024-06-03", "amount": "210.00", "counterparty": "Erika Beispiel"},
+     {"date": "2024-06-10", "amount": "-146.70", "counterparty": "Abfallwirtschaft Musterland"},
+     {"date": "2024-06-21", "amount": "-612.00", "counterparty": "Gebäudeversicherung Beispiel AG"}
+    ]
+   },
+   "keep": [
+    {"family": "bank", "label": [], "value": ["Volksbank Musterland eG"]}
+   ]
+  },
+  {
+   "id": "statement-en",
+   "prompt_lang": "en",
+   "document_language": "en",
+   "text": [
+    "Example Savings Bank plc — Account statement",
+    "Account holder: Max Muster · Statement period 1 April 2024 to 30 April 2024",
+    "",
+    "Date        Description                                   Amount (EUR)",
+    "02/04/2024  Credit transfer Erika Beispiel rent April        1,250.00",
+    "08/04/2024  Direct debit City Utilities Example Ltd           -142.18",
+    "19/04/2024  Standing order Property Insurance Example         -1,036.40",
+    "Closing balance                                              5,071.42"
+   ],
+   "expect": {
+    "bookings": [
+     {"date": "2024-04-02", "amount": "1250.00", "counterparty": "Erika Beispiel"},
+     {"date": "2024-04-08", "amount": "-142.18", "counterparty": "City Utilities Example Ltd"},
+     {"date": "2024-04-19", "amount": "-1036.40", "counterparty": "Property Insurance Example"}
+    ]
+   },
+   "keep": [
+    {"family": "closing balance", "label": [], "value": ["5,071.42"]}
+   ]
+  },
+  {
+   "id": "grosser-auszug",
+   "prompt_lang": "de",
+   "document_language": "de",
+   "generate": {
+    "pages": 4,
+    "per_page": 60,
+    "year": 2024,
+    "month": 5,
+    "header": "Beispielbank eG · Kontoauszug Nr. 5/2024 · Zeitraum 01.05.2024 bis 31.05.2024 · Blatt {page} von {pages}",
+    "credit": ["Max Muster", "Erika Beispiel", "Lena Probe", "Paul Platzhalter"],
+    "debit": ["Stadtwerke Musterstadt", "Hausverwaltung Beispiel", "Baumarkt Musterstadt"]
+   },
+   "keep": [
+    {"family": "bank", "label": [], "value": ["Beispielbank eG"]}
+   ]
+  },
+  {
+   "id": "rechnung-kein-auszug",
+   "prompt_lang": "de",
+   "document_language": "de",
+   "negative": true,
+   "text": [
+    "Stadtwerke Musterstadt GmbH · Musterstraße 1 · 12345 Musterstadt",
+    "Abschlagsrechnung Gas",
+    "Rechnungsdatum: 12.01.2025    Kundennummer: 4711-0815",
+    "Monatlicher Abschlag ab 01.02.2025:            120,50 EUR",
+    "Der Betrag wird am 01.02.2025 von Ihrem Konto abgebucht.",
+    "Gesamtbetrag Januar:                           120,50 EUR"
+   ],
+   "expect": {"bookings": []},
+   "keep": [
+    {"family": "issuer", "label": [], "value": ["Stadtwerke Musterstadt GmbH"]},
+    {"family": "invoice date", "label": [], "value": ["12.01.2025"]},
+    {"family": "instalment", "label": [], "value": ["120,50"]}
+   ]
+  }
+ ]
+}

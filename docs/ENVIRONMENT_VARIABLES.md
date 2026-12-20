@@ -2222,6 +2222,11 @@ SCHICHT_A_LEASE_FACTS_ENABLED=false  # Mietvertrags-Block im Extraktions-Prompt 
                                    # gespeicherte Fakten byteweise wie vorher. Kostet Prompt-Zeichen bei JEDEM
                                    # Dokument: vor dem Einschalten bin/measure-lease-facts.py laufen lassen.
                                    # Alte Dokumente tragen die Arten erst nach einer Neu-Extraktion.
+SCHICHT_A_BANK_TRANSACTIONS_ENABLED=false  # Kontoauszug-Block: je Buchung ein Fakt `buchung` (Betrag mit
+                                   # Vorzeichen, Buchungs-/Valutadatum, Gegenseite, Verwendungszweck) in einer
+                                   # auswertbaren Normalform (services/bank_facts.py); nur PDF-Auszüge. Aus = Prompt
+                                   # und Zuordnung byteidentisch. Vor dem Einschalten bin/measure-bank-facts.py
+                                   # laufen lassen.
 
 # Selbstheilung: Dokumente, deren letzter Lauf den Großteil des Inhalts verlor, erneut
 # einreihen, damit der VLM-Abdeckungs-Trigger sie rettet (eingebaute geplante Aufgabe)

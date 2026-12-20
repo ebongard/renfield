@@ -192,17 +192,11 @@ def other_facts(facts: list) -> set[tuple[str, str]]:
 def block_cost() -> dict[str, int]:
     """Characters the lease block adds to every call's prompt, per language."""
     from services import schicht_a_extractor as S
-    from utils.config import settings
 
-    saved = settings.schicht_a_lease_facts_enabled
-    try:
-        settings.schicht_a_lease_facts_enabled = False
-        off = {lang: S.SchichtAExtractor._prompt_chars(lang) for lang in ("de", "en")}
-        settings.schicht_a_lease_facts_enabled = True
-        on = {lang: S.SchichtAExtractor._prompt_chars(lang) for lang in ("de", "en")}
-    finally:
-        settings.schicht_a_lease_facts_enabled = saved
-    return {lang: on[lang] - off[lang] for lang in on}
+    def chars(lang: str, lease_facts: bool) -> int:
+        return S.SchichtAExtractor._prompt_chars(lang, lease_facts=lease_facts, bank_bookings=False)
+
+    return {lang: chars(lang, True) - chars(lang, False) for lang in ("de", "en")}
 
 
 async def run_once(case: dict, text: str, recorder, *, lease_on: bool) -> dict:

@@ -125,12 +125,12 @@ LEASE_ANSWER = {"document_language": "de", "facts": [
 @pytest.mark.parametrize("lang", ["de", "en"])
 class TestPrompt:
     def test_flag_off_the_system_prompt_is_the_file_unchanged(self, lang):
-        assert _system_prompt(lang) == _file_system(lang)
-        assert "mietvertrag_partei" not in _system_prompt(lang)
+        assert _system_prompt(lang, lease_facts=False, bank_bookings=False) == _file_system(lang)
+        assert "mietvertrag_partei" not in _system_prompt(lang, lease_facts=False, bank_bookings=False)
 
     def test_flag_on_the_block_stands_between_meter_block_and_language(self, lang, monkeypatch):
         monkeypatch.setattr(_FLAG, True)
-        system = _system_prompt(lang)
+        system = _system_prompt(lang, lease_facts=True, bank_bookings=False)
         at = system.index(_HEADING[lang])
         assert system.index(_METER_LAST_LINE[lang]) < at < system.index(_LANGUAGE_HEADING[lang])
         # Additive: removing the block gives the file's prompt back, byte for byte.
@@ -140,7 +140,7 @@ class TestPrompt:
 
     def test_flag_on_every_kind_and_extra_key_is_instructed(self, lang, monkeypatch):
         monkeypatch.setattr(_FLAG, True)
-        system = _system_prompt(lang)
+        system = _system_prompt(lang, lease_facts=True, bank_bookings=False)
         block = system[system.index(_HEADING[lang]):system.index(_LANGUAGE_HEADING[lang])]
         for kind in LEASE_KINDS:
             assert f'"{kind}"' in block, kind
@@ -153,21 +153,21 @@ class TestPrompt:
 
     def test_flag_on_the_schema_example_gains_no_lease_entry(self, lang, monkeypatch):
         monkeypatch.setattr(_FLAG, True)
-        system = _system_prompt(lang)
+        system = _system_prompt(lang, lease_facts=True, bank_bookings=False)
         schema = system[system.index(_LANGUAGE_HEADING[lang]):]
         assert not any(kind in schema for kind in LEASE_KINDS)
 
     def test_prompt_length_for_the_window_size_follows_the_flag(self, lang, monkeypatch):
-        off = SchichtAExtractor._prompt_chars(lang)
+        off = SchichtAExtractor._prompt_chars(lang, lease_facts=False, bank_bookings=False)
         monkeypatch.setattr(_FLAG, True)
-        on = SchichtAExtractor._prompt_chars(lang)
-        assert on - off == len(_system_prompt(lang)) - len(_file_system(lang)) > 0
+        on = SchichtAExtractor._prompt_chars(lang, lease_facts=True, bank_bookings=False)
+        assert on - off == len(_system_prompt(lang, lease_facts=True, bank_bookings=False)) - len(_file_system(lang)) > 0
 
 
 @pytest.mark.unit
 def test_block_is_conditional_and_names_the_variants_it_forbids(monkeypatch):
     monkeypatch.setattr(_FLAG, True)
-    system = _system_prompt("de")
+    system = _system_prompt("de", lease_facts=True, bank_bookings=False)
     assert "NUR wenn das Dokument ein Mietvertrag oder ein Nachtrag dazu ist" in system
     assert "nichts berechnen" in system
     assert "KEINE Varianten wie mietbeginn_datum, vermieter, betriebskostenvorauszahlung" in system
@@ -185,7 +185,7 @@ def test_a_prompt_file_without_the_anchor_gets_the_block_at_its_end(monkeypatch)
 
     monkeypatch.setattr(_FLAG, True)
     monkeypatch.setattr(prompt_manager, "get", no_anchor)
-    system = _system_prompt("de")
+    system = _system_prompt("de", lease_facts=True, bank_bookings=False)
     assert system.startswith(_file_system("de").rstrip("\n"))
     assert system.rstrip("\n").endswith("betriebskostenvorauszahlung.")
 
@@ -202,7 +202,7 @@ def test_a_prompt_file_without_the_block_sends_the_prompt_unchanged(monkeypatch)
 
     monkeypatch.setattr(_FLAG, True)
     monkeypatch.setattr(prompt_manager, "get", no_block)
-    assert _system_prompt("de") == _file_system("de")
+    assert _system_prompt("de", lease_facts=True, bank_bookings=False) == _file_system("de")
 
 
 # ---------------------------------------------------------------------------
@@ -226,7 +226,7 @@ class TestMapping:
     def test_flag_on_fixed_kinds_with_their_normalized_form(self, monkeypatch):
         monkeypatch.setattr(_FLAG, True)
         stats: dict[str, int] = {}
-        facts = _facts_from_payload(LEASE_ANSWER, stats=stats)
+        facts = _facts_from_payload(LEASE_ANSWER, stats=stats, lease_facts=True)
         assert [(f.kind, f.normalized_value) for f in facts] == [
             ("mietvertrag_partei", "role=vermieter"),
             ("mietvertrag_partei", "role=mieter"),
@@ -250,14 +250,16 @@ class TestMapping:
     def test_flag_on_unreadable_parts_are_counted_by_reason(self, monkeypatch):
         monkeypatch.setattr(_FLAG, True)
         stats: dict[str, int] = {}
-        facts = _facts_from_payload({"facts": [_fact("personenzahl", "2 Erwachsene, 1 Kind")]}, stats=stats)
+        facts = _facts_from_payload({"facts": [_fact("personenzahl", "2 Erwachsene, 1 Kind")]}, stats=stats,
+                                    lease_facts=True)
         assert facts[0].kind == "personenzahl" and facts[0].normalized_value is None
         assert stats == {f"lease_unread_{UNREAD_NUMBER}": 1}
 
     def test_flag_on_a_meter_label_is_never_folded_as_a_lease_label(self, monkeypatch):
         monkeypatch.setattr(_FLAG, True)
         facts = _facts_from_payload({"document_language": "de",
-                                     "facts": [_fact("zaehlerstand_neu", "4711", meter="Z-1")]})
+                                     "facts": [_fact("zaehlerstand_neu", "4711", meter="Z-1")]},
+                                    lease_facts=True)
         assert facts[0].kind == "zaehlerstand"
 
 

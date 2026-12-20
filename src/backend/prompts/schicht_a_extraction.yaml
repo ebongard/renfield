@@ -33,6 +33,15 @@
 # Deterministic identifiers (Steuernummer, IBAN) are extracted in code BEFORE
 # this call — the prompt is told NOT to repeat them.
 #
+# Bank-statement block (#1848): the keys `bank_block` below are NOT part of
+# `system`. services/schicht_a_extractor.py inserts them in front of the line
+# `bank_block_before` names (after the lease block when both are on) only with
+# SCHICHT_A_BANK_TRANSACTIONS_ENABLED=true, so with the flag off the prompt is
+# byte-identical. The block asks, only for a bank statement, for ONE
+# fixed-kind `buchung` fact per booking (signed amount, dates, counterparty,
+# purpose); the mapping folds them into `normalized_value`, see
+# services/bank_facts.py. No count cap: every booking of the text.
+#
 # Recall is the safety axis: a missed obligation (a deadline that slips) is the
 # real harm, and a missed Eckdatum makes the doc un-queryable. Precision matters
 # less — review catches over-extraction. But do NOT invent: every entry needs a
@@ -140,6 +149,24 @@ de:
     - {"category": "other", "kind": "heizkosten_verbrauchsanteil", "value": "<Prozent woertlich>", "part": "heizung|warmwasser", "excerpt": "..."}
     - KEINE Varianten wie mietbeginn_datum, vermieter, betriebskostenvorauszahlung.
 
+  # Bank-statement block (SCHICHT_A_BANK_TRANSACTIONS_ENABLED): inserted the
+  # same way in front of "bank_block_before", after the lease block when both
+  # are on. services/bank_facts.py holds the convention.
+  bank_block_before: "Sprache des Dokuments:"
+  bank_block: |
+    Kontoauszug — NUR wenn das Dokument ein Kontoauszug einer Bank ist (Umsaetze
+    eines Kontos), ZUSAETZLICH je Buchung GENAU EIN Fakt, fuer JEDE Buchung des
+    Textes, auch bei sehr vielen Buchungen:
+    - {"category": "amount", "kind": "buchung", "value": "<Betrag woertlich, mit Vorzeichen bzw. S/H>",
+      "amount": {"value": 0, "currency": "EUR"}, "booking_date": "yyyy-mm-dd", "value_date": "yyyy-mm-dd",
+      "counterparty": "<Name der Gegenseite woertlich>", "purpose": "<Verwendungszweck woertlich>",
+      "excerpt": "<die Buchungszeile woertlich>"}
+    - "amount.value" mit Vorzeichen: Belastung / Soll / Abgang negativ, Gutschrift / Haben / Eingang positiv.
+    - Steht beim Buchungs- oder Valutadatum kein Jahr, nimm das Jahr des Auszugs (Auszugsdatum bzw. -zeitraum).
+    - Genau dieses Label "buchung" fuer jede Buchung — KEINE Varianten wie buchung_1 oder kontobewegung.
+      Zusatzfelder nur, wenn gedruckt. KEINE IBAN der Gegenseite. Anfangs- und Endsaldo bleiben
+      gewoehnliche Fakten mit eigenem Label (z. B. "kind": "saldo_alt", "saldo_neu").
+
 en:
   system: |
     You extract from a document's text (1) OBLIGATIONS (deadlines, due dates)
@@ -234,3 +261,19 @@ en:
     - {"category": "other", "kind": "umlage_betriebskosten", "value": "<verbatim>", "scope": "betrkv_alle|liste|pauschale", "items": [1, 2], "excerpt": "..."}; "items" = the printed numbers under § 2 BetrKV
     - {"category": "other", "kind": "heizkosten_verbrauchsanteil", "value": "<percent verbatim>", "part": "heizung|warmwasser", "excerpt": "..."}
     - NO variants such as mietbeginn_datum, vermieter, betriebskostenvorauszahlung.
+
+  # Bank-statement block: see the de section.
+  bank_block_before: "Language of the document:"
+  bank_block: |
+    Bank statement — ONLY if the document is a bank statement (the bookings of
+    an account), IN ADDITION exactly ONE fact per booking, for EVERY booking in
+    the text, also when there are very many:
+    - {"category": "amount", "kind": "buchung", "value": "<amount verbatim, with its sign or S/H mark>",
+      "amount": {"value": 0, "currency": "EUR"}, "booking_date": "yyyy-mm-dd", "value_date": "yyyy-mm-dd",
+      "counterparty": "<name of the other party verbatim>", "purpose": "<payment reference verbatim>",
+      "excerpt": "<the booking line verbatim>"}
+    - "amount.value" signed: debit / Soll / outgoing negative, credit / Haben / incoming positive.
+    - If a booking or value date carries no year, take the year of the statement (statement date or period).
+    - Exactly this label "buchung" for every booking — NO variants such as buchung_1 or kontobewegung.
+      Extra fields only if printed. NO IBAN of the other party. Opening and closing balance stay
+      ordinary facts with their own label (e.g. "kind": "saldo_alt", "saldo_neu").
