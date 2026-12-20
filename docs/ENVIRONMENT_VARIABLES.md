@@ -2264,7 +2264,8 @@ SCANNER_INGEST_CLIENT_IDS=            # Ingest-Client-IDs (kommagetrennt), die S
 SCANNER_UNATTENDED_RECIPIENT_<CLIENT_ID>=  # #1390: Empfänger der Fertigmeldung eines KNOPF-Scans, Form `<user_id>:<session_id>`; <CLIENT_ID> = Ingest-Client-ID in Großbuchstaben, `-` → `_` (rfi-scanner → ..._RFI_SCANNER). Nutzer MUSS der Eigentümer sein, für den der Mandant ablegt, und die Konversation besitzen, die privat ist (Stufe 0, kein Grant) — sonst endgültig `refused`. Leer → 409 `no_recipient_for_caller` + WARNING wie bisher
 SCANNER_UNATTENDED_ROOM_<CLIENT_ID>=  # #1390: Raum-ID für die Ansage „Der Scan ist fertig, N Seite(n).“ (kein Titel, kein Dokumentdetail); leer oder ungültig → keine Ansage, die Meldung selbst wird trotzdem zugestellt
 FOLDER_INGEST_KB_NAME=Eingang         # Name des Ziel-Eingangs (je Eigentümer bei Bedarf angelegt)
-FOLDER_INGEST_TARGET_USER=            # Owner der auto-abgelegten Dokumente (Username/ID; leer → Admin/erster User; ein Name, der kein User ist → jede Einlieferung `failed`/`unknown_owner`, #1832)
+FOLDER_INGEST_TARGET_USER=            # Owner der auto-abgelegten Dokumente (Username/ID; ein Name, der kein User ist → jede Einlieferung `failed`/`unknown_owner`, #1832; leer → eigentümerlos NUR bei AUTH_ENABLED=false — mit Auth jede Einlieferung `failed`/`no_owner`, #1850, immer an)
+INGEST_ADDRESSEE_OWNERSHIP_ENABLED=false  # #1850, dunkel: ein auto-eingeliefertes Dokument (Ordner/Scanner, Postfach, deren PDF-Split-Kinder) gehört dem ADRESSATEN — Empfänger-Fakten gegen Vor- + Nachname der Personen (normalisiert, exakt); erster = Eigentümer, weitere = Grant; kein/mehrdeutiger Treffer = Admin-Konto; jeder `admin` erreicht es immer (rollenfolgender Grant). Braucht SCHICHT_A_EXTRACTION_ENABLED. Bestand: bin/backfill_document_addressee_ownership.py
 INGEST_PENDING_REQUEUE_MINUTES=30     # #1836: eine erneut eingelieferte Datei, deren Zeile länger als N Minuten `pending` steht (Einreihen verloren), wird einmal je Fenster neu eingereiht (atomarer Claim); 0 = nie. Gilt für alle Wege über ingest_document (Ordner, E-Mail, Scanner, Fax)
 FOLDER_INGEST_DEFAULT_TIER=0          # Circle-Tier beim Anlegen (0=self … 4=public)
 FOLDER_INGEST_TO_PAPERLESS=true       # zusätzlich in Paperless ablegen
@@ -2410,7 +2411,8 @@ FILES_HEALTH_POLL_SECONDS=30          # Backend-Health-Poll; bei down→up wird 
 **Defaults:**
 - `FOLDER_INGEST_ENABLED`: `false`
 - `FOLDER_INGEST_KB_NAME`: `Eingang`
-- `FOLDER_INGEST_TARGET_USER`: `""` (leer → Admin/erster User)
+- `FOLDER_INGEST_TARGET_USER`: `""` (leer → eigentümerlos bei Auth aus; mit Auth `no_owner`, #1850)
+- `INGEST_ADDRESSEE_OWNERSHIP_ENABLED`: `false`
 - `FOLDER_INGEST_DEFAULT_TIER`: `0`
 - `FOLDER_INGEST_TO_PAPERLESS`: `true`
 - `FOLDER_INGEST_NOTIFY_ON_FILED`: `true`

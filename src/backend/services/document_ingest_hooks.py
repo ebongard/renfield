@@ -70,6 +70,21 @@ def register_document_ingest_hooks() -> None:
                 "extraction disabled for this process; ingestion continues."
             )
 
+    # #1850: the addressee rule reads the recipient facts Schicht A just stored,
+    # so it registers right after it (run_hooks runs in registration order) and
+    # only where Schicht A runs at all -- without facts every document would go
+    # to the admin account.
+    if settings.ingest_addressee_ownership_enabled and settings.schicht_a_extraction_enabled:
+        try:
+            from services.document_addressee import addressee_post_document_ingest_hook
+
+            _maybe_register("addressee_ownership", addressee_post_document_ingest_hook)
+        except Exception:
+            logger.opt(exception=True).warning(
+                "Failed to register the addressee post_document_ingest hook — "
+                "documents keep their ingest owner; ingestion continues."
+            )
+
     # Paperless filing runs in the worker (Docling's home) and reuses the same
     # field_text this hook family receives — so the best-quality OCR lands in both
     # the KB and Paperless. Gated on either ingest→Paperless flag.

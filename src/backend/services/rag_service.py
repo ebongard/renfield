@@ -1595,12 +1595,15 @@ class RAGService(AtomOwnerResolverMixin):
             # Access through a KB share follows the document's CURRENT KB at query
             # time (kb_shares). Per-document grants are residue of the older share
             # code and would travel with the atom — a document moved OUT of a
-            # shared KB would stay readable by that KB's grantees. Drop them: no
-            # code writes a single-document grant today, so every document grant
-            # is share-derived. (A future single-document grant needs a marker
-            # column and must be spared here and in revoke_kb_share.)
+            # shared KB would stay readable by that KB's grantees. Drop them --
+            # except a co-addressee grant (origin='addressee', #1850): it belongs
+            # to the document, not to its KB, and is spared here and in
+            # revoke_kb_share.
             await self.db.execute(
-                text("DELETE FROM atom_explicit_grants WHERE atom_id = ANY(:ids)"),
+                text(
+                    "DELETE FROM atom_explicit_grants "
+                    "WHERE atom_id = ANY(:ids) AND origin IS NULL"
+                ),
                 {"ids": moved_atom_ids},
             )
 

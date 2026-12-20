@@ -730,6 +730,14 @@ class Document(Base):
     # and is picked up by the document worker's catch-up sweep. Migration
     # pc20261220_post_ingest_marker (backfilled for documents processed before).
     post_ingest_completed_at = Column(DateTime, nullable=True)
+    # The owner the addressee rule last gave this document (#1850,
+    # services/document_addressee.py). NULL = the rule never ran. When the
+    # effective owner later differs from this value, somebody moved the document
+    # by hand and a re-run of the rule leaves the ownership alone. SET NULL: pure
+    # provenance must never block deleting a user. Migration pc20261220b.
+    addressee_owner_id = Column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     # The document's OWN date (invoice/letter date), derived at Schicht-A
     # extraction by services/document_date.derive_document_date (explicit
     # document-date fact → event/period fact → the generated title's date; never an
@@ -3301,6 +3309,11 @@ class AtomExplicitGrant(Base):
     permission_level = Column(String(16), nullable=False, default=ATOM_GRANT_READ)
     granted_by = Column(Integer, ForeignKey("users.id"), nullable=False)
     granted_at = Column(DateTime, default=_utcnow)
+    # Who wrote the grant. NULL = a share-derived grant (legacy KB-share
+    # materialisation), which a document move and a share revoke remove.
+    # ``ATOM_GRANT_ORIGIN_ADDRESSEE`` = a co-addressee of the document (#1850):
+    # it belongs to the document, not to its KB, so move and revoke keep it.
+    origin = Column(String(32), nullable=True)
 
     __table_args__ = (
         Index("idx_grants_grantee", "granted_to_user_id"),
@@ -3309,6 +3322,27 @@ class AtomExplicitGrant(Base):
     atom = relationship("Atom", back_populates="explicit_grants")
     grantee = relationship("User", foreign_keys=[granted_to_user_id])
     granter = relationship("User", foreign_keys=[granted_by])
+
+
+# atom_explicit_grants.origin of a grant the addressee rule wrote (#1850).
+ATOM_GRANT_ORIGIN_ADDRESSEE = "addressee"
+
+
+class AtomPermissionGrant(Base):
+    """A grant to every user whose role holds ``permission`` (#1850).
+
+    Evaluated at QUERY time (``circle_sql``: the asker's CURRENT role must hold
+    the permission), so it follows the role: a user who gains the permission
+    reaches the atom at once, a user who loses it loses the atom with the same
+    statement. Nothing is synchronised on a role change, so nothing can be
+    forgotten. Used for ``kb_document`` atoms only (the document filters; the
+    facts follow their document): the addressee rule grants every ``admin``.
+    """
+    __tablename__ = "atom_permission_grants"
+
+    atom_id = Column(String(36), ForeignKey("atoms.atom_id", ondelete="CASCADE"), primary_key=True)
+    permission = Column(String(64), primary_key=True)
+    granted_at = Column(DateTime, default=_utcnow)
 
 
 class DocumentFact(Base):

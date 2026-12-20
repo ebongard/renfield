@@ -56,7 +56,7 @@ from services.ingest_common import (
     get_ingest_token,
     get_or_create_owned_kb,
     owned_kb_filter,
-    resolve_user_id,
+    resolve_ingest_owner,
     verify_ingest_token,
 )
 from services.ingest_requeue import requeue_stale_pending
@@ -500,7 +500,8 @@ async def resolve_owner_user_id(db: AsyncSession, owner: str | None = None) -> i
     """Resolve an owner (username or numeric id) to a user id.
 
     ``owner`` comes from the authenticated CLIENT's credential row when it has
-    one; None falls back to ``folder_ingest_target_user``. Empty → None (the
-    bridge/worker handle an ownerless enqueue the same way the upload route does
-    for unauthenticated single-user mode)."""
-    return await resolve_user_id(db, (owner or "").strip() or settings.folder_ingest_target_user)
+    one; None falls back to ``folder_ingest_target_user``. Empty → None only
+    with auth off (single-user mode); with auth on it raises
+    :class:`~services.ingest_common.NoOwnerError` (#1850), an unknown one
+    :class:`~services.ingest_common.UnknownOwnerError` (#1832)."""
+    return await resolve_ingest_owner(db, (owner or "").strip() or settings.folder_ingest_target_user)

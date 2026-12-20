@@ -29,6 +29,11 @@ route + frontend-page inventory), `docs/SECOND_BRAIN.md` (the four subsystems ci
   `memory_retrieval` push this 4-branch filter into SQL via `services/circle_sql.py` — never add a second, unfiltered
   read path next to it.
 - `AUTH_ENABLED=false` short-circuits the filter (single-user mode sees everything).
+- Documents/chunks/facts carry a 6th branch (#1850): `atom_permission_grants` on `d.atom_id` opens the row to every
+  ACTIVE user whose CURRENT role holds the permission — evaluated at query time, so it follows the role. 🛑 Never sync
+  per-user grants for a role instead: a forgotten role-change path leaves a former admin reading.
+- 🛑 `atom_explicit_grants.origin`: NULL = share-derived (move + revoke delete it, legacy audit counts it),
+  `'addressee'` = co-addressee (#1850, belongs to the document). A new single-document grant needs its own origin.
 - **Callers MUST pass `user_id=asker_id`** — to memory retrieval and to every `rag.search()` call. `None` reduces to
   public-tier-only when auth is on (silently: no error, just missing results).
 - The document owner-branch in `circle_sql` has an atom-owner fallback so null-KB / global-RAG docs reach their owner —

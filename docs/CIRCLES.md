@@ -31,8 +31,9 @@ Ein Nutzer A sieht ein Atom mit Eigentümer O und Tier T wenn **eine** der folge
 3. **EXPLICIT GRANT** — in `atom_explicit_grants` existiert ein Eintrag `(atom_id, granted_to_user_id=A)` (der Notion/Drive/Dropbox-Ausnahme-Fall: *„teile dieses eine Dokument mit dieser einen Person, ohne ihre Tier-Einstufung anzufassen"*)
 4. **TIER-REACH** — über `circle_memberships` ist A in einem Circle von O, dessen Tier ≤ T ist (Leiter-Reichweite)
 5. **KB-SHARE** (nur Dokumente, Chunks, Fakten) — in `kb_shares` existiert `(kb_id = Wissensbasis des Dokuments, user_id = A)`. Zur Abfragezeit über `d.knowledge_base_id` ausgewertet: eine Freigabe deckt **jedes** Dokument der Wissensbasis, auch später hochgeladene oder hineinverschobene. Eigentümer des Dokument-Atoms bleibt der KB-Eigentümer.
+6. **PERMISSION GRANT** (nur Dokumente, Chunks, Fakten; #1850) — in `atom_permission_grants` existiert `(atom_id = d.atom_id, permission = P)` und die AKTUELLE Rolle von A (aktiv) hält `P`. Zur Abfragezeit ausgewertet (`users.role_id` → `roles.permissions`), folgt also der Rolle; heute nur `P = 'admin'`, geschrieben von der Adressatenregel (unten „Addressee ownership“). Föderiert entfällt der Zweig wie 3 und 5.
 
-🛑 **Bis `pc20261101` gab es keine Freigabe-Zeile.** `share_kb` schrieb je *vorhandenem* Dokument einen Grant (Zweig 3), sonst nichts: eine leere KB zu teilen speicherte nichts, ein späteres Dokument war nie gedeckt (Bob konnte seinen eigenen Upload in Alices geteilte KB nicht lesen, weil der Upload Alice gehört), und mit dem letzten Dokument verschwand die Freigabe. Auch die KB-Routenrechte (wer hochladen darf) wurden aus denselben Grants abgeleitet. Diese Alt-Grants bleiben bestehen und öffnen weiter ihre Dokumente (Zweig 3), geben seit #1446 aber **keine KB-Stufe** mehr (siehe unten „Eine KB-Freigabe kommt NUR aus `kb_shares`“). `revoke_kb_share` löscht die Zeile UND die Alt-Grants des Nutzers auf den Dokumenten der KB; `move_documents` löscht die Grants der verschobenen Dokumente (sie wanderten sonst mit dem Atom aus der geteilten KB heraus; zum Eigentümerwechsel beim Verschieben siehe „Moving and deleting documents"). Beides ist nur korrekt, weil heute kein Code einen Einzeldokument-Grant schreibt — ein solches Feature braucht eine Markierungsspalte.
+🛑 **Bis `pc20261101` gab es keine Freigabe-Zeile.** `share_kb` schrieb je *vorhandenem* Dokument einen Grant (Zweig 3), sonst nichts: eine leere KB zu teilen speicherte nichts, ein späteres Dokument war nie gedeckt (Bob konnte seinen eigenen Upload in Alices geteilte KB nicht lesen, weil der Upload Alice gehört), und mit dem letzten Dokument verschwand die Freigabe. Auch die KB-Routenrechte (wer hochladen darf) wurden aus denselben Grants abgeleitet. Diese Alt-Grants bleiben bestehen und öffnen weiter ihre Dokumente (Zweig 3), geben seit #1446 aber **keine KB-Stufe** mehr (siehe unten „Eine KB-Freigabe kommt NUR aus `kb_shares`“). `revoke_kb_share` löscht die Zeile UND die Alt-Grants des Nutzers auf den Dokumenten der KB; `move_documents` löscht die Grants der verschobenen Dokumente (sie wanderten sonst mit dem Atom aus der geteilten KB heraus; zum Eigentümerwechsel beim Verschieben siehe „Moving and deleting documents"). Beides traf bis #1850 nur zu, weil kein Code einen Einzeldokument-Grant schrieb. Seit #1850 trägt `atom_explicit_grants.origin` die Markierung: NULL = aus einer Freigabe abgeleitet (wird bei Verschieben/Widerruf gelöscht und von der Alt-Grant-Auswertung gezählt), `'addressee'` = Mitadressat eines Dokuments (gehört dem Dokument, bleibt bei Verschieben und Widerruf).
 
 ### Eine KB-Freigabe kommt NUR aus `kb_shares` (#1446)
 
@@ -261,6 +262,48 @@ WHERE a.source_id NOT LIKE '\_\_pending\_\_%' ESCAPE '\'
 GROUP BY a.atom_type;
 ```
 
+### Addressee ownership of auto-ingested documents (#1850)
+
+Owner decision 2026-12-20. A watch-folder / scanner / mailbox document (and its PDF-split children, scope =
+`obligation_bundles.AUTO_INGEST_SQL`) belongs to the person it is ADDRESSED to; the ingest credential's owner is
+only provisional. `services/document_addressee.py`, hook `post_document_ingest` right after Schicht A
+(`INGEST_ADDRESSEE_OWNERSHIP_ENABLED`, dark; registered only with `SCHICHT_A_EXTRACTION_ENABLED`):
+
+- **Matching.** The recipient facts (`empf*` / `recipient*` / `adressat*`, `document_contact_points.RECIPIENT_KIND_PREFIXES`,
+  in extraction order) against the active non-device users' `first_name` + `last_name`: NFKC, casefold,
+  punctuation → blank, salutations dropped (`Herr(n)`, `Frau`, `Dr.`, `Prof.` …), both orders ("Last, First"). The
+  whole value, its first line and the part before the first comma are tried; equality only, never fuzzy. A user
+  without both names never matches (one token matches too much). **No alias field exists**; the smallest correct
+  option is the two name columns admins already maintain — an alias column needs its own UI and is an open point.
+- **Owner.** One person per matching recipient: the FIRST is the owner, further matched people get an explicit
+  grant (`origin='addressee'`, synced: a person no longer named loses it, a share-derived grant of the same person
+  is never touched). No match, or ONE recipient reaching two people (ambiguous → the whole document): the admin
+  account = the lowest-id active user whose role holds `admin`.
+- **Admins, always.** Every document the rule handles gets `atom_permission_grants (d.atom_id, 'admin')` (branch 6).
+  🛑 **Design choice: evaluated at QUERY time, not synced.** A synced per-admin grant would need every path that
+  changes who is an admin (role change of a user, permissions of a role, deactivation, deletion, new users, an
+  imported role) to write grants in the same transaction — one forgotten path and a former admin keeps reading, or a
+  new one sees nothing. The query-time branch has no such path: `circle_sql` joins the asker's CURRENT role. It costs
+  one indexed EXISTS (PK probe on `atom_permission_grants`, PK `users`/`roles`) in the document, chunk and fact
+  filters only — never in KG/memory/notes. Facts ride on their document's atom like grants and shares.
+- **Move.** Through `AtomService.rehome_document(..., reset_fact_overrides=False)` into the new owner's KB of the
+  same name (`get_or_create_owned_kb`; the filters read `kb.owner_id`, one inbox per person), tier unchanged.
+  Per-fact overrides stay sticky: they describe the fact (a public issuer), not the provisional owner's circles —
+  unlike a manual move (#1460), which resets them. The addressee already holding the same file (`file_hash`, KB
+  unique) → the document stays put (`target_duplicate`), the admins still reach it, a later run tries again.
+- **Idempotent, and a hand move wins.** `documents.addressee_owner_id` records the owner the rule gave. A re-run
+  computes the same and writes nothing new; if the effective owner differs from it, somebody moved the document by
+  hand — the owner stays, only the grants are kept in line.
+- **Fail closed, always on (security fix, not behind the flag).** With auth on, an ingest credential / mailbox
+  WITHOUT an owner is refused `failed` / `no_owner` (`ingest_common.resolve_ingest_owner` → `NoOwnerError`, a
+  subclass of #1832's `UnknownOwnerError`). An ownerless document would fall to the admin account
+  (`AtomOwnerResolverMixin`) and nobody else.
+- **Existing documents:** `bin/backfill_document_addressee_ownership.py --dry-run` (counts only: documents per
+  target user id, no-match, ambiguous, skipped) → owner approval → `--commit`. No `--revert`: the provisional owner
+  is not recorded.
+- **Not covered (open):** KG entities/relations and document contact points the KG/Schicht-A hooks derived under
+  the provisional owner stay with it; an ambiguous match is not put on `/brain/review`; no alias field.
+
 ### Listing documents is a read through the document filter
 
 `GET /api/knowledge/documents` has three branches under auth: with `q` the search gate of `search_documents`; with a
@@ -351,7 +394,8 @@ Die Review-Schlange wird **je Namens-Cluster** entschieden, nicht je Paar (`POST
 | Tabelle | Zweck |
 |---|---|
 | `atoms` | polymorphe Registry, ein Eintrag pro Circle-tragende Information |
-| `atom_explicit_grants` | Ausnahme-Grants: `(atom_id, granted_to_user_id, permission_level)` |
+| `atom_explicit_grants` | Ausnahme-Grants: `(atom_id, granted_to_user_id, permission_level, origin)` — `origin` NULL = freigabe-abgeleitet, `'addressee'` = Mitadressat (#1850) |
+| `atom_permission_grants` | Rollen-folgende Grants `(atom_id, permission)`: jeder aktive Nutzer, dessen aktuelle Rolle `permission` hält (#1850, Zweig 6) |
 | `circles` | Pro-User Tier-Konfiguration (optionale Anpassung der 5 Standard-Stufen) |
 | `circle_memberships` | Wer ist in welchem Tier-Ring welches Eigentümers |
 | `kb_shares` | Knowledge-Base-Freigabe `(kb_id, user_id, permission_level, can_delete)` — `can_delete` ist der getrennte Löschschalter des Eigentümers (`pc20261102`, Standard false); eine Zeile je Freigabe, zur Abfragezeit ausgewertet (seit `pc20261101`; vorher nur Grants je damals vorhandenem Dokument; diese Alt-Grants öffnen ihr Dokument, geben aber keine KB-Stufe, #1446) |

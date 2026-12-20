@@ -148,13 +148,35 @@ class UnknownOwnerError(LookupError):
     credential owner must therefore refuse the delivery (``unknown_owner``),
     never file the document under the admin."""
 
+    #: The 4-state ``detail`` the refused delivery reports.
+    detail = "unknown_owner"
+
     def __init__(self, target: str):
         super().__init__(f"configured ingest owner {target!r} is no user")
         self.target = target
 
 
+class NoOwnerError(UnknownOwnerError):
+    """An ingest credential names NO owner while auth is on (#1850).
+
+    With auth on, an ownerless document is filed under the smallest
+    ``users.id`` (``AtomOwnerResolverMixin``): the admin account, silently, and
+    nobody else sees it. Refused instead (``no_owner``), like an unknown owner.
+    A subclass, so every ``except UnknownOwnerError`` already refuses it; the
+    reported ``detail`` tells the two apart. Always on (a security fix, not
+    behind the addressee flag)."""
+
+    detail = "no_owner"
+
+    def __init__(self) -> None:
+        LookupError.__init__(self, "ingest credential has no owner while auth is on")
+        self.target = ""
+
+
 # The 4-state ``detail`` of a delivery refused for an unknown owner (#1832).
-UNKNOWN_OWNER = "unknown_owner"
+UNKNOWN_OWNER = UnknownOwnerError.detail
+# ... and for a credential without any owner while auth is on (#1850).
+NO_OWNER = NoOwnerError.detail
 
 
 async def resolve_user_id(db: AsyncSession, target: str) -> int | None:
@@ -178,3 +200,19 @@ async def resolve_user_id(db: AsyncSession, target: str) -> int | None:
         logger.error(f"ingest: configured owner {target!r} is no user; refusing (fail closed)")
         raise UnknownOwnerError(target)
     return user.id
+
+
+async def resolve_ingest_owner(db: AsyncSession, target: str) -> int | None:
+    """The owner an ingest bridge files a delivery under (#1850).
+
+    :func:`resolve_user_id`, plus: with auth on, an EMPTY owner raises
+    :class:`NoOwnerError` -- never ownerless, which would mean the admin
+    account by fallback. With auth off (one trust domain) "" still means
+    ownerless, as before."""
+    from utils.config import settings
+
+    owner = await resolve_user_id(db, target)
+    if owner is None and settings.auth_enabled:
+        logger.error("ingest: credential has no owner while auth is on; refusing (fail closed)")
+        raise NoOwnerError()
+    return owner

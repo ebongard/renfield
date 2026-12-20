@@ -64,6 +64,8 @@ _LEGACY_GRANTS_FROM = (
     "JOIN documents d ON a.source_id = d.id::text "
     "WHERE a.source_table = 'documents' "
     "  AND d.knowledge_base_id IS NOT NULL "
+    # A co-addressee grant (#1850) belongs to the document, not to a KB share.
+    "  AND g.origin IS NULL "
 )
 
 # One row per (kb_id, user_id) that holds a legacy grant on a document of the KB
@@ -130,7 +132,7 @@ UNCOVERED_PAIRS_SQL = (
     "         WHERE d2.knowledge_base_id = u.kb_id "
     "           AND (d2.created_at IS NULL OR d2.created_at <= u.granted_at) "
     "           AND NOT EXISTS (SELECT 1 FROM atom_explicit_grants g2 "
-    "                           WHERE g2.atom_id = a2.atom_id "
+    "                           WHERE g2.atom_id = a2.atom_id AND g2.origin IS NULL "
     "                             AND g2.granted_to_user_id = u.user_id)"
     "       )) AS partial, "
     "       BOOL_OR(EXISTS ("
@@ -146,7 +148,7 @@ UNCOVERED_PAIRS_SQL = (
     "                           AND a3.source_id = d3.id::text "
     "         WHERE d3.knowledge_base_id = u.kb_id AND d3.created_at > u.granted_at "
     "           AND NOT EXISTS (SELECT 1 FROM atom_explicit_grants g3 "
-    "                           WHERE g3.atom_id = a3.atom_id "
+    "                           WHERE g3.atom_id = a3.atom_id AND g3.origin IS NULL "
     "                             AND g3.granted_to_user_id = u.user_id)"
     "       )) AS added_after_grant, "
     "       (SELECT COUNT(*) FROM documents d4 WHERE d4.knowledge_base_id = u.kb_id) AS kb_docs, "
@@ -218,8 +220,9 @@ async def revoke_kb_share(
     """
     Remove `target_user_id`'s share of `kb_id`: the ``kb_shares`` row AND every
     grant of that user on a document of the KB. The grants are the legacy
-    materialisation of the same share (no code writes a single-document grant);
-    left behind, they would keep the old documents readable after the revoke.
+    materialisation of the same share; left behind, they would keep the old
+    documents readable after the revoke. The one single-document grant code
+    writes, a co-addressee grant (``origin='addressee'``, #1850), is kept.
 
     Returns the number of deleted rows (share row + grants). ``0`` means there
     was nothing to revoke.
@@ -236,7 +239,9 @@ async def revoke_kb_share(
             "  AND a.source_table = 'documents' "
             "  AND a.source_id = d.id::text "
             "  AND d.knowledge_base_id = :kb_id "
-            "  AND g.granted_to_user_id = :target"
+            "  AND g.granted_to_user_id = :target "
+            # A co-addressee grant (#1850) is no part of the share: kept.
+            "  AND g.origin IS NULL"
         ),
         {"kb_id": kb_id, "target": target_user_id},
     )
