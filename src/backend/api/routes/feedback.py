@@ -8,6 +8,7 @@ from pydantic import BaseModel, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.database import User
+from models.permissions import Permission
 from services.api_rate_limiter import limiter
 from services.auth_service import get_current_user
 from services.database import get_db
@@ -17,6 +18,23 @@ from utils.log_safety import error_text_without_content
 router = APIRouter()
 
 VALID_FEEDBACK_TYPES = {"intent", "agent_tool", "complexity"}
+
+
+def _owner_scope(current_user: User | None) -> int | None:
+    """Whose corrections the caller may see or delete.
+
+    None = every row: auth off (one household identity), or an admin. Else the
+    caller's own id. A correction holds the user's message text, so under auth
+    on a plain user never reaches another user's rows. No user under auth on
+    is refused (fail-closed).
+    """
+    if not settings.auth_enabled:
+        return None
+    if current_user is None:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    if current_user.has_permission(Permission.ADMIN.value):
+        return None
+    return current_user.id
 
 
 class CorrectionRequest(BaseModel):
@@ -86,8 +104,9 @@ async def list_corrections(
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(get_current_user),
 ):
-    """List all corrections (admin view)."""
+    """List corrections: all for an admin (or auth off), else the caller's own."""
     try:
+        owner_id = _owner_scope(current_user)
         if feedback_type and feedback_type not in VALID_FEEDBACK_TYPES:
             raise HTTPException(status_code=400, detail=f"Invalid feedback_type: {feedback_type}")
 
@@ -95,9 +114,12 @@ async def list_corrections(
         service = IntentFeedbackService(db)
 
         corrections = await service.list_corrections(
-            feedback_type=feedback_type, limit=limit, offset=offset
+            feedback_type=feedback_type, limit=limit, offset=offset,
+            owner_id=owner_id,
         )
-        total = await service.get_correction_count(feedback_type=feedback_type)
+        total = await service.get_correction_count(
+            feedback_type=feedback_type, owner_id=owner_id,
+        )
 
         return {
             "corrections": corrections,
@@ -118,12 +140,16 @@ async def delete_correction(
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(get_current_user),
 ):
-    """Delete a specific correction."""
+    """Delete a correction: any for an admin (or auth off), else only one's own.
+
+    Another user's correction answers 404, like a missing one.
+    """
     try:
+        owner_id = _owner_scope(current_user)
         from services.intent_feedback_service import IntentFeedbackService
         service = IntentFeedbackService(db)
 
-        success = await service.delete_correction(correction_id)
+        success = await service.delete_correction(correction_id, owner_id=owner_id)
         if not success:
             raise HTTPException(status_code=404, detail="Correction not found")
 

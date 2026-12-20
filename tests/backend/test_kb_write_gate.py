@@ -122,30 +122,19 @@ def _clear_user_override():
     app.dependency_overrides.pop(get_optional_user, None)
 
 
-def _fake_rag(db_session):
-    """Stub only Docling: ``ingest_document`` returns a real document row."""
-    async def _ingest(**kw):
-        doc = Document(
-            filename=kw["filename"], file_path=kw["file_path"],
-            knowledge_base_id=kw["knowledge_base_id"], status="completed",
-        )
-        db_session.add(doc)
-        await db_session.flush()
-        doc.chunk_count = 1
-        return doc
-
-    rag = MagicMock()
-    rag.ingest_document = AsyncMock(side_effect=_ingest)
-    return rag
-
-
 async def _index(client, db_session, upload_id: int, kb_id: int):
-    rag = _fake_rag(db_session)
-    with patch("services.rag_service.RAGService", return_value=rag):
+    """Stub only the worker side (heartbeat, queue, background poll); the
+    Document row is created for real. Returns the response and the enqueue
+    mock — a refused request enqueues nothing."""
+    enqueue = AsyncMock(return_value="1-0")
+    with patch("api.routes.knowledge._worker_is_alive", new=AsyncMock(return_value=True)), \
+            patch("services.redis_client.get_redis", new=MagicMock()), \
+            patch("services.task_queue.DocumentTaskQueue.enqueue", new=enqueue), \
+            patch("api.routes.chat_upload._track_kb_index", new=AsyncMock()):
         resp = await client.post(
             f"/api/chat/upload/{upload_id}/index", json={"knowledge_base_id": kb_id},
         )
-    return resp, rag
+    return resp, enqueue
 
 
 # ---------------------------------------------------------------------------
@@ -160,10 +149,10 @@ async def test_index_into_foreign_kb_is_refused(
     upload = await _upload(db_session, session_id="s-foreign", conv_owner=people["uploader"], path=tmp_file)
 
     _as(people["uploader"])
-    resp, rag = await _index(async_client, db_session, upload.id, foreign.id)
+    resp, queue = await _index(async_client, db_session, upload.id, foreign.id)
 
     assert resp.status_code == 403, resp.text
-    rag.ingest_document.assert_not_awaited()
+    queue.assert_not_awaited()
     await db_session.refresh(upload)
     assert upload.document_id is None
     assert upload.knowledge_base_id is None
@@ -178,10 +167,10 @@ async def test_index_into_own_kb_is_allowed(
     upload = await _upload(db_session, session_id="s-own", conv_owner=people["uploader"], path=tmp_file)
 
     _as(people["uploader"])
-    resp, rag = await _index(async_client, db_session, upload.id, own.id)
+    resp, queue = await _index(async_client, db_session, upload.id, own.id)
 
     assert resp.status_code == 200, resp.text
-    rag.ingest_document.assert_awaited_once()
+    queue.assert_awaited_once()
     assert resp.json()["knowledge_base_id"] == own.id
 
 
@@ -196,7 +185,7 @@ async def test_index_into_kb_shared_with_write_is_allowed(
     upload = await _upload(db_session, session_id="s-shared-w", conv_owner=people["uploader"], path=tmp_file)
 
     _as(people["uploader"])
-    resp, _rag = await _index(async_client, db_session, upload.id, shared.id)
+    resp, _queue = await _index(async_client, db_session, upload.id, shared.id)
 
     assert resp.status_code == 200, resp.text
 
@@ -211,10 +200,10 @@ async def test_index_into_kb_shared_read_only_is_refused(
     upload = await _upload(db_session, session_id="s-shared-r", conv_owner=people["uploader"], path=tmp_file)
 
     _as(people["uploader"])
-    resp, rag = await _index(async_client, db_session, upload.id, shared.id)
+    resp, queue = await _index(async_client, db_session, upload.id, shared.id)
 
     assert resp.status_code == 403, resp.text
-    rag.ingest_document.assert_not_awaited()
+    queue.assert_not_awaited()
 
 
 async def test_index_into_public_kb_is_refused(
@@ -227,7 +216,7 @@ async def test_index_into_public_kb_is_refused(
     upload = await _upload(db_session, session_id="s-public", conv_owner=people["uploader"], path=tmp_file)
 
     _as(people["uploader"])
-    resp, _rag = await _index(async_client, db_session, upload.id, public.id)
+    resp, _queue = await _index(async_client, db_session, upload.id, public.id)
 
     assert resp.status_code == 403, resp.text
 
@@ -239,7 +228,7 @@ async def test_admin_may_index_into_any_kb(
     upload = await _upload(db_session, session_id="s-admin", conv_owner=people["admin"], path=tmp_file)
 
     _as(people["admin"])
-    resp, _rag = await _index(async_client, db_session, upload.id, foreign.id)
+    resp, _queue = await _index(async_client, db_session, upload.id, foreign.id)
 
     assert resp.status_code == 200, resp.text
 
@@ -250,7 +239,7 @@ async def test_index_unknown_kb_is_404(
     upload = await _upload(db_session, session_id="s-nokb", conv_owner=people["uploader"], path=tmp_file)
 
     _as(people["uploader"])
-    resp, _rag = await _index(async_client, db_session, upload.id, 987654)
+    resp, _queue = await _index(async_client, db_session, upload.id, 987654)
 
     assert resp.status_code == 404
 
@@ -276,10 +265,10 @@ async def test_index_of_someone_elses_reachable_upload_is_refused(
     read = await async_client.get(f"/api/chat/upload/{upload.id}")
     assert read.status_code == 200, read.text
 
-    resp, rag = await _index(async_client, db_session, upload.id, own.id)
+    resp, queue = await _index(async_client, db_session, upload.id, own.id)
 
     assert resp.status_code == 403, resp.text
-    rag.ingest_document.assert_not_awaited()
+    queue.assert_not_awaited()
 
 
 async def test_index_of_unreachable_upload_is_404(
@@ -289,7 +278,7 @@ async def test_index_of_unreachable_upload_is_404(
     upload = await _upload(db_session, session_id="s-private", conv_owner=people["owner"], path=tmp_file)
 
     _as(people["uploader"])
-    resp, _rag = await _index(async_client, db_session, upload.id, own.id)
+    resp, _queue = await _index(async_client, db_session, upload.id, own.id)
 
     assert resp.status_code == 404
 
@@ -301,10 +290,10 @@ async def test_anonymous_index_is_refused_under_auth(
     upload = await _upload(db_session, session_id="s-anon", conv_owner=people["uploader"], path=tmp_file)
 
     _as(None)
-    resp, rag = await _index(async_client, db_session, upload.id, own.id)
+    resp, queue = await _index(async_client, db_session, upload.id, own.id)
 
     assert resp.status_code == 401
-    rag.ingest_document.assert_not_awaited()
+    queue.assert_not_awaited()
 
 
 async def test_anonymous_cannot_read_an_upload_under_auth(
@@ -328,7 +317,7 @@ async def test_auth_off_index_is_unchanged(
     upload = await _upload(db_session, session_id="s-authoff", conv_owner=people["owner"], path=tmp_file)
 
     _as(None)
-    resp, _rag = await _index(async_client, db_session, upload.id, foreign.id)
+    resp, _queue = await _index(async_client, db_session, upload.id, foreign.id)
 
     assert resp.status_code == 200, resp.text
 

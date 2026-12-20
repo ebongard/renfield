@@ -2708,7 +2708,8 @@ async def websocket_endpoint(
                 ranked_intents = await ollama.extract_ranked_intents(
                     content,
                     room_context=room_context,
-                    conversation_history=session_state.conversation_history if session_state.conversation_history else None
+                    conversation_history=session_state.conversation_history if session_state.conversation_history else None,
+                    user_id=user_id,
                 )
 
                 from services.action_executor import ActionExecutor

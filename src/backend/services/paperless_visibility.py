@@ -9,8 +9,10 @@ permission both Paperless read tools require (`config/mcp_servers.yaml`).
 🛑 ONE rule for every surface that serves the id or a link built from it: the
 chat sources (`api/websocket/document_sources.py`, write and read side), the
 document API (`api/routes/knowledge.py`), the duplicate proposals
-(`api/routes/document_dedupe.py`) and the filing-status tool
-(`services/kb_maintenance_tool.py`). A new surface goes through here.
+(`api/routes/document_dedupe.py`), the filing-status tool
+(`services/kb_maintenance_tool.py`) and the admin low-quality-OCR list
+(`ha_glue/api/routes/paperless_audit.py`, its Paperless links). A new surface
+goes through here.
 
 Auth off is one trust domain: everything stays visible. Auth on: only with the
 permission -- `has_mcp_permission` honours `mcp.*` and the server-wide

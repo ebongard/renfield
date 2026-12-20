@@ -12,6 +12,13 @@ date. Sources, in order:
   3. a date parsed from the titles (generated_title → title) — same limit;
   4. None.
 
+A candidate counts only as a FULL date (``parse_full_date``): ISO, numeric
+D.M.YYYY, or a day with a German/English month name ("15. Dezember 2026",
+"Dez. 15, 2026"); a numeric date in the same string takes precedence. A month
+without a day ("Dezember 2026") is not a date — a period fact that names only a
+month falls through instead of being pinned to the 1st. Month names reach the
+title source too, under the same future limit as numeric title dates.
+
 Why an allowlist and not "every fact that parses as a date" (the pre-2026-09-15
 behaviour): Schicht-A facts are free LLM labels, and the ranking used to try ALL
 of them. An obligation stores its excerpt ("zahlbar bis 15.04.2026") as
@@ -54,6 +61,44 @@ from datetime import date, timedelta
 # ISO YYYY-MM-DD and DD.MM.YYYY (also - or / separators).
 _DATE_ISO = re.compile(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b")
 _DATE_DMY = re.compile(r"\b(\d{1,2})[.\-/](\d{1,2})[.\-/](\d{4})\b")
+
+# Month names (German and English, full and abbreviated), keyed by their
+# umlaut-folded lower-case spelling. "marz" covers März written without the
+# umlaut; "jaenner"/"janner" the Austrian January.
+_MONTHS: dict[str, int] = {
+    "januar": 1, "jaenner": 1, "janner": 1, "january": 1, "jan": 1,
+    "februar": 2, "february": 2, "feb": 2, "febr": 2,
+    "maerz": 3, "marz": 3, "march": 3, "maer": 3, "mrz": 3, "mar": 3,
+    "april": 4, "apr": 4,
+    "mai": 5, "may": 5,
+    "juni": 6, "june": 6, "jun": 6,
+    "juli": 7, "july": 7, "jul": 7,
+    "august": 8, "aug": 8,
+    "september": 9, "sept": 9, "sep": 9,
+    "oktober": 10, "october": 10, "okt": 10, "oct": 10,
+    "november": 11, "nov": 11,
+    "dezember": 12, "december": 12, "dez": 12, "dec": 12,
+}
+# Regex spellings: the folded keys plus their umlaut forms (März, Mär, Jänner),
+# longest first so "Sept" is not cut to "Sep" and "Dezember" not to "Dez".
+_MONTH_SPELLINGS = sorted(
+    {*_MONTHS, "märz", "mär", "jänner"}, key=len, reverse=True,
+)
+_MONTH = r"(" + "|".join(_MONTH_SPELLINGS) + r")\b\.?"
+# Separator between day, month and year: a dot, hyphen or slash (with optional
+# spaces) or plain whitespace — "15. Dezember 2026", "15 Dez. 2026", "15-Dez-2026".
+_SEP = r"(?:\s*[.\-/]\s*|\s+)"
+# Day first ("15. Dezember 2026"). The day is REQUIRED: a bare "Dezember 2026"
+# names a month, not a date, and must not become the 1st of that month.
+_DATE_D_MONTH_Y = re.compile(
+    r"\b(\d{1,2})" + _SEP + _MONTH + r"\s*[\-/]?\s*(\d{4})\b",
+    re.IGNORECASE,
+)
+# Month first ("December 15, 2026", "Dezember 15, 2026").
+_DATE_MONTH_D_Y = re.compile(
+    r"\b" + _MONTH + r"\s*(\d{1,2})(?:st|nd|rd|th|\.)?,?\s+(\d{4})\b",
+    re.IGNORECASE,
+)
 
 #: How far past the reference (import) date an event/period fact or a title date
 #: may lie and still be taken as the document date. 7 days covers (a) the
@@ -151,11 +196,34 @@ _EVENT_DATE_KINDS = _kind_set(
 )
 
 
+def _month_name_date(s: str) -> tuple[int, int, int] | None:
+    """(year, month, day) of the leftmost day+month-name+year date in ``s``."""
+    candidates = []
+    m = _DATE_D_MONTH_Y.search(s)
+    if m:
+        candidates.append((m.start(), int(m.group(3)), m.group(2), int(m.group(1))))
+    m = _DATE_MONTH_D_Y.search(s)
+    if m:
+        candidates.append((m.start(), int(m.group(3)), m.group(1), int(m.group(2))))
+    if not candidates:
+        return None
+    _, y, month_name, d = min(candidates)
+    return y, _MONTHS[month_name.lower().translate(_UMLAUTS)], d
+
+
 def parse_full_date(s: str | None) -> date | None:
-    """Parse the first ISO (YYYY-MM-DD) then DD.MM.YYYY date out of ``s``.
+    """Parse a FULL calendar date (day, month and year) out of ``s``.
+
+    Tried in order, the first form found wins: ISO (YYYY-MM-DD), then numeric
+    D.M.YYYY (also - or /), then a German or English month name — full or
+    abbreviated, with or without a dot ("15. Dezember 2026", "15 Dez. 2026",
+    "15-Dez-2026", "Dezember 15, 2026", "December 15, 2026"). The month-name form
+    is only consulted when the string holds no numeric date, so every string the
+    numeric forms already parsed keeps its result. A month and year without a
+    day ("Dezember 2026") is NOT a full date and yields None.
 
     Returns a real ``date`` or None. Range-guarded (year 2000-2100) to reject
-    stray numbers.
+    stray numbers; an impossible date (31. Februar) is None.
     """
     if not s:
         return None
@@ -164,9 +232,13 @@ def parse_full_date(s: str | None) -> date | None:
         y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
     else:
         m = _DATE_DMY.search(s)
-        if not m:
-            return None
-        d, mo, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if m:
+            d, mo, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        else:
+            named = _month_name_date(s)
+            if named is None:
+                return None
+            y, mo, d = named
     if not (2000 <= y <= 2100 and 1 <= mo <= 12 and 1 <= d <= 31):
         return None
     try:

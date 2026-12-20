@@ -78,8 +78,8 @@ it. **`ingested` means *enqueued*, not OCR'd.** All four are HTTP 200.
 |-------------|----------------------------------------------------------------|--------------------------|
 | `ingested`  | new row created + enqueued (+ stamped `paperless_state='pending'`) | move → `processed/`      |
 | `duplicate` | row exists + completed (Paperless filed out of band by the reconciler) | move → `processed/`      |
-| `retry`     | worker down, or row pending/processing                        | **leave in inbox**, re-push |
-| `failed`    | terminal reject (bad ext, empty, oversize, malformed metadata) | move → `failed/`         |
+| `retry`     | worker down, or row pending/processing (`detail: requeued` when a stale `pending` row was re-enqueued, #1836) | **leave in inbox**, re-push |
+| `failed`    | terminal reject (bad ext, empty, oversize, malformed metadata, `unknown_owner`) | move → `failed/`         |
 
 Transport-level outcomes use status codes the MCP maps separately:
 
@@ -157,6 +157,29 @@ the role descriptions in `config/agent_roles.yaml`.
   state (e.g. a stamp commit lost to a crash) so the reconciler still picks it up.
 - **Owner / tier.** Auto-filed documents are owned by `FOLDER_INGEST_TARGET_USER` at
   `FOLDER_INGEST_DEFAULT_TIER` (default 0 = self/private), regardless of the KB.
+- **An unknown owner fails closed (#1832).** A configured owner (credential owner or
+  `FOLDER_INGEST_TARGET_USER`) that names no user refuses every push with `failed` /
+  `unknown_owner`: no KB, no row, no atom. Before, it only warned and filed the document
+  ownerless — and the atom owner of an ownerless document falls back to the smallest
+  `users.id`, the admin. The health probe then reports `kb_resolved: false`. EMPTY stays
+  the deliberate "ownerless" configuration (`ingest_common.resolve_user_id` raises
+  `UnknownOwnerError` only for a non-empty value). The scanner's token is a folder-ingest
+  credential like any other; its button-recipient check answers `refused` for such a client.
+- **A lost enqueue heals on the re-push (#1836).** The bridge commits the row, then
+  enqueues; a failed enqueue used to leave the row `pending` with no task, and every
+  re-push answered `retry` forever. Now a re-push that finds the row still `pending` and
+  older than `INGEST_PENDING_REQUEUE_MINUTES` (default 30, 0 = off) re-enqueues it
+  (`services/ingest_requeue.py`): one task per window under the Redis claim
+  `renfield:ingest:requeue:<id>` (`SET NX`, TTL = the window, released on a failed
+  enqueue), and only if `SELECT … FOR UPDATE` still finds it `pending` — the row lock spans
+  the enqueue, so the worker's `pending → processing` flip cannot slip in between. Lock
+  and enqueue run on a short-lived OWN session (the PDF splitter passes the worker's
+  session; a rollback there would expire its instances), both waits are bounded
+  (`lock_timeout` 2 s, enqueue deadline 5 s), and any failure — Redis down included —
+  only means `retry` as before, never an exception. A row that merely sat in a long
+  backlog, or a REINGEST (an old `failed` row flipped back to `pending` keeps its old
+  `created_at`; `documents` has no `updated_at`), can get one surplus entry per window;
+  the worker's idempotent consumer drops it (`initial ingest already completed`).
 - **One inbox per person.** The circle filter grants the KB owner access to EVERY
   document in the KB (`circle_sql` owner branch on `kb.owner_id`), and every client
   defaults to the same name `Eingang`. So the target KB is resolved by **(name, owner)**
@@ -371,6 +394,7 @@ file once the title is known.
 | Nothing ingests, push gets `503 feature_disabled` | `FOLDER_INGEST_ENABLED=false` | enable the flag + restart the backend |
 | Push gets `503 worker_unavailable` | document worker pod down | check the worker pod; it self-heals when back (the file stays in the inbox) |
 | File lands in `failed/` | bad extension / empty / oversize / malformed metadata | check `ALLOWED_EXTENSIONS` + `MAX_FILE_SIZE_MB`; inspect the file |
+| Every file lands in `failed/` with `detail: unknown_owner` | the credential owner or `FOLDER_INGEST_TARGET_USER` names no user (typo, renamed/deleted user) | fix the owner, then move the files from `failed/` back into the inbox |
 | Document is in the KB but **not** in Paperless | a transient Paperless outage during the first ingest | the doc stays `paperless_state='pending'`; the reconciler re-enqueues it as a worker refile once its grace window has passed. Check `internal.ingest_status` for the filing breakdown |
 | Paperless `created` (Ausstellungsdatum) is the ingest date, not the document's | pre-fix: the extracted date was submitted on upload but never reapplied post-consume | fixed 2026-07 (submit + post-consume `deferred_patch` reapply); correct already-filed docs via the ADMIN Paperless audit flow (`/api/admin/paperless-audit`, it PATCHes `created`) |
 | Document exists in Paperless but its full-text search does not find it | the Paperless search index is incomplete (re-ingest loop aftermath) | enable `PAPERLESS_INDEX_CHECK_ENABLED` (detect + alert), then `PAPERLESS_INDEX_HEAL_ENABLED` (per-document re-save); an `index_error` alert needs `document_index reindex` on the Paperless host |

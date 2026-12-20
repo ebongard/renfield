@@ -1346,6 +1346,184 @@ class PaperlessAuditService:
             await db.commit()
             return {"updated": updated}
 
+    # ------------------------------------------------------------------
+    # Low-quality OCR list keyed by documents.id (#1834)
+    # ------------------------------------------------------------------
+    #
+    # The audit-result listing above can only show a document that Paperless
+    # holds: it starts from `paperless_audit_results`. A document that fails
+    # signal 1 is never filed, and uploads / chat documents are never filed
+    # either — so the low-quality tab missed exactly the documents it exists
+    # for. This list starts from `documents` instead.
+    #
+    # One row per Paperless document (several KB rows filed as the same
+    # Paperless document collapse to the lowest documents.id, which is what the
+    # audit listing showed as one row) and one row per unfiled document.
+    #
+    # Visibility: a row backed by an audit result is Paperless data the admin
+    # already sees in every other tab, so it shows as before. Any other row
+    # names a Renfield document (its title, its filename), and that is the
+    # circles' to give: it passes `documents_circles_filter` for the asker.
+
+    async def get_low_quality_documents(
+        self,
+        *,
+        page: int,
+        per_page: int,
+        asker_id: int | None,
+        enforce_circles: bool,
+        paperless_links: bool,
+    ) -> dict:
+        """Page of low-quality-OCR documents (signal 1 OR signal 2), filed in
+        Paperless or not. Returns no document content: ids, a display title,
+        the chunk counts, the ignore flag and the links.
+
+        ``enforce_circles`` has no default on purpose — the route passes
+        ``settings.auth_enabled``. ``paperless_links`` is the caller's
+        ``paperless_visible_to`` verdict; without it no Paperless link is built.
+        """
+        from sqlalchemy import text
+
+        from api.routes.knowledge import paperless_document_url
+        from models.database import TIER_PUBLIC
+        from services.circle_sql import documents_circles_filter
+
+        page = max(page, 1)
+        per_page = min(max(per_page, 1), 200)
+
+        if not enforce_circles:
+            circle_clause, circle_params = "TRUE", {}
+        elif asker_id is None:
+            circle_clause, circle_params = "d.circle_tier = :lq_pub", {"lq_pub": TIER_PUBLIC}
+        else:
+            circle_clause, circle_params = documents_circles_filter(asker_id)
+
+        flagged = f"""
+            WITH latest AS (
+                SELECT DISTINCT ON (h.document_id)
+                       h.document_id, h.chunks_produced, h.chunks_dropped_low_quality
+                FROM document_processing_history h
+                ORDER BY h.document_id, h.started_at DESC, h.id DESC
+            ),
+            flagged AS (
+                SELECT DISTINCT ON (
+                           d.paperless_document_id,
+                           CASE WHEN d.paperless_document_id IS NULL THEN d.id END
+                       )
+                       d.id AS document_id, d.paperless_document_id,
+                       d.generated_title, d.title, d.filename,
+                       d.status, d.error_message, d.quality_ignored, d.created_at,
+                       lh.chunks_produced, lh.chunks_dropped_low_quality
+                FROM documents d
+                LEFT JOIN knowledge_bases kb ON kb.id = d.knowledge_base_id
+                LEFT JOIN latest lh ON lh.document_id = d.id
+                WHERE (
+                        (d.status = 'failed' AND d.error_message LIKE 'ocr_quality%')
+                        OR COALESCE(lh.chunks_dropped_low_quality, 0)::float
+                           / NULLIF(COALESCE(lh.chunks_produced, 0)
+                                    + COALESCE(lh.chunks_dropped_low_quality, 0), 0)
+                           >= :lq_ratio
+                      )
+                  AND (
+                        EXISTS (SELECT 1 FROM paperless_audit_results par0
+                                WHERE par0.paperless_doc_id = d.paperless_document_id)
+                        OR ({circle_clause})
+                      )
+                ORDER BY d.paperless_document_id,
+                         CASE WHEN d.paperless_document_id IS NULL THEN d.id END,
+                         d.id
+            )
+        """
+        params = {"lq_ratio": _LOW_QUALITY_DROP_RATIO, **circle_params}
+
+        async with self._db_factory() as db:
+            total = (
+                await db.execute(text(flagged + "SELECT count(*) FROM flagged"), params)
+            ).scalar() or 0
+            rows = (
+                await db.execute(
+                    text(
+                        flagged
+                        + """
+                        SELECT f.*, par.id AS audit_result_id,
+                               par.current_title, par.suggested_title
+                        FROM flagged f
+                        LEFT JOIN paperless_audit_results par
+                               ON par.paperless_doc_id = f.paperless_document_id
+                        ORDER BY f.created_at DESC NULLS LAST, f.document_id DESC
+                        LIMIT :lq_limit OFFSET :lq_offset
+                        """
+                    ),
+                    {**params, "lq_limit": per_page, "lq_offset": (page - 1) * per_page},
+                )
+            ).mappings().all()
+
+        results = []
+        for r in rows:
+            produced, dropped = r["chunks_produced"], r["chunks_dropped_low_quality"]
+            chunks_total = None
+            if produced is not None or dropped is not None:
+                chunks_total = (produced or 0) + (dropped or 0)
+            pdoc_id = r["paperless_document_id"]
+            results.append({
+                "document_id": r["document_id"],
+                "paperless_doc_id": pdoc_id,
+                "audit_result_id": r["audit_result_id"],
+                # Audit-backed rows keep the title the audit listing showed.
+                "title": (
+                    r["current_title"] or r["suggested_title"]
+                    or r["generated_title"] or r["title"] or r["filename"] or None
+                ),
+                "low_quality_ocr": True,
+                "chunks_dropped": dropped,
+                "chunks_total": chunks_total,
+                "quality_ignored": bool(r["quality_ignored"]),
+                "paperless_url": (
+                    paperless_document_url(pdoc_id, public_only=True)
+                    if paperless_links else None
+                ),
+            })
+
+        return {
+            "results": results,
+            "total": total,
+            "page": page,
+            "per_page": per_page,
+            "pages": (total + per_page - 1) // per_page,
+        }
+
+    async def set_documents_quality_ignored(
+        self, document_ids: list[int], ignored: bool
+    ) -> dict:
+        """Set/clear ``quality_ignored`` by ``documents.id`` — for the rows of
+        the low-quality list that have no audit result. Documents filed as the
+        same Paperless document are one row in that list, so they flip
+        together (as ``set_quality_ignored`` flips them by Paperless id)."""
+        from models.database import Document
+
+        if not document_ids:
+            return {"updated": 0}
+
+        async with self._db_factory() as db:
+            paperless_ids = select(Document.paperless_document_id).where(
+                Document.id.in_(document_ids),
+                Document.paperless_document_id.isnot(None),
+            )
+            docs = (
+                await db.execute(
+                    select(Document).where(
+                        or_(
+                            Document.id.in_(document_ids),
+                            Document.paperless_document_id.in_(paperless_ids),
+                        )
+                    )
+                )
+            ).scalars().all()
+            for doc in docs:
+                doc.quality_ignored = ignored
+            await db.commit()
+            return {"updated": len(docs)}
+
     # Columns allowed for sorting
     _SORTABLE_COLUMNS = {
         "paperless_doc_id", "current_title", "current_correspondent",

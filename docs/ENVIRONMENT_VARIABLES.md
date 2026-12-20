@@ -2183,7 +2183,21 @@ RAG_FORCE_OCR=false                # immer Volltext-OCR, eingebetteten Text igno
 RAG_OCR_AUTO_DETECT=true           # verstümmelten eingebetteten Text erkennen und mit OCR wiederholen
 RAG_OCR_SPACE_THRESHOLD=0.03       # Leerzeichen-Anteil darunter => OCR
 RAG_CHUNK_QUALITY_DROP_THRESHOLD=0.30  # verwirft der Chunker mehr als diesen Anteil, Neu-Konvertierung mit OCR;
-                                   # schlägt auch die fehl: status=failed, error_message=ocr_quality_low
+                                   # schlägt auch die fehl: status=failed, error_message=ocr_quality_low;
+                                   # ist die Textebene brauchbar, wird stattdessen aus ihr gechunkt — je
+                                   # Seite (pdftotext-Seitenumbrüche \f), die Chunks tragen page_number
+RAG_CONVERSION_TIMEOUT_S=5400      # harte Obergrenze für EINE Docling-Konvertierung (Standard, Volltext-OCR,
+                                   # OCR-Wiederholung — jede für sich), #1828. Danach status=failed,
+                                   # error_message=conversion_timeout. Bemessen nach Messung (2026-12-20,
+                                   # ausgeliefertes Bild, 2 CPUs wie der document-worker): langsamster Pfad
+                                   # 12,9 s/Seite (Standard-Konvertierung eines Bild-Scans) → 200 Seiten
+                                   # ≈ 2600 s, Vorgabe = 2× Reserve. Bereich 10–86400.
+RAG_CONVERSION_SUBPROCESS_ENABLED=false  # wie die Obergrenze endet: false = Thread, der nach dem Timeout
+                                   # weiterläuft, bis Docling zurückkehrt (Python kann keinen Thread töten;
+                                   # im document-worker läuft das nächste Dokument dann daneben). true =
+                                   # eigener Kindprozess mit den Konvertern, beim Timeout getötet (~5 s
+                                   # Modell-Laden je Prozess und nach jedem Kill, ~0,6 GB für den zweiten
+                                   # Interpreter). Dark by default.
 OCR_VLM_COVERAGE_DROP_THRESHOLD=0.7    # hat der Chunker mehr als diesen Anteil verworfen, VLM-Fallback auch bei
                                    # gutem Rest-Score (0 = nur das Score-Tor)
 OCR_VLM_COVERAGE_MIN_OVERLAP=0.5   # so viel der Tokens der verbliebenen Chunks muss der VLM-Text enthalten,
@@ -2250,7 +2264,8 @@ SCANNER_INGEST_CLIENT_IDS=            # Ingest-Client-IDs (kommagetrennt), die S
 SCANNER_UNATTENDED_RECIPIENT_<CLIENT_ID>=  # #1390: Empfänger der Fertigmeldung eines KNOPF-Scans, Form `<user_id>:<session_id>`; <CLIENT_ID> = Ingest-Client-ID in Großbuchstaben, `-` → `_` (rfi-scanner → ..._RFI_SCANNER). Nutzer MUSS der Eigentümer sein, für den der Mandant ablegt, und die Konversation besitzen, die privat ist (Stufe 0, kein Grant) — sonst endgültig `refused`. Leer → 409 `no_recipient_for_caller` + WARNING wie bisher
 SCANNER_UNATTENDED_ROOM_<CLIENT_ID>=  # #1390: Raum-ID für die Ansage „Der Scan ist fertig, N Seite(n).“ (kein Titel, kein Dokumentdetail); leer oder ungültig → keine Ansage, die Meldung selbst wird trotzdem zugestellt
 FOLDER_INGEST_KB_NAME=Eingang         # Name des Ziel-Eingangs (je Eigentümer bei Bedarf angelegt)
-FOLDER_INGEST_TARGET_USER=            # Owner der auto-abgelegten Dokumente (Username/ID; leer → Admin/erster User)
+FOLDER_INGEST_TARGET_USER=            # Owner der auto-abgelegten Dokumente (Username/ID; leer → Admin/erster User; ein Name, der kein User ist → jede Einlieferung `failed`/`unknown_owner`, #1832)
+INGEST_PENDING_REQUEUE_MINUTES=30     # #1836: eine erneut eingelieferte Datei, deren Zeile länger als N Minuten `pending` steht (Einreihen verloren), wird einmal je Fenster neu eingereiht (atomarer Claim); 0 = nie. Gilt für alle Wege über ingest_document (Ordner, E-Mail, Scanner, Fax)
 FOLDER_INGEST_DEFAULT_TIER=0          # Circle-Tier beim Anlegen (0=self … 4=public)
 FOLDER_INGEST_TO_PAPERLESS=true       # zusätzlich in Paperless ablegen
 FOLDER_INGEST_NOTIFY_ON_FILED=true    # Bestätigungs-Notification nach Ablage

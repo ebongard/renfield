@@ -32,6 +32,23 @@ polling frontend drives it to `completed`. Backend memory limit dropped
 12 GiB → 8 GiB (would be 5 GiB if not for chat_upload, which still runs
 Docling inline — follow-up).
 
+**Conversion bound (#1828, 2026-12-20).** The worker is a single consumer, and
+a Docling conversion used to be an unbounded `await` on an executor thread: one
+pathological PDF held it for good while the heartbeat stayed green. Every
+conversion (standard, forced full-page OCR, the re-OCR retry — each on its own)
+now ends within `RAG_CONVERSION_TIMEOUT_S` (default 5400 s: 12.9 s/page measured
+for the slowest pipeline at the pod's 2 CPUs, ×200 pages, ×2 margin), and the
+document fails with `error_message=conversion_timeout`. The processor RETURNS
+that failure; it never raises a `TimeoutError` to the worker, whose
+`_TRANSIENT_EXC` would re-deliver the document forever. How the conversion
+ends (`services/docling_conversion.py`): by default the thread is abandoned and
+keeps running until Docling returns — the next document converts next to it,
+and `asyncio.run` at worker exit joins it. With
+`RAG_CONVERSION_SUBPROCESS_ENABLED=true` (dark) a spawned child per processor
+holds the converters and is killed on a timeout (measured: 5.4 s spawn + model
+load once and after each kill, 0.01 s IPC per call, ~0.6 GB for the second
+interpreter; an OOM-killed child fails one document instead of the worker).
+
 Merged PRs:
 
 - **PR A** (infra) — `4cb5800`: NFS-CSI, shared PVCs, DocumentTaskQueue
@@ -53,18 +70,18 @@ Merged PRs:
 - **#396** (race fix) — `fbc9b63`: unique `(file_hash, knowledge_base_id)`
   constraint + route IntegrityError handler → 409 not 500.
 
-Still open:
-
-- `chat_upload.py` **sync `/index` endpoint** — user-triggered path
-  still calls `ingest_document` inline. Migrating this to 202+poll
-  would break the current client contract (response has no
-  `document_id` / `chunk_count` at 202 time). Not worth it until the
-  chat UI needs the change for other reasons. The background
-  auto-index path (the hot one) is on the worker.
+Closed (#1829, 2026-12-20): the manual `chat_upload.py` `/index` endpoint
+no longer calls `ingest_document` inline. It shares the seam
+`_file_upload_into_kb` with the auto-index path
+(`create_document_record_safe` + enqueue), returns `status: "queued"` (or
+`"duplicate"` for a file the KB already holds, `"requeued"` when that copy
+had failed and is retried) without `chunk_count`, and a
+background task pushes `document_ready` / `document_error` over the chat
+WebSocket. Worker without heartbeat → 503.
 
 *As of 2026-12-08:* the backend memory limit in `k8s/backend.yaml` is
-**6 GiB** (it leaves room for one concurrent sync `/index`, which is still
-inline); the document worker runs with a 2 GiB request / 10 GiB limit
+**6 GiB** (sized while the sync `/index` still ran inline — no API path
+runs Docling since #1829); the document worker runs with a 2 GiB request / 10 GiB limit
 (`k8s/document-worker.yaml`). The frontend page is now
 `src/frontend/src/pages/KnowledgePage.tsx`. The same Redis-Streams worker
 pattern is also used by `workers/pdf_split_worker.py` and

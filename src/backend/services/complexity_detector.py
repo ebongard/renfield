@@ -105,7 +105,9 @@ class ComplexityDetector:
         return False
 
     @classmethod
-    async def needs_agent_with_feedback(cls, message: str) -> bool:
+    async def needs_agent_with_feedback(
+        cls, message: str, user_id: int | None = None,
+    ) -> bool:
         """
         Check corrections first, then fall back to regex.
 
@@ -118,7 +120,7 @@ class ComplexityDetector:
             from services.intent_feedback_service import IntentFeedbackService
             async with AsyncSessionLocal() as db:
                 service = IntentFeedbackService(db)
-                override = await service.check_complexity_override(message)
+                override = await service.check_complexity_override(message, user_id=user_id)
                 if override is not None:
                     logger.info(
                         f"📝 Complexity override from feedback: "

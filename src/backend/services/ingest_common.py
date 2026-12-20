@@ -139,9 +139,31 @@ async def verify_ingest_token(db: AsyncSession, key: str, presented: str) -> boo
     return secrets.compare_digest(stored, presented)
 
 
+class UnknownOwnerError(LookupError):
+    """A configured ingest owner names no user (#1832).
+
+    Raised instead of returning None, because None means "ownerless" to every
+    ingest path, and the atom owner of an ownerless document falls back to the
+    smallest ``users.id`` (``AtomOwnerResolverMixin``). A typo in a mailbox or
+    credential owner must therefore refuse the delivery (``unknown_owner``),
+    never file the document under the admin."""
+
+    def __init__(self, target: str):
+        super().__init__(f"configured ingest owner {target!r} is no user")
+        self.target = target
+
+
+# The 4-state ``detail`` of a delivery refused for an unknown owner (#1832).
+UNKNOWN_OWNER = "unknown_owner"
+
+
 async def resolve_user_id(db: AsyncSession, target: str) -> int | None:
     """Resolve a username or numeric-id string to a user id; ``""`` → None
-    (ownerless). Used by both ingest bridges for the configured owner."""
+    (deliberately ownerless). Used by the ingest bridges for the configured
+    owner.
+
+    Fail closed (#1832): a non-empty ``target`` that matches no user raises
+    :class:`UnknownOwnerError` — it never degrades to ownerless."""
     target = (target or "").strip()
     if not target:
         return None
@@ -153,6 +175,6 @@ async def resolve_user_id(db: AsyncSession, target: str) -> int | None:
             await db.execute(select(User).where(User.id == int(target)))
         ).scalar_one_or_none()
     if user is None:
-        logger.warning(f"ingest: target user {target!r} not found; using ownerless")
-        return None
+        logger.error(f"ingest: configured owner {target!r} is no user; refusing (fail closed)")
+        raise UnknownOwnerError(target)
     return user.id

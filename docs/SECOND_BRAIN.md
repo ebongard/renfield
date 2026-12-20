@@ -271,6 +271,11 @@ history, the tooling and the frontend wiring.
   Deliberately not folded: `_am` (`faellig_am` is a deadline; document-date `_am` forms are explicit entries);
   `zahlungsdatum`/`payment_date` and bare `stichtag` stay unlisted (the import-relative limit cannot tell an old
   document's due/debit date from a real date).
+- What counts as a date (`parse_full_date`): ISO, numeric D.M.YYYY, or a day with a German/English month name, full
+  or abbreviated ("15. Dezember 2026", "15-Dez-2026", "December 15, 2026"; #1837 — before, such explicit facts were
+  skipped and the document stayed undated). A numeric date in the same string wins, so every string the old parser
+  read keeps its result. A month without a day ("Dezember 2026") is no date: it falls through, never to the 1st.
+  Month-name dates in titles meet the same 7-day limit, so a due date written that way is still rejected.
 
 ### Document-date backfill tooling
 

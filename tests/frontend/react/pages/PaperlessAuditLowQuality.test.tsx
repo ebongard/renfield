@@ -4,14 +4,18 @@
  * "Ignore" action fires the mutation with the right body. German default.
  *
  * apiClient is mocked directly (mirrors ObligationsPage.test.tsx) — GETs branch
- * by URL: /status → not-running, /results → the low-quality page.
+ * by URL: /status → not-running, /low-quality-documents → the low-quality page.
+ *
+ * The list is keyed by the Renfield documents.id (#1834): a row Paperless never
+ * got (no paperless_doc_id) links to the Renfield document view, offers no
+ * Re-OCR (that goes through Paperless) and is ignored by document id.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor, fireEvent } from '@testing-library/react';
 import PaperlessAuditPage from '../../../../src/frontend/src/pages/PaperlessAuditPage';
 import { renderWithRouter, createMockResponse } from '../test-utils';
 import apiClient from '../../../../src/frontend/src/utils/axios';
-import type { AuditResult } from '../../../../src/frontend/src/api/resources/paperlessAudit';
+import type { LowQualityDocument } from '../../../../src/frontend/src/api/resources/paperlessAudit';
 
 vi.mock('../../../../src/frontend/src/utils/axios', () => ({
   default: {
@@ -25,26 +29,42 @@ vi.mock('../../../../src/frontend/src/utils/axios', () => ({
 const mockedGet = vi.mocked(apiClient.get);
 const mockedPost = vi.mocked(apiClient.post);
 
-function lowQualityRow(overrides: Partial<AuditResult> = {}): AuditResult {
+/** An audit-backed row of a document filed in Paperless. */
+function lowQualityRow(overrides: Partial<LowQualityDocument> = {}): LowQualityDocument {
   return {
-    id: 7,
+    document_id: 5,
     paperless_doc_id: 100,
-    current_title: 'Garbled Scan',
+    audit_result_id: 7,
+    title: 'Garbled Scan',
     low_quality_ocr: true,
     chunks_dropped: 4,
     chunks_total: 10,
     quality_ignored: false,
-    renfield_document_id: 5,
+    paperless_url: 'https://paperless.example.org/documents/100/details',
     ...overrides,
   };
 }
 
-function wire(rows: AuditResult[]) {
+/** A row of a document Paperless never got (rejected on OCR quality). */
+function renfieldOnlyRow(overrides: Partial<LowQualityDocument> = {}): LowQualityDocument {
+  return lowQualityRow({
+    document_id: 12,
+    paperless_doc_id: null,
+    audit_result_id: null,
+    title: 'Upload Scan',
+    chunks_dropped: null,
+    chunks_total: null,
+    paperless_url: null,
+    ...overrides,
+  });
+}
+
+function wire(rows: LowQualityDocument[]) {
   mockedGet.mockImplementation((url: string) => {
     if (url.includes('/status')) {
       return Promise.resolve(createMockResponse({ running: false }));
     }
-    if (url.includes('/results')) {
+    if (url.includes('/low-quality-documents')) {
       return Promise.resolve(createMockResponse({ results: rows, total: rows.length }));
     }
     return Promise.resolve(createMockResponse({}));
@@ -110,6 +130,80 @@ describe('PaperlessAuditPage — Low OCR Quality tab', () => {
         '/api/admin/paperless-audit/quality-ignore',
         { result_ids: [7], ignored: false },
       );
+    });
+  });
+
+  it('links a filed row to Paperless with the server-built URL', async () => {
+    wire([lowQualityRow()]);
+    await openLowQualityTab();
+
+    const link = await screen.findByRole('link', { name: 'Garbled Scan' });
+    expect(link).toHaveAttribute('href', 'https://paperless.example.org/documents/100/details');
+    expect(link).toHaveAttribute('target', '_blank');
+  });
+
+  it('drops a Paperless link that is not plain http(s)', async () => {
+    wire([lowQualityRow({ paperless_url: 'javascript:alert(1)' })]);
+    await openLowQualityTab();
+
+    expect(await screen.findByText('Garbled Scan')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Garbled Scan' })).not.toBeInTheDocument();
+  });
+
+  it('re-OCRs an audit-backed row through its audit result id', async () => {
+    wire([lowQualityRow()]);
+    await openLowQualityTab();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Erneut OCR/ }));
+
+    await waitFor(() => {
+      expect(mockedPost).toHaveBeenCalledWith(
+        '/api/admin/paperless-audit/re-ocr',
+        { result_ids: [7] },
+        { timeout: 0 },
+      );
+    });
+  });
+
+  describe('a row Paperless never got', () => {
+    it('is listed and links to the Renfield document view', async () => {
+      wire([renfieldOnlyRow()]);
+      await openLowQualityTab();
+
+      const link = await screen.findByRole('link', { name: 'Upload Scan' });
+      expect(link).toHaveAttribute('href', '/knowledge?doc=12');
+      expect(screen.getByText('Nicht in Paperless')).toBeInTheDocument();
+      expect(screen.getByText(/OCR fehlgeschlagen/)).toBeInTheDocument();
+    });
+
+    it('names an untitled document by its id', async () => {
+      wire([renfieldOnlyRow({ title: null })]);
+      await openLowQualityTab();
+
+      const link = await screen.findByRole('link', { name: 'Dokument 12' });
+      expect(link).toHaveAttribute('href', '/knowledge?doc=12');
+    });
+
+    it('offers no Re-OCR, which only Paperless can do', async () => {
+      wire([renfieldOnlyRow()]);
+      await openLowQualityTab();
+
+      expect(await screen.findByRole('button', { name: /Ignorieren/ })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Erneut OCR/ })).not.toBeInTheDocument();
+    });
+
+    it('is ignored by its document id', async () => {
+      wire([renfieldOnlyRow()]);
+      await openLowQualityTab();
+
+      fireEvent.click(await screen.findByRole('button', { name: /Ignorieren/ }));
+
+      await waitFor(() => {
+        expect(mockedPost).toHaveBeenCalledWith(
+          '/api/admin/paperless-audit/quality-ignore',
+          { document_ids: [12], ignored: true },
+        );
+      });
     });
   });
 });

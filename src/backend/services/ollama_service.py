@@ -586,7 +586,8 @@ WICHTIGE REGELN FÜR ANTWORTEN:
         message: str,
         room_context: dict | None = None,
         conversation_history: list[dict] | None = None,
-        lang: str | None = None
+        lang: str | None = None,
+        user_id: int | None = None,
     ) -> dict:
         """
         Extract the intent and its parameters from a message.
@@ -601,6 +602,8 @@ WICHTIGE REGELN FÜR ANTWORTEN:
             conversation_history: Optional conversation history for resolving
                 pronouns and references like "dort", "es", "das", "dafür"
             lang: Language for prompts (de/en). None = default_lang
+            user_id: The asking user; scopes the correction examples to
+                their own corrections under auth on (none without a user)
 
         Returns:
             Dict with intent, parameters and confidence
@@ -614,7 +617,7 @@ WICHTIGE REGELN FÜR ANTWORTEN:
         # Run entity context + correction lookup in parallel (both are I/O-bound)
         entity_context, correction_examples = await asyncio.gather(
             self._build_entity_context(message, room_context),
-            self._find_correction_examples(message, lang),
+            self._find_correction_examples(message, lang, user_id=user_id),
         )
 
         # Build intent types and examples dynamically
@@ -882,7 +885,8 @@ WICHTIGE REGELN FÜR ANTWORTEN:
         message: str,
         room_context: dict | None = None,
         conversation_history: list[dict] | None = None,
-        lang: str | None = None
+        lang: str | None = None,
+        user_id: int | None = None,
     ) -> list[dict]:
         """
         Extract ranked list of intents from message (highest confidence first).
@@ -895,6 +899,7 @@ WICHTIGE REGELN FÜR ANTWORTEN:
             room_context: Optional room context
             conversation_history: Optional conversation history
             lang: Language (de/en)
+            user_id: The asking user (scopes the correction examples)
 
         Returns:
             List of intent dicts sorted by confidence (descending).
@@ -904,7 +909,8 @@ WICHTIGE REGELN FÜR ANTWORTEN:
             message,
             room_context=room_context,
             conversation_history=conversation_history,
-            lang=lang
+            lang=lang,
+            user_id=user_id,
         )
 
         # Check if extract_intent() already parsed ranked intents
@@ -1023,7 +1029,9 @@ WICHTIGE REGELN FÜR ANTWORTEN:
             )
         return ""
 
-    async def _find_correction_examples(self, message: str, lang: str) -> str:
+    async def _find_correction_examples(
+        self, message: str, lang: str, user_id: int | None = None,
+    ) -> str:
         """
         Load correction examples from semantic feedback (if any exist).
 
@@ -1035,7 +1043,7 @@ WICHTIGE REGELN FÜR ANTWORTEN:
             async with AsyncSessionLocal() as feedback_db:
                 feedback_service = IntentFeedbackService(feedback_db)
                 similar_corrections = await feedback_service.find_similar_corrections(
-                    message, feedback_type="intent"
+                    message, feedback_type="intent", user_id=user_id,
                 )
                 if similar_corrections:
                     result = feedback_service.format_as_few_shot(similar_corrections, lang=lang)

@@ -59,6 +59,7 @@ from services.ingest_common import (
     resolve_user_id,
     verify_ingest_token,
 )
+from services.ingest_requeue import requeue_stale_pending
 from services.rag_service import DuplicateDocumentError, RAGService
 from services.redis_client import get_redis
 from services.task_queue import DocumentTaskQueue
@@ -283,8 +284,15 @@ async def ingest_document(
     if decision is _Decision.RETRY:
         # The worker still owns this row (pending/processing). Don't
         # double-enqueue; the MCP leaves the file in the inbox and re-pushes.
+        # Exception (#1836): a stale `pending` row whose enqueue was lost is
+        # re-enqueued once per window under an atomic claim (ingest_requeue).
+        requeued = await requeue_stale_pending(
+            existing, get_redis=get_redis, user_id=owner_user_id, force_ocr=force_ocr
+        )
         return IngestResult(
-            IngestStatus.RETRY, document_id=existing.id, detail="in_progress"
+            IngestStatus.RETRY,
+            document_id=existing.id,
+            detail="requeued" if requeued else "in_progress",
         )
 
     # decision is CREATE or REINGEST: run the full pipeline.
@@ -395,7 +403,10 @@ def _cleanup(file_path: str) -> None:
         if os.path.exists(file_path):
             os.remove(file_path)
     except OSError as exc:
-        logger.warning(f"folder-ingest: failed to clean up {file_path}: {exc}")
+        logger.warning(
+            f"folder-ingest: failed to clean up {logged_content(os.path.basename(file_path))}: "
+            f"{type(exc).__name__} {error_text_without_content(exc)}"
+        )
 
 
 # ---------------------------------------------------------------------------

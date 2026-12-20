@@ -15,10 +15,13 @@ import aiofiles
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from loguru import logger
 from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.database import (
     CHAT_PAPERLESS_INTENT_REQUESTED,
+    DOC_STATUS_FAILED,
+    DOC_STATUS_PENDING,
     UPLOAD_STATUS_COMPLETED,
     UPLOAD_STATUS_FAILED,
     UPLOAD_STATUS_PROCESSING,
@@ -38,6 +41,9 @@ from utils.config import settings
 from utils.log_safety import error_text_without_content, logged_content
 
 from .chat_upload_schemas import (
+    INDEX_STATUS_DUPLICATE,
+    INDEX_STATUS_QUEUED,
+    INDEX_STATUS_REQUEUED,
     ChatUploadResponse,
     CleanupResponse,
     EmailForwardRequest,
@@ -53,6 +59,11 @@ from .chat_upload_schemas import (
 from .knowledge import check_kb_access
 
 router = APIRouter()
+
+# Shown on the attachment chip when no text could be extracted (a crash, or
+# a file without any text). Fixed text, no exception detail: that can quote
+# the document's content.
+EXTRACTION_FAILED_MESSAGE = "No text could be extracted"
 
 _document_processor: DocumentProcessor | None = None
 
@@ -191,8 +202,19 @@ async def _extract_and_finalize(
         extracted_text = await _get_processor().extract_text_only(file_path)
     except Exception as e:
         logger.error(f"Chat upload {upload_id}: text extraction failed: {error_text_without_content(e)}")
+        extracted_text = None
+    # No usable text — None, "" or whitespace only — is FAILED with a fixed
+    # message the user sees on the chip, never COMPLETED with nothing behind
+    # it (#1830), and never the exception text (it can quote the document).
+    # ``extract_text_only`` returns None both for a crash and for an image or
+    # scan without any text, so the call site cannot tell them apart; that is
+    # why FAILED here means "no text", not "file unusable": the file is
+    # stored, and the forwarding actions (Paperless, e-mail, KB) stay
+    # available on such an upload (AttachmentQuickActions).
+    if extracted_text is None or not extracted_text.strip():
+        extracted_text = None
         status = UPLOAD_STATUS_FAILED
-        error_message = str(e)
+        error_message = EXTRACTION_FAILED_MESSAGE
 
     try:
         async with AsyncSessionLocal() as db:
@@ -360,9 +382,16 @@ async def index_chat_upload(
     upload_id: int,
     request: IndexRequest,
     db: AsyncSession = Depends(get_db),
+    background_tasks: BackgroundTasks = BackgroundTasks(),
     user=Depends(get_optional_user),
 ):
     """Index a chat upload into a RAG knowledge base.
+
+    Queues the upload for the document worker and returns at once with
+    ``status="queued"``; the outcome reaches the chat as a ``document_ready``
+    / ``document_error`` push. A file the KB already holds is linked, not
+    filed twice: ``status="duplicate"``; one the worker left failed is
+    retried: ``status="requeued"``.
 
     Under auth this is a WRITE twice over, and both halves are checked:
 
@@ -408,27 +437,48 @@ async def index_chat_upload(
             status_code=403, detail="No write access to this knowledge base",
         )
 
-    # Ingest via RAGService
-    from services.rag_service import RAGService
-    rag = RAGService(db)
-    doc = await rag.ingest_document(
-        file_path=upload.file_path,
-        knowledge_base_id=request.knowledge_base_id,
-        filename=upload.filename,
-        file_hash=upload.file_hash,
+    # The same seam as the auto-index path: a pending Document row and a job
+    # for the document worker — never Docling in the API pod (#1829). Owner
+    # and tier come from the KB server-side; the actor is the caller.
+    upload_filename = upload.filename
+    upload_session_id = upload.session_id
+    try:
+        doc_id, chunk_count, outcome = await _file_upload_into_kb(
+            db,
+            upload_id=upload.id,
+            kb_id=kb.id,
+            file_path=upload.file_path,
+            filename=upload_filename,
+            file_hash=upload.file_hash,
+            actor_user_id=user.id if user else None,
+        )
+    except _WorkerUnavailable:
+        raise HTTPException(status_code=503, detail="Document worker unavailable")
+    except IntegrityError:
+        # Not the hash race (that one is a clean duplicate): an FK / NOT NULL
+        # failure. Opaque — never the failed statement in the response body.
+        raise HTTPException(status_code=500, detail="Database integrity error")
+
+    # Follow the worker in the background and push document_ready /
+    # document_error to the chat, as for an auto-indexed attachment.
+    background_tasks.add_task(
+        _track_kb_index, upload_id, doc_id, request.knowledge_base_id,
+        upload_filename, upload_session_id,
     )
 
-    # Update ChatUpload
-    upload.document_id = doc.id
-    upload.knowledge_base_id = request.knowledge_base_id
-    await db.commit()
-
+    messages = {
+        INDEX_STATUS_QUEUED: "Queued for indexing",
+        INDEX_STATUS_REQUEUED: "Queued again after a failed attempt",
+        INDEX_STATUS_DUPLICATE: "Already in this knowledge base",
+    }
     return IndexResponse(
         success=True,
-        document_id=doc.id,
+        status=outcome,
+        document_id=doc_id,
         knowledge_base_id=request.knowledge_base_id,
-        chunk_count=doc.chunk_count,
-        message="Indexed successfully",
+        # Only a linked existing document has chunks to report yet.
+        chunk_count=chunk_count if outcome == INDEX_STATUS_DUPLICATE else None,
+        message=messages[outcome],
     )
 
 
@@ -913,6 +963,234 @@ async def _get_or_create_default_kb(
     )
 
 
+class _WorkerUnavailable(RuntimeError):
+    """The document worker sends no heartbeat — nothing would consume the
+    queue, so nothing is filed (no Document row, no link)."""
+
+
+async def _file_upload_into_kb(
+    db: AsyncSession,
+    *,
+    upload_id: int,
+    kb_id: int,
+    file_path: str,
+    filename: str,
+    file_hash: str | None,
+    actor_user_id: int | None,
+) -> tuple[int, int | None, str]:
+    """File a chat upload into KB ``kb_id`` through the document worker — the
+    ONE seam both the auto-index task and the manual ``/index`` route use.
+
+    No Docling in the API pod: the Document row is created ``pending``
+    (``create_document_record_safe``, owner + tier derived server-side from
+    the KB exactly as for every other KB document), the chat upload is linked
+    to it, and the worker gets the job (PDF split, OCR, filing intent). A file
+    already in the KB is reused, never a second INSERT and never a 500 — the
+    pre-check catches the common re-upload, ``DuplicateDocumentError`` the
+    concurrent one.
+
+    ``actor_user_id`` is the ACTOR the worker hands to the ingest hooks. The
+    manual route passes the authenticated caller, as ``/api/knowledge/upload``
+    does; the auto-index path keeps ``None`` (the hooks fall back to the atom
+    owner, which is the uploader there — ``docs/design/chat-upload-pdf-split.md``).
+    Never from a request field.
+
+    A reused document that the worker left ``failed`` is retried: it is
+    re-pointed at this upload's file, reset to ``pending`` and enqueued again
+    (``INDEX_STATUS_REQUEUED``). Without that, the same file could never be
+    filed into this KB again — every attempt would link to the failed row and
+    end as ``document_error``. A reused pending / processing / completed
+    document is only linked (``INDEX_STATUS_DUPLICATE``).
+
+    Returns ``(document_id, chunk_count, outcome)`` with ``outcome`` one of
+    ``INDEX_STATUS_QUEUED`` (new row, enqueued), ``INDEX_STATUS_REQUEUED``
+    (failed row, enqueued again) or ``INDEX_STATUS_DUPLICATE`` (linked only).
+    """
+    from api.routes.knowledge import _worker_is_alive
+    from models.database import Document as _Doc
+    from services.rag_service import DuplicateDocumentError, RAGService
+    from services.redis_client import get_redis
+    from services.task_queue import DocumentTaskQueue
+    if not await _worker_is_alive():
+        raise _WorkerUnavailable("Document worker is unavailable")
+
+    doc = (await db.execute(
+        select(_Doc)
+        .where(_Doc.file_hash == file_hash)
+        .where(_Doc.knowledge_base_id == kb_id)
+    )).scalar_one_or_none()
+    created = False
+    if doc is None:
+        try:
+            doc = await RAGService(db).create_document_record_safe(
+                file_path=file_path,
+                knowledge_base_id=kb_id,
+                filename=filename,
+                file_hash=file_hash,
+            )
+            created = True
+        except DuplicateDocumentError as dup:
+            # A concurrent filing of the same file won the INSERT race.
+            if dup.winner is None:
+                raise
+            doc = dup.winner
+    doc_id, chunk_count = doc.id, doc.chunk_count
+
+    if created:
+        outcome = INDEX_STATUS_QUEUED
+    elif doc.status == DOC_STATUS_FAILED:
+        # Retry through the same seam: fresh file, clean state, a new job.
+        doc.file_path = file_path
+        doc.status = DOC_STATUS_PENDING
+        doc.error_message = None
+        await db.commit()
+        outcome = INDEX_STATUS_REQUEUED
+        logger.info(
+            f"Chat upload {upload_id} matches FAILED doc {doc_id} in KB {kb_id} — re-enqueuing"
+        )
+    else:
+        outcome = INDEX_STATUS_DUPLICATE
+        logger.info(
+            f"Chat upload {upload_id} matches existing doc {doc_id} "
+            f"in KB {kb_id} (hash={(file_hash or '')[:12]}…) — reusing"
+        )
+
+    # Link the upload up-front so the UI can show "processing" without waiting
+    # for the worker. Re-selected: a duplicate rollback expired loaded rows.
+    upload_row = (await db.execute(
+        select(ChatUpload).where(ChatUpload.id == upload_id)
+    )).scalar_one_or_none()
+    if upload_row:
+        upload_row.document_id = doc_id
+        upload_row.knowledge_base_id = kb_id
+        # A filing requested before the document existed lands on it now,
+        # before the worker sees it (chat_paperless_split).
+        if upload_row.paperless_intent == CHAT_PAPERLESS_INTENT_REQUESTED:
+            await settle_intent(db, upload_row)
+        await db.commit()
+
+    # A new or a retried row is enqueued. Any other reused document already
+    # has a worker task in flight or a usable result; re-enqueuing it would
+    # burn worker cycles for no gain.
+    if outcome != INDEX_STATUS_DUPLICATE:
+        queue = DocumentTaskQueue(redis_client=get_redis())
+        await queue.enqueue({
+            "document_id": doc_id,
+            "force_ocr": False,
+            "user_id": actor_user_id,
+        })
+        logger.info(f"Chat upload {upload_id} enqueued as doc {doc_id} → KB {kb_id}")
+    return doc_id, chunk_count, outcome
+
+
+async def _notify_index_error(
+    upload_id: int, filename: str, session_id: str | None, exc: Exception,
+) -> None:
+    from api.websocket.shared import notify_session
+
+    logger.error(f"KB index failed for upload {upload_id}: {error_text_without_content(exc)}")
+    if session_id:
+        await notify_session(session_id, {
+            "type": "document_error",
+            "upload_id": upload_id,
+            "filename": filename,
+            # A catch-all: a database error must not reach the browser
+            # with its statement and parameters.
+            "error": error_text_without_content(exc),
+        })
+
+
+async def _await_worker_result(
+    upload_id: int,
+    doc_id: int,
+    kb_id: int,
+    filename: str,
+    session_id: str | None,
+) -> None:
+    """Poll the document row until the worker reaches a terminal state and
+    push ``document_ready`` / ``document_error`` to the chat session. Raises
+    on a worker failure or the poll cap; the callers turn that into the
+    ``document_error`` push."""
+    import asyncio
+
+    from api.websocket.shared import notify_session
+    from models.database import Document as _Doc
+
+    _POLL_INTERVAL_S = 2
+    _POLL_TIMEOUT_S = 30 * 60  # 30 minutes — matches frontend cap
+
+    # Check first, sleep after, so a worker that finishes in <2s notifies the
+    # UI immediately instead of being punished by an unnecessary full interval.
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + _POLL_TIMEOUT_S
+    while loop.time() < deadline:
+        async with AsyncSessionLocal() as db:
+            doc_row = (await db.execute(
+                select(ChatUpload.document_id, ChatUpload.knowledge_base_id)
+                .where(ChatUpload.id == upload_id)
+            )).first()
+            # Defensive: if the upload was deleted mid-flight, bail
+            # silently — the worker will still process the doc row
+            # and the user will see it in the knowledge list.
+            if not doc_row:
+                return
+            d = (await db.execute(
+                select(_Doc).where(_Doc.id == doc_id)
+            )).scalar_one_or_none()
+        if d is None:
+            return
+        if d.status in ("completed", "split_archived"):
+            # A batch PDF cut into its letters is just as ready: the
+            # parts carry the chunks, the archived original none.
+            if session_id:
+                await notify_session(session_id, {
+                    "type": "document_ready",
+                    "upload_id": upload_id,
+                    "filename": filename,
+                    "document_id": doc_id,
+                    "knowledge_base_id": kb_id,
+                    "chunk_count": d.chunk_count or 0,
+                })
+            logger.info(f"Indexed chat upload {upload_id} → doc {doc_id} ({d.chunk_count} chunks)")
+            return
+        if d.status == "failed":
+            raise RuntimeError(d.error_message or "Document processing failed in worker")
+        if d.status == "split_review":
+            # Terminal for this poll: the owner got the review notice;
+            # waiting here would end as a false document_error.
+            logger.info(f"Chat upload {upload_id} → doc {doc_id} awaits a split review")
+            return
+        # Non-terminal — wait and loop.
+        await asyncio.sleep(_POLL_INTERVAL_S)
+
+    # Poll cap without a terminal state — worker is stuck or slow.
+    raise TimeoutError(f"Worker did not finish within {_POLL_TIMEOUT_S} s")
+
+
+async def _track_kb_index(
+    upload_id: int,
+    doc_id: int,
+    kb_id: int,
+    filename: str,
+    session_id: str | None,
+) -> None:
+    """Background task of the manual ``/index`` route: announce the
+    processing, then follow the worker to its outcome — the same pushes the
+    auto-index path sends, so the attachment chip behaves the same."""
+    from api.websocket.shared import notify_session
+
+    try:
+        if session_id:
+            await notify_session(session_id, {
+                "type": "document_processing",
+                "upload_id": upload_id,
+                "filename": filename,
+            })
+        await _await_worker_result(upload_id, doc_id, kb_id, filename, session_id)
+    except Exception as e:
+        await _notify_index_error(upload_id, filename, session_id, e)
+
+
 async def _auto_index_to_kb(
     upload_id: int,
     file_path: str,
@@ -926,28 +1204,16 @@ async def _auto_index_to_kb(
 
     This used to call ``rag.ingest_document`` inline in the backend pod,
     which meant Docling+EasyOCR ran in the API serving path for every
-    chat attachment — the reason backend memory was stuck at 8 GiB after
-    the main upload path moved to the worker. Now we:
-
-      1. Create the Document row (``status=pending``) in the backend so
-         the upload row can be linked immediately.
-      2. Enqueue on the Redis Stream the worker already consumes.
-      3. Poll the row's status with a 2 s tick, 30 min hard cap.
-      4. Fire the same ``notify_session`` messages at the same moments
-         the old inline call did — chat UI contract unchanged.
+    chat attachment. Now the shared seam ``_file_upload_into_kb`` creates the
+    pending Document row and enqueues it; this task then follows the worker
+    to its outcome and fires the same ``notify_session`` messages the old
+    inline call did — chat UI contract unchanged.
 
     Lives in the background-task executor, so the HTTP response for the
     original upload request has already returned. Polling here doesn't
     block anyone.
     """
-    import asyncio
-
     from api.websocket.shared import notify_session
-    from services.redis_client import get_redis
-    from services.task_queue import DocumentTaskQueue
-
-    _POLL_INTERVAL_S = 2
-    _POLL_TIMEOUT_S = 30 * 60  # 30 minutes — matches frontend cap
 
     if session_id:
         await notify_session(session_id, {
@@ -957,153 +1223,18 @@ async def _auto_index_to_kb(
         })
 
     try:
-        # Heartbeat-gate the enqueue. If the worker is down we surface
-        # an error right away rather than sit in the poll loop for
-        # 30 minutes and finally time out. Same check the main upload
-        # endpoint uses.
-        from api.routes.knowledge import _worker_is_alive
-        if not await _worker_is_alive():
-            raise RuntimeError("Document worker is unavailable")
-
-        # Step 1 — Document row + enqueue, within a short-lived session.
         async with AsyncSessionLocal() as db:
             kb = await _get_or_create_default_kb(db, user_id)
             kb_id = kb.id
-
-            # Re-upload of the same file into the same KB: the unique
-            # constraint `uq_documents_file_hash_kb` fires on a second
-            # INSERT and the auto-index path raises IntegrityError,
-            # surfacing to the user as "Auto-index failed". Pre-check
-            # for an existing doc with this hash and reuse it instead
-            # — link the chat upload to the existing doc and let the
-            # poll loop pick up its current state (likely already
-            # `completed`, in which case the user gets an immediate
-            # "document_ready" notification).
-            from models.database import Document as _Doc
-            existing = (await db.execute(
-                select(_Doc)
-                .where(_Doc.file_hash == file_hash)
-                .where(_Doc.knowledge_base_id == kb_id)
-            )).scalar_one_or_none()
-
-            if existing is not None:
-                doc_id = existing.id
-                upload_row = (await db.execute(
-                    select(ChatUpload).where(ChatUpload.id == upload_id)
-                )).scalar_one_or_none()
-                if upload_row:
-                    upload_row.document_id = doc_id
-                    upload_row.knowledge_base_id = kb_id
-                    # A filing requested before the document existed lands on
-                    # it now, before the worker sees it (chat_paperless_split).
-                    if upload_row.paperless_intent == CHAT_PAPERLESS_INTENT_REQUESTED:
-                        await settle_intent(db, upload_row)
-                    await db.commit()
-                logger.info(
-                    f"Chat upload {upload_id} matches existing doc {doc_id} "
-                    f"in KB {kb_id} (hash={file_hash[:12]}…) — reusing"
-                )
-                # Skip enqueue; fall through to the poll loop which
-                # will detect status=completed on the next iteration
-                # and notify the session.
-                doc = existing
-            else:
-                from services.rag_service import RAGService
-                rag = RAGService(db)
-                doc = await rag.create_document_record(
-                    file_path=file_path,
-                    knowledge_base_id=kb_id,
-                    filename=filename,
-                    file_hash=file_hash,
-                )
-                doc_id = doc.id
-
-                # Link the chat upload to the pending doc up-front so
-                # the UI can show "processing" without waiting for the
-                # worker.
-                upload_row = (await db.execute(
-                    select(ChatUpload).where(ChatUpload.id == upload_id)
-                )).scalar_one_or_none()
-                if upload_row:
-                    upload_row.document_id = doc_id
-                    upload_row.knowledge_base_id = kb_id
-                    # A filing requested before the document existed lands on
-                    # it now, before the worker sees it (chat_paperless_split).
-                    if upload_row.paperless_intent == CHAT_PAPERLESS_INTENT_REQUESTED:
-                        await settle_intent(db, upload_row)
-                    await db.commit()
-
-        # Only enqueue when we created a NEW document row. Re-uploads
-        # that hit the existing-doc branch above already have a worker
-        # task in some terminal state (or in flight) — the poll loop
-        # picks up `completed`/`failed` directly. Re-enqueuing a
-        # completed doc would burn worker cycles for no gain.
-        if existing is None:
-            queue = DocumentTaskQueue(redis_client=get_redis())
-            await queue.enqueue({
-                "document_id": doc_id,
-                "force_ocr": False,
-                "user_id": None,
-            })
-            logger.info(f"Chat upload {upload_id} enqueued as doc {doc_id} → KB {kb_id}")
-
-        # Step 2 — poll for terminal state. Check first, sleep after,
-        # so a worker that finishes in <2s notifies the UI immediately
-        # instead of being punished by an unnecessary full interval.
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + _POLL_TIMEOUT_S
-        while loop.time() < deadline:
-            async with AsyncSessionLocal() as db:
-                doc_row = (await db.execute(
-                    select(ChatUpload.document_id, ChatUpload.knowledge_base_id)
-                    .where(ChatUpload.id == upload_id)
-                )).first()
-                # Defensive: if the upload was deleted mid-flight, bail
-                # silently — the worker will still process the doc row
-                # and the user will see it in the knowledge list.
-                if not doc_row:
-                    return
-                from models.database import Document as _Doc
-                d = (await db.execute(
-                    select(_Doc).where(_Doc.id == doc_id)
-                )).scalar_one_or_none()
-            if d is None:
-                return
-            if d.status in ("completed", "split_archived"):
-                # A batch PDF cut into its letters is just as ready: the
-                # parts carry the chunks, the archived original none.
-                if session_id:
-                    await notify_session(session_id, {
-                        "type": "document_ready",
-                        "upload_id": upload_id,
-                        "filename": filename,
-                        "document_id": doc_id,
-                        "knowledge_base_id": kb_id,
-                        "chunk_count": d.chunk_count or 0,
-                    })
-                logger.info(f"Auto-indexed chat upload {upload_id} → doc {doc_id} ({d.chunk_count} chunks)")
-                return
-            if d.status == "failed":
-                raise RuntimeError(d.error_message or "Document processing failed in worker")
-            if d.status == "split_review":
-                # Terminal for this poll: the owner got the review notice;
-                # waiting here would end as a false document_error.
-                logger.info(f"Chat upload {upload_id} → doc {doc_id} awaits a split review")
-                return
-            # Non-terminal — wait and loop.
-            await asyncio.sleep(_POLL_INTERVAL_S)
-
-        # Poll cap without a terminal state — worker is stuck or slow.
-        raise TimeoutError(f"Worker did not finish within {_POLL_TIMEOUT_S} s")
-
+            doc_id, _chunks, _outcome = await _file_upload_into_kb(
+                db,
+                upload_id=upload_id,
+                kb_id=kb_id,
+                file_path=file_path,
+                filename=filename,
+                file_hash=file_hash,
+                actor_user_id=None,
+            )
+        await _await_worker_result(upload_id, doc_id, kb_id, filename, session_id)
     except Exception as e:
-        logger.error(f"Auto-index failed for upload {upload_id}: {error_text_without_content(e)}")
-        if session_id:
-            await notify_session(session_id, {
-                "type": "document_error",
-                "upload_id": upload_id,
-                "filename": filename,
-                # A catch-all: a database error must not reach the browser
-                # with its statement and parameters.
-                "error": error_text_without_content(e),
-            })
+        await _notify_index_error(upload_id, filename, session_id, e)

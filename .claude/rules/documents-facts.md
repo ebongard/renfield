@@ -29,10 +29,10 @@ Long form + history: `docs/SECOND_BRAIN.md`; access model: `circles.md` / `docs/
   `display_name = generated_title → title → filename`.
 - `derive_document_date`: explicit document-date kind (`rechnungsdatum` first; trusted even ahead of the import) →
   event/period kind → the title's date; the last two only up to `created_at + FUTURE_TOLERANCE_DAYS` (7). A rejected
-  candidate falls through to the next source, NEVER to a clamped date.
+  candidate falls through to the next source, NEVER to a clamped date. `parse_full_date`: ISO → D.M.YYYY → day with a
+  de/en month name ("15. Dez. 2026"); numeric wins within a string; a month without a day ("Dezember 2026") is NO date.
 - NEVER count obligations or unlisted kinds (`faelligkeit*`, `gueltigkeit`, `zahlungsdatum`, bare `stichtag`, `_am`).
-- Kinds match through ONE canonical key, `_canonical_kind` (same on extracted kind and list entry): no blanket
-  "contains datum" rule; a 4-digit year tail stays a different fact.
+- Kinds match via ONE key, `_canonical_kind` (kind and list entry alike): no "contains datum"; 4-digit year tail = other fact.
 
 ## Per-fact tier override (`document_facts.tier_overridden`)
 - Sticky in BOTH directions: the kb_document cascade re-tiers only `WHERE NOT tier_overridden`; cleared only by

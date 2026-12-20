@@ -299,12 +299,13 @@ class TestExtractAndFinalize:
         assert auto.await_args.kwargs["user_id"] == 7
 
     async def test_finalize_failure_marks_failed_and_skips_autoindex(self, db_session, monkeypatch):
-        """Defensive path: if extract_text_only ever RAISES, the row is marked
-        failed, the push carries the error, and auto-index is skipped."""
+        """If extract_text_only RAISES, the row is marked failed, the push
+        carries a fixed error (never the exception text, which can quote the
+        document), and auto-index is skipped."""
         cu, notify, auto = self._wire(monkeypatch, db_session, auto_index=True)
         upload, fpath = await self._seed(db_session, file_hash="bad")
         proc = AsyncMock()
-        proc.extract_text_only = AsyncMock(side_effect=RuntimeError("Docling crash"))
+        proc.extract_text_only = AsyncMock(side_effect=RuntimeError("Docling crash zz-content-zz"))
         monkeypatch.setattr(cu, "_get_processor", lambda: proc)
 
         await cu._extract_and_finalize(
@@ -313,20 +314,21 @@ class TestExtractAndFinalize:
         )
         await db_session.refresh(upload)
         assert upload.status == "failed"
-        assert upload.error_message and "Docling" in upload.error_message
+        assert upload.error_message == cu.EXTRACTION_FAILED_MESSAGE
+        assert upload.extracted_text is None
 
         _sess_arg, payload = notify.await_args.args
         assert payload["status"] == "failed"
         assert payload["text_preview"] is None
-        assert "Docling" in (payload["error"] or "")
+        assert payload["error"] == cu.EXTRACTION_FAILED_MESSAGE
+        assert "zz-content-zz" not in payload["error"]
         auto.assert_not_awaited()  # no auto-index on failure
 
-    async def test_finalize_none_extraction_stays_completed_empty(self, db_session, monkeypatch):
-        """Reality check (extract_text_only returns None on error, it does NOT
-        raise): a None result is persisted as completed-with-null-text — the
-        current behavior — and the push reflects that. Documents the known
-        limitation that a silent OCR failure looks like an empty doc."""
-        cu, notify, _auto = self._wire(monkeypatch, db_session, auto_index=True)
+    async def test_finalize_none_extraction_marks_failed(self, db_session, monkeypatch):
+        """#1830: extract_text_only reports most failures as None, not as an
+        exception. A None result is a FAILED upload with a visible error —
+        never COMPLETED without text — and nothing is auto-indexed."""
+        cu, notify, auto = self._wire(monkeypatch, db_session, auto_index=True)
         upload, fpath = await self._seed(db_session, file_hash="none")
         proc = AsyncMock()
         proc.extract_text_only = AsyncMock(return_value=None)
@@ -337,9 +339,38 @@ class TestExtractAndFinalize:
             session_id="bg-session", safe_name=upload.filename, file_hash="none",
         )
         await db_session.refresh(upload)
-        assert upload.status == "completed"
+        assert upload.status == "failed"
+        assert upload.error_message == "No text could be extracted"
         assert upload.extracted_text is None
-        assert notify.await_args.args[1]["text_preview"] is None
+        payload = notify.await_args.args[1]
+        assert payload["status"] == "failed"
+        assert payload["error"] == "No text could be extracted"
+        assert payload["text_preview"] is None
+        auto.assert_not_awaited()
+
+    @pytest.mark.parametrize("blank", ["", "  \n"])
+    async def test_finalize_blank_extraction_marks_failed(self, db_session, monkeypatch, blank):
+        """No usable text is no text: an empty or whitespace-only result ends
+        like None — FAILED with the fixed message, no stored text, no
+        auto-index — never COMPLETED with nothing behind it."""
+        cu, notify, auto = self._wire(monkeypatch, db_session, auto_index=True)
+        upload, fpath = await self._seed(db_session, file_hash=f"blank-{len(blank)}")
+        proc = AsyncMock()
+        proc.extract_text_only = AsyncMock(return_value=blank)
+        monkeypatch.setattr(cu, "_get_processor", lambda: proc)
+
+        await cu._extract_and_finalize(
+            upload_id=upload.id, file_path=fpath, user_id=None,
+            session_id="bg-session", safe_name=upload.filename, file_hash=f"blank-{len(blank)}",
+        )
+        await db_session.refresh(upload)
+        assert upload.status == "failed"
+        assert upload.error_message == cu.EXTRACTION_FAILED_MESSAGE
+        assert upload.extracted_text is None
+        payload = notify.await_args.args[1]
+        assert payload["status"] == "failed"
+        assert payload["text_preview"] is None
+        auto.assert_not_awaited()
 
     async def test_finalize_missing_row_is_noop(self, db_session, monkeypatch):
         """A vanished upload row (deleted before the bg task ran) must not raise
@@ -673,7 +704,7 @@ class TestChatUploadIndex:
 
     @pytest.mark.backend
     async def test_index_success(self, async_client: AsyncClient, db_session: AsyncSession):
-        """Successful index returns 200 with document_id"""
+        """Successful index queues the upload for the worker: 200, status queued"""
         # Create a temp file
         with tempfile.NamedTemporaryFile(suffix=".txt", delete=False) as f:
             f.write(b"test content for indexing")
@@ -701,22 +732,13 @@ class TestChatUploadIndex:
             await db_session.commit()
             await db_session.refresh(upload)
 
-            # A REAL document: the route writes its id into
-            # `chat_uploads.document_id`, which is a foreign key. A mock id
-            # that exists nowhere passed only because sqlite enforced nothing.
-            real_doc_id = await _real_document(db_session, "indexed.txt")
-            mock_doc = MagicMock()
-            mock_doc.id = real_doc_id
-            mock_doc.chunk_count = 5
-
-            # RAGService is imported lazily inside the route handler
-            # (`from services.rag_service import RAGService`), so the patch
-            # must target the definition module, not the route module.
-            with patch("services.rag_service.RAGService") as MockRAG:
-                rag_instance = AsyncMock()
-                rag_instance.ingest_document = AsyncMock(return_value=mock_doc)
-                MockRAG.return_value = rag_instance
-
+            # The worker side is stubbed; the Document row is real (the route
+            # writes its id into the `chat_uploads.document_id` foreign key).
+            enqueue = AsyncMock(return_value="1-0")
+            with patch("api.routes.knowledge._worker_is_alive", new=AsyncMock(return_value=True)), \
+                    patch("services.redis_client.get_redis", new=MagicMock()), \
+                    patch("services.task_queue.DocumentTaskQueue.enqueue", new=enqueue), \
+                    patch("api.routes.chat_upload._track_kb_index", new=AsyncMock()):
                 response = await async_client.post(
                     f"/api/chat/upload/{upload.id}/index",
                     json={"knowledge_base_id": kb.id},
@@ -725,9 +747,12 @@ class TestChatUploadIndex:
             assert response.status_code == 200
             body = response.json()
             assert body["success"] is True
-            assert body["document_id"] == real_doc_id
+            assert body["status"] == "queued"
+            assert body["document_id"] is not None
             assert body["knowledge_base_id"] == kb.id
-            assert body["chunk_count"] == 5
+            assert body["chunk_count"] is None
+            enqueue.assert_awaited_once()
+            assert enqueue.await_args.args[0]["document_id"] == body["document_id"]
         finally:
             Path(tmp_path).unlink(missing_ok=True)
 

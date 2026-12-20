@@ -338,6 +338,9 @@
     "summarizeDocument": "Riassumi",
     "summarizePrompt": "Riassumi il documento \"{{filename}}\"",
     "indexingSuccess": "Aggiunto alla Base di conoscenza",
+    "indexingQueued": "Aggiunta alla Base di conoscenza in corso…",
+    "indexingRequeued": "Nuovo tentativo: aggiunta alla Base di conoscenza in corso…",
+    "indexingDuplicate": "Già nella Base di conoscenza",
     "indexingFailed": "Impossibile aggiungere alla Base di conoscenza",
     "paperlessSuccess": "Inviato a Paperless",
     "paperlessFailed": "Impossibile inviare a Paperless",
@@ -1676,7 +1679,9 @@
       "ignore": "Ignora",
       "unignore": "Non ignorare più",
       "ignored": "ignorato",
-      "reocr": "Ripeti OCR"
+      "reocr": "Ripeti OCR",
+      "notInPaperless": "Non in Paperless",
+      "untitled": "Documento {{id}}"
     },
     "completeness": {
       "score": "Completezza",

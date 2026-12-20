@@ -39,6 +39,8 @@ from services.folder_ingest import (
     ingest_document,
 )
 from services.ingest_common import (
+    UNKNOWN_OWNER,
+    UnknownOwnerError,
     generate_ingest_token,
     get_ingest_token,
     get_or_create_owned_kb,
@@ -111,7 +113,8 @@ async def _resolve_kb(
 
 async def _resolve_owner(db: AsyncSession, owner: str) -> int | None:
     """Resolve the mailbox's ``owner`` (username/id) to a user id; ``""`` → None.
-    Thin wrapper over the shared resolver (folder-ingest uses the same)."""
+    Thin wrapper over the shared resolver (folder-ingest uses the same); an
+    owner that names no user raises :class:`UnknownOwnerError` (#1832)."""
     return await resolve_user_id(db, owner)
 
 
@@ -184,7 +187,12 @@ async def ingest_email_document(
         logger.warning(f"email-ingest: unknown mailbox_id {mailbox_id!r}; rejecting")
         return IngestResult(IngestStatus.FAILED, detail="unknown_mailbox")
 
-    owner_user_id = await _resolve_owner(db, target.owner)
+    try:
+        owner_user_id = await _resolve_owner(db, target.owner)
+    except UnknownOwnerError:
+        # Fail closed (#1832): a mistyped mailbox owner refuses the attachment —
+        # nothing is created, and it is never filed ownerless (= the admin's).
+        return IngestResult(IngestStatus.FAILED, detail=UNKNOWN_OWNER)
     kb = await _resolve_kb(db, target.kb_name, owner_user_id)
 
     # Coerce optional metadata to str|None — a watcher could send a non-string

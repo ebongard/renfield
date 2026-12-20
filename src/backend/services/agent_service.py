@@ -2155,7 +2155,7 @@ class AgentService:
             async with AsyncSessionLocal() as feedback_db:
                 service = IntentFeedbackService(feedback_db)
                 similar = await service.find_similar_corrections(
-                    message, feedback_type="agent_tool"
+                    message, feedback_type="agent_tool", user_id=user_id,
                 )
                 if similar:
                     tool_corrections = service.format_agent_corrections(similar, lang=lang)

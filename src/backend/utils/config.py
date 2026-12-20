@@ -681,6 +681,21 @@ class Settings(BaseSettings):
     # converters + rasters at once). Raise toward 2.0 only if OCR accuracy regresses
     # AND the memory limit is also raised.
     rag_ocr_images_scale: float = Field(default=1.5, ge=0.5, le=4.0)
+    # Hard upper bound on ONE Docling conversion (standard, forced full-page OCR,
+    # or the re-OCR retry -- each call on its own), #1828. Before it one
+    # pathological PDF held the single-consumer document worker forever. A
+    # timeout fails the document as `conversion_timeout`. Sized from a
+    # measurement (2026-12-20, shipped image, 2 CPUs = the worker pod's limit):
+    # the slowest pipeline was the STANDARD conversion of an image-only page at
+    # 12.9 s/page (full-page Tesseract OCR 6.2 s/page, a text PDF 1.5 s/page), so
+    # a 200-page scan needs ~2600 s; 5400 s leaves a 2x margin.
+    rag_conversion_timeout_s: float = Field(default=5400.0, ge=10.0, le=86400.0)
+    # How a timeout ends the conversion (services/docling_conversion.py). False:
+    # a thread that is abandoned and runs on until Docling returns. True: a
+    # spawned child process holding the converters, killed on a timeout (~5 s
+    # model load once per process and again after a kill, ~0.6 GB for the second
+    # interpreter). Dark by default.
+    rag_conversion_subprocess_enabled: bool = False
     # OCR engine for the force_full_page_ocr re-run converter (the pass that
     # reprocesses garbled/scanned docs). "tesseract" (default) won a 148-doc eval
     # over EasyOcr on the flagged corpus (bin/run_ocr_engine_eval.py --all-flagged,
@@ -1145,6 +1160,9 @@ class Settings(BaseSettings):
     folder_ingest_target_user: str = ""  # owner username/id; empty → admin/first user
     folder_ingest_default_tier: int = Field(default=0, ge=0, le=4)  # circle tier at create
     folder_ingest_to_paperless: bool = True
+    # #1836: a re-pushed document still `pending` after this many minutes lost its
+    # worker enqueue — it is re-enqueued once per window (atomic claim). 0 = never.
+    ingest_pending_requeue_minutes: int = Field(default=30, ge=0)
     # xidra-only: watch-folder PDFs also go to the Simba tax portal — but via a
     # REVIEW queue (owner confirms category/type before the irreversible upload),
     # never automatically. Off elsewhere. See services/simba_ingest_review.py.

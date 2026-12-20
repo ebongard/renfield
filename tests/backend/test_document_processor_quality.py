@@ -461,9 +461,9 @@ class TestProcessDocumentTextLayerChunkPath:
         self, processor, tmp_path, monkeypatch
     ):
         """Chained path the OOM leak lived on: the doc-level auto-detect re-OCR
-        fires FIRST (binding ocr_result), THEN the per-chunk trigger fires on the
+        fires FIRST (binding ocr_doc), THEN the per-chunk trigger fires on the
         re-OCR'd chunks. With a usable text layer it must still take the poppler
-        path — no SECOND force-OCR — and ocr_result must be released before
+        path — no SECOND force-OCR — and ocr_doc must be released before
         gc.collect() (regression guard for the lingering-reference leak)."""
         f = tmp_path / "hybrid.pdf"
         f.write_bytes(b"%PDF-1.4")
@@ -480,7 +480,7 @@ class TestProcessDocumentTextLayerChunkPath:
             text_layer=clean,
             tl_usable=True,
         )
-        # Force the doc-level auto-detect branch to fire (binds ocr_result).
+        # Force the doc-level auto-detect branch to fire (binds ocr_doc).
         processor._is_text_garbled = MagicMock(return_value=True)
         monkeypatch.setattr(
             "services.document_processor.settings.rag_ocr_auto_detect", True

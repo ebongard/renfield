@@ -46,6 +46,8 @@ Fast jede Funktion hat einen eigenen Schalter und ist in der Vorgabe aus („dar
 
 ### Dateianhänge & Weiterleitung an Paperless
 - **Paperclip-Upload**: Nutzer hängen Dateien im Chat-Eingabefeld an; `POST /api/chat/upload` speichert sie, OCR läuft asynchron
+- **Kein Text = fehlgeschlagen** (#1830): liefert die Textextraktion keinen verwertbaren Text (`None`, leer oder nur Leerraum) oder wirft sie, steht der Anhang auf `failed` mit der festen Meldung „No text could be extracted“ am Chip — nie `completed` ohne Text, nie der Text der Ausnahme. `extract_text_only` gibt `None` sowohl bei einem Absturz als auch bei einem Bild/Scan ganz ohne Text zurück; die Datei selbst liegt in beiden Fällen vor. Darum bleiben die Weiterleitungen (Paperless, E-Mail, Wissensdatenbank, Simba) an einem solchen Anhang verfügbar, nur „Zusammenfassen“ braucht Text und entfällt
+- **„Zur Wissensdatenbank hinzufügen“** (`POST /api/chat/upload/{id}/index`, #1829): derselbe Weg wie der Auto-Index — wartende Dokumentzeile (`create_document_record_safe`, Eigentümer und Stufe aus der Ziel-KB), Auftrag an den Document-Worker (Split, OCR, Ablageabsicht), kein Docling im API-Pod. Antwort sofort mit `status: "queued"` (Toast „Wird zur Wissensdatenbank hinzugefügt …“), eine Datei, die die KB schon hat, mit `status: "duplicate"` statt 500 — es sei denn, ihre Kopie dort ist `failed`: dann wird sie auf die neue Datei umgehängt, auf `pending` gesetzt und erneut eingereiht (`status: "requeued"`, Toast „Neuer Versuch …“; gilt auch für den Auto-Index); Worker ohne Herzschlag → 503. Das Ergebnis kommt als `document_ready` / `document_error` über den Chat-WebSocket
 - **OCR-Text im Kontext**: Der Agent sieht den extrahierten Text per `document_context`-Prompt-Block inklusive `[attachment_id=N]`-Marker pro Datei
 - **Natürliche Weiterleitung nach Paperless**: „Lade diese Rechnung nach Paperless hoch" → Agent ruft `internal.forward_attachment_to_paperless(attachment_id=N)` auf; die Datei wird **direkt von Server-Storage** gelesen und als echte Bytes zum Paperless-MCP geleitet — der Agent handhabt nie Base64-Inhalte und kann daher nichts halluzinieren
 - **Session-Scope**: Die Attachment-Lookup ist auf die Chat-Session des Nutzers beschränkt — kein Cross-Session-Zugriff auf fremde Uploads
@@ -358,6 +360,14 @@ Renfield lernt aus Nutzer-Korrekturen und verbessert die Intent-Erkennung über 
 3. **Ähnlichkeitssuche** — Bei zukünftigen Nachrichten werden semantisch ähnliche Korrekturen abgerufen (Cosine Similarity ≥ 0.75)
 4. **Few-Shot Injection** — Gefundene Korrekturen werden als Beispiele in den Intent-Prompt injiziert
 
+**Nur eigene Korrekturen.** Ein Treffer geht mit dem Anfang der korrigierten Nachricht in den
+Prompt. Mit eingeschalteter Anmeldung zählen deshalb nur die Korrekturen des Fragenden (Intent,
+Agent-Tool und die Komplexitätsweiche); ohne erkannten Nutzer, etwa bei einem unbekannten
+Sprecher am Satelliten, und unter einem Geräte-Konto (Raumpanel: es steht für jeden davor, #1568)
+gibt es keine. `GET`/`DELETE /api/feedback/corrections` zeigen und löschen
+für einen normalen Nutzer nur die eigenen, für einen Admin alle; eine fremde Korrektur antwortet
+mit 404. Ohne Anmeldung (ein Haushalt, eine Identität) gilt jede Zeile wie bisher.
+
 ### Konfiguration
 
 ```env
@@ -669,7 +679,7 @@ geschützt (flag-unabhängiger Worker-Guard, Reindex-409, Dedup als DUPLICATE).
   Seite wird per Vision-Modell transkribiert (bewusst ohne Seiten-Cap,
   zeitlich begrenzt pro Aufruf), dann entscheidet dieselbe Boundary-Logik;
   Fail-Safe ist immer die Verarbeitung als EIN Dokument.
-- **Leere Seiten** (`PDF_SPLIT_BLANK_FOLD_ENABLED`, dark): eine leere
+- **Leere Seiten** (`PDF_SPLIT_BLANK_FOLD_ENABLED`, Vorgabe aus, in beiden Instanzen an): eine leere
   Rückseite (≤ 30 Zeichen Textebene UND keine Tinte im Seitenbild) beginnt nie
   ein Dokument und wird nie eines — sie fällt dem vorangehenden Dokument zu,
   eine leere erste Seite dem folgenden. Ein rein leeres Teilstück entfällt samt
@@ -876,7 +886,7 @@ Eigener Tab, der Dokumente sichtbar macht, deren **Ingest** an der Qualität ges
 1. Die renfield-interne `documents`-Zeile hat `status='failed'` mit `error_message LIKE 'ocr_quality%'` (die Ingest-Pipeline hat es an der Qualitätsschwelle abgewiesen), **oder**
 2. der **letzte** `document_processing_history`-Eintrag hat ≥ 30 % der Chunks an der Qualitätsschwelle verworfen (`chunks_dropped_low_quality / (produced + dropped) ≥ 0.30`).
 
-Das Signal lebt am renfield-internen `Document`, der Audit-Datensatz am Paperless-externen `paperless_doc_id` — verknüpft über `Document.paperless_document_id`. Paperless-only-Dokumente (nie in die KB ingestet) tragen kein Badge. Jede betroffene Zeile zeigt ein Badge (`X % verworfen` bzw. `OCR fehlgeschlagen`) und zwei Aktionen: **Erneut OCR** (derselbe lokale Re-OCR-Pfad wie der OCR-Tab) und **Ignorieren** — letzteres setzt `documents.quality_ignored` (Migration `pc20260618_doc_quality_ignored`), wodurch das Dokument vom periodischen Cleanup-Lauf (`bin/purge_low_quality_chunks.py`) übersprungen und aus dem Tab herausgefiltert wird; **Wieder berücksichtigen** hebt das auf. Das Badge erscheint zusätzlich inline im OCR-Tab. Endpunkt: `POST /api/admin/paperless-audit/quality-ignore` (ADMIN-gated, wie alle Audit-Routen); der `low_quality_only`-Filter beschränkt die Ergebnisliste serverseitig.
+Die Liste geht vom renfield-internen `Document` aus, nicht vom Paperless-Audit (#1834): `GET /api/admin/paperless-audit/low-quality-documents` (ADMIN-gated, wie alle Audit-Routen), Schlüssel `documents.id`. So erscheinen auch Dokumente, die Paperless nie bekommen hat — an Signal 1 abgewiesene, Uploads, Chat-Dokumente. Mehrere KB-Zeilen, die als dasselbe Paperless-Dokument abgelegt sind, sind EINE Zeile (die kleinste `documents.id`), wie vorher die eine Audit-Zeile. Eine Zeile mit Audit-Datensatz zeigt dessen Titel und ist wie bisher sichtbar; jede andere Zeile nennt ein Renfield-Dokument und geht unter Auth durch `documents_circles_filter` für den Fragenden (ein privates Upload einer anderen Person sieht auch der Admin hier nicht). Keine Inhalte in der Antwort: Ids, Anzeigetitel, Chunk-Zahlen, Ignorier-Flag, Links. Der Titel verlinkt eine abgelegte Zeile nach Paperless (`paperless_url`, serverseitig gebaut, nur mit `paperless_visible_to`), eine nicht abgelegte auf die Renfield-Dokumentansicht (`/knowledge?doc={id}`). Jede Zeile zeigt ein Badge (`X % verworfen` bzw. `OCR fehlgeschlagen`) und die Aktionen **Erneut OCR** (derselbe lokale Re-OCR-Pfad wie der OCR-Tab; nur bei einer Zeile mit Audit-Datensatz, er läuft über Paperless) und **Ignorieren** — letzteres setzt `documents.quality_ignored` (Migration `pc20260618_doc_quality_ignored`), wodurch das Dokument vom periodischen Cleanup-Lauf (`bin/purge_low_quality_chunks.py`) übersprungen und im Tab gedimmt als „ignoriert" markiert wird; **Wieder berücksichtigen** hebt das auf. `POST /api/admin/paperless-audit/quality-ignore` nimmt `result_ids` (Audit-Zeilen) oder `document_ids` (alle anderen; Geschwister mit derselben Paperless-Id kippen mit). Das Badge erscheint zusätzlich inline im OCR-Tab; der `low_quality_only`-Filter der Audit-Ergebnisliste bleibt für API-Aufrufer erhalten.
 
 ### Duplikate selbst finden und löschen (`internal.paperless_dedupe`)
 
