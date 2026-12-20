@@ -50,6 +50,101 @@ def test_parse_none_and_invalid():
     assert parse_full_date("16.12.1850") is None  # out of range year
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "15. Dezember 2026",
+        "15 Dezember 2026",
+        "15.Dezember 2026",
+        "15. Dez. 2026",
+        "15. Dez 2026",
+        "15-Dez-2026",
+        "15/dez/2026",
+        "Dezember 15, 2026",
+        "Dez. 15, 2026",
+        "December 15, 2026",
+        "December 15th, 2026",
+        "Dec 15 2026",
+        "15 December 2026",
+        "15. DEZEMBER 2026",
+        "Brief vom 15. Dezember 2026, Seite 1",
+    ],
+)
+def test_parse_month_name_forms(text):
+    assert parse_full_date(text) == date(2026, 12, 15)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("3. Januar 2026", date(2026, 1, 3)),
+        ("3. Jänner 2026", date(2026, 1, 3)),
+        ("3. Feb. 2026", date(2026, 2, 3)),
+        ("3. März 2026", date(2026, 3, 3)),
+        ("3. Maerz 2026", date(2026, 3, 3)),
+        ("3. Marz 2026", date(2026, 3, 3)),
+        ("3. Mrz. 2026", date(2026, 3, 3)),
+        ("3. Mär. 2026", date(2026, 3, 3)),
+        ("March 3, 2026", date(2026, 3, 3)),
+        ("3. Mai 2026", date(2026, 5, 3)),
+        ("May 3, 2026", date(2026, 5, 3)),
+        ("3. Juni 2026", date(2026, 6, 3)),
+        ("3. Juli 2026", date(2026, 7, 3)),
+        ("3. Sept. 2026", date(2026, 9, 3)),
+        ("3. Sep 2026", date(2026, 9, 3)),
+        ("3. Okt. 2026", date(2026, 10, 3)),
+        ("October 3, 2026", date(2026, 10, 3)),
+        ("3. Nov. 2026", date(2026, 11, 3)),
+    ],
+)
+def test_parse_every_month_spelling(text, expected):
+    assert parse_full_date(text) == expected
+
+
+def test_parse_month_name_invalid_or_incomplete():
+    assert parse_full_date("31. Februar 2026") is None  # impossible calendar date
+    assert parse_full_date("February 30, 2026") is None
+    assert parse_full_date("15. Dezember 1850") is None  # out of range year
+    # A month and year without a day is NOT a full date — never the 1st.
+    assert parse_full_date("Dezember 2026") is None
+    assert parse_full_date("Leistungszeitraum Dezember 2026") is None
+    assert parse_full_date("Dez. 2026") is None
+    assert parse_full_date("December 2026") is None
+    # A month name glued to the number, or a word that merely starts like one.
+    assert parse_full_date("15Dez2026") is None
+    assert parse_full_date("15 Maifeiertag 2026") is None
+
+
+def test_numeric_date_keeps_precedence_over_a_month_name():
+    """Strings the numeric forms already parsed keep their old result, even
+    when a month-name date stands earlier in the same string."""
+    assert parse_full_date("fällig 15. April 2026, Rechnung 01.02.2026") == date(2026, 2, 1)
+    assert parse_full_date("31.02.2026 oder 15. März 2026") is None  # as before
+
+
+def test_explicit_month_name_document_date_is_used():
+    """Negative control for #1837: on the old parser (ISO and numeric only)
+    these explicit document-date facts were skipped and the document got no
+    date at all."""
+    facts = [_fact("dokumentdatum", "15. Dezember 2025")]
+    assert derive_document_date(facts, reference_date=IMPORT) == date(2025, 12, 15)
+    facts = [_fact("briefdatum", "Dezember 15, 2025"), _fact("issuer", "ACME GmbH")]
+    assert derive_document_date(facts, reference_date=IMPORT) == date(2025, 12, 15)
+
+
+def test_month_only_period_fact_falls_through():
+    """A period that names only a month is not pinned to the 1st; the next
+    source decides."""
+    facts = [_fact("leistungszeitraum", "Februar 2026")]
+    assert derive_document_date(facts, ["Rechnung 2026-02-20"], reference_date=IMPORT) == date(2026, 2, 20)
+    assert derive_document_date(facts, reference_date=IMPORT) is None
+
+
+def test_month_name_event_date_keeps_the_future_limit():
+    facts = [_fact("leistungsdatum", "15. April 2026"), _fact("transaktionsdatum", "20. Februar 2026")]
+    assert derive_document_date(facts, reference_date=IMPORT) == date(2026, 2, 20)
+
+
 # --------------------------------------------------------------------------
 # Deadlines are never the document date
 # --------------------------------------------------------------------------
@@ -234,6 +329,30 @@ def test_title_with_deadline_date_does_not_win():
     assert derive_document_date(
         facts, ["Zahlungsaufforderung ACME fällig 15.04.2026"], reference_date=IMPORT
     ) is None
+
+
+def test_month_name_title_deadline_does_not_win():
+    """Titles now also yield month-name dates — a deadline written that way
+    is held to the same future limit as a numeric one, so it cannot become the
+    document date where the old parser found nothing."""
+    facts = [_fact("zahlung", "zahlbar bis 15. April 2026", category="obligation")]
+    assert derive_document_date(
+        facts, ["Zahlungsaufforderung ACME fällig 15. April 2026"], reference_date=IMPORT
+    ) is None
+    # A numeric date in the same title keeps precedence, exactly as before.
+    assert derive_document_date(
+        [], ["Rechnung 2026-02-09, fällig 15. April 2026"], reference_date=IMPORT
+    ) == date(2026, 2, 9)
+    assert derive_document_date(
+        [], ["Mahnung fällig 15.04.2026 zur Rechnung vom 9. Februar 2026"], reference_date=IMPORT
+    ) is None
+
+
+def test_month_name_title_within_tolerance_is_used():
+    assert derive_document_date([], ["Brief ACME 20. Februar 2026"], reference_date=IMPORT) == date(2026, 2, 20)
+    edge = IMPORT + timedelta(days=FUTURE_TOLERANCE_DAYS)  # 2026-03-08
+    assert derive_document_date([], ["Brief 8. März 2026"], reference_date=IMPORT) == edge
+    assert derive_document_date([], ["Brief 9. März 2026"], reference_date=IMPORT) is None
 
 
 def test_title_tolerance_edge():
