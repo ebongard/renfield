@@ -377,7 +377,7 @@ und auf xidra: `HA/N8N/SAMSUNG/DLNA_MCP_ENABLED`, `PRESENCE_ENABLED`, `MEDIA_FOL
 5. **Frontend #7 Fehlende Error Boundaries** — weiter nur die zentrale (`App.tsx:411`) plus feature-lokal `ArtifactErrorBoundary`; je Top-Level-Route fehlen sie — `:374-376`.
 
 **Erledigt seit 2026-09-18:** #13 Backfill-vor-Index-Drop (Konvention in `.claude/rules/migrations.md`, `:185-187`) · fehlende Tests für Audio-Output, Output-Routing, Frigate (`:665-670`; offen nur „Satellite Hardware", `:671`) · Dependency Updates Minor/Major (`:695`, `:699`) · der Testzahlen-Widerspruch (Tabelle neu gemessen 2026-09-27, `:625-628`).
-**Weiter offen:** „Requirements pinnen" — 🔄 „Voll-Lock + monatliche Aktualisierung (BL-0447), in Arbeit" (`:687`); `src/backend/requirements.txt` hat 2 exakte `==`-Pins gegen 50 `>=`/`~=`, kein Lockfile.
+**Erledigt 2026-12 (#1788):** „Requirements pinnen" (BL-0447) — generiertes Voll-Lock `src/backend/constraints.lock.txt`, Lock-Parität vor jedem Push, Auffrischung per `bin/refresh-backend-lock.sh` (`docs/design/backend-dependency-lock.md`).
 
 ### `src/satellite/TECHNICAL_DEBT.md` — 4 offene Future-TODOs
 Audio-Preprocessing aufs Backend (`:64`) · **Boot-Window-WS-Handshake-Timeout** (`:72-88`; Diagnoseplan mit `tcpdump` steht, Workaround `systemctl restart`. Ob der Server-Eintrag in `/etc/hosts` samt cloud-init-Vorlage (#1517) den mDNS-Mechanismus erledigt, ist nicht verifiziert) · Echo Cancellation (`:99`) · 4-Mikrofon-Beamforming (`:112`).

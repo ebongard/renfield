@@ -40,6 +40,13 @@ _MIGRATION_JOB = _REPO / "k8s" / "alembic-upgrade-job.yaml"
 _SSH_STUB = r"""#!/bin/bash
 args="$*"
 case "$args" in
+  # Step 2a, the lock parity check (#1788), pipes the checker in on stdin:
+  # drain it (see the kubectl stub on SIGPIPE) and answer parity -- these tests
+  # are about the migration gate; tests/backend/test_deploy_lock_gate.py has
+  # the lock cases.
+  *"constraints.lock.txt"*)
+    cat >/dev/null
+    echo "RENFIELD_LOCK_CHECK result=parity moved=0 unlocked=0"; exit 0 ;;
   *"alembic heads"*)
     if [[ "${STUB_IMG_FAIL:-0}" == 1 ]]; then
       echo "docker: error during connect"

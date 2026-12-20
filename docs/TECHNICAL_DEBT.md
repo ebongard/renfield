@@ -566,6 +566,9 @@ Bereits gepinnte Images:
 
 **Entscheidung:** Aktueller Ansatz ist für Docker-basiertes Projekt akzeptabel.
 
+**Überholt (2026-12, #1788):** Das Bild war KEIN Lockfile — jeder Neubau löste die `>=`-Grenzen neu auf (zwei
+Ausfälle). Heute: generiertes `src/backend/constraints.lock.txt`, siehe `docs/design/backend-dependency-lock.md`.
+
 ---
 
 #### ~~3. Health Checks in Docker Compose~~ ✅ Behoben
@@ -805,7 +808,7 @@ Die Migrationstests arbeiten in eigenen Wegwerf-Schemata neben `public` und find
 
 4. ✅ ~~main.py Refactoring~~ (2026-01-25)
 5. ✅ ~~ChatPage.jsx aufteilen~~ (2026-01-25)
-6. 🔄 Requirements pinnen — entschieden: Voll-Lock + monatliche bewusste Aktualisierung mit Testlauf auf der Build-Box (BL-0447), in Arbeit
+6. ✅ Requirements pinnen — umgesetzt (#1788): Voll-Lock `src/backend/constraints.lock.txt` als zweites `--constraint` im Dockerfile, Lock-Parität vor jedem Push, monatliche bewusste Aktualisierung mit `bin/refresh-backend-lock.sh --upgrade` (volle Suite IM Bild + pip-audit), siehe `docs/design/backend-dependency-lock.md` (BL-0447)
 7. ✅ ~~Type Hints hinzufügen (Backend)~~ (2026-01-25)
 8. ✅ ~~ollama_service.py Refactoring~~ (2026-01-25)
 

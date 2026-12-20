@@ -136,6 +136,9 @@ def test_voice_release_without_registry_still_refuses():
 
 _AUDIT = _REPO / "bin" / "pip-audit.sh"
 _COMPOSE = _REPO / "bin" / "update-compose-instance.sh"
+# #1788: the suite in the built image, and the lock refresh.
+_IN_IMAGE = _REPO / "bin" / "test-in-image.sh"
+_REFRESH = _REPO / "bin" / "refresh-backend-lock.sh"
 _REG = {"RENFIELD_REGISTRY": "stub.example/renfield"}
 
 
@@ -144,6 +147,8 @@ _REG = {"RENFIELD_REGISTRY": "stub.example/renfield"}
     (_VOICE, ("v0.0.0", "--dry-run")),
     (_AUDIT, ()),
     (_COMPOSE, ("--target", "t", "--dir", "/d", "--backend-tag", "x", "--dry-run")),
+    (_IN_IMAGE, ("--image", "img:1", "--dry-run")),
+    (_REFRESH, ("--dry-run",)),
 ])
 def test_without_build_host_the_script_refuses_before_any_step(script, args):
     proc = _run(script, *args, **_REG)
@@ -152,14 +157,14 @@ def test_without_build_host_the_script_refuses_before_any_step(script, args):
     assert "=== " not in proc.stdout and "[dry-run]" not in proc.stdout
 
 
-@pytest.mark.parametrize("script", [_DEPLOY, _VOICE, _COMPOSE])
+@pytest.mark.parametrize("script", [_DEPLOY, _VOICE, _COMPOSE, _IN_IMAGE, _REFRESH])
 def test_help_needs_no_build_host(script):
     proc = _run(script, "--help")
     assert proc.returncode == 0, proc.stderr
     assert "RENFIELD_BUILD_HOST" not in proc.stderr
 
 
-@pytest.mark.parametrize("script", [_DEPLOY, _VOICE, _AUDIT, _COMPOSE])
+@pytest.mark.parametrize("script", [_DEPLOY, _VOICE, _AUDIT, _COMPOSE, _IN_IMAGE, _REFRESH])
 def test_no_script_carries_a_default_host(script):
     """A default would put the real login and address back into the repo."""
     text = script.read_text(encoding="utf-8")
@@ -172,3 +177,105 @@ def test_with_build_host_the_refusal_is_gone():
     proc = _run(_DEPLOY, "--backend-tag", "x", "--skip-frontend", "--dry-run",
                 RENFIELD_BUILD_HOST="stub@build", **_REG)
     assert "set RENFIELD_BUILD_HOST" not in proc.stderr
+
+
+# --- pip-audit audits the image without changing it (#1788) ------------------
+#
+# `pip install pip-audit` into the image's own environment lets pip-audit's
+# dependency floors upgrade packages (e.g. requests) before the audit, so the
+# gate would pass a set the lock refresh never freezes. The script's in-image
+# commands are captured from a stub ssh and EXECUTED against a fake image: a
+# `python` that answers the site-packages question and builds a fake venv, and
+# the image's own `pip` / `pip-audit`, which only log. Any call of the image's
+# pip is the bug.
+
+_FAKE_SITE = "/opt/venv/lib/python3.11/site-packages"
+
+_CAPTURING_SSH = r"""#!/bin/sh
+printf '%s\n' "$*" > "$STUB_DIR/ssh.args"
+cat > "$STUB_DIR/ssh.stdin"
+exit "${STUB_SSH_RC:-0}"
+"""
+
+_FAKE_PYTHON = r"""#!/bin/sh
+case "$1" in
+  -c) echo "$FAKE_SITE" ;;
+  -m) [ "$2" = venv ] || { echo "IMAGE python $*" >> "$STUB_LOG"; exit 1; }
+      mkdir -p "$3/bin"
+      for t in pip pip-audit; do
+        printf '#!/bin/sh\necho "TOOL %s $*" >> "$STUB_LOG"\n' "$t" > "$3/bin/$t"
+        chmod +x "$3/bin/$t"
+      done ;;
+  *) echo "IMAGE python $*" >> "$STUB_LOG"; exit 1 ;;
+esac
+"""
+
+_IMAGE_TOOL = '#!/bin/sh\necho "IMAGE $(basename "$0") $*" >> "$STUB_LOG"\n'
+
+
+def _run_audit(tmp_path: Path, rc: int = 0) -> tuple[subprocess.CompletedProcess, str, str]:
+    stub = tmp_path / "stub"
+    stub.mkdir()
+    (stub / "ssh").write_text(_CAPTURING_SSH)
+    (stub / "ssh").chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if k not in _REQUIRED}
+    env.update(_REG, RENFIELD_BUILD_HOST="stub@build", STUB_DIR=str(stub),
+               STUB_SSH_RC=str(rc), PATH=f"{stub}:/usr/bin:/bin")
+    proc = subprocess.run(["bash", str(_AUDIT), "img:1"], capture_output=True, text=True,
+                          env=env, timeout=30, stdin=subprocess.DEVNULL)
+    return proc, (stub / "ssh.args").read_text(), (stub / "ssh.stdin").read_text()
+
+
+def _execute_in_fake_image(tmp_path: Path, script: str) -> list[str]:
+    image = tmp_path / "image"
+    image.mkdir()
+    (image / "python").write_text(_FAKE_PYTHON)
+    for tool in ("pip", "pip-audit"):
+        (image / tool).write_text(_IMAGE_TOOL)
+    for f in image.iterdir():
+        f.chmod(0o755)
+    log = tmp_path / "image.log"
+    log.write_text("")
+    tmp = tmp_path / "tmp"
+    tmp.mkdir()
+    env = {"PATH": f"{image}:/usr/bin:/bin", "STUB_LOG": str(log),
+           "FAKE_SITE": _FAKE_SITE, "TMPDIR": str(tmp)}
+    proc = subprocess.run(["sh", "-s"], input=script, capture_output=True, text=True,
+                          env=env, timeout=30)
+    assert proc.returncode == 0, proc.stderr
+    return log.read_text().splitlines()
+
+
+def _installs_into_the_image(calls: list[str]) -> list[str]:
+    return [c for c in calls if c.startswith("IMAGE pip ")]
+
+
+def test_pip_audit_runs_from_its_own_venv_and_audits_the_image_by_path(tmp_path):
+    proc, args, script = _run_audit(tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    assert args.split()[0] == "stub@build"
+    assert "docker run --rm -i --entrypoint sh 'img:1' -s" in args
+
+    calls = _execute_in_fake_image(tmp_path, script)
+    assert _installs_into_the_image(calls) == []
+    assert not [c for c in calls if c.startswith("IMAGE")]
+    assert any(c.startswith("TOOL pip install") and c.endswith(" pip-audit") for c in calls), calls
+    audit = [c for c in calls if c.startswith("TOOL pip-audit")]
+    assert len(audit) == 1, calls
+    assert f"--path {_FAKE_SITE}" in audit[0]
+    # The reviewed-accepted list still reaches the audit.
+    for vuln in ("PYSEC-2025-217", "PYSEC-2026-3804", "PYSEC-2026-4298", "PYSEC-2026-1325"):
+        assert f"--ignore-vuln {vuln}" in audit[0]
+
+
+def test_negative_control_the_old_in_place_install_is_caught(tmp_path):
+    """The detector flags the pre-fix command, so the test above can fail."""
+    old = "pip install -q pip-audit && pip-audit --progress-spinner off\n"
+    calls = _execute_in_fake_image(tmp_path, old)
+    assert _installs_into_the_image(calls) == ["IMAGE pip install -q pip-audit"]
+
+
+@pytest.mark.parametrize("rc", [0, 1])
+def test_pip_audit_exit_code_is_the_audits(tmp_path, rc):
+    proc, _, _ = _run_audit(tmp_path, rc=rc)
+    assert proc.returncode == rc
