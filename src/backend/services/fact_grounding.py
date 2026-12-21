@@ -50,6 +50,9 @@ _DASHES = dict.fromkeys(map(ord, "‐‑‒–—―−⁃"), "-")
 _INVISIBLE = dict.fromkeys(map(ord, "­​‌‍⁠﻿"), None)
 _LINE_END_HYPHEN_RE = re.compile(r"(?<=[^\W\d_])-[ \t]*\r?\n\s*(?=[^\W\d_])")
 _NON_ALNUM_RE = re.compile(r"[\W_]+")
+# A word: a run of letters or a run of digits, so a layout that glues a date to
+# the next word reads like one that does not.
+_WORD_RE = re.compile(r"\d+|[^\W\d_]+")
 
 # A blank groups thousands only before exactly three digits ("12 345"), else
 # two numbers side by side ("31.12.2024 4.711,99") would read as one.
@@ -96,6 +99,11 @@ def normalize(text: Any) -> str:
     s = _LINE_END_HYPHEN_RE.sub("", s)
     s = s.translate(_QUOTES).translate(_DASHES).casefold()
     return " ".join(s.split())
+
+
+def words_in(text: Any) -> list[str]:
+    """The words (letter runs, digit runs) of the normalized text, in order."""
+    return _WORD_RE.findall(normalize(text))
 
 
 def squish(text: Any) -> str:
@@ -220,6 +228,17 @@ class GroundingText:
     def squished_lines(self) -> tuple[str, ...]:
         """:attr:`lines`, each squished. Computed on first use only."""
         return tuple(squish(line) for line in self.lines)
+
+    @cached_property
+    def normalized_lines(self) -> str:
+        """:attr:`lines`, each normalized, joined by line breaks (so a position
+        still tells its line). Computed on first use only."""
+        return "\n".join(normalize(line) for line in self.lines)
+
+    @cached_property
+    def words(self) -> tuple[tuple[str, int, int], ...]:
+        """(word, start, end) in :attr:`normalized_lines`. Computed on first use only."""
+        return tuple((m.group(), m.start(), m.end()) for m in _WORD_RE.finditer(self.normalized_lines))
 
     def holds(self, snippet: Any) -> bool:
         """The snippet occurs verbatim (blanks, punctuation, case ignored)."""

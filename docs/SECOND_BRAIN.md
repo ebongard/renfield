@@ -655,15 +655,20 @@ history, the tooling and the frontend wiring.
   which the number matcher reads as 3180) — or the whole form goes AND the fact loses its `amount_value` (the fact
   stays, as printed and admitted; a number nobody read from this booking's line is never summed). Dates,
   counterparty and purpose (purpose by the excerpt rules: ellipsis, three-quarter coverage) not in that line are
-  dropped. An excerpt that is no verbatim run of the text (shortened, paraphrased, missing) leaves the line unknown:
-  the amount is grounded against the whole text and every other part goes (`line_not_found`). Counted by
+  dropped. An excerpt that quotes a booking printed over several lines with its parts in another order is no verbatim
+  run; then the smallest stretch of text holding ALL its words counts, provided it prints no amount and no date the
+  excerpt does not quote (= one booking; an excerpt mixed from two has none), and a counterparty or purpose must stand
+  in the excerpt too (`_reordered_places`). Words, not lines: a table cell can hold a whole list of bookings in ONE
+  line; the column layout then decides the sign only for a line that is wholly this booking's. Anything else
+  (paraphrased, missing, without the amount) leaves the line unknown: the amount is grounded against the whole text and every other part goes (`line_not_found`). Counted by
   `ExtractionRun.booking_parts_dropped`.
 - **Dates as printed, the year from the statement period:** the prompt asks for each date exactly as printed —
   `yyyy-mm-dd` with a year, `dd.mm.` without; the model never adds a year (it used to be told to take the
   statement's, which dates a `30.12.` carry-over on a January statement a year off). The write end keeps a year-less
   date open (`--mm-dd`, ISO 8601's year-less form, `read_booking_date`); grounding fixes it: a date the line prints
-  in full stands; a day and month the line prints without a year get the year from the statement period
-  (`statement_period`: the printed period, `01.03.2024 bis 31.03.2024`; with none, the span of the full dates the
+  in full stands (a two-digit year too, `15.03.24` — written without blanks and with no dot behind it, so
+  `30.12. 02.01.` stays two year-less dates; never used for the period); a day and month the line prints without a year get the year from the
+  statement period (`statement_period`: the printed period, `01.03.2024 bis 31.03.2024`; with none, the span of the full dates the
   text prints with a four-digit year) — only when the period holds that day and month EXACTLY once
   (`resolve_year`), else the date is left out (`booking_date_year_unresolved` / `value_date_year_unresolved`). The
   model's own year never decides a year-less print. A stored form holds full dates only (`--mm-dd` is never read).

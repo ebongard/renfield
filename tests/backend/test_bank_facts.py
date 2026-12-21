@@ -374,6 +374,109 @@ class TestGroundBookingParts:
         assert ground_booking_parts("DE0012345", _g()) == ("DE0012345", [])
 
 
+class TestReorderedExcerpt:
+    """The model quotes a booking printed over several lines with its parts in
+    another order: no verbatim run, but exactly one booking holds the words."""
+
+    TEXT = ("Kontoauszug 01.03.2024 bis 31.03.2024\n"
+            "04.03.2024 Lastschrift                 -120,50\n"
+            "Stadtwerke Musterstadt\n"
+            "Abschlag Strom\n"
+            "05.03.2024 Dauerauftrag                -120,50\n"
+            "Max Muster\n"
+            "Nebenkosten Wohnung\n")
+
+    def _ground(self, excerpt, text=None, **parts):
+        form, _ = compose_booking("-120,50", language="de", **parts)
+        out, dropped = ground_booking_parts(form, _g(text or self.TEXT), "-120,50", excerpt)
+        return parse_normalized_booking(out), dropped
+
+    def test_the_parts_ground_in_the_lines_that_hold_the_words(self):
+        parsed, dropped = self._ground(
+            "04.03.2024 Stadtwerke Musterstadt Lastschrift ... Abschlag Strom -120,50",
+            booking_date="2024-03-04", counterparty="Stadtwerke Musterstadt", purpose="Abschlag Strom")
+        assert dropped == []
+        assert (parsed["booking_date"], parsed["counterparty"], parsed["purpose"]) == (
+            date(2024, 3, 4), "Stadtwerke Musterstadt", "Abschlag Strom")
+
+    def test_the_same_amount_in_the_next_booking_lends_no_part(self):
+        parsed, dropped = self._ground(
+            "05.03.2024 Max Muster Dauerauftrag Nebenkosten Wohnung -120,50",
+            booking_date="2024-03-04", counterparty="Stadtwerke Musterstadt", purpose="Nebenkosten Wohnung")
+        assert dropped == [PART_BOOKING_DATE_UNGROUNDED, PART_COUNTERPARTY_UNGROUNDED]
+        assert parsed["purpose"] == "Nebenkosten Wohnung"
+
+    def test_a_list_of_bookings_in_one_line_is_told_apart(self):
+        text = " ".join(self.TEXT.splitlines())
+        excerpt = "05.03.2024 Max Muster Dauerauftrag Nebenkosten Wohnung -120,50"
+        assert self._ground(excerpt, text, booking_date="2024-03-05", counterparty="Max Muster",
+                            purpose="Nebenkosten Wohnung")[1] == []
+        parsed, dropped = self._ground(excerpt, text, booking_date="2024-03-04",
+                                       counterparty="Stadtwerke Musterstadt")
+        assert dropped == [PART_BOOKING_DATE_UNGROUNDED, PART_COUNTERPARTY_UNGROUNDED]
+        assert set(parsed) == {"amount", "sign"}
+
+    def test_the_column_layout_decides_only_for_a_whole_line(self):
+        """With several bookings in one line the amount's position under
+        Soll/Haben says nothing; on a line of its own it still decides."""
+        head = "Datum       Text               Soll        Haben\n"
+        excerpt = "Max Muster 05.03.2024 120,50"
+        own = head + "05.03.2024  Max Muster                    120,50\n"
+        listed = head + "05.03.2024  Max Muster                    120,50  06.03.2024 Erika Muster 80,00\n"
+        form, _ = compose_booking("120,50", amount_hint=-120.5, booking_date="2024-03-05", language="de")
+        assert parse_normalized_booking(form)["amount"] == Decimal("-120.50")
+        for text, amount in ((own, "120.50"), (listed, "-120.50")):
+            out, dropped = ground_booking_parts(form, GroundingText(text), "120,50", excerpt)
+            assert dropped == []
+            assert parse_normalized_booking(out)["amount"] == Decimal(amount)
+
+    def test_a_larger_amount_ending_in_the_same_digits_is_another_amount(self):
+        assert self._ground("Muster Max 05.03.2024 -120,50", "05.03.2024 Max Muster -1.120,50\n\n-120,50",
+                            booking_date="2024-03-05")[1] == [PART_LINE_NOT_FOUND]
+
+    def test_a_part_the_excerpt_does_not_quote_is_dropped(self):
+        """The stretch holds the word between the quoted ones, but the model
+        did not quote it: nothing says it belongs to this booking."""
+        text = "05.03.2024 Dauerauftrag Erika Muster -120,50\n"
+        assert self._ground("Muster Dauerauftrag 05.03.2024 -120,50", text,
+                            booking_date="2024-03-05", counterparty="Erika Muster")[1] == [
+            PART_COUNTERPARTY_UNGROUNDED]
+
+    def test_an_excerpt_mixed_from_two_bookings_has_no_line(self):
+        parsed, dropped = self._ground(
+            "04.03.2024 Max Muster Lastschrift Nebenkosten -120,50",
+            booking_date="2024-03-04", counterparty="Max Muster")
+        assert dropped == [PART_LINE_NOT_FOUND]
+        assert set(parsed) == {"amount", "sign"}
+
+    def test_a_word_the_text_does_not_print_has_no_line(self):
+        assert self._ground("04.03.2024 Stadtwerke Beispielheim Lastschrift -120,50",
+                            booking_date="2024-03-04")[1] == [PART_LINE_NOT_FOUND]
+
+    def test_an_excerpt_without_the_amount_is_not_searched(self):
+        assert self._ground("Stadtwerke Musterstadt Lastschrift 04.03.2024",
+                            booking_date="2024-03-04")[1] == [PART_LINE_NOT_FOUND]
+
+
+class TestTwoDigitYear:
+    def _ground(self, line, booking_date, period="01.12.2023 bis 31.01.2024"):
+        form, _ = compose_booking("-95,00", language="de", booking_date=booking_date)
+        out, dropped = ground_booking_parts(form, _g(f"Zeitraum {period}\n{line}\n"), "-95,00", line)
+        return parse_normalized_booking(out).get("booking_date"), dropped
+
+    @pytest.mark.parametrize("answer", ["15.01.24", "2024-01-15"])
+    def test_a_printed_two_digit_year_grounds_the_date(self, answer):
+        assert self._ground("15.01.24 Max Muster -95,00", answer) == (date(2024, 1, 15), [])
+
+    def test_another_day_is_not_grounded(self):
+        assert self._ground("15.01.24 Max Muster -95,00", "16.01.24") == (None, [PART_BOOKING_DATE_UNGROUNDED])
+
+    @pytest.mark.parametrize("dates", ["30.12. 02.01.", "30.12.02.01."])
+    def test_two_year_less_dates_are_no_two_digit_year(self, dates):
+        """Negative control: `30.12.` followed by `02.` is not 30 December 2002."""
+        assert self._ground(f"{dates} Max Muster -95,00", "2002-12-30")[0] != date(2002, 12, 30)
+
+
 class TestYearOfAYearLessDate:
     def test_read_booking_date_keeps_the_print(self):
         assert read_booking_date("2024-03-15") == "2024-03-15"
@@ -383,7 +486,9 @@ class TestYearOfAYearLessDate:
         assert read_booking_date("--03-15") == "--03-15"
         assert read_booking_date("29.02.") == "--02-29"
         assert read_booking_date(date(2024, 3, 15)) == "2024-03-15"
-        for bad in ("31.02.", "15.13.2024", "März", "", None, 15, "15.03.24", "31/31/2024", "2/4/24"):
+        assert read_booking_date("15.03.24") == "2024-03-15"
+        for bad in ("31.02.", "15.13.2024", "März", "", None, 15, "31.02.24", "15.03. 24", "30.12. 02.01.",
+                    "31/31/2024", "2/4/24"):
             assert read_booking_date(bad) is None, bad
 
     def test_a_slash_date_stays_open_until_grounding(self):
