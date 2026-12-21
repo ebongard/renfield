@@ -549,7 +549,10 @@ def compose_lease_fact(
             parts["valid_from"] = stated.isoformat() if stated else None
     elif kind == LEASE_ALLOCATION_KIND:
         parts["scope"] = _token(kind, "scope", entry.get("scope"), found)
-        items = _items(entry.get("items"), found)
+        # "All cost types of § 2 BetrKV" is complete by itself; a list next to it
+        # is what the model makes up when none is printed (qwen3.6 added 1-7 to
+        # a Pachtvertrag that prints no number, 3 of 3 reps).
+        items = None if parts["scope"] == "betrkv_alle" else _items(entry.get("items"), found)
         parts["items"] = ",".join(map(str, items)) if items else None
     else:  # LEASE_HEATING_SHARE_KIND
         percent = read_number(printed, None, language)

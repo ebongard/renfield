@@ -194,10 +194,15 @@ class TestAllocation:
         assert _compose(LEASE_ALLOCATION_KIND, "Nr. 1-3, 5 und 17", scope="liste",
                         items=["Nr. 1-3", 5, "17"]) == ("scope=liste;items=1,2,3,5,17", [])
 
-    def test_all_items_by_word(self):
-        assert _compose(LEASE_ALLOCATION_KIND, "alle Betriebskosten nach § 2 BetrKV",
-                        scope="betrkv_alle", items="1 bis 17")[0] == "scope=betrkv_alle;items=" + ",".join(
+    def test_a_range_by_word(self):
+        assert _compose(LEASE_ALLOCATION_KIND, "§ 2 Nr. 1 bis 17 BetrKV",
+                        scope="liste", items="1 bis 17")[0] == "scope=liste;items=" + ",".join(
             map(str, range(1, 18)))
+
+    def test_all_items_need_no_list(self):
+        """`betrkv_alle` means every cost type; no list is stored beside it."""
+        assert _compose(LEASE_ALLOCATION_KIND, "alle Betriebskosten nach § 2 BetrKV",
+                        scope="betrkv_alle", items="1 bis 17") == ("scope=betrkv_alle", [])
 
     @pytest.mark.parametrize("items", [["1", "Hauswart"], [18], ["3-1"], [True], [0], [{"n": 1}]])
     def test_one_unreadable_item_drops_the_whole_list(self, items):
@@ -482,3 +487,18 @@ class TestPachtvertrag:
 
     def test_pachtzins_is_no_lease_kind(self):
         assert fold_lease_kind("pachtzins") == ("pachtzins", {}, False)
+
+
+class TestAllCostTypes:
+    def test_all_cost_types_carry_no_item_list(self):
+        """`betrkv_alle` is complete; an item list beside it is dropped (a model
+        invented 1-7 on a lease that prints no number)."""
+        out = compose_lease_fact(LEASE_ALLOCATION_KIND, "alle Betriebskosten nach § 2 BetrKV",
+                                 {"scope": "betrkv_alle", "items": [1, 2, 3, 4, 5, 6, 7]})
+        assert out == "scope=betrkv_alle"
+
+    def test_a_printed_list_keeps_its_items(self):
+        """Negative control: scope `liste` keeps the printed numbers."""
+        out = compose_lease_fact(LEASE_ALLOCATION_KIND, "§ 2 Nr. 1 bis 3 BetrKV",
+                                 {"scope": "liste", "items": "1-3"})
+        assert out == "scope=liste;items=1,2,3"

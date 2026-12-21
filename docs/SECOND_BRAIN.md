@@ -605,8 +605,12 @@ history, the tooling and the frontend wiring.
   **Measured 2026-12-21 on qwen3.6, 3 reps:** before the fix, parties 1/9 on the lease (address appended, two
   tenants joined) and 2–3 lease records on the utility-statement control in every rep. After it: parties 3/3 and
   2/2 in every rep, all other classes complete, no lease record on either control (the model still emits 2–3 lease
-  kinds on the utility statement; the read end gates them), `keep` equal to the flag-off run. Open: the amendment
-  yields its contract date (`Mietvertrag vom 15.01.2019`) as `mietbeginn` in 1 of 3 reps.
+  kinds on the utility statement; the read end gates them), `keep` equal to the flag-off run. With the widened
+  anchor and the Pacht fixture (final run, 3 reps): lease 3/3 parties, amendment 2/2, Pachtvertrag 2/2 parties,
+  area, start, end, both prepayments and the cost list in every rep, both controls 0 lease records, `keep` equal
+  to flag off. Seen in between: the amendment's contract date (`Mietvertrag vom 15.01.2019`) as `mietbeginn` in 1
+  of 3 reps (not in the final run), and an invented item list 1–7 next to `betrkv_alle` on the Pachtvertrag —
+  `betrkv_alle` now carries no item list (it means every cost type).
 
 ### Bank bookings — one fixed-kind fact per booking of a statement (#1848)
 
