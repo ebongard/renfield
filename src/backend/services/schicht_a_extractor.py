@@ -51,6 +51,7 @@ from services.bank_facts import (
     compose_booking,
     fold_bank_kind,
     ground_booking_parts,
+    statement_period,
 )
 from services.fact_grounding import (
     PART_METER_UNGROUNDED,
@@ -191,6 +192,9 @@ class SchichtAResult(BaseModel):
 # at least one window failed — the facts of the others are in the result.
 ERROR_LLM_FAILED = "llm_extraction_failed"
 ERROR_LLM_PARTIAL = "llm_extraction_partial"
+
+
+_UNSET = object()
 
 
 @dataclass
@@ -671,11 +675,12 @@ class SchichtAExtractor:
         """The facts the text holds (fact_grounding.admit); the rest is counted
         by reason. A meter reading keeps its number but loses a meter or unit
         the text does not hold, so it is never tied to a phantom meter. A bank
-        booking (block switched on) loses the parts of its normalized form the
-        text does not hold, and the whole form when the text does not print
-        its amount."""
+        booking (block switched on) loses the parts of its normalized form its
+        OWN line does not hold (bank_facts.ground_booking_parts), and the whole
+        form and its amount when that line does not print its amount."""
         run = self.last_run
         kept: list[ExtractedFact] = []
+        period: Any = _UNSET             # the statement period, computed for the first booking
         for f in facts:
             reading = (parse_normalized_reading(f.normalized_value)
                        if f.kind == METER_READING_KIND else None)
@@ -704,9 +709,17 @@ class SchichtAExtractor:
                 for label in dropped:
                     parts[label] = parts.get(label, 0) + 1
             elif booking and f.normalized_value:
-                f.normalized_value, dropped = ground_booking_parts(f.normalized_value, grounding, f.value)
+                if period is _UNSET:
+                    period = statement_period(grounding)
+                f.normalized_value, dropped = ground_booking_parts(
+                    f.normalized_value, grounding, f.value, f.excerpt, period=period)
                 for label in dropped:
                     run.booking_parts_dropped[label] = run.booking_parts_dropped.get(label, 0) + 1
+                if f.normalized_value is None:
+                    # Its own line does not print the amount: the fact stays as
+                    # printed (admitted like any fact), but carries no amount --
+                    # a number nobody read from THIS booking's line is never summed.
+                    f.amount_value = None
             kept.append(f)
         return kept
 
@@ -1409,6 +1422,7 @@ def _facts_from_payload(
                 _count(f"read_with_{note}")
         amount = f.get("amount") if isinstance(f.get("amount"), dict) else {}
         signed: Decimal | None = None
+        booking = False
         if lease_facts and kind in LEASE_KINDS:
             # Lease data rides on the normalized form (services/lease_facts.py);
             # the bucket does not depend on the category the model picked.
@@ -1427,6 +1441,7 @@ def _facts_from_payload(
                 _count("amount_dropped_quantity")
                 amount = {}
         elif bank_bookings and kind == BOOKING_KIND:
+            booking = True
             is_ident = False
             problems = []
             notes = []
@@ -1434,8 +1449,10 @@ def _facts_from_payload(
                 value,
                 amount_hint=amount.get("value"),
                 currency=_clean_currency(amount.get("currency")),
-                booking_date=_parse_date(f.get("booking_date")),
-                value_date=_parse_date(f.get("value_date")),
+                # As printed: a year-less "15.03." stays year-less until the
+                # grounding step fixes its year from the statement period.
+                booking_date=f.get("booking_date"),
+                value_date=f.get("value_date"),
                 counterparty=f.get("counterparty"),
                 purpose=f.get("purpose"),
                 language=language,
@@ -1459,8 +1476,9 @@ def _facts_from_payload(
             normalized_value=normalized,
             excerpt=_clean_str(f.get("excerpt"), 500),
             # A booking read under the convention carries the signed amount of
-            # its PRINT (bank_facts.read_signed_amount); otherwise the model's.
-            amount_value=signed if signed is not None else _parse_amount(amount.get("value")),
+            # its PRINT (bank_facts.read_signed_amount) or none -- never the
+            # model's number, which nobody read from the print. Otherwise the model's.
+            amount_value=signed if booking else _parse_amount(amount.get("value")),
             amount_currency=_clean_currency(amount.get("currency")),
             confidence=0.7,
             source=DOC_FACT_SOURCE_LLM,

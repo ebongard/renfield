@@ -205,6 +205,22 @@ class GroundingText:
                 out.add((day, month))
         return out
 
+    @property
+    def text(self) -> str:
+        """The text as given."""
+        return self._text
+
+    @cached_property
+    def lines(self) -> tuple[str, ...]:
+        """The lines of the text as printed (empty ones included, so an index is
+        a line number). Computed on first use only."""
+        return tuple(self._text.splitlines())
+
+    @cached_property
+    def squished_lines(self) -> tuple[str, ...]:
+        """:attr:`lines`, each squished. Computed on first use only."""
+        return tuple(squish(line) for line in self.lines)
+
     def holds(self, snippet: Any) -> bool:
         """The snippet occurs verbatim (blanks, punctuation, case ignored)."""
         s = squish(snippet)

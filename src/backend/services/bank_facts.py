@@ -37,6 +37,15 @@ with ``DocumentFactRetrieval.facts_for_document(document_id, asker_id=…)``. It
 never queries, so it cannot widen what the asker may see. Do not add a query
 without the asker.
 
+The parts of a booking are grounded in its OWN line (the lines its verbatim
+excerpt covers), never anywhere in the statement: a statement lists many
+bookings, and an amount from one line with a counterparty from the next is a
+phantom booking. Dates are taken AS PRINTED; a day and month without a year
+(``15.03.``) stay open (``--03-15``) until grounding gives them the year of
+the statement period -- only when that period holds the day exactly once --
+or drops them. ``amount_value`` is the signed amount read from the print or
+None, never the model's number.
+
 Nothing is guessed. A printed amount whose single separator could be a decimal
 or a thousands mark (``1.234``) is read by the DOCUMENT's language exactly as a
 meter reading is (:func:`services.meter_facts.read_printed`). An amount without
@@ -57,6 +66,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from services.fact_grounding import GroundingText, dates_in, normalize, squish
 from services.meter_facts import READ_OK, read_printed
 
 BOOKING_KIND = "buchung"
@@ -79,10 +89,29 @@ PART_BOOKING_DATE_UNGROUNDED = "booking_date_ungrounded"
 PART_VALUE_DATE_UNGROUNDED = "value_date_ungrounded"
 PART_COUNTERPARTY_UNGROUNDED = "counterparty_ungrounded"
 PART_PURPOSE_UNGROUNDED = "purpose_ungrounded"
+# A date printed without a year whose year the statement period does not fix
+# (no period printed, or it holds that day and month never or more than once).
+PART_BOOKING_DATE_YEAR_UNRESOLVED = "booking_date_year_unresolved"
+PART_VALUE_DATE_YEAR_UNRESOLVED = "value_date_year_unresolved"
+# The excerpt is no verbatim run of lines of the text, so the booking's own line
+# is unknown: every part but the amount goes (it could come from another line).
+PART_LINE_NOT_FOUND = "line_not_found"
 
 _KEYS = ("amount", "booking_date", "counterparty", "currency", "purpose", "sign", "value_date")
 _AMOUNT_RE = re.compile(r"^-?\d+(?:\.\d+)?$")
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# A date the print gives without a year, held in the form until grounding fixes
+# the year from the statement period (ISO 8601's year-less form): --MM-DD.
+_YEARLESS_RE = re.compile(r"^--(\d{2})-(\d{2})$")
+_MODEL_FULL_DATE_RE = re.compile(r"^(\d{1,2})\.(\d{1,2})\.(\d{4})$")
+_MODEL_DAY_MONTH_RE = re.compile(r"^(\d{1,2})\.(\d{1,2})\.?$")
+# A statement period: two full dates joined by "bis" / "-" / "to" / "until"
+# (normalized text: lower case, every dash a "-").
+# Full dates count with a FOUR-digit year only: on a booking line "30.12. 02.01."
+# would otherwise read as 30.12.(20)02.
+_FULL_DATE = r"(?<![\d.])(?:\d{1,2}\.\s?\d{1,2}\.\s?\d{4}|\d{4}-\d{2}-\d{2})(?!\d)"
+_FULL_DATE_RE = re.compile(_FULL_DATE)
+_PERIOD_RE = re.compile(rf"({_FULL_DATE})\s*(?:bis(?:\s+zum)?|-|to|until)\s*({_FULL_DATE})")
 _CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
 
 # Sign marks in a printed amount. A sign right in front of the number (after an
@@ -236,6 +265,37 @@ def _clean_text(raw: Any) -> str | None:
     return text or None
 
 
+def read_booking_date(raw: Any) -> str | None:
+    """A booking or value date as the model gave it, AS PRINTED: ``yyyy-mm-dd``
+    for a date with a year (ISO or ``dd.mm.yyyy``), ``--mm-dd`` for a day and
+    month without one (``15.03.``) -- the year is then fixed at grounding from
+    the statement period, never here. Anything else is None."""
+    if isinstance(raw, date):
+        return raw.isoformat()
+    if not isinstance(raw, str):
+        return None
+    v = raw.strip()
+    full = None
+    if _ISO_DATE_RE.match(v):
+        full = (int(v[:4]), int(v[5:7]), int(v[8:10]))
+    elif m := _MODEL_FULL_DATE_RE.match(v):
+        full = (int(m[3]), int(m[2]), int(m[1]))
+    if full is not None:
+        try:
+            return date(*full).isoformat()
+        except ValueError:
+            return None
+    m = _YEARLESS_RE.match(v) or _MODEL_DAY_MONTH_RE.match(v)
+    if m is None:
+        return None
+    month, day = (int(m[1]), int(m[2])) if v.startswith("--") else (int(m[2]), int(m[1]))
+    try:
+        date(2000, month, day)              # a leap year: 29.02. is a real day
+    except ValueError:
+        return None
+    return f"--{month:02d}-{day:02d}"
+
+
 def _encode(fields: Mapping[str, str | None]) -> str:
     return json.dumps({k: v for k, v in sorted(fields.items()) if v},
                       ensure_ascii=False, separators=(",", ":"), sort_keys=True)
@@ -246,8 +306,8 @@ def compose_booking(
     *,
     amount_hint: Any = None,
     currency: str | None = None,
-    booking_date: date | None = None,
-    value_date: date | None = None,
+    booking_date: date | str | None = None,
+    value_date: date | str | None = None,
     counterparty: Any = None,
     purpose: Any = None,
     language: Any = None,
@@ -256,8 +316,9 @@ def compose_booking(
 ) -> tuple[str | None, Decimal | None]:
     """``(normalized_value, signed amount)`` of a ``buchung`` fact, or
     ``(None, None)`` when the print yields no certain signed amount — the
-    reason is then appended to ``problems``. ``currency`` and the dates come
-    already cleaned by the caller (the extractor's own helpers)."""
+    reason is then appended to ``problems``. ``currency`` comes already
+    cleaned by the caller; the dates are read by :func:`read_booking_date` (a
+    year-less one stays year-less until :func:`ground_booking_parts`)."""
     amount, sign, status, amount_notes = read_signed_amount(printed, amount_hint, language)
     if notes is not None:
         notes.extend(amount_notes)
@@ -269,8 +330,8 @@ def compose_booking(
         "amount": format(amount, "f"),
         "sign": sign,
         "currency": currency if isinstance(currency, str) and _CURRENCY_RE.match(currency) else None,
-        "booking_date": booking_date.isoformat() if isinstance(booking_date, date) else None,
-        "value_date": value_date.isoformat() if isinstance(value_date, date) else None,
+        "booking_date": read_booking_date(booking_date),
+        "value_date": read_booking_date(value_date),
         "counterparty": _clean_text(counterparty),
         "purpose": _clean_text(purpose),
     }
@@ -282,49 +343,176 @@ def compose_booking(
 # ---------------------------------------------------------------------------
 
 
-def _date_grounded(day: date, grounding: Any) -> bool:
-    """The text prints this date — in full, or as day and month without a year
-    ("15.03.", the usual booking line) with the year printed elsewhere (as a
-    number or inside a full date, e.g. the statement period)."""
-    if day in grounding.dates:
-        return True
-    if (day.day, day.month) not in grounding.day_months:
-        return False
-    return grounding.holds_number(day.year) or any(d.year == day.year for d in grounding.dates)
+def _full_dates(text: str) -> set[date]:
+    """The dates the text prints in full, with a four-digit year."""
+    return {d for m in _FULL_DATE_RE.finditer(normalize(text)) for d in dates_in(m.group())}
+
+
+def statement_period(grounding: GroundingText) -> tuple[date, date] | None:
+    """The period the statement covers: the printed period(s) (``01.03.2024
+    bis 31.03.2024``, several -> from the first start to the last end); with
+    none printed, the span of all full dates the text prints; None when it
+    prints no full date. Only ever used to fix the year of a year-less date."""
+    starts, ends = [], []
+    for first, second in _PERIOD_RE.findall(normalize(grounding.text)):
+        a, b = dates_in(first), dates_in(second)
+        if len(a) == 1 and len(b) == 1 and min(a) <= min(b):
+            starts.append(min(a))
+            ends.append(min(b))
+    if starts:
+        return min(starts), max(ends)
+    printed = _full_dates(grounding.text)
+    return (min(printed), max(printed)) if printed else None
+
+
+def resolve_year(day: int, month: int, period: tuple[date, date] | None) -> date | None:
+    """The one date with this day and month inside the period, or None when the
+    period holds it never or more than once (or there is no period)."""
+    if period is None:
+        return None
+    start, end = period
+    found = []
+    for year in range(start.year, end.year + 1):
+        try:
+            candidate = date(year, month, day)
+        except ValueError:
+            continue
+        if start <= candidate <= end:
+            found.append(candidate)
+    return found[0] if len(found) == 1 else None
+
+
+def _line_spans(grounding: GroundingText, excerpt: Any) -> list[tuple[int, int]]:
+    """Every smallest run of consecutive lines whose text holds the excerpt
+    verbatim (blanks, punctuation, case ignored) -- the booking's own line(s).
+    Empty when the excerpt is no verbatim run of the text (shortened with an
+    ellipsis, paraphrased, missing)."""
+    target = squish(excerpt)
+    if not target or target not in grounding.squished:
+        return []
+    lines = grounding.squished_lines
+    spans: list[tuple[int, int]] = []
+    for first in range(len(lines)):
+        acc = ""
+        for last in range(first, len(lines)):
+            acc += lines[last]
+            if target in acc:
+                spans.append((first, last))
+                break
+            # An occurrence that starts in line `first` ends within this length.
+            if len(acc) >= len(lines[first]) + len(target):
+                break
+    # Keep the smallest: drop a run that contains another found run.
+    return [s for s in spans
+            if not any(o != s and s[0] <= o[0] and o[1] <= s[1] for o in spans)]
+
+
+def amount_grounded(amount: Decimal, grounding: GroundingText, printed: Any = None) -> bool:
+    """The text prints the amount's magnitude as a number, or the booking's
+    ``printed`` value verbatim -- a column layout such as ``Ref 03      180,00 H``
+    collapses to ``03 180,00``, which the number matcher reads as one
+    blank-grouped number."""
+    return grounding.holds_number(abs(amount)) or (isinstance(printed, str) and grounding.holds(printed))
+
+
+def _ground_date(stored: str, line: GroundingText, period: tuple[date, date] | None) -> tuple[str | None, bool]:
+    """``(the date this line prints for the stored one, year unresolved)``.
+
+    A date printed in full in the line stands as printed. A day and month the
+    line prints without a year take the year from the statement period -- only
+    when the period holds that day and month exactly once; the model's year
+    never decides (a ``30.12.`` carry-over on a January statement is not dated
+    a year off). Not printed in the line at all: ``(None, False)``."""
+    yearless = _YEARLESS_RE.match(stored)
+    if yearless:
+        full, month, day = None, int(yearless[1]), int(yearless[2])
+    else:
+        full = date.fromisoformat(stored)
+        month, day = full.month, full.day
+    in_line = _full_dates(line.text)
+    if full is not None and full in in_line:
+        return stored, False
+    printed_full = {d for d in in_line if (d.month, d.day) == (month, day)}
+    if full is None and len(printed_full) == 1:
+        return min(printed_full).isoformat(), False
+    if (day, month) not in line.day_months:
+        return None, False
+    resolved = resolve_year(day, month, period)
+    return (resolved.isoformat(), False) if resolved else (None, True)
+
+
+_COMPUTE = object()
 
 
 def ground_booking_parts(
-    normalized: str, grounding: Any, printed: Any = None,
+    normalized: str,
+    grounding: GroundingText,
+    printed: Any = None,
+    excerpt: Any = None,
+    *,
+    period: Any = _COMPUTE,
 ) -> tuple[str | None, list[str]]:
-    """``(normalized form with only what the text holds, dropped part labels)``.
+    """``(normalized form with only what the booking's OWN line holds, dropped
+    part labels)``.
 
-    ``grounding`` is a :class:`services.fact_grounding.GroundingText`. The
-    amount is grounded when the text prints its magnitude as a number, or
-    prints the booking's ``printed`` value verbatim -- a column layout such as
-    ``Ref 03      180,00 H`` collapses to ``03 180,00``, which the number
-    matcher reads as one blank-grouped number. An amount grounded neither way
-    takes the whole form with it (a booking without its amount links nothing).
-    A form that is not this convention is returned unchanged."""
-    parsed = _decode(normalized)
+    ``grounding`` is the whole text the model read. A statement lists many
+    bookings, so a part found ANYWHERE in it may belong to another booking: the
+    amount, the dates, the counterparty and the purpose must stand in the
+    booking's own line(s) -- the lines the verbatim ``excerpt`` covers (see
+    :func:`_line_spans`; of several such runs the one holding the amount and
+    most parts). An amount not in that line takes the whole form with it (a
+    booking without its amount links nothing). When the excerpt is no verbatim
+    run of the text the line is unknown: the amount is grounded against the
+    whole text and every other part goes (:data:`PART_LINE_NOT_FOUND`).
+
+    A year-less date (``--mm-dd``, as the model answered a ``15.03.``) gets
+    its year from ``period`` (default: :func:`statement_period` of the text)
+    or is dropped; after grounding the form holds full dates only. A form that
+    is not this convention is returned unchanged."""
+    parsed = _decode(normalized, yearless=True)
     if parsed is None:
         return normalized, []
-    dropped: list[str] = []
-    if not (grounding.holds_number(abs(Decimal(parsed["amount"])))
-            or (isinstance(printed, str) and grounding.holds(printed))):
-        return None, [PART_AMOUNT_UNGROUNDED]
-    for key, label in (("booking_date", PART_BOOKING_DATE_UNGROUNDED),
-                       ("value_date", PART_VALUE_DATE_UNGROUNDED)):
-        if key in parsed and not _date_grounded(date.fromisoformat(parsed[key]), grounding):
+    amount = Decimal(parsed["amount"])
+    spans = _line_spans(grounding, excerpt)
+    if not spans:
+        if not amount_grounded(amount, grounding, printed):
+            return None, [PART_AMOUNT_UNGROUNDED]
+        extra = [k for k in ("booking_date", "value_date", "counterparty", "purpose") if k in parsed]
+        if not extra:
+            return normalized, []
+        for key in extra:
             del parsed[key]
-            dropped.append(label)
-    if "counterparty" in parsed and not (
-            grounding.holds(parsed["counterparty"]) or grounding.holds_excerpt(parsed["counterparty"])):
-        del parsed["counterparty"]
-        dropped.append(PART_COUNTERPARTY_UNGROUNDED)
-    if "purpose" in parsed and not grounding.holds_excerpt(parsed["purpose"]):
-        del parsed["purpose"]
-        dropped.append(PART_PURPOSE_UNGROUNDED)
-    return (_encode(parsed) if dropped else normalized), dropped
+        return _encode(parsed), [PART_LINE_NOT_FOUND]
+    if period is _COMPUTE:
+        period = statement_period(grounding)
+    best: tuple[int, str | None, list[str]] | None = None
+    for first, last in spans:
+        line = GroundingText("\n".join(grounding.lines[first:last + 1]))
+        if not amount_grounded(amount, line, printed):
+            continue
+        out, dropped = dict(parsed), []
+        for key, label, unresolved in (
+                ("booking_date", PART_BOOKING_DATE_UNGROUNDED, PART_BOOKING_DATE_YEAR_UNRESOLVED),
+                ("value_date", PART_VALUE_DATE_UNGROUNDED, PART_VALUE_DATE_YEAR_UNRESOLVED)):
+            if key in out:
+                fixed, year_open = _ground_date(out[key], line, period)
+                if fixed is None:
+                    del out[key]
+                    dropped.append(unresolved if year_open else label)
+                else:
+                    out[key] = fixed
+        if "counterparty" in out and not line.holds(out["counterparty"]):
+            del out["counterparty"]
+            dropped.append(PART_COUNTERPARTY_UNGROUNDED)
+        if "purpose" in out and not line.holds_excerpt(out["purpose"]):
+            del out["purpose"]
+            dropped.append(PART_PURPOSE_UNGROUNDED)
+        if best is None or len(dropped) < best[0]:
+            encoded = _encode(out)
+            best = (len(dropped), normalized if encoded == normalized else encoded, dropped)
+    if best is None:
+        return None, [PART_AMOUNT_UNGROUNDED]
+    return best[1], best[2]
 
 
 # ---------------------------------------------------------------------------
@@ -332,8 +520,10 @@ def ground_booking_parts(
 # ---------------------------------------------------------------------------
 
 
-def _decode(normalized: Any) -> dict[str, str] | None:
-    """Strict inverse of the encoding; anything off returns None."""
+def _decode(normalized: Any, *, yearless: bool = False) -> dict[str, str] | None:
+    """Strict inverse of the encoding; anything off returns None. ``yearless``
+    (grounding only) also accepts a ``--mm-dd`` date the write end left open;
+    a stored form never holds one."""
     if not isinstance(normalized, str) or not normalized.startswith("{"):
         return None
     try:
@@ -352,6 +542,8 @@ def _decode(normalized: Any) -> dict[str, str] | None:
         return None
     for key in ("booking_date", "value_date"):
         if key in raw:
+            if yearless and _YEARLESS_RE.match(raw[key]):
+                continue
             if not _ISO_DATE_RE.match(raw[key]):
                 return None
             try:

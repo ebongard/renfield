@@ -51,7 +51,7 @@ Long form + history: `docs/SECOND_BRAIN.md`; access: `circles.md` / `docs/CIRCLE
 ## Fixed kinds + long texts (`meter_facts.py`, `lease_facts.py`, `bank_facts.py`, `schicht_a_windowing.py`)
 - Meter kinds always; 9 lease kinds only with `SCHICHT_A_LEASE_FACTS_ENABLED`, `buchung` only with
   `SCHICHT_A_BANK_TRANSACTIONS_ENABLED`; off = prompt + mapping byte-identical (ONE `_system_prompt` for all blocks).
-- `normalized_value` only via `compose_*`, nothing guessed (no sign printed or from the model = no form). 🛑 `parse_*_facts`
+- `normalized_value` only via `compose_*`, nothing guessed; a booking's parts must stand in ITS line. 🛑 `parse_*_facts`
   take facts ALREADY fetched (`asker_id=…`). Lease kinds ≠ a lease (a utility statement carries them too).
 - 🛑 One window PER PAGE (`field_pages` → `extract(pages=)`; none = counted cut); a failed one → `llm_extraction_partial`.
 - 🛑 NO fixed limits that cost content: every window read (size from the slot context, per document); no wall-clock

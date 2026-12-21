@@ -24,7 +24,9 @@ from services.bank_facts import (
     NOTE_SIGN_MODEL_DISAGREED,
     PART_AMOUNT_UNGROUNDED,
     PART_BOOKING_DATE_UNGROUNDED,
+    PART_BOOKING_DATE_YEAR_UNRESOLVED,
     PART_COUNTERPARTY_UNGROUNDED,
+    PART_LINE_NOT_FOUND,
     PART_PURPOSE_UNGROUNDED,
     PART_VALUE_DATE_UNGROUNDED,
     SIGN_CONTRADICTION,
@@ -36,7 +38,10 @@ from services.bank_facts import (
     ground_booking_parts,
     parse_bank_facts,
     parse_normalized_booking,
+    read_booking_date,
     read_signed_amount,
+    resolve_year,
+    statement_period,
 )
 from services.fact_grounding import GroundingText
 from services.meter_facts import READ_AMBIGUOUS, READ_CONTRADICTION, READ_MALFORMED_NO_DIGIT, READ_OK
@@ -247,60 +252,159 @@ class TestDayMonths:
         assert GroundingText("Vorgang 45.13. und 31.12.").day_months == {(31, 12)}
 
 
+LINE_STADTWERKE = "04.03.  04.03.  Lastschrift Stadtwerke Musterstadt Abschlag      120,50 S"
+LINE_MUSTER = "15.03.  16.03.  Dauerauftrag Max Muster Nebenkosten              -95,00"
+LINE_BEISPIEL = "01.03.  01.03.  Gutschrift Erika Beispiel Miete Maerz Whg 2 OG   850,00 H"
+
+
 class TestGroundBookingParts:
+    """Every part must stand in the booking's OWN line -- the line(s) its
+    verbatim excerpt covers -- never just somewhere in the statement."""
+
     def _form(self, **kw):
         normalized, _ = compose_booking(kw.pop("printed", "120,50 S"), language="de", **kw)
         return normalized
 
-    def test_everything_printed_stays_unchanged(self):
-        form = self._form(booking_date=date(2024, 3, 4), value_date=date(2024, 3, 4),
+    def test_everything_printed_in_its_line_stays_unchanged(self):
+        form = self._form(booking_date=date(2024, 3, 4), value_date="04.03.",
                           counterparty="Stadtwerke Musterstadt", purpose="Abschlag")
-        assert ground_booking_parts(form, _g()) == (form, [])
+        out, dropped = ground_booking_parts(form, _g(), "120,50 S", LINE_STADTWERKE)
+        assert dropped == []
+        assert parse_normalized_booking(out)["value_date"] == date(2024, 3, 4)
 
-    def test_day_month_line_with_the_year_in_the_statement_period(self):
+    def test_a_part_of_another_line_is_dropped_though_the_text_holds_it(self):
+        """Negative control for the line scope: each part is in the statement,
+        but in the Stadtwerke line, not in this booking's (Erika Beispiel)."""
+        form = self._form(printed="850,00 H", booking_date=date(2024, 3, 4),
+                          counterparty="Stadtwerke Musterstadt", purpose="Abschlag")
+        out, dropped = ground_booking_parts(form, _g(), "850,00 H", LINE_BEISPIEL)
+        assert dropped == [PART_BOOKING_DATE_UNGROUNDED, PART_COUNTERPARTY_UNGROUNDED,
+                           PART_PURPOSE_UNGROUNDED]
+        assert parse_normalized_booking(out) == {"amount": Decimal("850.00"), "sign": "printed"}
+
+    def test_an_amount_of_another_line_takes_the_whole_form(self):
+        form = self._form(printed="120,50 S", counterparty="Erika Beispiel")
+        assert ground_booking_parts(form, _g(), "120,50 S", LINE_BEISPIEL) == (None, [PART_AMOUNT_UNGROUNDED])
+
+    def test_the_excerpt_may_be_part_of_the_line_or_span_a_wrapped_line(self):
+        form = self._form(printed="-95,00", counterparty="Max Muster", purpose="Nebenkosten")
+        assert ground_booking_parts(form, _g(), "-95,00", "Dauerauftrag Max Muster")[1] == []
+        wrapped = "Beispielbank\n15.03. Dauerauftrag Max\nMuster Nebenkosten -95,00\n20.03. Max Muster 12,00 S\n"
+        excerpt = "15.03. Dauerauftrag Max Muster Nebenkosten -95,00"
+        assert ground_booking_parts(form, _g(wrapped), "-95,00", excerpt)[1] == []
+
+    def test_of_several_lines_holding_the_excerpt_the_one_with_the_amount_counts(self):
+        text = ("Zeitraum 01.03.2024 bis 31.03.2024\n"
+                "01.03. Dauerauftrag Max Muster Miete 700,00 H\n"
+                "15.03. Dauerauftrag Max Muster Miete 720,00 H\n")
+        form = self._form(printed="720,00 H", booking_date="15.03.")
+        out, dropped = ground_booking_parts(form, _g(text), "720,00 H", "Dauerauftrag Max Muster Miete")
+        assert dropped == [] and parse_normalized_booking(out)["booking_date"] == date(2024, 3, 15)
+
+    def test_an_excerpt_that_is_no_verbatim_line_keeps_only_the_amount(self):
+        form = self._form(printed="850,00 H", booking_date=date(2024, 3, 1), counterparty="Erika Beispiel")
+        out, dropped = ground_booking_parts(form, _g(), "850,00 H", "Gutschrift ... Whg 2 OG")
+        assert dropped == [PART_LINE_NOT_FOUND]
+        assert parse_normalized_booking(out) == {"amount": Decimal("850.00"), "sign": "printed"}
+        assert ground_booking_parts(self._form(printed="777,77 S"), _g(), "777,77 S", None) == (
+            None, [PART_AMOUNT_UNGROUNDED])
+
+    def test_day_month_line_takes_the_year_from_the_statement_period(self):
         """`15.03.` on the line, 2024 only inside the full period dates."""
-        form = self._form(printed="-95,00", booking_date=date(2024, 3, 15), value_date=date(2024, 3, 16))
+        form = self._form(printed="-95,00", booking_date="15.03.", value_date="16.03.")
         text = STATEMENT.replace("Kontoauszug Nr. 3/2024", "Kontoauszug Nr. 3")
-        assert ground_booking_parts(form, _g(text)) == (form, [])
+        out, dropped = ground_booking_parts(form, _g(text), "-95,00", LINE_MUSTER)
+        parsed = parse_normalized_booking(out)
+        assert dropped == [] and (parsed["booking_date"], parsed["value_date"]) == (
+            date(2024, 3, 15), date(2024, 3, 16))
 
-    def test_day_month_with_the_year_as_a_bare_number(self):
-        form = self._form(printed="-95,00", booking_date=date(2024, 3, 15))
-        assert ground_booking_parts(form, _g("Auszug 2024\n15.03. Max Muster -95,00")) == (form, [])
+    def test_a_bare_year_elsewhere_is_no_period(self):
+        """Negative control for the old rule (year printed anywhere): `Auszug
+        2024` fixes no period, so the year-less date stays out."""
+        form = self._form(printed="-95,00", booking_date="15.03.")
+        out, dropped = ground_booking_parts(form, _g("Auszug 2024\n15.03. Max Muster -95,00"), "-95,00",
+                                            "15.03. Max Muster -95,00")
+        assert dropped == [PART_BOOKING_DATE_YEAR_UNRESOLVED]
+        assert "booking_date" not in parse_normalized_booking(out)
 
-    def test_a_date_the_text_does_not_print_is_dropped(self):
-        """Negative: another year, another day -- the date goes, the booking stays."""
-        form = self._form(printed="-95,00", booking_date=date(2023, 3, 15), value_date=date(2024, 3, 17))
-        out, dropped = ground_booking_parts(form, _g())
-        assert dropped == [PART_BOOKING_DATE_UNGROUNDED, PART_VALUE_DATE_UNGROUNDED]
+    def test_the_models_year_never_decides_a_year_less_print(self):
+        """The model answered 2023 (or 2025) for a `15.03.` line: the period says 2024."""
+        for wrong in (date(2023, 3, 15), date(2025, 3, 15)):
+            form = self._form(printed="-95,00", booking_date=wrong)
+            out, dropped = ground_booking_parts(form, _g(), "-95,00", LINE_MUSTER)
+            assert dropped == [] and parse_normalized_booking(out)["booking_date"] == date(2024, 3, 15)
+
+    def test_a_date_the_line_does_not_print_is_dropped(self):
+        form = self._form(printed="-95,00", value_date=date(2024, 3, 17))
+        out, dropped = ground_booking_parts(form, _g(), "-95,00", LINE_MUSTER)
+        assert dropped == [PART_VALUE_DATE_UNGROUNDED]
         assert parse_normalized_booking(out) == {"amount": Decimal("-95.00"), "sign": "printed"}
 
-    def test_counterparty_and_purpose_not_in_the_text_are_dropped(self):
+    def test_counterparty_and_purpose_not_in_the_line_are_dropped(self):
         form = self._form(counterparty="Erfundene Firma AG", purpose="Rechnung 4711 Wartung Heizung")
-        out, dropped = ground_booking_parts(form, _g())
+        out, dropped = ground_booking_parts(form, _g(), "120,50 S", LINE_STADTWERKE)
         assert dropped == [PART_COUNTERPARTY_UNGROUNDED, PART_PURPOSE_UNGROUNDED]
         assert "counterparty" not in parse_normalized_booking(out)
 
     def test_shortened_purpose_with_an_ellipsis_stays(self):
         form = self._form(printed="850,00 H", purpose="Gutschrift Erika Beispiel ... Whg 2 OG")
-        assert ground_booking_parts(form, _g())[1] == []
+        assert ground_booking_parts(form, _g(), "850,00 H", LINE_BEISPIEL)[1] == []
 
     def test_an_amount_the_text_does_not_print_takes_the_whole_form(self):
         form = self._form(printed="777,77 S")
-        assert ground_booking_parts(form, _g()) == (None, [PART_AMOUNT_UNGROUNDED])
+        assert ground_booking_parts(form, _g(), "777,77 S", LINE_MUSTER) == (None, [PART_AMOUNT_UNGROUNDED])
 
     def test_a_column_layout_amount_is_grounded_by_its_verbatim_print(self):
         """`03      180,00 H` collapses to `03 180,00`, which the number matcher
         reads as 3180 -- the verbatim print still holds the booking."""
-        text = "Kontoauszug 3/2024\n01.03.  Gutschrift Max Muster Vorauszahlung 03      180,00 H\n"
+        line = "01.03.  Gutschrift Max Muster Vorauszahlung 03      180,00 H"
+        text = f"Kontoauszug 3/2024\n{line}\n"
         form = self._form(printed="180,00 H")
         assert not _g(text).holds_number(Decimal("180.00"))
-        assert ground_booking_parts(form, _g(text), "180,00 H") == (form, [])
+        assert ground_booking_parts(form, _g(text), "180,00 H", line) == (form, [])
         # Negative: without the print (or with one the text does not hold) it goes.
-        assert ground_booking_parts(form, _g(text)) == (None, [PART_AMOUNT_UNGROUNDED])
-        assert ground_booking_parts(form, _g(text), "181,00 H") == (None, [PART_AMOUNT_UNGROUNDED])
+        assert ground_booking_parts(form, _g(text), None, line) == (None, [PART_AMOUNT_UNGROUNDED])
+        assert ground_booking_parts(form, _g(text), "181,00 H", line) == (None, [PART_AMOUNT_UNGROUNDED])
 
     def test_a_form_of_another_convention_is_left_alone(self):
         assert ground_booking_parts("DE0012345", _g()) == ("DE0012345", [])
+
+
+class TestYearOfAYearLessDate:
+    def test_read_booking_date_keeps_the_print(self):
+        assert read_booking_date("2024-03-15") == "2024-03-15"
+        assert read_booking_date("15.03.2024") == "2024-03-15"
+        assert read_booking_date("15.03.") == "--03-15"
+        assert read_booking_date("15.03") == "--03-15"
+        assert read_booking_date("--03-15") == "--03-15"
+        assert read_booking_date("29.02.") == "--02-29"
+        assert read_booking_date(date(2024, 3, 15)) == "2024-03-15"
+        for bad in ("31.02.", "15.13.2024", "März", "", None, 15, "15.03.24"):
+            assert read_booking_date(bad) is None, bad
+
+    def test_a_stored_form_never_holds_a_year_less_date(self):
+        form, _ = compose_booking("850,00 H", booking_date="15.03.", language="de")
+        assert '"--03-15"' in form                        # open until grounding ...
+        assert parse_normalized_booking(form) is None     # ... and never read as a booking
+
+    def test_the_printed_period_wins_over_other_dates(self):
+        text = "Kontoauszug\nZeitraum 01.03.2024 bis 31.03.2024\nZinsabschluss 31.12.2025\n"
+        assert statement_period(_g(text)) == (date(2024, 3, 1), date(2024, 3, 31))
+        assert statement_period(_g("vom 01.03.2024 - 31.03.2024")) == (date(2024, 3, 1), date(2024, 3, 31))
+
+    def test_without_a_printed_period_the_span_of_the_full_dates(self):
+        text = "alter Kontostand vom 29.02.2024\n04.03. Stadtwerke 120,50 S\nneuer Kontostand vom 31.03.2024"
+        assert statement_period(_g(text)) == (date(2024, 2, 29), date(2024, 3, 31))
+        assert statement_period(_g("Auszug 3/2024\n30.12.  02.01. Miete 850,00 H")) is None
+
+    def test_resolve_year_only_when_the_period_holds_the_day_once(self):
+        turn = (date(2024, 12, 15), date(2025, 1, 14))
+        assert resolve_year(30, 12, turn) == date(2024, 12, 30)
+        assert resolve_year(2, 1, turn) == date(2025, 1, 2)
+        assert resolve_year(30, 12, (date(2025, 1, 1), date(2025, 1, 31))) is None   # outside
+        assert resolve_year(15, 3, (date(2023, 1, 1), date(2024, 12, 31))) is None   # twice
+        assert resolve_year(29, 2, (date(2023, 2, 1), date(2023, 3, 31))) is None    # no such day
+        assert resolve_year(15, 3, None) is None
 
 
 # ---------------------------------------------------------------------------

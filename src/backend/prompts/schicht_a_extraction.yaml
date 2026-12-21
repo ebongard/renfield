@@ -158,11 +158,12 @@ de:
     eines Kontos), ZUSAETZLICH je Buchung GENAU EIN Fakt, fuer JEDE Buchung des
     Textes, auch bei sehr vielen Buchungen:
     - {"category": "amount", "kind": "buchung", "value": "<Betrag woertlich, mit Vorzeichen bzw. S/H>",
-      "amount": {"value": 0, "currency": "EUR"}, "booking_date": "yyyy-mm-dd", "value_date": "yyyy-mm-dd",
+      "amount": {"value": 0, "currency": "EUR"}, "booking_date": "yyyy-mm-dd|dd.mm.", "value_date": "yyyy-mm-dd|dd.mm.",
       "counterparty": "<Name der Gegenseite woertlich>", "purpose": "<Verwendungszweck woertlich>",
       "excerpt": "<die Buchungszeile woertlich>"}
     - "amount.value" mit Vorzeichen: Belastung / Soll / Abgang negativ, Gutschrift / Haben / Eingang positiv.
-    - Steht beim Buchungs- oder Valutadatum kein Jahr, nimm das Jahr des Auszugs (Auszugsdatum bzw. -zeitraum).
+    - Buchungs- und Valutadatum GENAU WIE GEDRUCKT: mit Jahr als yyyy-mm-dd; steht in der Zeile kein Jahr,
+      Tag und Monat als "dd.mm." — KEIN Jahr ergaenzen.
     - Genau dieses Label "buchung" fuer jede Buchung — KEINE Varianten wie buchung_1 oder kontobewegung.
       Zusatzfelder nur, wenn gedruckt. KEINE IBAN der Gegenseite. Anfangs- und Endsaldo bleiben
       gewoehnliche Fakten mit eigenem Label (z. B. "kind": "saldo_alt", "saldo_neu").
@@ -269,11 +270,12 @@ en:
     an account), IN ADDITION exactly ONE fact per booking, for EVERY booking in
     the text, also when there are very many:
     - {"category": "amount", "kind": "buchung", "value": "<amount verbatim, with its sign or S/H mark>",
-      "amount": {"value": 0, "currency": "EUR"}, "booking_date": "yyyy-mm-dd", "value_date": "yyyy-mm-dd",
+      "amount": {"value": 0, "currency": "EUR"}, "booking_date": "yyyy-mm-dd|dd.mm.", "value_date": "yyyy-mm-dd|dd.mm.",
       "counterparty": "<name of the other party verbatim>", "purpose": "<payment reference verbatim>",
       "excerpt": "<the booking line verbatim>"}
     - "amount.value" signed: debit / Soll / outgoing negative, credit / Haben / incoming positive.
-    - If a booking or value date carries no year, take the year of the statement (statement date or period).
+    - Booking and value date EXACTLY AS PRINTED: with a year as yyyy-mm-dd; if the line prints no year,
+      day and month as "dd.mm." — do NOT add a year.
     - Exactly this label "buchung" for every booking — NO variants such as buchung_1 or kontobewegung.
       Extra fields only if printed. NO IBAN of the other party. Opening and closing balance stay
       ordinary facts with their own label (e.g. "kind": "saldo_alt", "saldo_neu").

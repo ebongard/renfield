@@ -600,14 +600,30 @@ history, the tooling and the frontend wiring.
   meter readings); a print with a debit AND a credit mark (`sign_contradiction`), no sign anywhere
   (`sign_unknown`) or a zero amount leave no normalized form (counted as `booking_<reason>`). The print's sign wins
   over the model's number, counted as `sign_model_disagreed`.
-- **Grounding of the parts** (`ground_booking_parts`, in the extractor's `_admit`): the fact itself is admitted as
-  every fact (value or excerpt in the text; the amount unsigned). The form loses a date the text does not print —
-  in full, or as day and month (`15.03.`, the usual booking line) with the year printed elsewhere, e.g. in the
-  statement period (`GroundingText.day_months`) — and a counterparty or purpose the text does not hold (purpose by
-  the excerpt rules: ellipsis, three-quarter coverage). An amount whose magnitude is neither printed as a number nor
-  held as the verbatim print takes the whole form (a column layout like `Ref 03      180,00 H` collapses to
-  `03 180,00`, which the number matcher reads as 3180, so the verbatim print is the second way). Counted by
+- **Grounding of the parts — in the booking's OWN line** (`ground_booking_parts`, in the extractor's `_admit`): the
+  fact itself is admitted as every fact (value or excerpt in the text; the amount unsigned). A statement lists many
+  bookings, so a part found ANYWHERE in it may belong to another one (amount of one line, counterparty of the next =
+  a phantom booking). The parts are therefore grounded against the booking's own line(s): the smallest run of
+  consecutive lines that holds the verbatim excerpt (the prompt asks for the booking line); of several such runs
+  (a standing order printed every month) the one holding the amount and most parts. The amount must stand there —
+  as a number, or as the verbatim print (a column layout like `Ref 03      180,00 H` collapses to `03 180,00`,
+  which the number matcher reads as 3180) — or the whole form goes AND the fact loses its `amount_value` (the fact
+  stays, as printed and admitted; a number nobody read from this booking's line is never summed). Dates,
+  counterparty and purpose (purpose by the excerpt rules: ellipsis, three-quarter coverage) not in that line are
+  dropped. An excerpt that is no verbatim run of the text (shortened, paraphrased, missing) leaves the line unknown:
+  the amount is grounded against the whole text and every other part goes (`line_not_found`). Counted by
   `ExtractionRun.booking_parts_dropped`.
+- **Dates as printed, the year from the statement period:** the prompt asks for each date exactly as printed —
+  `yyyy-mm-dd` with a year, `dd.mm.` without; the model never adds a year (it used to be told to take the
+  statement's, which dates a `30.12.` carry-over on a January statement a year off). The write end keeps a year-less
+  date open (`--mm-dd`, ISO 8601's year-less form, `read_booking_date`); grounding fixes it: a date the line prints
+  in full stands; a day and month the line prints without a year get the year from the statement period
+  (`statement_period`: the printed period, `01.03.2024 bis 31.03.2024`; with none, the span of the full dates the
+  text prints with a four-digit year) — only when the period holds that day and month EXACTLY once
+  (`resolve_year`), else the date is left out (`booking_date_year_unresolved` / `value_date_year_unresolved`). The
+  model's own year never decides a year-less print. A stored form holds full dates only (`--mm-dd` is never read).
+- **`amount_value`:** a `buchung` under the convention carries the signed amount read from its PRINT, or none —
+  never the model's number (an unreadable booking such as `sign_unknown` stores no amount).
 - **Drifted labels** are folded back from closed lists (`fold_bank_kind`): `buchung_<n>`, `buchung_<soll|haben|
   gutschrift|lastschrift|eingang|ausgang|ueberweisung|dauerauftrag>`, `kontobewegung`, `kontoumsatz`,
   `bank_booking`, `bank_transaction`. `buchungsdatum`, `umsatz`, `transaction` stay as they are.
@@ -625,7 +641,9 @@ history, the tooling and the frontend wiring.
   prompt to the front of the language section, before the JSON schema — so any number taken before that is void:
   re-run `bin/measure-bank-facts.py` (and, for an instance with both flags on, `bin/measure-lease-facts.py`).
 - **Limits:** only newly extracted documents carry the kind (re-extraction per document, see the meter limits). A
-  booking seen on two pages with differing parts (one page's copy lost its purpose) stays two facts. Whether the
+  booking seen on two pages with differing parts (one page's copy lost its purpose) stays two facts. A statement
+  that prints no period and no full date (`Kontoauszug 3/2024` only) gives year-less bookings no date; a purpose
+  wrapped onto a line the excerpt does not cover is dropped (both: recall, measured, never a guess). Whether the
   model recognises a statement and reads every line is measured, not assumed.
 
 ### Long texts — windows instead of a cut at 12,000 characters (#1742)

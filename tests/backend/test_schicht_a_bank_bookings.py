@@ -240,16 +240,22 @@ class TestMapping:
             "amount": Decimal("120.50"), "sign": SIGN_MODEL, "currency": "EUR"}
         assert facts[0].amount_value == Decimal("120.50")
 
-    def test_flag_on_an_unreadable_booking_keeps_the_model_amount_and_is_counted(self):
+    def test_flag_on_an_unreadable_booking_stores_no_model_amount_and_is_counted(self):
+        """A booking the convention cannot read keeps its printed value, but not
+        the model's number: an amount_value nobody read from the print would be
+        summed like a real one."""
         stats: dict[str, int] = {}
         facts = _facts_from_payload({"facts": [
             {"category": "amount", "kind": "buchung", "value": "siehe Anlage",
              "amount": {"value": -12.5, "currency": "EUR"}, "excerpt": "x"},
             {"category": "amount", "kind": "buchung", "value": "120,50", "excerpt": "x"},
+            {"category": "amount", "kind": "buchung", "value": "120,50 S",
+             "amount": {"value": 120.5, "currency": "EUR"}, "excerpt": "x"},
         ]}, bank_bookings=True, stats=stats, document_language="de")
-        assert [f.normalized_value for f in facts] == [None, None]
-        assert [f.amount_value for f in facts] == [Decimal("-12.5"), None]
-        assert stats == {"booking_malformed_no_digit": 1, "booking_sign_unknown": 1}
+        assert [f.normalized_value is None for f in facts] == [True, True, False]
+        assert [f.amount_value for f in facts] == [None, None, Decimal("-120.50")]
+        assert stats == {"booking_malformed_no_digit": 1, "booking_sign_unknown": 1,
+                         "booking_note_sign_model_disagreed": 1}
 
     def test_other_kinds_are_untouched_by_the_flag(self):
         payload = {"facts": [ANSWER["facts"][0],
@@ -276,9 +282,13 @@ class TestExtract:
         result = await extractor.extract(STATEMENT, lang="de")
         run = extractor.last_run
         bookings = [f for f in result.facts if f.kind == BOOKING_KIND]
-        # The invented 777,77 booking is admitted by its excerpt but its form goes.
+        # The invented 777,77 booking is admitted by its excerpt (a real line),
+        # but that line does not print its amount: no form, and no invented
+        # amount stored either.
         assert len(bookings) == 4
         assert [f.normalized_value is not None for f in bookings] == [True, True, True, False]
+        assert bookings[3].amount_value is None
+        assert Decimal("-777.77") not in {f.amount_value for f in result.facts}
         second = parse_normalized_booking(bookings[1].normalized_value)
         assert "counterparty" not in second              # "Erfundene Energie AG" is not printed
         assert run.bank_bookings is True and run.bookings == 3
@@ -309,12 +319,94 @@ class TestExtract:
         assert extractor.last_run.unreadable_bookings == {"sign_unknown": 1, "sign_contradiction": 1}
         assert extractor.last_run.bookings == 0
 
+    async def test_an_amount_printed_only_on_another_line_is_no_amount_of_this_booking(self, monkeypatch):
+        """The amount the model gives stands in the text, but on ANOTHER booking's
+        line: the fact stays (its value is printed), but it carries neither a form
+        nor an amount -- a phantom booking would be summed."""
+        monkeypatch.setattr(_FLAG, True)
+        answer = {"facts": [
+            {"category": "amount", "kind": "buchung", "value": "120,50 S",
+             "amount": {"value": -120.5, "currency": "EUR"}, "booking_date": "2024-03-01",
+             "excerpt": "01.03.  01.03.  Gutschrift Erika Beispiel Miete Maerz Whg 2 OG   850,00 H"},
+        ], "document_language": "de"}
+        extractor = SchichtAExtractor(llm_client=_Model(lambda _s, _u: answer))
+        result = await extractor.extract(STATEMENT, lang="de")
+        booking = next(f for f in result.facts if f.kind == BOOKING_KIND)
+        assert booking.normalized_value is None and booking.amount_value is None
+        assert extractor.last_run.booking_parts_dropped == {PART_AMOUNT_UNGROUNDED: 1}
+
+    async def test_parts_from_other_lines_never_join_a_booking(self, monkeypatch):
+        """The amount and the excerpt are the 01.03. line; counterparty, purpose
+        and date belong to the 04.03. line. Each is in the text -- but not in
+        THIS booking's line, so each is dropped instead of forming a phantom."""
+        monkeypatch.setattr(_FLAG, True)
+        answer = {"facts": [
+            {"category": "amount", "kind": "buchung", "value": "850,00 H",
+             "amount": {"value": 850.0, "currency": "EUR"}, "booking_date": "2024-03-04",
+             "counterparty": "Stadtwerke Musterstadt", "purpose": "Abschlag",
+             "excerpt": "01.03.  01.03.  Gutschrift Erika Beispiel Miete Maerz Whg 2 OG   850,00 H"},
+        ], "document_language": "de"}
+        extractor = SchichtAExtractor(llm_client=_Model(lambda _s, _u: answer))
+        result = await extractor.extract(STATEMENT, lang="de")
+        booking = next(f for f in result.facts if f.kind == BOOKING_KIND)
+        assert parse_normalized_booking(booking.normalized_value) == {
+            "amount": Decimal("850.00"), "sign": SIGN_PRINTED, "currency": "EUR"}
+        assert booking.amount_value == Decimal("850.00")
+        assert set(extractor.last_run.booking_parts_dropped) == {
+            "booking_date_ungrounded", "counterparty_ungrounded", "purpose_ungrounded"}
+
+    async def test_a_year_less_date_takes_the_year_of_the_statement_period(self, monkeypatch):
+        """Negative control across the turn of the year: a statement from
+        15.12.2024 to 14.01.2025 prints `30.12.` and `02.01.`. The model's year
+        does not decide (it said 2025 for both); the period holds 30.12. only in
+        2024 and 02.01. only in 2025."""
+        monkeypatch.setattr(_FLAG, True)
+        text = ("Beispielbank eG Kontoauszug 1/2025\n"
+                "Zeitraum 15.12.2024 bis 14.01.2025\n"
+                "30.12.  02.01.  Gutschrift Erika Beispiel Miete Januar   850,00 H\n")
+        answer = {"facts": [
+            {"category": "amount", "kind": "buchung", "value": "850,00 H",
+             "amount": {"value": 850.0, "currency": "EUR"},
+             "booking_date": "2025-12-30", "value_date": "2025-01-02",
+             "excerpt": "30.12.  02.01.  Gutschrift Erika Beispiel Miete Januar   850,00 H"},
+        ], "document_language": "de"}
+        extractor = SchichtAExtractor(llm_client=_Model(lambda _s, _u: answer))
+        result = await extractor.extract(text, lang="de")
+        booking = next(f for f in result.facts if f.kind == BOOKING_KIND)
+        parsed = parse_normalized_booking(booking.normalized_value)
+        assert parsed["booking_date"] == date(2024, 12, 30)
+        assert parsed["value_date"] == date(2025, 1, 2)
+
+    async def test_a_carry_over_outside_the_period_gets_no_date(self, monkeypatch):
+        """A January statement prints a `30.12.` carry-over: the period
+        (01.01.2025 to 31.01.2025) holds no 30.12., so the year is not guessed --
+        the booking keeps no booking date (the year-less print as answered)."""
+        monkeypatch.setattr(_FLAG, True)
+        text = ("Beispielbank eG Kontoauszug 1/2025\n"
+                "Zeitraum 01.01.2025 bis 31.01.2025\n"
+                "30.12.  02.01.  Gutschrift Erika Beispiel Miete Januar   850,00 H\n")
+        answer = {"facts": [
+            {"category": "amount", "kind": "buchung", "value": "850,00 H",
+             "amount": {"value": 850.0, "currency": "EUR"},
+             "booking_date": "30.12.", "value_date": "02.01.",
+             "excerpt": "30.12.  02.01.  Gutschrift Erika Beispiel Miete Januar   850,00 H"},
+        ], "document_language": "de"}
+        extractor = SchichtAExtractor(llm_client=_Model(lambda _s, _u: answer))
+        result = await extractor.extract(text, lang="de")
+        booking = next(f for f in result.facts if f.kind == BOOKING_KIND)
+        parsed = parse_normalized_booking(booking.normalized_value)
+        assert "booking_date" not in parsed
+        assert parsed["value_date"] == date(2025, 1, 2)
+        assert extractor.last_run.booking_parts_dropped == {"booking_date_year_unresolved": 1}
+
     async def test_no_cap_every_booking_of_every_page_is_kept(self, monkeypatch):
         """Three pages of 120 bookings each: one call per page, 360 facts."""
         monkeypatch.setattr(_FLAG, True)
         pages, n = [], 0
         for page in range(3):
             lines = [f"Beispielbank eG Kontoauszug 4/2024 Seite {page + 1}"]
+            if page == 0:
+                lines.append("Zeitraum 01.04.2024 bis 30.04.2024")
             for _ in range(120):
                 n += 1
                 day = 1 + n % 28
@@ -416,6 +508,7 @@ class TestStored:
             Decimal("-120.50"), Decimal("-95.00"), Decimal("850.00")]
         assert parsed.skipped == 1                       # the 777,77 one, stored without a form
         stored = {f["value"]: f for f in owner_facts if f["kind"] == BOOKING_KIND}
+        assert stored["777,77 S"]["amount_value"] is None  # the 777,77 one: no model amount
         assert Decimal(str(stored["120,50 S"]["amount_value"])) == Decimal("-120.50")
         assert all(b.fact_id is not None for b in parsed.bookings)
         # A private statement: another household member reads no booking.
