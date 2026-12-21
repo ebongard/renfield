@@ -525,7 +525,7 @@ class TestUrgencyClassification:
         mock_settings.ollama_model = "test-model"
 
         mock_response = MagicMock()
-        mock_response.response = "critical"
+        mock_response.message.content = "critical"
 
         with patch("services.notification_service.NotificationService._auto_classify_urgency") as mock_classify:
             mock_classify.return_value = "critical"
@@ -614,7 +614,7 @@ class TestLlmEventTypeGate:
                 "reminder", "Arzttermin", "Morgen 9 Uhr Dr. Beispiel",
             )
         assert result == "Morgen 9 Uhr Dr. Beispiel"
-        mock_client.generate.assert_not_called()
+        mock_client.chat.assert_not_called()
 
     @pytest.mark.unit
     @patch("services.notification_service.settings")
@@ -632,7 +632,7 @@ class TestLlmEventTypeGate:
                 "ha_automation", "Haustür", "Die Haustür ist offen",
             )
         assert result is None
-        mock_client.generate.assert_not_called()
+        mock_client.chat.assert_not_called()
 
     @pytest.mark.unit
     @patch("services.notification_service.settings")
@@ -644,10 +644,10 @@ class TestLlmEventTypeGate:
         mock_settings.proactive_llm_event_types = "ops_health,mcp_health"
 
         urgency_resp, enrich_resp = MagicMock(), MagicMock()
-        urgency_resp.response = "critical"
-        enrich_resp.response = "Der Paperless-Server antwortet seit 10 Minuten nicht."
+        urgency_resp.message.content = "critical"
+        enrich_resp.message.content = "Der Paperless-Server antwortet seit 10 Minuten nicht."
         mock_client = AsyncMock()
-        mock_client.generate = AsyncMock(side_effect=[urgency_resp, enrich_resp])
+        mock_client.chat = AsyncMock(side_effect=[urgency_resp, enrich_resp])
 
         with patch("utils.llm_client.get_default_client", return_value=mock_client):
             urgency = await notification_service._auto_classify_urgency(
@@ -658,7 +658,54 @@ class TestLlmEventTypeGate:
             )
         assert urgency == "critical"
         assert message == "Der Paperless-Server antwortet seit 10 Minuten nicht."
-        assert mock_client.generate.await_count == 2
+        assert mock_client.chat.await_count == 2
+
+    @pytest.mark.unit
+    async def test_llm_steps_work_on_the_openai_compatible_client(self, notification_service, monkeypatch):
+        """Production regression: the default client on the OpenAI-compatible
+        endpoint has no ``generate``. Both steps go through ``chat``, name the
+        endpoint's model and keep their token budgets."""
+        from types import SimpleNamespace
+
+        from utils.config import settings as real_settings
+        from utils.llm_client import OpenAICompatibleClient
+
+        monkeypatch.setattr(real_settings, "llm_openai_base_url", "http://llama:8080/v1")
+        monkeypatch.setattr(real_settings, "llm_openai_model", "qwen3.6")
+        monkeypatch.setattr(real_settings, "llm_openai_for_chat", None)
+        monkeypatch.setattr(real_settings, "llm_openai_for_agent", None)
+        monkeypatch.setattr(real_settings, "llm_openai_reasoning_effort", None)
+        monkeypatch.setattr(real_settings, "proactive_enrichment_enabled", True)
+        monkeypatch.setattr(real_settings, "proactive_urgency_auto_enabled", True)
+        monkeypatch.setattr(real_settings, "proactive_enrichment_model", None)
+        monkeypatch.setattr(real_settings, "ollama_model", "qwen3:8b")
+        monkeypatch.setattr(real_settings, "proactive_llm_event_types", "mcp_health")
+
+        def _answer(text):
+            return SimpleNamespace(
+                choices=[SimpleNamespace(
+                    message=SimpleNamespace(content=text, tool_calls=None, reasoning_content=None, role="assistant"),
+                    finish_reason="stop", index=0,
+                )],
+                usage=None, model="qwen3.6",
+            )
+
+        fake = MagicMock()
+        fake.chat.completions.create = AsyncMock(side_effect=[_answer(" Critical "), _answer(" Server weg. ")])
+        monkeypatch.setattr("openai.AsyncOpenAI", MagicMock(return_value=fake))
+        client = OpenAICompatibleClient(base_url="http://llama:8080/v1", api_key="k", default_model="qwen3.6")
+        assert not hasattr(client, "generate")
+
+        with patch("utils.llm_client.get_default_client", return_value=client):
+            urgency = await notification_service._auto_classify_urgency("mcp_health", "MCP", "3 timeouts")
+            message = await notification_service._enrich_message("mcp_health", "MCP", "3 timeouts")
+
+        assert urgency == "critical"
+        assert message == "Server weg."
+        first, second = (c.kwargs for c in fake.chat.completions.create.await_args_list)
+        assert first["model"] == second["model"] == "qwen3.6"
+        assert (first["max_tokens"], first["temperature"]) == (10, 0.0)
+        assert (second["max_tokens"], second["temperature"]) == (200, 0.3)
 
 
 class TestLlmTrustBoundary:
@@ -687,9 +734,9 @@ class TestLlmTrustBoundary:
         outs = []
         for text in responses:
             r = MagicMock()
-            r.response = text
+            r.message.content = text
             outs.append(r)
-        client.generate = AsyncMock(side_effect=outs)
+        client.chat = AsyncMock(side_effect=outs)
         return client
 
     async def _row(self, db_session, result):
@@ -711,7 +758,7 @@ class TestLlmTrustBoundary:
                 message="Arzttermin morgen 9 Uhr", urgency="auto", enrich=True, tts=False,
             )
         n = await self._row(db_session, result)
-        client.generate.assert_not_called()
+        client.chat.assert_not_called()
         assert (n.urgency, n.urgency_auto) == ("info", False)
         assert (n.enriched, n.original_message, n.message) == (
             False, None, "Arzttermin morgen 9 Uhr",
@@ -731,7 +778,7 @@ class TestLlmTrustBoundary:
                 llm_eligible=True, urgency_fallback="critical",
             )
         n = await self._row(db_session, result)
-        assert client.generate.await_count == 2
+        assert client.chat.await_count == 2
         assert (n.urgency, n.urgency_auto) == ("critical", True)
         assert (n.enriched, n.original_message) == (True, "3 timeouts")
         assert n.message == "Der Paperless-Server antwortet nicht."
@@ -755,7 +802,7 @@ class TestLlmTrustBoundary:
                 llm_eligible=True, urgency_fallback="critical",
             )
         n = await self._row(db_session, result)
-        client.generate.assert_not_called()
+        client.chat.assert_not_called()
         assert (n.urgency, n.urgency_auto) == ("critical", False)
         assert (n.enriched, n.original_message, n.message) == (False, None, "3 timeouts")
 
@@ -796,10 +843,10 @@ class TestEnrichment:
         mock_settings.proactive_llm_event_types = "ha_automation"
 
         mock_response = MagicMock()
-        mock_response.response = "Die Waschmaschine im Keller ist fertig. Du kannst die Wäsche aufhängen."
+        mock_response.message.content = "Die Waschmaschine im Keller ist fertig. Du kannst die Wäsche aufhängen."
 
         mock_client = AsyncMock()
-        mock_client.generate = AsyncMock(return_value=mock_response)
+        mock_client.chat = AsyncMock(return_value=mock_response)
 
         with patch("utils.llm_client.get_default_client", return_value=mock_client):
             result = await notification_service._enrich_message(
@@ -811,9 +858,9 @@ class TestEnrichment:
     async def test_enrich_stores_original(self, notification_service, db_session):
         """Test: Original message is stored when enrichment is active."""
         mock_response = MagicMock()
-        mock_response.response = "Enriched text here"
+        mock_response.message.content = "Enriched text here"
         mock_client = AsyncMock()
-        mock_client.generate = AsyncMock(return_value=mock_response)
+        mock_client.chat = AsyncMock(return_value=mock_response)
 
         with patch("services.notification_service.NotificationService._deliver", new_callable=AsyncMock, return_value=[]), \
              patch("services.notification_service.settings") as mock_settings, \
@@ -971,16 +1018,14 @@ class TestSuppressionLearning:
         (wrong for a business tenant)."""
         captured = {}
 
-        async def _fake_generate(**kw):
-            captured["prompt"] = kw.get("prompt", "")
+        async def _fake_chat(**kw):
+            captured["prompt"] = kw["messages"][-1]["content"]
+            response = MagicMock()
+            response.message.content = "Formulierte Nachricht."
+            return response
 
-            class _R:
-                response = "Formulierte Nachricht."
-
-            return _R()
-
-        mock_client = MagicMock()
-        mock_client.generate = _fake_generate
+        mock_client = MagicMock(spec=["chat"])
+        mock_client.chat = _fake_chat
         with patch("services.notification_service.settings") as ms, \
              patch("utils.llm_client.get_default_client", return_value=mock_client):
             ms.proactive_enrichment_enabled = True

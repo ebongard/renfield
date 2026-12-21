@@ -403,23 +403,29 @@ class RAGService(AtomOwnerResolverMixin):
             "Kontext:"
         )
         try:
-            # Previously imported from ``services.llm_client`` which
-            # never existed, and called ``get_chat_client()`` which
-            # was never implemented — both errors were swallowed by
-            # the broad except below, silently disabling contextual
-            # retrieval for every chunk indexed since the feature
-            # landed. Caught during post-cutover log inspection.
-            # ``get_default_client()`` returns the general LLM client
-            # (with fallback wiring) and exposes ``generate`` via the
-            # ollama.AsyncClient passthrough.
-            from utils.llm_client import get_default_client
+            # ``chat`` — not ``generate``: the OpenAI-compatible default
+            # client (production) has no ``generate``, and the broad except
+            # below turned that into a per-chunk warning with contextual
+            # retrieval silently off. The model follows the chat tier the
+            # default client routes to.
+            from utils.llm_client import (
+                default_chat_model,
+                extract_response_content,
+                get_classification_chat_kwargs,
+                get_default_client,
+            )
             client = get_default_client()
-            model = settings.rag_contextual_model or settings.ollama_chat_model
+            model = settings.rag_contextual_model or default_chat_model(settings.ollama_chat_model)
             response = await asyncio.wait_for(
-                client.generate(model=model, prompt=prompt, options={"temperature": 0.1, "num_predict": 80}),
+                client.chat(
+                    model=model,
+                    messages=[{"role": "user", "content": prompt}],
+                    options={"temperature": 0.1, "num_predict": 80},
+                    **get_classification_chat_kwargs(model),
+                ),
                 timeout=settings.rag_embedding_timeout,
             )
-            prefix = response.response.strip()
+            prefix = extract_response_content(response).strip()
             return prefix if prefix else None
         except Exception as e:
             logger.warning(f"Context prefix generation failed: {type(e).__name__}: {error_text_without_content(e)}")

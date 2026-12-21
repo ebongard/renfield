@@ -1021,7 +1021,7 @@ PROACTIVE_URGENCY_AUTO_ENABLED=false
 
 # LLM Content Enrichment — Natürlich-sprachliche Aufbereitung der Nachricht
 PROACTIVE_ENRICHMENT_ENABLED=false
-PROACTIVE_ENRICHMENT_MODEL=              # Optional: separates Modell (Default: OLLAMA_MODEL)
+PROACTIVE_ENRICHMENT_MODEL=              # Optional: separates Modell (Default: LLM_OPENAI_MODEL bei OpenAI-kompatibler Chat-Stufe, sonst OLLAMA_MODEL)
 
 # Gate je Meldungsart (BL-0424): die LLM-Schritte (Auto-Dringlichkeit UND
 # Anreicherung) laufen NUR für Meldungen, die ein serverseitiger technischer
@@ -2168,7 +2168,8 @@ RAG_EMBED_MAX_CHARS=4000           # längster Text je Embedding-Aufruf; länger
                                    # ~2 Zeichen/Token; normale Chunks (512 Token ≈ 2 000 Zeichen + Präfix) bleiben ganz.
                                    # Meldet der Server trotzdem „zu lang", wird der Teil halbiert.
 RAG_CONTEXTUAL_RETRIEVAL=true      # beim Ingest einen LLM-Kontextvorspann je Chunk erzeugen
-RAG_CONTEXTUAL_MODEL=              # leer => OLLAMA_CHAT_MODEL
+RAG_CONTEXTUAL_MODEL=              # leer => Modell der Chat-Stufe: LLM_OPENAI_MODEL, wenn sie über den
+                                   # OpenAI-kompatiblen Endpunkt läuft, sonst OLLAMA_CHAT_MODEL
 RAG_PARENT_CHILD_ENABLED=true      # kleine Chunks zum Finden, große als Kontext
 RAG_CHILD_CHUNK_SIZE=256           # 64–2048
 RAG_PARENT_CHUNK_SIZE=1024         # 256–4096

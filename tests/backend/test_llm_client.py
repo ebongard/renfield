@@ -2043,12 +2043,54 @@ class TestCountingEmbedClient:
         inner = MagicMock()
         inner.chat = AsyncMock(return_value="c")
         inner.list = AsyncMock(return_value="l")
-        inner.generate = AsyncMock(return_value="g")
         client = _CountingEmbedClient(inner)
         assert await client.chat(model="m") == "c"
         assert await client.list() == "l"
-        assert await client.generate(model="m") == "g"
         assert client.inner is inner
+
+
+class TestNoGenerateOnAnyClient:
+    """The OpenAI-compatible client (production default) has no ``generate``.
+    The Ollama-side wrappers must not offer one either, or a caller works on
+    an Ollama dev setup and fails on every production call (contextual
+    retrieval was silently off that way). One-shot prompts use ``chat``."""
+
+    @pytest.mark.unit
+    def test_no_client_class_exposes_generate(self):
+        from utils.llm_client import _FallbackLLMClient, _OpenAICompatFallbackClient
+
+        for cls in (OpenAICompatibleClient, _FallbackLLMClient, _OpenAICompatFallbackClient, _CountingEmbedClient):
+            assert not hasattr(cls, "generate"), cls.__name__
+
+
+class TestDefaultChatModel:
+    """The model a one-shot chat-tier call names: the OpenAI-compatible
+    endpoint's model when the chat tier rides it, else the Ollama model."""
+
+    @pytest.mark.unit
+    def test_openai_chat_tier_names_the_endpoint_model(self, monkeypatch):
+        from utils.llm_client import default_chat_model
+
+        monkeypatch.setattr("utils.llm_client.settings.llm_openai_base_url", "http://llama:8080/v1")
+        monkeypatch.setattr("utils.llm_client.settings.llm_openai_model", "qwen3.6")
+        monkeypatch.setattr("utils.llm_client.settings.llm_openai_for_chat", None)
+        monkeypatch.setattr("utils.llm_client.settings.llm_openai_for_agent", None)
+        assert default_chat_model("qwen3:14b") == "qwen3.6"
+
+    @pytest.mark.unit
+    def test_chat_tier_opted_out_keeps_the_ollama_model(self, monkeypatch):
+        from utils.llm_client import default_chat_model
+
+        monkeypatch.setattr("utils.llm_client.settings.llm_openai_base_url", "http://llama:8080/v1")
+        monkeypatch.setattr("utils.llm_client.settings.llm_openai_for_chat", False)
+        assert default_chat_model("qwen3:14b") == "qwen3:14b"
+
+    @pytest.mark.unit
+    def test_no_openai_endpoint_keeps_the_ollama_model(self, monkeypatch):
+        from utils.llm_client import default_chat_model
+
+        monkeypatch.setattr("utils.llm_client.settings.llm_openai_base_url", "")
+        assert default_chat_model("qwen3:14b") == "qwen3:14b"
 
 
 class TestRequestOptionsOptIn:
