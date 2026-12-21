@@ -362,9 +362,13 @@ async def _kg_conflation_monitor_handler(app: FastAPI, params: dict) -> str | No
 async def _paperless_reconciler_handler(app: FastAPI, params: dict) -> str | None:
     if not (settings.folder_ingest_to_paperless or settings.email_ingest_to_paperless):
         return "skipped: folder/email ingest-to-Paperless is off"
-    from services.paperless_reconciler import reenqueue_pending_paperless
+    from services.paperless_reconciler import (
+        heal_unlinked_paperless_ids,
+        reenqueue_pending_paperless,
+    )
 
     await reenqueue_pending_paperless()
+    await heal_unlinked_paperless_ids()
     return None
 
 

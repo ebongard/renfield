@@ -26,7 +26,8 @@ backend  services/folder_ingest.py  (shared bridge)
         + paperless_filing_hook: files the completed doc into Paperless
         ▼
   paperless_reconciler (backend, periodic): re-enqueues pending+completed stragglers
-  as `paperless_refile` worker tasks
+  as `paperless_refile` worker tasks, and links `done` docs still missing their
+  Paperless id (MD5 lookup)
 ```
 
 **Paperless is decoupled from the request (Design Z).** The push never performs the
@@ -251,9 +252,19 @@ the role descriptions in `config/agent_roles.yaml`.
   unreadable stored file → no lookup, the id stays NULL. The deferred created_date/OCR PATCH stays guarded to the
   TASK-reported id (never a checksum-resolved one, which may be a pre-existing doc).
   `internal.ingest_status` reports `paperless_done_linked`/`paperless_done_unlinked` (the
-  *verified* filing count, not just `state='done'`); `bin/backfill_paperless_document_ids.py`
-  (`--dry-run`/`--commit`) links pre-fix docs by the same MD5 lookup (also the docs left NULL
-  while the lookup still used `file_hash`). Needs `PAPERLESS_API_URL` +
+  *verified* filing count, not just `state='done'`). **The reconciler heals unlinked rows
+  itself:** each tick of the `paperless_reconciler` built-in (every
+  `PAPERLESS_RECONCILER_INTERVAL` s, also at boot) runs `heal_unlinked_paperless_ids` after the
+  re-enqueue — up to `PAPERLESS_RECONCILER_BATCH` rows with `paperless_state='done'`, no id,
+  `status='completed'` (so never a `split_archived` original — only its children are filed),
+  in id order. It reads the ids, closes the session, resolves each by the same MD5 lookup with
+  no DB connection held, and writes a hit in a short session guarded by
+  `paperless_document_id IS NULL` (a concurrent filing is never overwritten). Each row is
+  claimed with a Redis key `paperless:heal:checked:<id>` (SET NX, TTL one day), so a row with
+  no Paperless match is asked again only after a day and never starves the rows behind it.
+  Logs carry counts only. `bin/backfill_paperless_document_ids.py` (`--dry-run`/`--commit`)
+  stays as the manual tool for the same job (e.g. a one-off sweep without waiting for the
+  ticks). Needs `PAPERLESS_API_URL` +
   `PAPERLESS_API_TOKEN` in the backend env (already provisioned for the MCP).
 - **Idempotent refile (no re-upload loop).** The leg persists the Paperless consume
   `task_id` on `documents.paperless_task_id` (migration `pc20260825`) BEFORE awaiting the

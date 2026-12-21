@@ -2366,7 +2366,7 @@ DOCUMENT_DEDUPE_TEXT_THRESHOLD=0.97                  # Cosine ≥ Schwelle ⇒ N
 PAPERLESS_CONSUME_TIMEOUT_S=300                 # Inline-Await auf den Consume-Verdikt (fire-and-forget-Hook); 2026-08 von 120→300 (xidra-Consume ~162s avg)
 PAPERLESS_REFILE_POLL_TIMEOUT_S=30             # kurzer Re-Poll-Timeout des gespeicherten task_id auf dem Retry-Pfad (blockiert den sequentiellen Worker nicht)
 PAPERLESS_RECONCILER_INTERVAL=120              # Sekunden zwischen Ticks
-PAPERLESS_RECONCILER_BATCH=25                  # pending-Dokumente pro Tick re-enqueued
+PAPERLESS_RECONCILER_BATCH=25                  # pending-Dokumente pro Tick re-enqueued; zugleich Obergrenze der done-Dokumente ohne Paperless-Id, die derselbe Tick per MD5 verknüpft
 PAPERLESS_RECONCILER_REFILE_GRACE_SECONDS=360  # Karenz, bevor ein completed+pending-Doc als Nachzügler gilt (> CONSUME_TIMEOUT+Puffer, damit der Reconciler nicht mit dem initialen Filing-Hook rennt)
 PAPERLESS_RECONCILER_REFILE_LEASE_SECONDS=900  # Redis-Lease pro Doc: nur ein Refile-Versuch gleichzeitig; läuft ab → Retry (verhindert Re-Enqueue-Churn)
 
