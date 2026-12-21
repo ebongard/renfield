@@ -2227,6 +2227,10 @@ SCHICHT_A_BANK_TRANSACTIONS_ENABLED=false  # Kontoauszug-Block: je Buchung ein F
                                    # auswertbaren Normalform (services/bank_facts.py); nur PDF-Auszüge. Aus = Prompt
                                    # und Zuordnung byteidentisch. Vor dem Einschalten bin/measure-bank-facts.py
                                    # laufen lassen.
+RENTAL_AUTODRAFT_ENABLED=false  # Vermietungs-Plugin (nicht Kern): Sammelentwurf je Abrechnungszeitraum
+                                   # (Routen /periods/{id}/drafts, Seite „Entwurf aus Dokumenten“, Assistenten-
+                                   # Werkzeuge rental_* und die Rolle rental via requires_tools). Aus = Routen 404,
+                                   # Werkzeuge nicht registriert, Rolle nicht angeboten. Liest das Plugin selbst.
 
 # Selbstheilung: Dokumente, deren letzter Lauf den Großteil des Inhalts verlor, erneut
 # einreihen, damit der VLM-Abdeckungs-Trigger sie rettet (eingebaute geplante Aufgabe)
