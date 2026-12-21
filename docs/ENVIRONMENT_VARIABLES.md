@@ -4276,11 +4276,14 @@ PAPERLESS_ENABLED=true
 # Paperless Document Audit (LLM-basierte Metadaten-Prüfung)
 PAPERLESS_AUDIT_ENABLED=false          # Opt-in: Dokument-Audit aktivieren
 PAPERLESS_AUDIT_MODEL=                 # Leer = Default-Model
-PAPERLESS_AUDIT_SCHEDULE=02:00         # Tägliche Audit-Zeit
-PAPERLESS_AUDIT_FIX_MODE=review        # review | auto_threshold | auto_all
+PAPERLESS_AUDIT_FIX_MODE=review        # review | auto_threshold | auto_all (gilt auch für den täglichen Lauf)
 PAPERLESS_AUDIT_CONFIDENCE_THRESHOLD=0.9
 PAPERLESS_AUDIT_OCR_THRESHOLD=2        # OCR-Qualität ≤ 2 → Re-OCR vorschlagen
 PAPERLESS_AUDIT_BATCH_DELAY=2.0        # Sekunden zwischen Dokumenten
+PAPERLESS_AUDIT_LIST_TIMEOUT_S=180     # Zeitlimit (30–600 s) für list_all_documents, die Aufzählung des ganzen Archivs
+# Kein PAPERLESS_AUDIT_SCHEDULE mehr: die Variable wurde nie gelesen und ist entfernt. Der tägliche
+# Lauf (new_only) ist die geplante Aufgabe „Paperless-Audit (neue Dokumente)", angelegt mit Cron
+# `0 2 * * *` (Ortszeit), danach unter Admin → Geplante Aufgaben änderbar.
 PAPERLESS_AUDIT_REINDEX_ON_REOCR=true  # Nach erfolgreichem Re-OCR den renfield-Reindex anstoßen (KB übernimmt den OCR-Gewinn)
 PAPERLESS_AUDIT_REDERIVE_METADATA_AFTER_REOCR=true  # Nach erfolgreichem Re-OCR die Metadaten (Titel/Korrespondent/
                                  # Typ/Tags/Datum) aus dem jetzt guten Text neu ableiten + anwenden (sonst
