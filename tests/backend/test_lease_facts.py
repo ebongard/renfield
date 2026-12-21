@@ -410,34 +410,42 @@ class TestParseLeaseFacts:
 class TestOnlyALeaseYieldsLeaseRecords:
     """Lease kinds are not a lease: a utility statement prints the prepayment,
     the area and the cost list too. Records come only with a lease's anchor --
-    a start date, or a landlord AND a tenant."""
+    a start date, the leased object or a party (any role, or none), the rule
+    the rental plugin's draft applies as well."""
 
     UTILITY_STATEMENT = [
         _row(1, LEASE_PREPAYMENT_KIND, "1.800,00 EUR", "amount=1800.00;art=gesamt"),
         _row(2, LEASE_ALLOCATION_KIND, "Grundsteuer, Müllabfuhr", "scope=liste"),
         _row(3, LEASE_AREA_KIND, "72,5 m²", "area_sqm=72.5;scope=wohnung"),
-        _row(4, "nachzahlung", "112,40 EUR", None),
+        _row(4, LEASE_PERSONS_KIND, "2 Personen", "persons=2"),
+        _row(5, "nachzahlung", "112,40 EUR", None),
     ]
+    PREPAYMENT = _row(9, LEASE_PREPAYMENT_KIND, "175,00 EUR", "amount=175.00;art=betriebskosten;valid_from=2024-07-01")
 
-    def test_prepayment_area_and_cost_list_alone_are_no_lease(self):
+    def test_prepayment_area_persons_and_cost_list_alone_are_no_lease(self):
         out = parse_lease_facts(self.UTILITY_STATEMENT)
-        assert out.not_a_lease == 3 and out.skipped == 0
-        assert not (out.prepayments or out.allocations or out.areas)
+        assert out.not_a_lease == 4 and out.skipped == 0
+        assert not (out.prepayments or out.allocations or out.areas or out.persons)
 
-    def test_one_party_role_alone_is_no_lease(self):
-        """A statement addressed by a landlord to a tenant may yield one role."""
-        out = parse_lease_facts([*self.UTILITY_STATEMENT,
-                                 _row(5, LEASE_PARTY_KIND, "Erika Beispiel", "role=vermieter")])
-        assert out.not_a_lease == 4 and out.parties == []
+    def test_an_amendment_naming_only_the_tenant_is_a_lease(self):
+        out = parse_lease_facts([_row(1, LEASE_PARTY_KIND, "Max Muster", "role=mieter"), self.PREPAYMENT])
+        assert out.not_a_lease == 0 and len(out.parties) == 1 and len(out.prepayments) == 1
 
-    def test_landlord_and_tenant_anchor_an_amendment(self):
-        """Negative control: a Nachtrag names no start, but both parties."""
-        out = parse_lease_facts([
-            _row(1, LEASE_PARTY_KIND, "Erika Beispiel", "role=vermieter"),
-            _row(2, LEASE_PARTY_KIND, "Max Muster", "role=mieter"),
-            _row(3, LEASE_PREPAYMENT_KIND, "175,00 EUR", "amount=175.00;art=betriebskosten;valid_from=2024-07-01"),
-        ])
-        assert out.not_a_lease == 0 and len(out.parties) == 2 and len(out.prepayments) == 1
+    def test_tenant_and_object_without_a_start_are_a_lease(self):
+        out = parse_lease_facts([_row(1, LEASE_OBJECT_KIND, "Musterweg 5, Wohnung Nr. 3", None),
+                                 _row(2, LEASE_PARTY_KIND, "Max Muster", "role=mieter"), self.PREPAYMENT])
+        assert out.not_a_lease == 0 and len(out.objects) == 1 and len(out.prepayments) == 1
+
+    def test_the_object_alone_anchors(self):
+        out = parse_lease_facts([_row(1, LEASE_OBJECT_KIND, "Musterweg 5", None), self.PREPAYMENT])
+        assert out.not_a_lease == 0 and len(out.prepayments) == 1
+
+    def test_a_party_without_a_role_anchors(self):
+        """A generic label (`mietvertragspartei`) folds to a party with no role."""
+        kind, implied, _ = fold_lease_kind("mietvertragspartei")
+        assert (kind, implied) == (LEASE_PARTY_KIND, {})
+        out = parse_lease_facts([_row(1, LEASE_PARTY_KIND, "Erika Beispiel", None), self.PREPAYMENT])
+        assert out.not_a_lease == 0 and out.parties[0].role is None and len(out.prepayments) == 1
 
     def test_a_start_date_anchors_a_lease(self):
         out = parse_lease_facts([_row(1, LEASE_START_KIND, "01.03.2019", "date=2019-03-01"),
@@ -446,4 +454,31 @@ class TestOnlyALeaseYieldsLeaseRecords:
 
     def test_skipped_facts_still_count_on_a_non_lease(self):
         out = parse_lease_facts([*self.UTILITY_STATEMENT, _row(9, LEASE_START_KIND, "ab sofort", None)])
-        assert out.skipped == 1 and out.not_a_lease == 3
+        assert out.skipped == 1 and out.not_a_lease == 4
+
+
+class TestPachtvertrag:
+    """A commercial lease (Pacht, e.g. a Gaststaette) is a lease: Verpaechter
+    and Paechter are the landlord and the tenant."""
+
+    @pytest.mark.parametrize("word,role", [
+        ("Verpächter", "vermieter"), ("verpaechterin", "vermieter"), ("Pächter", "mieter"),
+        ("paechterin", "mieter"), ("Vermieterin", "vermieter"), ("mieter", "mieter")])
+    def test_pacht_roles_read_as_lease_roles(self, word, role):
+        assert compose_lease_fact(LEASE_PARTY_KIND, "Paul Platzhalter", {"role": word}) == f"role={role}"
+
+    def test_an_unknown_role_is_still_refused(self):
+        problems: list[str] = []
+        assert compose_lease_fact(LEASE_PARTY_KIND, "Paul Platzhalter", {"role": "buerge"}, problems=problems) is None
+        assert problems == [UNREAD_TOKEN]
+
+    @pytest.mark.parametrize("label,kind,implied", [
+        ("verpächter", LEASE_PARTY_KIND, {"role": "vermieter"}),
+        ("paechter", LEASE_PARTY_KIND, {"role": "mieter"}),
+        ("pachtbeginn", LEASE_START_KIND, {}), ("pachtende", LEASE_END_KIND, {}),
+        ("pachtobjekt", LEASE_OBJECT_KIND, {}), ("pachtsache", LEASE_OBJECT_KIND, {})])
+    def test_pacht_labels_fold_to_the_lease_kinds(self, label, kind, implied):
+        assert fold_lease_kind(label)[:2] == (kind, implied)
+
+    def test_pachtzins_is_no_lease_kind(self):
+        assert fold_lease_kind("pachtzins") == ("pachtzins", {}, False)

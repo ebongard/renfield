@@ -138,7 +138,8 @@ de:
   lease_block_before: "Sprache des Dokuments:"
   lease_block: |
     Mietvertrag — NUR wenn das Dokument SELBST ein Mietvertrag oder ein Nachtrag dazu ist (es schliesst
-    oder aendert das Mietverhaeltnis zwischen Vermieter und Mieter). Eine Betriebskosten- oder
+    oder aendert das Mietverhaeltnis zwischen Vermieter und Mieter). Ein Pachtvertrag (auch gewerblich, z. B.
+    eine Gaststaette) zaehlt dazu: Verpaechter = "vermieter", Paechter = "mieter", Pachtbeginn = mietbeginn. Eine Betriebskosten- oder
     Nebenkostenabrechnung, eine Rechnung oder ein Brief, der einen Mietvertrag nur erwaehnt, ist KEIN
     Mietvertrag: dann KEINES dieser Labels, auch nicht vorauszahlung, wohnflaeche oder umlage_betriebskosten —
     solche Angaben bleiben dort gewoehnliche Fakten mit eigenem Label.
@@ -153,7 +154,7 @@ de:
     - {"category": "other", "kind": "personenzahl", "value": "<woertlich>", "excerpt": "..."}
     - {"category": "amount", "kind": "vorauszahlung", "value": "<Monatsbetrag woertlich>", "amount": {"value": 0, "currency": "EUR"}, "art": "betriebskosten|heizkosten|gesamt|pauschale", "valid_from": "yyyy-mm-dd", "excerpt": "..."} je Betrag
       NUR Vorauszahlungen oder Pauschalen auf Betriebs- oder Heizkosten — NICHT die Miete selbst (Nettokaltmiete,
-      Grundmiete, Kaltmiete): sie bleibt ein gewoehnlicher Fakt (z. B. "kind": "nettokaltmiete")
+      Grundmiete, Kaltmiete, Pachtzins): sie bleibt ein gewoehnlicher Fakt (z. B. "kind": "nettokaltmiete")
     - {"category": "other", "kind": "umlage_betriebskosten", "value": "<woertlich>", "scope": "betrkv_alle|liste|pauschale", "items": [1, 2], "excerpt": "..."}; "items" = die gedruckten Nummern nach § 2 BetrKV
     - {"category": "other", "kind": "heizkosten_verbrauchsanteil", "value": "<Prozent woertlich>", "part": "heizung|warmwasser", "excerpt": "..."}
       NUR der nach VERBRAUCH verteilte Anteil, nicht der nach Wohnflaeche verteilte Rest
@@ -262,7 +263,8 @@ en:
   lease_block_before: "Language of the document:"
   lease_block: |
     Lease — ONLY if the document ITSELF is a lease (Mietvertrag) or an amendment to one (it concludes or
-    changes the tenancy between landlord and tenant). A service-charge or utility statement
+    changes the tenancy between landlord and tenant). A Pachtvertrag (also commercial, e.g. a restaurant)
+    counts: Verpaechter = "vermieter", Paechter = "mieter", Pachtbeginn = mietbeginn. A service-charge or utility statement
     (Betriebskosten-/Nebenkostenabrechnung), an invoice or a letter that merely mentions a lease is NO
     lease: then NONE of these labels, not even vorauszahlung, wohnflaeche or umlage_betriebskosten —
     such data stays ordinary facts with their own label there.
@@ -277,7 +279,7 @@ en:
     - {"category": "other", "kind": "personenzahl", "value": "<verbatim>", "excerpt": "..."}
     - {"category": "amount", "kind": "vorauszahlung", "value": "<monthly amount verbatim>", "amount": {"value": 0, "currency": "EUR"}, "art": "betriebskosten|heizkosten|gesamt|pauschale", "valid_from": "yyyy-mm-dd", "excerpt": "..."} per amount
       ONLY prepayments or flat rates for operating or heating costs — NOT the rent itself (Nettokaltmiete,
-      Grundmiete, Kaltmiete): it stays an ordinary fact (e.g. "kind": "nettokaltmiete")
+      Grundmiete, Kaltmiete, Pachtzins): it stays an ordinary fact (e.g. "kind": "nettokaltmiete")
     - {"category": "other", "kind": "umlage_betriebskosten", "value": "<verbatim>", "scope": "betrkv_alle|liste|pauschale", "items": [1, 2], "excerpt": "..."}; "items" = the printed numbers under § 2 BetrKV
     - {"category": "other", "kind": "heizkosten_verbrauchsanteil", "value": "<percent verbatim>", "part": "heizung|warmwasser", "excerpt": "..."}
       ONLY the share distributed by CONSUMPTION, not the rest distributed by floor area

@@ -86,6 +86,53 @@
       ]
     },
     {
+      "id": "pachtvertrag-gaststaette",
+      "prompt_lang": "de",
+      "text": [
+        "Pachtvertrag über eine Gaststätte",
+        "",
+        "Zwischen",
+        "Beispiel Immobilien GmbH, vertreten durch die Geschäftsführerin Lena Probe, Musterplatz 1, 12345 Beispielstadt",
+        "– nachfolgend Verpächterin genannt –",
+        "und",
+        "Paul Platzhalter, Probeweg 7, 54321 Fiktivhausen",
+        "– nachfolgend Pächter genannt –",
+        "",
+        "§ 1 Pachtgegenstand",
+        "Verpachtet wird die Gaststätte „Zum Beispiel“ im Erdgeschoss des Hauses Musterplatz 1, 12345 Beispielstadt,",
+        "mit Gastraum, Küche, Lager und Nebenräumen. Die Nutzfläche beträgt 145 m².",
+        "",
+        "§ 2 Pachtzeit",
+        "Das Pachtverhältnis beginnt am 01.04.2024 und endet am 31.03.2029.",
+        "",
+        "§ 3 Pachtzins und Nebenkosten",
+        "Der monatliche Pachtzins beträgt 1.850,00 EUR zuzüglich gesetzlicher Umsatzsteuer.",
+        "Auf die Betriebskosten leistet der Pächter monatliche Vorauszahlungen von 320,00 EUR,",
+        "auf die Heizkosten von 180,00 EUR.",
+        "Umgelegt werden alle Betriebskosten nach § 2 BetrKV.",
+        "",
+        "§ 4 Kaution",
+        "Der Pächter leistet eine Sicherheit von 5.550,00 EUR.",
+        "",
+        "Beispielstadt, den 10.02.2024"
+      ],
+      "expect": {
+        "lease": true,
+        "parties": [["Beispiel Immobilien GmbH", "vermieter"], ["Paul Platzhalter", "mieter"]],
+        "areas": ["145"],
+        "starts": ["2024-04-01"],
+        "ends": ["2029-03-31"],
+        "persons": [],
+        "prepayments": [["320.00", "betriebskosten"], ["180.00", "heizkosten"]],
+        "allocations": [["betrkv_alle", []]],
+        "heating_shares": []
+      },
+      "keep": [
+        {"family": "lease rent", "label": ["pacht", "miete", "zins"], "value": ["1.850,00"]},
+        {"family": "deposit", "label": ["kaution", "sicherheit"], "value": ["5.550,00"]}
+      ]
+    },
+    {
       "id": "nebenkostenabrechnung-kein-mietvertrag",
       "prompt_lang": "de",
       "text": [

@@ -577,11 +577,17 @@ history, the tooling and the frontend wiring.
   The prompt says so explicitly (a Betriebskosten-/Nebenkostenabrechnung, an invoice or a letter that mentions a
   lease is NO lease), but qwen3.6 still answered the utility-statement control with `vorauszahlung`,
   `umlage_betriebskosten` and `wohnflaeche` in 3 of 3 reps (2026-12-21). So the READ end decides:
-  `parse_lease_facts` yields records only when the document's facts carry a lease's own anchor — a `mietbeginn`, or
-  a party with `role=vermieter` AND one with `role=mieter` (an amendment names no start, but both parties) — and
-  otherwise returns empty lists and counts the readable lease-kind facts in `LeaseFacts.not_a_lease`. Prepayment,
-  area, persons and cost list alone never anchor: a utility statement prints them too, and one role alone is what a
-  landlord's letter to a tenant yields.
+  `parse_lease_facts` yields records only when the document's facts carry a lease's own anchor — a `mietbeginn`, a
+  `mietobjekt` or a party of any role or none (an amendment or rent increase may name only the tenant; a generic
+  label such as `mietvertragspartei` folds to a party without role) — the same rule the rental plugin's draft
+  applies; otherwise it returns empty lists and counts the readable lease-kind facts in `LeaseFacts.not_a_lease`.
+  Prepayment, area, persons and cost list alone never anchor: a utility statement prints them too. (A first
+  version demanded a start or both roles and dropped real amendments naming only the tenant — review of c96b7702.)
+- **Pacht is a lease:** a commercial lease (Pachtvertrag, e.g. a Gaststaette) uses the same kinds — the prompt
+  says Verpaechter = `vermieter`, Paechter = `mieter`, Pachtbeginn = `mietbeginn`, and the Pachtzins (like the
+  rent) is no `vorauszahlung`; the role words `verpaechter(in)` / `paechter(in)` and the labels `verpaechter`,
+  `paechter`, `pachtbeginn`, `pachtende`, `pachtobjekt`, `pachtsache` fold to the lease roles and kinds. The
+  fixture `pachtvertrag-gaststaette` measures it.
 - **Who reads it:** `parse_lease_facts(facts)` over facts the caller fetched with
   `DocumentFactRetrieval.facts_for_document(document_id, asker_id=…)` — it never queries. Every record is kept
   (two printed start dates are two records; which applies is the caller's question); a lease-kind fact without the
