@@ -655,11 +655,11 @@ history, the tooling and the frontend wiring.
   which the number matcher reads as 3180) — or the whole form goes AND the fact loses its `amount_value` (the fact
   stays, as printed and admitted; a number nobody read from this booking's line is never summed). Dates,
   counterparty and purpose (purpose by the excerpt rules: ellipsis, three-quarter coverage) not in that line are
-  dropped. An excerpt that quotes a booking printed over several lines with its parts in another order is no verbatim
-  run; then the smallest stretch of text holding ALL its words counts, provided it prints no amount and no date the
-  excerpt does not quote (= one booking; an excerpt mixed from two has none), and a counterparty or purpose must stand
-  in the excerpt too (`_reordered_places`). Words, not lines: a table cell can hold a whole list of bookings in ONE
-  line; the column layout then decides the sign only for a line that is wholly this booking's. Anything else
+  dropped. An excerpt that quotes a booking with its parts in another order, or leaves a word out, is no verbatim run;
+  then (`_reordered_places`) the place is ONE line that holds all its words and no amount or date beyond the quoted
+  ones, or a stretch (over several lines, or inside a table cell listing many bookings) that prints EXACTLY its
+  words — a word in between that the excerpt does not quote may be where the next booking begins. There the column
+  layout decides the sign only for a line that is wholly this booking's, and only if all places agree. Anything else
   (paraphrased, missing, without the amount) leaves the line unknown: the amount is grounded against the whole text and every other part goes (`line_not_found`). Counted by
   `ExtractionRun.booking_parts_dropped`.
 - **Dates as printed, the year from the statement period:** the prompt asks for each date exactly as printed —

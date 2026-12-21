@@ -65,7 +65,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -503,47 +503,47 @@ def _tokens(pattern: re.Pattern[str], text: str) -> Counter[str]:
     return Counter(squish(m.group()) for m in pattern.finditer(text))
 
 
-def _smallest_windows(words: Sequence[tuple[str, int, int]], need: Counter[str]) -> list[tuple[int, int]]:
-    """(start, end) of every smallest stretch of the text that holds all the
-    needed words, each as often as needed."""
-    windows: list[tuple[int, int]] = []
-    have: Counter[str] = Counter()
-    missing = need.total()
-    first = 0
-    for word, _, end in words:
-        if word not in need:
-            continue
-        have[word] += 1
-        if have[word] <= need[word]:
-            missing -= 1
-        while missing == 0:
-            left, start, _ = words[first]
-            if left in need:
-                if have[left] == need[left]:
-                    windows.append((start, end))
-                    missing += 1
-                have[left] -= 1
-            first += 1
-    return windows
-
-
 def _reordered_places(grounding: GroundingText, excerpt: Any) -> list[_Place]:
-    """Where the text prints ALL words of an excerpt that is no verbatim run of
-    it: a model quotes a booking printed over several lines or columns with its
-    parts in another order. Words, not lines: a table cell can hold the whole
-    list of bookings in ONE line.
+    """Where the text prints the words of an excerpt that is no verbatim run of
+    it: a model quotes a booking printed over several columns or lines with its
+    parts in another order, or leaves a word out. Two kinds of place:
 
-    The stretch must be ONE booking: it prints no amount and no date the
-    excerpt does not quote as often. An excerpt mixed from two bookings, or one
-    that leaves out what stands between its words, has no place."""
-    need = Counter(words_in(excerpt))
-    if not need:
-        return []
+    - ONE line that holds all the words and no amount or date beyond the quoted
+      ones -- the line of one booking, so what else it prints is that booking's.
+    - a stretch, over several lines or inside a line that lists several bookings
+      (a table cell can hold the whole list), that prints EXACTLY the words: a
+      word between them the excerpt does not quote may be where the next booking
+      begins (the name of one, the date and amount of the other)."""
     quoted = normalize(excerpt)
+    need = Counter(words_in(excerpt))
+    size = need.total()
+    words, text = grounding.words, grounding.normalized_lines
+    if not 0 < size <= len(words):
+        return []
     amounts, dates = _tokens(_AMOUNT_TOKEN_RE, quoted), _tokens(_ANY_DATE_RE, quoted)
-    text = grounding.normalized_lines
-    places: list[_Place] = []
-    for start, end in _smallest_windows(grounding.words, need):
+
+    def one_booking(printed: str) -> bool:
+        return (_tokens(_AMOUNT_TOKEN_RE, printed) <= amounts
+                and _tokens(_ANY_DATE_RE, printed) <= dates)
+
+    places = [_Place(i, i, grounding.lines[i]) for i, line in enumerate(text.split("\n"))
+              if need <= Counter(words_in(line)) and one_booking(line)]
+    # The words the window of ``size`` words still lacks (> 0) or has too many
+    # of (< 0); empty = the same words.
+    open_ = Counter(need)
+
+    def count(word: str, by: int) -> None:
+        open_[word] += by
+        if not open_[word]:
+            del open_[word]
+
+    for at, (word, _, end) in enumerate(words):
+        count(word, -1)
+        if at >= size:
+            count(words[at - size][0], 1)
+        if open_ or at < size - 1:
+            continue
+        start = words[at - size + 1][1]
         # Whole tokens only: an edge inside "1.120,50" or "15.03." would read
         # as another amount or as no date.
         while start > 0 and not text[start - 1].isspace():
@@ -551,7 +551,8 @@ def _reordered_places(grounding: GroundingText, excerpt: Any) -> list[_Place]:
         while end < len(text) and not text[end].isspace():
             end += 1
         stretch = text[start:end]
-        if _tokens(_AMOUNT_TOKEN_RE, stretch) <= amounts and _tokens(_ANY_DATE_RE, stretch) <= dates:
+        # The same digits can still print other numbers ("20,50 1" / "1,20 50").
+        if Counter(words_in(stretch)) == need and one_booking(stretch):
             first = text.count("\n", 0, start)
             places.append(_Place(first, first + stretch.count("\n"), stretch))
     return places
@@ -674,12 +675,11 @@ def ground_booking_parts(
     amount, the dates, the counterparty and the purpose must stand in the
     booking's own line(s) -- the lines the verbatim ``excerpt`` covers (see
     :func:`_line_spans`; of several such runs the one holding the amount and
-    most parts). When the excerpt quotes them in another order, the smallest
-    stretch of text that holds all its words and no other booking takes the
-    line's place (:func:`_reordered_places`); a counterparty or purpose must
-    then also stand in the excerpt. An amount not in that place takes the whole
-    form with it (a booking without its amount links nothing). With no place the amount is grounded against the
-    whole text and every other part goes (:data:`PART_LINE_NOT_FOUND`).
+    most parts). When the excerpt quotes them in another order, the line
+    or stretch of text that prints its words and no other booking takes the
+    place (:func:`_reordered_places`). An amount not in that place takes the whole
+    form with it (a booking without its amount links nothing). With no place the amount is
+    grounded against the whole text and every other part goes (:data:`PART_LINE_NOT_FOUND`).
 
     A year-less date (``--mm-dd``, as the model answered a ``15.03.``) gets
     its year from ``period`` (default: :func:`statement_period` of the text)
@@ -693,11 +693,11 @@ def ground_booking_parts(
     amount = Decimal(parsed["amount"])
     places = [_Place(first, last, "\n".join(grounding.lines[first:last + 1]))
               for first, last in _line_spans(grounding, excerpt)]
-    quoted: set[str] | None = None      # set = only parts the excerpt quotes count
+    reordered = False
     if not places and excerpt and amount_grounded(amount, GroundingText(str(excerpt)), printed):
         places = [p for p in _reordered_places(grounding, excerpt)
                   if amount_grounded(amount, GroundingText(p.text), printed)]
-        quoted = set(words_in(excerpt))
+        reordered = True
     if not places:
         if not amount_grounded(amount, grounding, printed):
             return None, [PART_AMOUNT_UNGROUNDED]
@@ -712,8 +712,17 @@ def ground_booking_parts(
     if period is _COMPUTE:
         period = statement_period(grounding, day_first)
 
-    def in_quote(part: str) -> bool:
-        return quoted is None or quoted.issuperset(words_in(part))
+    def layout(first: int, last: int) -> int | None:
+        signs = (column_sign(grounding, i, amount) for i in range(first, last + 1))
+        return next((sign for sign in signs if sign is not None), None)
+
+    # Reordered places: a column position means nothing in a line that lists
+    # several bookings, so only lines that are wholly the place's count; and
+    # places that disagree may be two bookings, so none of them decides.
+    signs = {layout(i, i) for first, last, own in places if reordered
+             for i in range(first, last + 1)
+             if normalize(grounding.lines[i]) in [normalize(line) for line in own.split("\n")]} - {None}
+    shared = signs.pop() if len(signs) == 1 else None
 
     best: tuple[int, str | None, list[str]] | None = None
     for first, last, own in places:
@@ -721,11 +730,7 @@ def ground_booking_parts(
         if not amount_grounded(amount, line, printed):
             continue
         out, dropped = dict(parsed), []
-        # The layout of a line decides only when the whole line is this booking's:
-        # in a line that lists several, a column position means nothing.
-        whole = [i for i in range(first, last + 1)
-                 if quoted is None or normalize(grounding.lines[i]) in own.split("\n")]
-        direction = next((d for d in (column_sign(grounding, i, amount) for i in whole) if d is not None), None)
+        direction = layout(first, last) if not reordered else shared
         if direction is not None:
             out["amount"] = format(abs(amount) if direction > 0 else -abs(amount), "f")
             out["sign"] = SIGN_COLUMN
@@ -742,10 +747,10 @@ def ground_booking_parts(
                     dropped.append(unresolved if open_ else label)
                 else:
                     out[key] = fixed
-        if "counterparty" in out and not (line.holds(out["counterparty"]) and in_quote(out["counterparty"])):
+        if "counterparty" in out and not line.holds(out["counterparty"]):
             del out["counterparty"]
             dropped.append(PART_COUNTERPARTY_UNGROUNDED)
-        if "purpose" in out and not (line.holds_excerpt(out["purpose"]) and in_quote(out["purpose"])):
+        if "purpose" in out and not line.holds_excerpt(out["purpose"]):
             del out["purpose"]
             dropped.append(PART_PURPOSE_UNGROUNDED)
         if best is None or len(dropped) < best[0]:

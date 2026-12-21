@@ -434,13 +434,41 @@ class TestReorderedExcerpt:
         assert self._ground("Muster Max 05.03.2024 -120,50", "05.03.2024 Max Muster -1.120,50\n\n-120,50",
                             booking_date="2024-03-05")[1] == [PART_LINE_NOT_FOUND]
 
-    def test_a_part_the_excerpt_does_not_quote_is_dropped(self):
-        """The stretch holds the word between the quoted ones, but the model
-        did not quote it: nothing says it belongs to this booking."""
-        text = "05.03.2024 Dauerauftrag Erika Muster -120,50\n"
-        assert self._ground("Muster Dauerauftrag 05.03.2024 -120,50", text,
-                            booking_date="2024-03-05", counterparty="Erika Muster")[1] == [
-            PART_COUNTERPARTY_UNGROUNDED]
+    def test_a_name_of_the_booking_before_is_not_lent_to_the_next(self):
+        """Different amounts, and nothing of the first booking but its name
+        stands before the second: only the unquoted words between tell them apart."""
+        text = ("04.03.2024 Lastschrift -99,00\nStadtwerke Musterstadt\nAbschlag Strom\n"
+                "05.03.2024 Dauerauftrag -120,50\nMax Muster\n")
+        parsed, dropped = self._ground("Stadtwerke Musterstadt 05.03.2024 -120,50", text,
+                                       booking_date="2024-03-05", counterparty="Stadtwerke Musterstadt")
+        assert dropped == [PART_LINE_NOT_FOUND]
+        assert set(parsed) == {"amount", "sign"}
+
+    def test_a_word_left_out_inside_the_booking_s_own_line(self):
+        text = "04.03.2024 Lastschrift Stadtwerke Musterstadt Strom -120,50\n05.03.2024 Max Muster -99,00\n"
+        parsed, dropped = self._ground("Stadtwerke Musterstadt 04.03.2024 -120,50", text,
+                                       booking_date="2024-03-04", counterparty="Stadtwerke Musterstadt")
+        assert dropped == []
+        assert parsed["booking_date"] == date(2024, 3, 4)
+        assert parsed["counterparty"] == "Stadtwerke Musterstadt"
+
+    def test_a_line_that_lists_two_bookings_lends_no_name(self):
+        text = "04.03.2024 -99,00 Stadtwerke Musterstadt Strom 05.03.2024 -120,50 Max Muster\n"
+        _, dropped = self._ground("Stadtwerke Musterstadt 05.03.2024 -120,50", text,
+                                       booking_date="2024-03-05", counterparty="Stadtwerke Musterstadt")
+        assert dropped == [PART_LINE_NOT_FOUND]
+
+    def test_two_places_with_different_columns_leave_the_sign_alone(self):
+        head = "Text               Soll        Haben\n"
+        text = (head + "Max Emil Muster    120,50\n" + "Uebertrag\n"
+                + "Max Emil Muster                120,50\n" + "Uebertrag\n")
+        form, _ = compose_booking("120,50", amount_hint=120.5, counterparty="Max Muster", language="de")
+        out, _ = ground_booking_parts(form, _g(text), "120,50", "120,50 Max Muster")
+        assert json.loads(out)["sign"] == json.loads(form)["sign"]
+        assert json.loads(out)["amount"] == "120.50"
+        one, _ = ground_booking_parts(form, _g(text.split("Uebertrag")[0]), "120,50", "120,50 Max Muster")
+        assert json.loads(one)["sign"] == "column"
+        assert json.loads(one)["amount"] == "-120.50"
 
     def test_an_excerpt_mixed_from_two_bookings_has_no_line(self):
         parsed, dropped = self._ground(
