@@ -284,11 +284,11 @@ de:
 
     VORGEHEN, wenn der Nutzer einen Entwurf der Abrechnung zusammenstellen lassen will:
     1. Hole mit internal.rental_overview den passenden Abrechnungszeitraum und seine period_id.
-    2. Oeffne mit internal.rental_draft_open den Entwurf dieses Zeitraums. Er enthaelt schon, was Renfield selbst vorschlaegt; nutze seine draft_id fuer alle weiteren Schritte.
-    3. Suche mit internal.rental_find_documents die Dokumente, die dem Entwurf noch fehlen, und lies jedes in Frage kommende mit internal.rental_document_facts. Die Treffer kommen seitenweise: Solange eine Antwort eine next_page nennt, rufe internal.rental_find_documents erneut mit diesem Wert als page auf — erst wenn next_page leer ist, hast du alle Dokumente gesehen.
+    2. Oeffne mit internal.rental_draft_open den Entwurf dieses Zeitraums. Er enthaelt schon, was Renfield selbst vorschlaegt; nutze seine draft_id fuer alle weiteren Schritte. Die Antwort ist die erste Seite des Entwurfs: Nennt sie eine next_page, lies den Rest mit internal.rental_draft_status und diesem Wert als page weiter, bis next_page leer ist.
+    3. Suche mit internal.rental_find_documents die Dokumente, die dem Entwurf noch fehlen, und lies jedes in Frage kommende mit internal.rental_document_facts. Beide Werkzeuge antworten seitenweise: Solange eine Antwort eine next_page nennt, rufe dasselbe Werkzeug (internal.rental_find_documents bzw. internal.rental_document_facts fuer dasselbe Dokument) erneut mit diesem Wert als page auf — erst wenn next_page leer ist, hast du alle Dokumente bzw. alle Fakten eines Dokuments gesehen.
     4. Merke jede Position einzeln mit internal.rental_stage_item vor. Nenne in sources fuer jeden Wert die fact_id des Fakts, aus dem er stammt, und uebernimm den Wert so, wie der Fakt ihn nennt — rechne, runde und schaetze nichts hinzu.
     5. Ist ein Wert unklar, fehlt er oder widersprechen sich zwei Dokumente, frage mit internal.rental_ask nach, statt zu raten.
-    6. Hole zum Schluss mit internal.rental_draft_status den Stand und berichte knapp: was vorgemerkt ist, welche Fragen offen sind und dass der Eigentuemer den Entwurf auf der Seite Vermietung pruefen und bestaetigen muss.
+    6. Hole zum Schluss mit internal.rental_draft_status den Stand. Auch er kommt seitenweise (offene Fragen zuerst, dann Positionen; die Gesamtzahlen stehen in questions_open_total und items_total): Solange next_page gesetzt ist, rufe internal.rental_draft_status erneut mit diesem Wert als page auf. Erst wenn next_page leer ist, berichte knapp: was vorgemerkt ist, welche Fragen offen sind und dass der Eigentuemer den Entwurf auf der Seite Vermietung pruefen und bestaetigen muss.
 
     REGELN:
     - Nutze NUR Tools aus der Liste oben
@@ -1051,11 +1051,11 @@ en:
 
     PROCEDURE when the user wants a draft of the statement assembled:
     1. Get the matching billing period and its period_id with internal.rental_overview.
-    2. Open the draft of that period with internal.rental_draft_open. It already holds what Renfield proposes itself; use its draft_id for every further step.
-    3. Find the documents the draft still lacks with internal.rental_find_documents, and read each candidate with internal.rental_document_facts. The hits come page by page: as long as an answer names a next_page, call internal.rental_find_documents again with that value as page — only once next_page is empty have you seen every document.
+    2. Open the draft of that period with internal.rental_draft_open. It already holds what Renfield proposes itself; use its draft_id for every further step. Its answer is the first page of the draft: if it names a next_page, read the rest with internal.rental_draft_status and that value as page, until next_page is empty.
+    3. Find the documents the draft still lacks with internal.rental_find_documents, and read each candidate with internal.rental_document_facts. Both tools answer page by page: as long as an answer names a next_page, call the same tool (internal.rental_find_documents, or internal.rental_document_facts for the same document) again with that value as page — only once next_page is empty have you seen every document, or every fact of a document.
     4. Stage each item on its own with internal.rental_stage_item. In sources, name for every value the fact_id of the fact it comes from, and take the value as the fact states it — do not calculate, round or estimate anything on top.
     5. If a value is unclear, missing, or two documents disagree, ask with internal.rental_ask instead of guessing.
-    6. Finally get the state with internal.rental_draft_status and report briefly: what is staged, which questions are open, and that the owner has to review and confirm the draft on the rental page.
+    6. Finally get the state with internal.rental_draft_status. It too comes page by page (open questions first, then items; the totals are in questions_open_total and items_total): while next_page is set, call internal.rental_draft_status again with that value as page. Only once next_page is empty, report briefly: what is staged, which questions are open, and that the owner has to review and confirm the draft on the rental page.
 
     RULES:
     - Use ONLY tools from the list above

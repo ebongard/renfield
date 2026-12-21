@@ -341,11 +341,29 @@ class TestParseRoles:
             assert booked in prompt, lang
             for tool in sorted(draft_tools | reading_tools):
                 assert tool in prompt, (lang, tool)
-            # find_documents answers page by page; the model must follow
-            # next_page until it is empty or it misses documents.
-            step3 = next(line for line in prompt.splitlines() if line.strip().startswith("3."))
-            assert "internal.rental_find_documents" in step3, lang
-            assert "next_page" in step3 and "page" in step3.replace("next_page", ""), lang
+            # The tools answer page by page (AGENT_RESPONSE_TRUNCATION); the
+            # model must follow next_page until it is empty or it misses
+            # documents, facts, items or open questions.
+            def step(n: str) -> str:
+                return next(line for line in prompt.splitlines() if line.strip().startswith(n))
+
+            for n, tools in (
+                # draft_open returns the first page; the rest via draft_status.
+                ("2.", ("internal.rental_draft_open", "internal.rental_draft_status")),
+                ("3.", ("internal.rental_find_documents", "internal.rental_document_facts")),
+                ("6.", ("internal.rental_draft_status",)),
+            ):
+                text = step(n)
+                for tool in tools:
+                    assert tool in text, (lang, n, tool)
+                assert "next_page" in text and "page" in text.replace("next_page", ""), (lang, n)
+            # Open questions are reported only after the last status page.
+            step6 = step("6.")
+            assert step6.index("next_page") < step6.rindex(
+                "offen" if lang == "de" else "open"
+            ), lang
+            for total in ("questions_open_total", "items_total"):
+                assert total in step6, (lang, total)
 
     @pytest.mark.unit
     def test_conversation_role_no_agent_loop(self):
