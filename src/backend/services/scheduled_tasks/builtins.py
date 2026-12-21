@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 
 from loguru import logger
 
-from models.database import SCHEDULE_KIND_INTERVAL
+from models.database import SCHEDULE_KIND_CRON, SCHEDULE_KIND_INTERVAL
 from services.scheduled_tasks.registry import register_handler
 from utils.config import settings
 from utils.log_safety import error_text_without_content
@@ -109,6 +109,20 @@ async def _paperless_index_health_handler(app: FastAPI, params: dict) -> str | N
     from services.paperless_index_health import run_index_health_check
 
     return await run_index_health_check(mcp_manager)
+
+
+async def _paperless_audit_handler(app: FastAPI, params: dict) -> str | None:
+    """Daily incremental Paperless audit (``new_only``, configured fix_mode).
+
+    The service lives in ha_glue, which platform code must not import (boundary
+    test): it is reached through ``app.state.paperless_audit``, which lifecycle
+    sets only when ``PAPERLESS_AUDIT_ENABLED`` is on and the Paperless MCP is
+    configured. The service's ``run_scheduled`` re-asserts the flag itself (H4)
+    and skips while an audit is already running."""
+    service = getattr(app.state, "paperless_audit", None)
+    if service is None:
+        return "skipped: paperless audit not running (PAPERLESS_AUDIT_ENABLED off or no Paperless MCP)"
+    return await service.run_scheduled()
 
 
 async def _federation_audit_cleanup_handler(app: FastAPI, params: dict) -> str | None:
@@ -620,6 +634,7 @@ def register_builtin_handlers() -> None:
     register_handler("document_ingest_health", _document_ingest_health_handler)
     register_handler("paperless_dedupe", _paperless_dedupe_handler)
     register_handler("paperless_index_health", _paperless_index_health_handler)
+    register_handler("paperless_audit", _paperless_audit_handler)
     register_handler("federation_audit_cleanup", _federation_audit_cleanup_handler)
     register_handler("upload_cleanup", _upload_cleanup_handler)
     # Phase 3 Batch A
@@ -673,6 +688,17 @@ def builtin_task_seeds() -> list[TaskSeed]:
             # Self-gates on paperless_index_check_enabled (M7). Not run_at_boot:
             # probing Paperless while a coordinated deploy restarts it would
             # measure the restart, not the index.
+            enabled=True,
+        ),
+        TaskSeed(
+            name="Paperless-Audit (neue Dokumente)",
+            handler_key="paperless_audit",
+            # Daily at 02:00 local time (cron is evaluated in the local tz). The
+            # row owns the schedule from here on (Admin → Geplante Aufgaben).
+            schedule_kind=SCHEDULE_KIND_CRON,
+            cron_expr="0 2 * * *",
+            # Self-gates on PAPERLESS_AUDIT_ENABLED via the service (H4). Not
+            # run_at_boot: a rollout must not start an hours-long LLM pass.
             enabled=True,
         ),
         TaskSeed(

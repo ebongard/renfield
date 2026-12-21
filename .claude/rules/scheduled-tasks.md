@@ -118,5 +118,9 @@ Gesundheitsproben, Aufgaben eine Fehlerserien-Erkennung, die Satelliten nichts.
   on a document; this is the visibility instead. Rule: `ingest-pipeline.md`.
 - Paperless dedupe: gates on `PAPERLESS_DEDUPE_RECONCILER_ENABLED`, calls `mcp.paperless.dedupe_documents` (MCP
   ≥1.12.0) — the logic lives in the MCP; `internal.paperless_dedupe` calls the same tool. No fork.
+- `paperless_audit` (cron `0 2 * * *`, not at boot): the service is ha_glue, so the platform handler reaches it ONLY
+  via `app.state.paperless_audit` (never import ha_glue here — boundary test); `run_scheduled` re-asserts
+  `PAPERLESS_AUDIT_ENABLED`, skips while an audit runs, starts `new_only` in the BACKGROUND (hours-long; must not
+  hold an engine slot).
 - `low_coverage_reindex` (`LOW_COVERAGE_REINDEX_ENABLED`, dark): re-enqueues with `force_ocr=False`; a doc already
   re-derived and still low-coverage is `attempted` and skipped — never build a re-OCR loop.
