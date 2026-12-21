@@ -1,0 +1,12 @@
+[
+  {"task": "Stell die Nebenkostenabrechnung 2025 fuer die Wohnung Musterweg 5 zusammen", "expect": "treffer"},
+  {"task": "Erstelle einen Entwurf der Betriebskostenabrechnung fuer die vermietete Wohnung im Musterweg 5", "expect": "treffer"},
+  {"task": "Mach mir aus den Belegen einen Abrechnungsentwurf fuer die Mietwohnung", "expect": "treffer"},
+  {"task": "Bring den Entwurf der Nebenkostenabrechnung auf den neuesten Stand", "expect": "treffer"},
+  {"task": "Uebernimm die Wasserrechnung vom Maerz in den Abrechnungsentwurf Musterweg 5", "expect": "treffer"},
+  {"task": "Bereite die Betriebskostenabrechnung 2025 fuer die Einliegerwohnung vor", "expect": "treffer"},
+  {"task": "Gib mir einen Ueberblick ueber meine vermieteten Wohnungen", "expect": "kein-treffer"},
+  {"task": "Bis wann muss ich die Nebenkostenabrechnung fuer 2025 an den Mieter schicken?", "expect": "kein-treffer"},
+  {"task": "Hat der Mieter in der Lindenstrasse 12 eine Nachzahlung oder ein Guthaben?", "expect": "kein-treffer"},
+  {"task": "Welche Wohnflaeche steht im Mietvertrag der Wohnung Musterweg 5?", "expect": "kein-treffer"}
+]
