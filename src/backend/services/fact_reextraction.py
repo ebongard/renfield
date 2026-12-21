@@ -40,6 +40,18 @@ Contract:
   of your own.
 - No worker alive → :class:`DocumentWorkerUnavailableError` before any document
   is looked at (the route answers 503): never queue into a stream nobody reads.
+- An error inside a batch rolls that batch back and surfaces as
+  :class:`FactReextractionInterrupted` (a ``RuntimeError``) carrying the result
+  so far: the earlier batches' ids keep their lists, an id of the failing batch
+  already queued counts as ``enqueued`` (the worker runs a queued task whatever
+  the row status says), every id not handled yet is ``failed``. The original
+  error is its ``__cause__``.
+- 🛑 Call it only while the fact flag the re-extraction is FOR is on
+  (``SCHICHT_A_LEASE_FACTS_ENABLED`` for lease kinds,
+  ``SCHICHT_A_BANK_TRANSACTIONS_ENABLED`` for bookings): the reindex rebuilds
+  chunks and re-runs the whole post-ingest chain whatever the flags say, so
+  with the flag off it pays a full reindex per document for no new fact. This
+  module does not check it -- it cannot know which kind the caller is after.
 
 Logs carry ids and counts only — never a file name or title.
 """
@@ -72,6 +84,14 @@ _IN_FLIGHT = (DOC_STATUS_PENDING, DOC_STATUS_PROCESSING)
 
 class DocumentWorkerUnavailableError(RuntimeError):
     """No document worker refreshed its heartbeat — nothing was enqueued."""
+
+
+class FactReextractionInterrupted(RuntimeError):
+    """A batch failed; ``result`` holds what was done (see the module docstring)."""
+
+    def __init__(self, result: FactReextractionResult) -> None:
+        super().__init__("fact re-extraction interrupted; see .result")
+        self.result = result
 
 
 @dataclass
@@ -122,6 +142,8 @@ async def request_fact_reextraction(
 
     for start in range(0, len(ids), BATCH_SIZE):
         batch = ids[start : start + BATCH_SIZE]
+        batch_enqueued: list[Document] = []
+        queued_ids: list[int] = []      # plain ints: a rollback expires the rows
         try:
             docs = {
                 d.id: d
@@ -137,7 +159,6 @@ async def request_fact_reextraction(
                 .scalars()
                 .all()
             }
-            batch_enqueued: list[Document] = []
             for doc_id in batch:
                 doc = docs.get(doc_id)
                 if doc is None or not await check_document_access(doc, user, "write", db):
@@ -165,11 +186,25 @@ async def request_fact_reextraction(
                     result.failed.append(doc_id)
                     continue
                 batch_enqueued.append(doc)
+                queued_ids.append(doc_id)
             for doc in batch_enqueued:
                 doc.status = DOC_STATUS_PENDING
                 doc.error_message = None
             await db.commit()
-            result.enqueued.extend(d.id for d in batch_enqueued)
+            result.enqueued.extend(queued_ids)
+        except Exception as e:
+            await db.rollback()
+            # Queued is queued: the worker runs the task whatever the row says.
+            result.enqueued.extend(queued_ids)
+            handled = {*result.enqueued, *result.already_queued, *result.not_reindexable,
+                       *result.refused, *result.failed}
+            result.failed.extend(i for i in ids if i not in handled)
+            logger.warning(
+                f"fact_reextraction: user {user_id}: batch from position {start} failed "
+                f"({error_text_without_content(e)}); enqueued={len(result.enqueued)} "
+                f"failed={len(result.failed)}"
+            )
+            raise FactReextractionInterrupted(result) from e
         except BaseException:
             await db.rollback()
             raise

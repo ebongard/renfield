@@ -528,8 +528,14 @@ history, the tooling and the frontend wiring.
   and the flip to `pending` run under `SELECT … FOR UPDATE` held across the XADD, so concurrent callers enqueue a
   document once; enqueue-then-flip leaves nothing stranded `pending`. No cap: the ids go through in batches of
   `BATCH_SIZE` (100) per locked transaction, and the function COMMITS the caller's session once per batch. No worker
-  heartbeat → `DocumentWorkerUnavailableError` before any document is looked at. Logs carry ids and counts only. No
-  flag: nothing in the core calls it; a plugin gates its own caller.
+  heartbeat → `DocumentWorkerUnavailableError` before any document is looked at. An error inside a batch rolls that
+  batch back and raises `FactReextractionInterrupted` (a `RuntimeError`, original error as `__cause__`) whose
+  `result` keeps the earlier batches' lists; an id of the failing batch already queued counts as `enqueued` (the worker
+  runs a queued task whatever the row says), every id not handled yet as `failed`. Logs carry ids and counts only. No
+  flag of its own: nothing in the core calls it; a plugin gates its own caller — and calls it only while the fact flag
+  the re-extraction is for is ON (`SCHICHT_A_LEASE_FACTS_ENABLED` / `SCHICHT_A_BANK_TRANSACTIONS_ENABLED`): the reindex
+  rebuilds chunks and re-runs the whole post-ingest chain regardless, so with the flag off it pays a full reindex per
+  document for no new fact.
 - **Convention, no schema change** (`services/lease_facts.py`, both ends in one module). All nine kinds go to the
   `universal` bucket whatever category the model picked; parts are `;`-separated in this fixed order and present
   only when known:

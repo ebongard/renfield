@@ -309,3 +309,34 @@ async def test_unexpected_error_rolls_back_the_batch(db_session, people, queue, 
     # The session is usable again and the row is unchanged.
     assert (await db_session.execute(text("SELECT 1"))).scalar() == 1
     assert await _status(db_session, a) == "completed"
+
+
+async def test_an_error_in_a_later_batch_keeps_the_earlier_batches_result(db_session, people, queue, monkeypatch):
+    """Batch 1 is committed, batch 2 fails on its second document: the error
+    still surfaces, but it carries what was done -- every id in exactly one list,
+    the earlier batch's enqueued ids are not lost."""
+    mira, _ = people
+    monkeypatch.setattr(fr, "BATCH_SIZE", 2)
+    kb = await _kb(db_session, mira.id, "Mira")
+    ids = [await _doc(db_session, kb, f"n{i}") for i in range(5)]
+    from api.routes import knowledge
+
+    real = knowledge.check_document_access
+
+    async def _explode_on_the_fourth(doc, *args, **kwargs):
+        if doc.id == ids[3]:
+            raise RuntimeError("acl backend down")
+        return await real(doc, *args, **kwargs)
+
+    monkeypatch.setattr("api.routes.knowledge.check_document_access", _explode_on_the_fourth)
+    with pytest.raises(fr.FactReextractionInterrupted) as caught:
+        await fr.request_fact_reextraction(db_session, mira.id, ids)
+
+    res = caught.value.result
+    # The third id was queued before the error: the worker runs a queued task
+    # whatever the row says, so it counts as enqueued, its status flip rolled back.
+    assert res.enqueued == ids[:3] and res.failed == ids[3:]
+    assert queue.ids == ids[:3]
+    assert [await _status(db_session, i) for i in ids] == [
+        "pending", "pending", "completed", "completed", "completed"]
+    assert isinstance(caught.value, RuntimeError)
