@@ -67,12 +67,14 @@ class _Ollama:
 
     def __init__(self):
         self.histories: list[list[dict]] = []
+        self.time_contexts: list[str | None] = []
 
     async def extract_ranked_intents(self, _text, room_context=None, conversation_history=None, user_id=None):
         return [{"intent": "general.conversation", "parameters": {}, "confidence": 1.0}]
 
-    async def chat_stream(self, _prompt, history=None):
+    async def chat_stream(self, _prompt, history=None, time_context=None):
         self.histories.append([dict(m) for m in history or []])
+        self.time_contexts.append(time_context)
         yield "Gern."
 
 
@@ -224,3 +226,15 @@ async def test_below_the_identity_floor_the_speaker_counts_as_unknown(run_room, 
     assert not _carries_anna(weak)
     assert _carries_anna(sure)
     assert await _stored_askers(db_session) == [ANNA, None, ANNA]
+
+
+async def test_every_voice_turn_gets_the_clock_of_its_own_turn(run_room, monkeypatch):
+    """A spoken "Wie spät ist es?" answered without any clock: the satellite
+    reply path passed no time context. Each turn on the connection now gets
+    one, built for THAT turn -- two turns, two calls, never a cached line."""
+    stamps = iter(["ZEITKONTEXT: Turn 1", "ZEITKONTEXT: Turn 2"])
+    monkeypatch.setattr(
+        "services.daypart_service.build_time_context", lambda lang="de": next(stamps),
+    )
+    ollama = await run_room([ANNA, ANNA])
+    assert ollama.time_contexts == ["ZEITKONTEXT: Turn 1", "ZEITKONTEXT: Turn 2"]

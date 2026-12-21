@@ -148,23 +148,28 @@ def get_daypart_info(_now: datetime | None = None) -> dict:
     }
 
 
-def build_time_context(lang: str = "de") -> str:
+def build_time_context(lang: str = "de", _now: datetime | None = None) -> str:
     """Build a short prompt string describing the current date + time-of-day.
 
-    Example (de): ``"ZEITKONTEXT: Heute ist Donnerstag, der 2026-06-11. Aktuelle Zeit: 22:14 Uhr (Nacht)."``
-    Example (en): ``"TIME CONTEXT: Today is Thursday, 2026-06-11. Current time: 22:14 (Night)."``
+    Example (de): ``"ZEITKONTEXT: Heute ist Donnerstag, der 2026-06-11. Aktuelle Zeit: 22:14 Uhr (Nacht). Datum und Uhrzeit nennst du NUR aus dieser Zeile …"``
+    Example (en): ``"TIME CONTEXT: Today is Thursday, 2026-06-11. Current time: 22:14 (Night). Take the current date and time ONLY from this line …"``
 
     The **date (with year)** is included, not just the time-of-day: without it
     the LLM invents a year from its training cutoff when asked "what's today"
     or when reasoning about relative dates ("next week", scheduling windows).
+
+    The closing sentence declares earlier times in the conversation stale: a
+    reopened conversation replays yesterday's "Wie spät ist es?" answer, and
+    the model repeated it word for word (2026-12-21). It is computed fresh on
+    every call — callers build it once PER TURN, never cache it.
 
     Wraps everything in try/except and returns "" on ANY error so the agent
     path can never be broken by this helper.
     """
     try:
         lang_key = "en" if str(lang).lower().startswith("en") else "de"
-        now = _now_local()
-        daypart = get_current_daypart()
+        now = _now_local(_now)
+        daypart = get_current_daypart(_now)
         label = _DAYPART_LABELS[lang_key][daypart]
         weekday = _WEEKDAYS[lang_key][now.weekday()]
         hhmm = now.strftime("%H:%M")
@@ -172,11 +177,17 @@ def build_time_context(lang: str = "de") -> str:
         if lang_key == "en":
             return (
                 f"TIME CONTEXT: Today is {weekday}, {iso_date}. "
-                f"Current time: {hhmm} ({label})."
+                f"Current time: {hhmm} ({label}). "
+                "Take the current date and time ONLY from this line — it is set "
+                "anew for every message. Times in earlier messages of the "
+                "conversation are outdated."
             )
         return (
             f"ZEITKONTEXT: Heute ist {weekday}, der {iso_date}. "
-            f"Aktuelle Zeit: {hhmm} Uhr ({label})."
+            f"Aktuelle Zeit: {hhmm} Uhr ({label}). "
+            "Datum und Uhrzeit nennst du NUR aus dieser Zeile — sie wird bei "
+            "jeder Nachricht neu gesetzt. Zeitangaben in früheren Nachrichten "
+            "des Verlaufs sind veraltet."
         )
     except Exception as e:
         logger.warning(f"build_time_context failed, returning empty: {e}")
