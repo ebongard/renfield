@@ -667,12 +667,10 @@ data:
   TELEPHONY_AGENT_BARGE_IN: "true"  # Anrufer darf Renfield ins Wort fallen (#1696)
   SCHEDULED_TASKS_ENABLED: "true"
   SCHICHT_A_EXTRACTION_ENABLED: "true"
-  # #1847/#1848: feste Faktenarten für Mietverträge und Kontoauszug-Buchungen
-  # (Grundlage des Sammelentwurfs im Vermietungs-Plugin). Eingeschaltet am
-  # 2026-12-21 auf Wunsch des Eigentümers OHNE die Messläufe
-  # bin/measure-lease-facts.py / bin/measure-bank-facts.py -- die stehen aus.
-  SCHICHT_A_LEASE_FACTS_ENABLED: "true"
-  SCHICHT_A_BANK_TRANSACTIONS_ENABLED: "true"
+  # #1847/#1848: Mietvertrags- und Kontoauszug-Fakten bleiben AUS -- Messlauf
+  # 2026-12-21 (qwen3.6) no-go: Parteien mit Adresse/zusammengezogen, Mietvertrags-
+  # Arten auf einer Nebenkostenabrechnung, Haben-Spalte mit falschem Vorzeichen,
+  # englische Daten verworfen. Erst nach grünem Messlauf einschalten.
   # #1162: functional health probe for the search MCP (degraded when too few
   # distinct general engines contribute / backbone in unresponsive_engines).
   SEARCH_FUNCTIONAL_PROBE_ENABLED: "true"
