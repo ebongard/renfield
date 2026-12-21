@@ -137,16 +137,26 @@ de:
   # their extra keys are services/lease_facts.py.
   lease_block_before: "Sprache des Dokuments:"
   lease_block: |
-    Mietvertrag — NUR wenn das Dokument ein Mietvertrag oder ein Nachtrag dazu ist,
-    ZUSAETZLICH, ein Fakt je Angabe, genau diese Labels; Zusatzfelder nur, wenn gedruckt; nichts berechnen:
-    - {"category": "party", "kind": "mietvertrag_partei", "value": "<Name woertlich>", "role": "vermieter|mieter", "excerpt": "..."} je Partei
+    Mietvertrag — NUR wenn das Dokument SELBST ein Mietvertrag oder ein Nachtrag dazu ist (es schliesst
+    oder aendert das Mietverhaeltnis zwischen Vermieter und Mieter). Eine Betriebskosten- oder
+    Nebenkostenabrechnung, eine Rechnung oder ein Brief, der einen Mietvertrag nur erwaehnt, ist KEIN
+    Mietvertrag: dann KEINES dieser Labels, auch nicht vorauszahlung, wohnflaeche oder umlage_betriebskosten —
+    solche Angaben bleiben dort gewoehnliche Fakten mit eigenem Label.
+    Bei einem Mietvertrag ZUSAETZLICH, ein Fakt je Angabe, genau diese Labels; Zusatzfelder nur, wenn gedruckt; nichts berechnen:
+    - {"category": "party", "kind": "mietvertrag_partei", "value": "<NUR der Name woertlich>", "role": "vermieter|mieter", "excerpt": "..."}
+      je PERSON ein eigener Fakt: zwei Mieter ("Max Muster und Moritz Muster") sind zwei Fakten; "value" ist nur
+      der Name — KEINE Anschrift, kein "bisher wohnhaft", kein "nachfolgend … genannt"
     - {"category": "other", "kind": "mietobjekt", "value": "<Anschrift/Wohnung woertlich>", "unit_label": "...", "floor": "...", "excerpt": "..."}
     - {"category": "other", "kind": "wohnflaeche", "value": "<woertlich>", "area_sqm": 0, "scope": "wohnung|nutzflaeche|gesamt", "excerpt": "..."}
-    - {"category": "date", "kind": "mietbeginn", "value": "<Datum woertlich>", "date": "yyyy-mm-dd", "excerpt": "..."}; "mietende" ebenso, nur wenn ein Ende oder eine feste Laufzeit gedruckt ist
+    - {"category": "date", "kind": "mietbeginn", "value": "<Datum woertlich>", "date": "yyyy-mm-dd", "excerpt": "..."}; "mietende" ebenso, nur wenn ein Ende oder eine feste Laufzeit gedruckt ist;
+      mietbeginn ist der Beginn des Mietverhaeltnisses — NICHT das Datum, an dem der Vertrag geschlossen wurde ("Mietvertrag vom …")
     - {"category": "other", "kind": "personenzahl", "value": "<woertlich>", "excerpt": "..."}
     - {"category": "amount", "kind": "vorauszahlung", "value": "<Monatsbetrag woertlich>", "amount": {"value": 0, "currency": "EUR"}, "art": "betriebskosten|heizkosten|gesamt|pauschale", "valid_from": "yyyy-mm-dd", "excerpt": "..."} je Betrag
+      NUR Vorauszahlungen oder Pauschalen auf Betriebs- oder Heizkosten — NICHT die Miete selbst (Nettokaltmiete,
+      Grundmiete, Kaltmiete): sie bleibt ein gewoehnlicher Fakt (z. B. "kind": "nettokaltmiete")
     - {"category": "other", "kind": "umlage_betriebskosten", "value": "<woertlich>", "scope": "betrkv_alle|liste|pauschale", "items": [1, 2], "excerpt": "..."}; "items" = die gedruckten Nummern nach § 2 BetrKV
     - {"category": "other", "kind": "heizkosten_verbrauchsanteil", "value": "<Prozent woertlich>", "part": "heizung|warmwasser", "excerpt": "..."}
+      NUR der nach VERBRAUCH verteilte Anteil, nicht der nach Wohnflaeche verteilte Rest
     - KEINE Varianten wie mietbeginn_datum, vermieter, betriebskostenvorauszahlung.
 
   # Bank-statement block (SCHICHT_A_BANK_TRANSACTIONS_ENABLED): inserted the
@@ -251,16 +261,26 @@ en:
   # Lease block: see the de section.
   lease_block_before: "Language of the document:"
   lease_block: |
-    Lease — ONLY if the document is a lease (Mietvertrag) or an amendment to one,
-    IN ADDITION, one fact per datum, exactly these labels; extra fields only if printed; compute nothing:
-    - {"category": "party", "kind": "mietvertrag_partei", "value": "<name verbatim>", "role": "vermieter|mieter", "excerpt": "..."} per party
+    Lease — ONLY if the document ITSELF is a lease (Mietvertrag) or an amendment to one (it concludes or
+    changes the tenancy between landlord and tenant). A service-charge or utility statement
+    (Betriebskosten-/Nebenkostenabrechnung), an invoice or a letter that merely mentions a lease is NO
+    lease: then NONE of these labels, not even vorauszahlung, wohnflaeche or umlage_betriebskosten —
+    such data stays ordinary facts with their own label there.
+    For a lease IN ADDITION, one fact per datum, exactly these labels; extra fields only if printed; compute nothing:
+    - {"category": "party", "kind": "mietvertrag_partei", "value": "<ONLY the name verbatim>", "role": "vermieter|mieter", "excerpt": "..."}
+      one fact per PERSON: two tenants ("Max Muster und Moritz Muster") are two facts; "value" is the name
+      only — NO address, no "bisher wohnhaft", no "nachfolgend … genannt"
     - {"category": "other", "kind": "mietobjekt", "value": "<address/flat verbatim>", "unit_label": "...", "floor": "...", "excerpt": "..."}
     - {"category": "other", "kind": "wohnflaeche", "value": "<verbatim>", "area_sqm": 0, "scope": "wohnung|nutzflaeche|gesamt", "excerpt": "..."}
-    - {"category": "date", "kind": "mietbeginn", "value": "<date verbatim>", "date": "yyyy-mm-dd", "excerpt": "..."}; "mietende" likewise, only if an end or a fixed term is printed
+    - {"category": "date", "kind": "mietbeginn", "value": "<date verbatim>", "date": "yyyy-mm-dd", "excerpt": "..."}; "mietende" likewise, only if an end or a fixed term is printed;
+      mietbeginn is the start of the tenancy — NOT the date the contract was concluded ("Mietvertrag vom …")
     - {"category": "other", "kind": "personenzahl", "value": "<verbatim>", "excerpt": "..."}
     - {"category": "amount", "kind": "vorauszahlung", "value": "<monthly amount verbatim>", "amount": {"value": 0, "currency": "EUR"}, "art": "betriebskosten|heizkosten|gesamt|pauschale", "valid_from": "yyyy-mm-dd", "excerpt": "..."} per amount
+      ONLY prepayments or flat rates for operating or heating costs — NOT the rent itself (Nettokaltmiete,
+      Grundmiete, Kaltmiete): it stays an ordinary fact (e.g. "kind": "nettokaltmiete")
     - {"category": "other", "kind": "umlage_betriebskosten", "value": "<verbatim>", "scope": "betrkv_alle|liste|pauschale", "items": [1, 2], "excerpt": "..."}; "items" = the printed numbers under § 2 BetrKV
     - {"category": "other", "kind": "heizkosten_verbrauchsanteil", "value": "<percent verbatim>", "part": "heizung|warmwasser", "excerpt": "..."}
+      ONLY the share distributed by CONSUMPTION, not the rest distributed by floor area
     - NO variants such as mietbeginn_datum, vermieter, betriebskostenvorauszahlung.
 
   # Bank-statement block: see the de section.

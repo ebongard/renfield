@@ -54,7 +54,7 @@ Long form + history: `docs/SECOND_BRAIN.md`; access: `circles.md` / `docs/CIRCLE
 - Meter kinds always; 9 lease kinds only with `SCHICHT_A_LEASE_FACTS_ENABLED`, `buchung` only with
   `SCHICHT_A_BANK_TRANSACTIONS_ENABLED`; off = prompt + mapping byte-identical (ONE `_system_prompt` for all blocks).
 - `normalized_value` only via `compose_*`, nothing guessed; a booking's parts must stand in ITS line. 🛑 `parse_*_facts`
-  take facts ALREADY fetched (`asker_id=…`). Lease kinds ≠ a lease (a utility statement carries them too).
+  take facts ALREADY fetched (`asker_id=…`). Lease records only with an anchor (`mietbeginn`/`vermieter`+`mieter`).
 - 🛑 One window PER PAGE (`field_pages` → `extract(pages=)`; none = counted cut); a failed one → `llm_extraction_partial`.
 - 🛑 NO fixed limits that cost content: every window read (size from the slot context, per document); no wall-clock
   bound, no fact cap — stop only on no progress on OUR slot, a loop or no completed entry (closes the stream). CPU off the loop.

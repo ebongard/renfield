@@ -573,19 +573,34 @@ history, the tooling and the frontend wiring.
   a visible duplicate instead of a silently lost party.
 - **Lease kinds ≠ a lease:** with the flag on, lease kinds also appear on documents that are no lease — a utility
   statement prints the prepayment (`vorauszahlung`), the area, the persons, and drifted labels such as `vermieter`
-  are folded whatever the document is. "This document has lease kinds" never means "this document is a lease"; a
-  caller that needs the lease decides on the document (its type, the parties, a `mietbeginn`), not on the presence
-  of a kind.
+  are folded whatever the document is. "This document has lease kinds" never means "this document is a lease".
+  The prompt says so explicitly (a Betriebskosten-/Nebenkostenabrechnung, an invoice or a letter that mentions a
+  lease is NO lease), but qwen3.6 still answered the utility-statement control with `vorauszahlung`,
+  `umlage_betriebskosten` and `wohnflaeche` in 3 of 3 reps (2026-12-21). So the READ end decides:
+  `parse_lease_facts` yields records only when the document's facts carry a lease's own anchor — a `mietbeginn`, or
+  a party with `role=vermieter` AND one with `role=mieter` (an amendment names no start, but both parties) — and
+  otherwise returns empty lists and counts the readable lease-kind facts in `LeaseFacts.not_a_lease`. Prepayment,
+  area, persons and cost list alone never anchor: a utility statement prints them too, and one role alone is what a
+  landlord's letter to a tenant yields.
 - **Who reads it:** `parse_lease_facts(facts)` over facts the caller fetched with
   `DocumentFactRetrieval.facts_for_document(document_id, asker_id=…)` — it never queries. Every record is kept
   (two printed start dates are two records; which applies is the caller's question); a lease-kind fact without the
-  datum its kind needs is counted in `skipped`. Facts of two documents raise.
+  datum its kind needs is counted in `skipped`, the records of a document without a lease anchor in
+  `not_a_lease`. Facts of two documents raise.
+- **Parties:** the prompt asks for ONLY the name, one fact per person — qwen3.6 had appended the address
+  ("Erika Beispiel, Musterweg 5, …") and joined two tenants into one entry ("Max Muster und Moritz Muster, bisher
+  wohnhaft …"), 1 of 9 parties found.
 - **Measuring:** `bin/measure-lease-facts.py` (same conventions as the meter script: `--url` / `--model` without
   default, `--dry-run`, `--json-out`) runs the real extractor on invented documents
   (`bin/extraction-cases/lease-documents.json`: a lease, an amendment raising the prepayment, and two negative
   controls — a utility statement and an electricity bill that must yield NO lease record) with the flag on and off,
   and prints found/expected per lease class, lease records on the controls, drifted labels and the non-lease `keep`
-  families against the flag-off run. Not yet run against a real model (#1847: required before activation).
+  families against the flag-off run, plus `gated`: lease-kind facts the read end refused for want of an anchor.
+  **Measured 2026-12-21 on qwen3.6, 3 reps:** before the fix, parties 1/9 on the lease (address appended, two
+  tenants joined) and 2–3 lease records on the utility-statement control in every rep. After it: parties 3/3 and
+  2/2 in every rep, all other classes complete, no lease record on either control (the model still emits 2–3 lease
+  kinds on the utility statement; the read end gates them), `keep` equal to the flag-off run. Open: the amendment
+  yields its contract date (`Mietvertrag vom 15.01.2019`) as `mietbeginn` in 1 of 3 reps.
 
 ### Bank bookings — one fixed-kind fact per booking of a statement (#1848)
 

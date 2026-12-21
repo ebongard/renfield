@@ -405,3 +405,45 @@ class TestParseLeaseFacts:
     def test_garbage_rows_are_ignored(self):
         assert parse_lease_facts(["garbage", None, 5]).skipped == 0
         assert parse_lease_facts([]).parties == []
+
+
+class TestOnlyALeaseYieldsLeaseRecords:
+    """Lease kinds are not a lease: a utility statement prints the prepayment,
+    the area and the cost list too. Records come only with a lease's anchor --
+    a start date, or a landlord AND a tenant."""
+
+    UTILITY_STATEMENT = [
+        _row(1, LEASE_PREPAYMENT_KIND, "1.800,00 EUR", "amount=1800.00;art=gesamt"),
+        _row(2, LEASE_ALLOCATION_KIND, "Grundsteuer, Müllabfuhr", "scope=liste"),
+        _row(3, LEASE_AREA_KIND, "72,5 m²", "area_sqm=72.5;scope=wohnung"),
+        _row(4, "nachzahlung", "112,40 EUR", None),
+    ]
+
+    def test_prepayment_area_and_cost_list_alone_are_no_lease(self):
+        out = parse_lease_facts(self.UTILITY_STATEMENT)
+        assert out.not_a_lease == 3 and out.skipped == 0
+        assert not (out.prepayments or out.allocations or out.areas)
+
+    def test_one_party_role_alone_is_no_lease(self):
+        """A statement addressed by a landlord to a tenant may yield one role."""
+        out = parse_lease_facts([*self.UTILITY_STATEMENT,
+                                 _row(5, LEASE_PARTY_KIND, "Erika Beispiel", "role=vermieter")])
+        assert out.not_a_lease == 4 and out.parties == []
+
+    def test_landlord_and_tenant_anchor_an_amendment(self):
+        """Negative control: a Nachtrag names no start, but both parties."""
+        out = parse_lease_facts([
+            _row(1, LEASE_PARTY_KIND, "Erika Beispiel", "role=vermieter"),
+            _row(2, LEASE_PARTY_KIND, "Max Muster", "role=mieter"),
+            _row(3, LEASE_PREPAYMENT_KIND, "175,00 EUR", "amount=175.00;art=betriebskosten;valid_from=2024-07-01"),
+        ])
+        assert out.not_a_lease == 0 and len(out.parties) == 2 and len(out.prepayments) == 1
+
+    def test_a_start_date_anchors_a_lease(self):
+        out = parse_lease_facts([_row(1, LEASE_START_KIND, "01.03.2019", "date=2019-03-01"),
+                                 *self.UTILITY_STATEMENT])
+        assert out.not_a_lease == 0 and len(out.prepayments) == 1 and len(out.starts) == 1
+
+    def test_skipped_facts_still_count_on_a_non_lease(self):
+        out = parse_lease_facts([*self.UTILITY_STATEMENT, _row(9, LEASE_START_KIND, "ab sofort", None)])
+        assert out.skipped == 1 and out.not_a_lease == 3
