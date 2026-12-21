@@ -46,7 +46,7 @@ from services.folder_ingest import (
     resolve_target_kb,
     target_kb_exists,
 )
-from services.ingest_common import UNKNOWN_OWNER, UnknownOwnerError
+from services.ingest_common import UnknownOwnerError
 from utils.config import settings
 from utils.log_safety import error_text_without_content, logged_content
 
@@ -191,11 +191,13 @@ async def ingest_pushed_document(
         # somebody else owns.
         try:
             owner_user_id = await resolve_owner_user_id(db, ingest_client.owner)
-        except UnknownOwnerError:
+        except UnknownOwnerError as refused:
             # Fail closed (#1832): a configured owner that names no user refuses
-            # the delivery — no KB, no row, never the admin's by fallback.
+            # the delivery — no KB, no row, never the admin's by fallback. With
+            # auth on, so does a credential with no owner at all (#1850,
+            # `no_owner`).
             return FolderIngestResponse(
-                status=IngestStatus.FAILED.value, detail=UNKNOWN_OWNER
+                status=IngestStatus.FAILED.value, detail=refused.detail
             )
         kb = await resolve_target_kb(
             db, ingest_client.kb_name, owner_user_id=owner_user_id
@@ -214,6 +216,11 @@ async def ingest_pushed_document(
             default_tier=tier,
             file_to_paperless=_should_file_paperless(),
             source=FOLDER_INGEST_SOURCE,  # provenance for the Simba review flow
+            grant_admins=settings.ingest_addressee_ownership_enabled,  # #1850
+            dedupe_across_inboxes=settings.ingest_addressee_ownership_enabled,
+            ingest_owner_id=(
+                owner_user_id if settings.ingest_addressee_ownership_enabled else None
+            ),
         )
     except Exception as exc:
         logger.error(f"folder-ingest: unexpected error processing {logged_content(meta.filename)}: {error_text_without_content(exc)}")

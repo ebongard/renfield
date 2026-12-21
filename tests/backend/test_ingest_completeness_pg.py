@@ -594,8 +594,13 @@ def _script():
 
 
 @pytest.mark.unit
-def test_the_migration_is_the_single_head():
-    assert _script().get_heads() == [_REVISION]
+def test_the_migration_is_on_the_single_head_chain():
+    # A later revision (pc20261220b, #1850) builds on it: the chain must stay
+    # ONE head and this revision must be part of it.
+    script = _script()
+    heads = script.get_heads()
+    assert len(heads) == 1, heads
+    assert _REVISION in {r.revision for r in script.iterate_revisions(heads[0], "base")}
 
 
 @pytest.fixture

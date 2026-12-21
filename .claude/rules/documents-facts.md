@@ -36,7 +36,8 @@ Long form + history: `docs/SECOND_BRAIN.md`; access model: `circles.md` / `docs/
 
 ## Per-fact tier override (`document_facts.tier_overridden`)
 - Sticky in BOTH directions: the kb_document cascade re-tiers only `WHERE NOT tier_overridden`; cleared only by
-  `reset_fact_tier` (owner-only).
+  `reset_fact_tier` (owner-only). A manual cross-owner move resets it (#1460); the addressee rule's move does NOT
+  (`rehome_document(reset_fact_overrides=False)`, #1850).
 - Re-extraction carries overrides over by `_fact_identity_key`; a drifted fact reverts to the doc tier (never more
   visible than the parent); a reset is not resurrected.
 - Write-new-then-purge-old under the per-document advisory lock `_reindex_lock` (NS `0x5341`, own connection, bounded

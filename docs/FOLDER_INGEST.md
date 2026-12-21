@@ -149,6 +149,9 @@ the role descriptions in `config/agent_roles.yaml`.
 
 ## Behavior notes
 
+- **A pushed file name is content (#1835).** Log it only through `logged_content`, and an
+  exception only through `error_text_without_content`: an `OSError`'s `str()` ends with the
+  file path, so a plain `{exc}` writes the name into the log.
 - **Dedup (completion-aware).** A re-pushed file is a `duplicate` once the row is
   `completed` — Paperless filing is decoupled (the async reconciler owns it), so the
   file moves to `processed/` without waiting on filing. A previously `failed` document
@@ -162,9 +165,39 @@ the role descriptions in `config/agent_roles.yaml`.
   `unknown_owner`: no KB, no row, no atom. Before, it only warned and filed the document
   ownerless — and the atom owner of an ownerless document falls back to the smallest
   `users.id`, the admin. The health probe then reports `kb_resolved: false`. EMPTY stays
-  the deliberate "ownerless" configuration (`ingest_common.resolve_user_id` raises
-  `UnknownOwnerError` only for a non-empty value). The scanner's token is a folder-ingest
+  the deliberate "ownerless" configuration ONLY with auth off (`ingest_common.resolve_user_id`
+  raises `UnknownOwnerError` only for a non-empty value). The scanner's token is a folder-ingest
   credential like any other; its button-recipient check answers `refused` for such a client.
+- **A credential WITHOUT an owner while auth is on (#1850)** — empty credential owner AND empty
+  `FOLDER_INGEST_TARGET_USER` (`ingest_common.resolve_ingest_owner`):
+  - addressee rule ON: the PROVISIONAL owner is the admin account (lowest-id active user whose role
+    holds `admin` — whom the rule gives an unmatched document anyway); the bridge writes the
+    role-following admin grant at creation (`ingest_document(grant_admins=True)`), so every admin
+    reaches it before the hook re-homes it to the addressee. No admin account → `failed`/`no_owner`;
+  - addressee rule OFF: `failed` / `no_owner` (`NoOwnerError`, a subclass of `UnknownOwnerError`) —
+    never a silent admin fallback without the rule that grants every admin and re-homes.
+  An explicitly configured owner always wins as the provisional owner. Auth off: unchanged.
+  🛑 Household AND xidra set `INGEST_ADDRESSEE_OWNERSHIP_ENABLED=true` in their ConfigMaps — otherwise every push of a credential without an owner is refused `no_owner` (the household scanner's credential has none).
+- **The addressee owns the document (#1850, `INGEST_ADDRESSEE_OWNERSHIP_ENABLED`: code default off, on in every instance; aliases per person in the admin user dialog, an ambiguous addressee on `/brain/review`).** The
+  credential owner is only PROVISIONAL. After Schicht A, `services/document_addressee.py`
+  matches the recipient facts (`empf*`/`recipient*`/`adressat*`) against the people's first +
+  last name or an admin-maintained alias, normalised and exact (case, punctuation, salutations
+  folded; both name orders; "Familie X" only as an alias). First addressee = owner (the document moves into
+  HER `Eingang` via `AtomService.rehome_document`, tier unchanged, per-fact overrides kept), the
+  others get an explicit grant (`origin='addressee'`); no match = the explicitly configured
+  credential owner keeps it (an ownerless credential: the admin account); a recipient naming two
+  people = the same, plus a review on `/brain/review`. The addressee already
+  holding the same file: it stays, she gets a grant on it. Every `admin` always reaches it through
+  `atom_permission_grants`. The KG and the issuer's contact points are derived AFTER the rule.
+  Scope = watch folder / scanner / mailbox and their PDF-split children (`AUTO_INGEST_SQL`);
+  hand uploads, fax and meeting transcripts are not touched. A document moved by hand after the
+  rule ran keeps its owner on a re-run (`documents.addressee_owner_id`); an older document moved out
+  of the inbox by hand before the rule existed is not touched at all. A re-push of the same file
+  after the move answers `duplicate` with the moved document's id (no new row) when the
+  delivering owner already reaches it (or delivered it before — `ingest_owner_id`); otherwise it
+  is a new document of its own. With auth off (one trust domain) any auto-ingested copy counts. Existing documents:
+  `bin/backfill_document_addressee_ownership.py --dry-run` (counts only), then `--commit` after
+  approval. Design: `docs/CIRCLES.md` → *Addressee ownership*.
 - **A lost enqueue heals on the re-push (#1836).** The bridge commits the row, then
   enqueues; a failed enqueue used to leave the row `pending` with no task, and every
   re-push answered `retry` forever. Now a re-push that finds the row still `pending` and
@@ -192,7 +225,9 @@ the role descriptions in `config/agent_roles.yaml`.
   DISTINCT` (migration `pc20261031_kb_name_per_owner`, replaced the global
   `UNIQUE(name)`; its downgrade refuses while a name is shared). Two concurrent first pushes of one
   owner both miss the lookup; the helper inserts inside a SAVEPOINT and, on a violation of
-  exactly that index, re-selects the winner's row instead of failing the push. Chat uploads and
+  exactly that index, re-selects the winner's row instead of failing the push. Because a name
+  repeats across owners, a KB lookup by name alone with `scalar_one_or_none()` raises
+  `MultipleResultsFound` — always scope it by owner (`owned_kb_filter`), never "take the oldest". Chat uploads and
   meeting transcripts follow the same rule: one `Chat Uploads` / `Meetings` KB per
   uploader / meeting owner (see `docs/CIRCLES.md` → "System KBs are per owner"). The health
   `kb_resolved` reports whether the configured target user's inbox exists.
@@ -394,6 +429,7 @@ file once the title is known.
 | Nothing ingests, push gets `503 feature_disabled` | `FOLDER_INGEST_ENABLED=false` | enable the flag + restart the backend |
 | Push gets `503 worker_unavailable` | document worker pod down | check the worker pod; it self-heals when back (the file stays in the inbox) |
 | File lands in `failed/` | bad extension / empty / oversize / malformed metadata | check `ALLOWED_EXTENSIONS` + `MAX_FILE_SIZE_MB`; inspect the file |
+| Every file lands in `failed/` with `detail: no_owner` | auth is on, neither the credential nor `FOLDER_INGEST_TARGET_USER` names an owner, and the addressee rule is off (or no admin account exists) (#1850) | set `INGEST_ADDRESSEE_OWNERSHIP_ENABLED=true` (or give the credential an owner), then move the files from `failed/` back into the inbox |
 | Every file lands in `failed/` with `detail: unknown_owner` | the credential owner or `FOLDER_INGEST_TARGET_USER` names no user (typo, renamed/deleted user) | fix the owner, then move the files from `failed/` back into the inbox |
 | Document is in the KB but **not** in Paperless | a transient Paperless outage during the first ingest | the doc stays `paperless_state='pending'`; the reconciler re-enqueues it as a worker refile once its grace window has passed. Check `internal.ingest_status` for the filing breakdown |
 | Paperless `created` (Ausstellungsdatum) is the ingest date, not the document's | pre-fix: the extracted date was submitted on upload but never reapplied post-consume | fixed 2026-07 (submit + post-consume `deferred_patch` reapply); correct already-filed docs via the ADMIN Paperless audit flow (`/api/admin/paperless-audit`, it PATCHes `created`) |

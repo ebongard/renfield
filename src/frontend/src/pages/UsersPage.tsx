@@ -16,6 +16,7 @@ import Alert from '../components/Alert';
 import Badge from '../components/Badge';
 import { useConfirmDialog } from '../components/ConfirmDialog';
 import { useFeatureFlags } from '../api/resources/brain';
+import { aliasErrorCode, aliasKey } from '../utils/addresseeAlias';
 import {
   Users, UserPlus, UserCog, Pencil, Trash2, Loader,
   Shield, ShieldCheck, User, Mic, Link2, Unlink, Eye, EyeOff, RefreshCw, Lock, LockOpen,
@@ -48,6 +49,13 @@ interface UserFormData {
   is_active: boolean;
   personality_style: PersonalityStyle;
   personality_prompt: string;
+  /** One alias per line (#1850). */
+  addressee_aliases: string;
+}
+
+/** The aliases typed into the textarea, one per line, blanks dropped. */
+function parseAliases(value: string): string[] {
+  return value.split('\n').map((line) => line.trim()).filter((line) => line.length > 0);
 }
 
 export default function UsersPage() {
@@ -59,6 +67,9 @@ export default function UsersPage() {
   const rolesQuery = useRolesListQuery();
   const speakersQuery = useSpeakersListQuery();
   const featureFlags = useFeatureFlags();
+  // The aliases feed the addressee rule (#1850): only where it runs, and only
+  // when editing an existing person.
+  const aliasesEnabled = featureFlags.data?.ingest_addressee_ownership_enabled === true;
 
   const users = usersQuery.data ?? [];
   const roles = rolesQuery.data ?? [];
@@ -92,6 +103,7 @@ export default function UsersPage() {
     is_active: true,
     personality_style: 'freundlich',
     personality_prompt: '',
+    addressee_aliases: '',
   });
   const [showPassword, setShowPassword] = useState(false);
   const [formLoading, setFormLoading] = useState(false);
@@ -130,7 +142,8 @@ export default function UsersPage() {
       role_id: defaultRoleId,
       is_active: true,
       personality_style: 'freundlich',
-      personality_prompt: ''
+      personality_prompt: '',
+      addressee_aliases: '',
     });
     setShowPassword(false);
     setFieldErrors({});
@@ -149,6 +162,7 @@ export default function UsersPage() {
       is_active: user.is_active,
       personality_style: user.personality_style || 'freundlich',
       personality_prompt: user.personality_prompt || '',
+      addressee_aliases: (user.addressee_aliases ?? []).join('\n'),
     });
     setShowPassword(false);
     setFieldErrors({});
@@ -162,6 +176,16 @@ export default function UsersPage() {
     }
   };
 
+  const showAliases = editingUser !== null && aliasesEnabled;
+
+  // The server answers a refused alias with a code; show it in the user's language.
+  const aliasErrorText = (message: string): string => {
+    const code = aliasErrorCode(message);
+    if (code === 'alias_needs_two_words') return t('users.addresseeAliasesTwoWords');
+    if (code === 'alias_too_long') return t('users.addresseeAliasTooLong');
+    return message;
+  };
+
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const errors: Record<string, string> = {};
@@ -173,6 +197,9 @@ export default function UsersPage() {
     }
     if (!formData.role_id) {
       errors.role_id = t('users.validationRoleRequired', { defaultValue: 'Rolle ist erforderlich' });
+    }
+    if (showAliases && parseAliases(formData.addressee_aliases).some((alias) => aliasKey(alias) === '')) {
+      errors.addressee_aliases = t('users.addresseeAliasesTwoWords');
     }
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors);
@@ -194,6 +221,7 @@ export default function UsersPage() {
             is_active: formData.is_active,
             personality_style: formData.personality_style,
             personality_prompt: formData.personality_prompt || null,
+            ...(showAliases ? { addressee_aliases: parseAliases(formData.addressee_aliases) } : {}),
           },
         });
 
@@ -676,6 +704,30 @@ export default function UsersPage() {
               )}
             </div>
           </div>
+
+          {showAliases && (
+            <div>
+              <label
+                htmlFor="user-addressee-aliases"
+                className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              >
+                {t('users.addresseeAliases')}
+              </label>
+              <textarea
+                id="user-addressee-aliases"
+                value={formData.addressee_aliases}
+                onChange={(e) => updateField('addressee_aliases', e.target.value)}
+                className={`input w-full ${fieldErrors.addressee_aliases ? 'input-error' : ''}`}
+                placeholder={t('users.addresseeAliasesPlaceholder')}
+                rows={3}
+                disabled={formLoading}
+              />
+              <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">{t('users.addresseeAliasesHint')}</p>
+              {fieldErrors.addressee_aliases && (
+                <p className="mt-1 text-sm text-red-600 dark:text-red-400">{aliasErrorText(fieldErrors.addressee_aliases)}</p>
+              )}
+            </div>
+          )}
 
           <div>
             <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">

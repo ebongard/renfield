@@ -415,6 +415,7 @@ class AtomService:
 
     async def rehome_document(
         self, doc_id: int, *, atom_id: str | None, owner_user_id: int, tier: int,
+        reset_fact_overrides: bool = True,
     ) -> list[str]:
         """Hand a document to another owner at ``tier`` (no commit).
 
@@ -431,6 +432,10 @@ class AtomService:
         A per-fact tier override is RESET here: it was the previous owner's choice
         about the reach of her circles, which says nothing about the new owner's.
         The fact falls back to the document tier (never more visible than the parent).
+        ``reset_fact_overrides=False`` keeps them (#1850): the addressee rule hands
+        a document from its PROVISIONAL ingest owner to the person it is addressed
+        to -- an override set on it is a statement about the fact (a public
+        issuer), not about a previous person's circles, and stays sticky.
 
         Returns every atom id whose cached access decision is now stale (the
         document atom first, when there is one); the caller invalidates them after
@@ -453,10 +458,11 @@ class AtomService:
             text("UPDATE documents SET circle_tier = :tier WHERE id = :doc_id"),
             {"tier": int(tier), "doc_id": doc_id},
         )
-        await self.db.execute(
-            text("UPDATE document_facts SET tier_overridden = FALSE WHERE document_id = :doc_id"),
-            {"doc_id": doc_id},
-        )
+        if reset_fact_overrides:
+            await self.db.execute(
+                text("UPDATE document_facts SET tier_overridden = FALSE WHERE document_id = :doc_id"),
+                {"doc_id": doc_id},
+            )
         await self.db.execute(
             text(
                 "UPDATE atoms SET owner_user_id = :owner, updated_at = NOW() "

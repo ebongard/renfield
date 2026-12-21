@@ -23,6 +23,7 @@ install_uvicorn_url_redaction()
 # Local imports
 from api.lifecycle import lifespan
 from api.routes import (
+    addressee_reviews,
     atoms,
     auth,
     auth_oauth,
@@ -272,6 +273,7 @@ app.include_router(
 app.include_router(pdf_split.router, prefix="/api/pdf-split", tags=["PDF Split"])
 app.include_router(simba_ingest.router, prefix="/api", tags=["Simba Ingest"])
 app.include_router(document_dedupe.router, prefix="/api", tags=["Document Dedupe"])
+app.include_router(addressee_reviews.router, prefix="/api", tags=["Addressee Reviews"])
 app.include_router(mcp_health.router, prefix="/api/mcp-health", tags=["MCP Health"])
 app.include_router(scanner_jobs.router, prefix="/api/scanner", tags=["Scanner Jobs"])
 app.include_router(email_ingest.router, prefix="/api/email-ingest", tags=["Email Ingest"])

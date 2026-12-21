@@ -81,6 +81,7 @@ def circles_filter_clause(
     owner_atom_id_expr: str | None = None,
     kb_share_kb_id_expr: str | None = None,
     grant_guard_expr: str | None = None,
+    permission_grant_atom_id_expr: str | None = None,
     peer: PeerScope | None = None,
 ) -> str:
     """
@@ -146,6 +147,15 @@ def circles_filter_clause(
                            (contact points: the grant is on the entity) -- the
                            guard keeps a grant from reaching a row its owner
                            made more private than that atom. NEVER user input.
+        permission_grant_atom_id_expr: SQL expression yielding the atom_id
+                           whose ``atom_permission_grants`` open the row to
+                           every ACTIVE user whose CURRENT role holds the
+                           granted permission (#1850, ``d.atom_id`` for
+                           documents and their facts). Evaluated per query
+                           against ``users.role_id`` -> ``roles.permissions``,
+                           so the grant follows the role: a user who loses the
+                           permission loses the row with the same statement.
+                           Dropped for federated queries like the grant branch.
         peer:              a `PeerScope` makes the query FEDERATED: the
                            "owner equality" and "explicit grant" branches drop
                            out, and the tier comes from the PAIRING instead of
@@ -224,6 +234,21 @@ def circles_filter_clause(
         )
         if grant_guard_expr:
             parts[-1] = f"({grant_guard_expr} AND {parts[-1]})"
+
+    if permission_grant_atom_id_expr and peer is None:
+        # Role-following grant (#1850). `pu`/`pr`/`pg` are local to the
+        # subquery. `@>` on the role's permission list: ADMIN is implied by no
+        # other permission (models/permissions.PERMISSION_HIERARCHY), so the
+        # exact list membership IS `has_permission` for the granted value.
+        parts.append(
+            f"EXISTS ("
+            f"  SELECT 1 FROM atom_permission_grants pg "
+            f"  JOIN users pu ON pu.id = :{asker_param} AND pu.is_active "
+            f"  JOIN roles pr ON pr.id = pu.role_id "
+            f"  WHERE pg.atom_id = {permission_grant_atom_id_expr} "
+            f"  AND CAST(pr.permissions AS jsonb) @> jsonb_build_array(pg.permission)"
+            f")"
+        )
 
     if kb_share_kb_id_expr and peer is None:
         # KB-level share (kb_shares PK (kb_id, user_id) — an index probe). Same
@@ -478,6 +503,7 @@ def document_chunks_circles_filter(
         source_id_expr=f"{doc_alias}.id",
         owner_atom_id_expr=f"{doc_alias}.atom_id",
         kb_share_kb_id_expr=f"{doc_alias}.knowledge_base_id",
+        permission_grant_atom_id_expr=f"{doc_alias}.atom_id",
         peer=peer,
     )
     # The federated case drops the grant branch (and with it `_src`) AND the
@@ -551,6 +577,7 @@ def document_facts_circles_filter(
         source_id_expr=f"{doc_alias}.id",
         owner_atom_id_expr=f"{doc_alias}.atom_id",
         kb_share_kb_id_expr=f"{doc_alias}.knowledge_base_id",
+        permission_grant_atom_id_expr=f"{doc_alias}.atom_id",
         peer=peer,
     )
     # The federated case drops the grant branch (and with it `_src`) AND the

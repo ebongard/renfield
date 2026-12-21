@@ -1157,7 +1157,16 @@ class Settings(BaseSettings):
     # credential(s), e.g. "rfi-scanner" or "legacy". Fail-closed: empty = none.
     scanner_ingest_client_ids: str = ""
     folder_ingest_kb_name: str = "Eingang"  # target KB; auto-created on first push
-    folder_ingest_target_user: str = ""  # owner username/id; empty → admin/first user
+    folder_ingest_target_user: str = ""  # owner username/id; empty + auth on → admin account provisionally (addressee rule on) or refused no_owner (#1850)
+    # #1850: an auto-ingested document (watch folder / scanner, mailbox, their
+    # PDF-split children) belongs to the person it is ADDRESSED to. A
+    # post-ingest hook after Schicht A matches the recipient facts against the
+    # users' first + last name (normalised, exact): first addressee = owner,
+    # further ones get a grant; no match / ambiguous = the admin account; every
+    # admin always gets a role-following grant. Code default off; ON in every
+    # instance's ConfigMap since #1850. Needs
+    # SCHICHT_A_EXTRACTION_ENABLED (the recipient facts come from there).
+    ingest_addressee_ownership_enabled: bool = False
     folder_ingest_default_tier: int = Field(default=0, ge=0, le=4)  # circle tier at create
     folder_ingest_to_paperless: bool = True
     # #1836: a re-pushed document still `pending` after this many minutes lost its

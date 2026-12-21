@@ -9,55 +9,52 @@ paths:
 ---
 # Folder + email auto-ingest, Paperless filing
 
-Loaded only when a folder/email-ingest or Paperless-filing file is read.
-Long form: `docs/FOLDER_INGEST.md`, `docs/EMAIL_INGEST.md`.
+Invariants and traps only. Long form + history: `docs/FOLDER_INGEST.md`, `docs/EMAIL_INGEST.md`,
+addressee rule `docs/CIRCLES.md` → *Addressee ownership*.
 
 ## Shape (both producers)
-- The MCP **PUSHES** over REST: filesystem MCP → `POST /api/folder-ingest/document` (`FOLDER_INGEST_ENABLED`),
-  `renfield-mcp-email-ingest` → `POST /api/email-ingest/document` (`EMAIL_INGEST_ENABLED`). **No backend mounts, no
-  polling** (mail is detected via IMAP IDLE). SMB/local and IMAP credentials live in the dedicated MCP deployments,
-  never in the backend.
-- Both routes converge on the `folder_ingest.ingest_document` bridge (dedup / owner+tier / Paperless / enqueue). The
-  scanner, PDF-split children and meeting transcripts re-enter through the same seam — do not
-  add a second ingest path.
-- The push route uses the higher `API_RATE_LIMIT_INGEST`. The filesystem MCP bounds its own fan-out
-  (`FILES_MAX_CONCURRENT_PUSHES`) and re-reconciles on backend recovery (`FILES_HEALTH_POLL_SECONDS`).
+- The MCPs **PUSH** over REST (`POST /api/folder-ingest/document`, `POST /api/email-ingest/document`). **No backend
+  mounts, no polling**; SMB/IMAP credentials live in the dedicated MCP deployments, never in the backend.
+- Everything converges on the `folder_ingest.ingest_document` bridge (dedup / owner+tier / Paperless / enqueue),
+  also the scanner, PDF-split children, fax and meeting transcripts — never add a second ingest path.
 - 🛑 A pushed file's name is content: log it only via `logged_content`, an exception only via
-  `error_text_without_content` (it cuts an `OSError` to errno + reason, its `str()` ends in the path) — #1835.
+  `error_text_without_content` (#1835).
+- A stale `pending` row (lost enqueue) is re-enqueued on RETRY: Redis claim + `FOR UPDATE` re-check (#1836).
 
 ## Paperless filing is decoupled (Design Z)
-- The push only stamps `documents.paperless_state='pending'` and returns; `services/paperless_reconciler.py` files
-  pending+completed docs out of band. **The push NEVER awaits the Paperless round-trip on a pooled DB connection** —
-  a watch-folder backlog exhausts the pool that way.
-- **The filing leg is idempotent.** The Paperless consume `task_id` is persisted on `documents.paperless_task_id`
-  (migration `pc20260825`) **BEFORE** the await; a retry **RE-POLLS** that task (`await_consume_result`) and never
-  re-uploads — a consume that outlives the await window must not create a duplicate copy.
-- Only success / duplicate / failure are terminal. A pending/error re-poll keeps the `task_id` and never re-uploads.
-  Never clear a live `pending` task_id.
-- Two timeouts, not interchangeable: the initial fire-and-forget hook keeps the full `paperless_consume_timeout_s`
-  (300 s); the sequential-worker refile uses the short `paperless_refile_poll_timeout_s` (30 s) so it cannot
-  head-of-line-block ingest.
-- Re-polled docs skip the post-consume `created_date` PATCH → repaired by
-  `bin/backfill_paperless_metadata.py --mode created-date` (dry run unless `--commit`; source
-  `documents.document_date`; patches ONLY where Paperless `created` still equals `added`; paced below the MCP's
-  60/min, capped, resumable via `--after-pid`; prints counts/ids only).
+- The push only stamps `paperless_state='pending'`; `paperless_reconciler` files out of band. **The push NEVER
+  awaits the Paperless round-trip on a pooled DB connection** — a backlog exhausts the pool.
+- **The leg is idempotent:** the consume `task_id` is persisted BEFORE the await; a retry RE-POLLS it and never
+  re-uploads. Only success / duplicate / failure are terminal; never clear a live `pending` task_id.
+- Two timeouts, not interchangeable: initial hook `paperless_consume_timeout_s` (300 s), sequential refile
+  `paperless_refile_poll_timeout_s` (30 s, no head-of-line blocking).
 
 ## One inbox per person
-- The KB owner reaches EVERY document in the KB (`circle_sql` owner branch), and all clients default to `Eingang`.
-  So ingest resolves its KB by (name, owner) via `ingest_common.get_or_create_owned_kb` and creates it for exactly
-  the document's owner — never file into a KB owned by someone else.
-- `knowledge_bases` is unique on (name, owner_id) NULLS NOT DISTINCT (`pc20261031_kb_name_per_owner`): a name can
-  repeat, so a by-name lookup with `scalar_one_or_none()` now raises — scope it by owner, never "take the oldest".
-- The helper is race-safe: INSERT in a SAVEPOINT, a violation of exactly `uq_knowledge_bases_name_owner` → re-select
-  the winner's row; any other IntegrityError propagates. Never wrap it in a bare `except IntegrityError`.
-- 🛑 Chat uploads and meeting transcripts too: KB per uploader / meeting owner. An OWNERLESS shared KB is no fix — the
-  tier-reach branch keys on `kb.owner_id` (NULL → nobody). Pre-deploy SQL + consequences: `docs/CIRCLES.md`.
+- Ingest resolves its KB by (name, owner) via `ingest_common.get_or_create_owned_kb`, created for exactly the
+  document's owner — never file into someone else's KB (the KB owner reaches every document in it).
+- `knowledge_bases` is unique on (name, owner_id) NULLS NOT DISTINCT: a by-name lookup must be scoped by owner.
+  The helper is race-safe (SAVEPOINT, re-select on exactly `uq_knowledge_bases_name_owner`); never wrap it in a
+  bare `except IntegrityError`.
+- 🛑 An OWNERLESS shared KB is no fix for chat uploads / meeting transcripts — the tier branch keys on `kb.owner_id`.
 
-- 🛑 A configured owner that is no user fails CLOSED (`UnknownOwnerError` → `failed`/`unknown_owner`, #1832); only "" = ownerless.
-- A stale `pending` row (lost enqueue) is re-enqueued on RETRY: Redis claim + `FOR UPDATE` re-check (#1836, `ingest_requeue`).
+## Owner (#1832, #1850)
+- 🛑 A configured owner that is no user fails CLOSED (`failed`/`unknown_owner`). "" = ownerless ONLY with auth off.
+  Auth on: rule on → the admin account is the PROVISIONAL owner + admin grant at creation; rule off → `no_owner`.
+  Never an admin fallback without the rule. Report `refused.detail`, never a hard-coded string.
+- `INGEST_ADDRESSEE_OWNERSHIP_ENABLED` (code default off, ON in both ConfigMaps): after Schicht A the addressee
+  (exact name or admin alias, never fuzzy, "Familie X" only as alias) owns it. No match / ambiguous → the
+  DELIVERING owner (`documents.ingest_owner_id`) keeps it if configured explicitly, else the admin account (a
+  person, never a device); ambiguous also opens a review. Every admin via `atom_permission_grants`.
+- 🛑 Owner changes only via `AtomService.rehome_document`; a move drops `origin IS NULL` grants. A row the rule
+  never placed moves only while still in an ingest inbox, else `kept_manual`. Never log a matched name.
+  Addressee already holds the file → it stays, she gets a grant, `addressee_hold` stops retries.
+- 🛑 Cross-inbox dedup (`auto_ingested_duplicate`, rule on) answers DUPLICATE only for a document the DELIVERING
+  owner already reaches or delivered before (`ingest_owner_id`) — anyone else's copy stays a CREATE. Auth off: any.
+- 🛑 With the rule on, the hook ORDER puts derived data with the right owner: Schicht A → addressee → KG → contact
+  points. A move outside the chain re-derives (`rederive_document`); a review resolution always does.
+- Mailed documents carry `source='email_ingest'` from creation (also with the rule off; PDF-split children inherit
+  it). Readers of `source` compare to `folder_ingest` only, plus `AUTO_INGEST_SQL`.
 
 ## Email sphere routing is SERVER-authoritative
-- The backend maps `mailbox_id` → owner/tier/kb. Never accept owner, tier or KB from the push payload — a leaked push
-  token must not be able to escalate tier.
-- Watcher (separate repo): two IMAP connections (IDLE + command); on a disconnect reset **BOTH** (`v0.1.1`+) —
-  resetting only the IDLE one wedges it after a server `BYE timeout` and mail detection stops silently.
+- The backend maps `mailbox_id` → owner/tier/kb. Never accept owner, tier or KB from the push payload.
+- Watcher: two IMAP connections; on a disconnect reset **BOTH** (`v0.1.1`+), else it wedges silently.

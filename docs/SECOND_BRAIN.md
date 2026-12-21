@@ -205,6 +205,8 @@ Zwei paarweise verbundene Renfield-Instanzen können Queries über die Circle-Gr
 
 Atome gehören immer **genau einem** `owner_user_id`. Es gibt keine geteilten Atome ohne expliziten Grant — das Modell kennt keinen „shared folder" mit Eigentum-am-Ordner. Das hält die Verantwortlichkeit scharf: wer ein Atom löscht, löscht *sein* Atom; was Mitglieder niedrigerer Tiers davon sehen, war nie *ihres*.
 
+**Wem ein eingeliefertes Dokument gehört (#1850).** Ein Dokument aus Ordner, Scanner oder Postfach gehört dem Menschen, an den es ADRESSIERT ist (`INGEST_ADDRESSEE_OWNERSHIP_ENABLED`: Code-Vorgabe aus, in allen Instanzen an): nach Schicht A werden die Empfänger-Fakten exakt gegen Vor- und Nachname der Personen und gegen die Aliasse geprüft, die ein Admin je Person pflegt (Benutzerdialog, z. B. „Familie Muster“ — ein Haushaltsname gilt NUR als Alias, nie aus dem Nachnamen geraten); der erste Adressat wird Eigentümer, weitere erhalten einen Grant; ohne Treffer behält es ein ausdrücklich eingetragener Eigentümer des Zugangs oder Postfachs, nur bei einem Zugang ohne Eigentümer gehört es dem Admin-Konto. Ist der Adressat mehrdeutig (eine Zeile nennt zwei Personen, ein Name/Alias passt auf zwei), bleibt es ebenso dort und ein Admin wählt die Person auf `/brain/review` („Adressat unklar“); die Wahl ordnet das Dokument um und gilt für jeden späteren Lauf. Wissensgraph und Kontaktdaten werden erst NACH der Regel abgeleitet, also beim richtigen Eigentümer. Jeder `admin` erreicht diese Dokumente samt Fakten über einen rollenfolgenden Grant (`atom_permission_grants`, zur Abfragezeit ausgewertet — wer die Rolle verliert, verliert den Zugriff). Ein Ingest-Zugang ohne Eigentümer legt (Auth an) mit aktiver Regel vorläufig beim Admin-Konto ab, mit Admin-Grant ab dem Anlegen; ohne Regel wird er abgewiesen (`no_owner`). 🛑 Haushalt UND xidra setzen `INGEST_ADDRESSEE_OWNERSHIP_ENABLED=true` in ihrer ConfigMap — sonst wird jede Einlieferung eines Zugangs ohne Eigentümer mit `no_owner` abgewiesen (der Haushalts-Scanner hat keinen). Langform: `docs/CIRCLES.md` → *Addressee ownership*.
+
 Konsequenz: bei User-Löschung werden alle Atome des Nutzers kaskadierend gelöscht. `AtomExplicitGrant`-Einträge zu anderen Nutzern ebenso. Dort wo KG-Relations auf gelöschte Entitäten zeigen, werden sie mit-abgeräumt.
 
 ---
@@ -338,6 +340,8 @@ history, the tooling and the frontend wiring.
   a read-only override marker.
 - Carry-over across re-extraction needed no new column (it reuses `tier_overridden`); before it, a re-ingest /
   re-OCR silently reset a deliberate override to the document tier.
+- The addressee rule's move to the person a document is addressed to (#1850) keeps overrides sticky
+  (`rehome_document(reset_fact_overrides=False)`); only a manual cross-owner move resets them (#1460).
 - The per-document advisory lock (`_reindex_lock`, NS `0x5341`) exists so two overlapping re-extractions of one
   document cannot both leave their new set behind (duplicate facts).
 - The hook holds NO database session while the model reads the document (minutes, one call per page): it reads

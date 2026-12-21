@@ -28,13 +28,15 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from typing import Any
 
 import aiofiles
 from loguru import logger
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.database import (
+    ATOM_GRANT_ORIGIN_ADDRESSEE,
     DOC_STATUS_COMPLETED,
     DOC_STATUS_FAILED,
     DOC_STATUS_PENDING,
@@ -46,6 +48,7 @@ from models.database import (
     Document,
     KnowledgeBase,
 )
+from models.permissions import Permission
 
 # paperless_state values that mean "the Paperless leg is settled" — either it
 # was filed/duplicate (done) or terminally rejected for a non-duplicate reason
@@ -56,7 +59,7 @@ from services.ingest_common import (
     get_ingest_token,
     get_or_create_owned_kb,
     owned_kb_filter,
-    resolve_user_id,
+    resolve_ingest_owner,
     verify_ingest_token,
 )
 from services.ingest_requeue import requeue_stale_pending
@@ -165,6 +168,51 @@ async def classify_existing(
     return _Decision.RETRY, doc
 
 
+async def auto_ingested_duplicate(
+    db: AsyncSession, file_hash: str, owner_user_id: int | None
+) -> int | None:
+    """The completed auto-ingested document with these bytes that the
+    DELIVERING owner already reaches, or None (#1850) -- wherever the addressee
+    rule put it. "Reaches": the owner delivered these bytes before
+    (``documents.ingest_owner_id``, inherited by PDF-split children), holds it,
+    holds a co-addressee grant on it (``origin='addressee'``), or is the admin
+    account (an ownerless credential's provisional owner) and it carries the
+    admin permission grant.
+
+    A copy someone else holds is NOT a duplicate of this delivery: the same
+    letter mailed to two people is two documents, and the answer must not tell a
+    deliverer whether a file exists where they cannot see it. With auth off
+    there is one trust domain: any auto-ingested copy is the duplicate."""
+    from services.document_addressee import admin_account_id
+    from services.obligation_bundles import AUTO_INGEST_PARAMS, AUTO_INGEST_SQL
+
+    params: dict[str, Any] = {
+        "h": file_hash, "done": DOC_STATUS_COMPLETED, "archived": DOC_STATUS_SPLIT_ARCHIVED,
+        **AUTO_INGEST_PARAMS,
+    }
+    reach = ""
+    if settings.auth_enabled:
+        if owner_user_id is None:
+            return None
+        reach = (
+            " AND (d.ingest_owner_id = :o OR a.owner_user_id = :o"
+            " OR EXISTS (SELECT 1 FROM atom_explicit_grants g WHERE g.atom_id = d.atom_id"
+            "            AND g.granted_to_user_id = :o AND g.origin = :addressee)"
+            " OR (:admin_account AND EXISTS (SELECT 1 FROM atom_permission_grants pg"
+            "            WHERE pg.atom_id = d.atom_id AND pg.permission = :admin_perm)))"
+        )
+        params |= {
+            "o": owner_user_id, "addressee": ATOM_GRANT_ORIGIN_ADDRESSEE,
+            "admin_account": owner_user_id == await admin_account_id(db),
+            "admin_perm": Permission.ADMIN.value,
+        }
+    return (await db.execute(text(
+        "SELECT d.id FROM documents d LEFT JOIN atoms a ON a.atom_id = d.atom_id "
+        f"WHERE d.file_hash = :h AND d.status IN (:done, :archived) AND {AUTO_INGEST_SQL}"
+        f"{reach} ORDER BY d.id LIMIT 1"
+    ), params)).scalar()
+
+
 # A Paperless leg is an injected coroutine used by the document-worker's
 # ``post_document_ingest`` filing hook (and the retry/refile task) to file a
 # document into Paperless. It takes the worker's already-computed ``doc_text``
@@ -207,6 +255,9 @@ async def ingest_document(
     file_to_paperless: bool = False,
     force_ocr: bool = False,
     source: str | None = None,
+    grant_admins: bool = False,
+    dedupe_across_inboxes: bool = False,
+    ingest_owner_id: int | None = None,
 ) -> IngestResult:
     """Run the folder-ingest pipeline for one pushed file and return the
     4-state result (D9). See the module docstring for the contract.
@@ -228,6 +279,25 @@ async def ingest_document(
     connection across a multi-second external wait and exhausted the pool under a
     burst. When False (filing disabled), the document is left ``paperless_state``
     NULL and the reconciler ignores it.
+
+    ``grant_admins`` (#1850): the auto-ingest bridges pass it when the addressee
+    rule is on. A created / re-ingested document then gets the role-following
+    admin grant BEFORE it is enqueued, so while it waits for the rule under its
+    provisional owner every admin already reaches it, not one account alone.
+
+    ``dedupe_across_inboxes`` (#1850, the auto-ingest bridges with the rule on):
+    the addressee rule moves a document OUT of the inbox it was delivered to, so
+    the ``(file_hash, kb)`` check no longer sees it. A re-delivery of the same
+    bytes is then answered with the auto-ingested document that already holds
+    them (:func:`auto_ingested_duplicate`) as DUPLICATE -- no new row, and no
+    Paperless re-stamp (it was filed, or is being filed, under that row) --
+    but only a document the delivering owner already reaches; anyone else's
+    copy leaves this delivery a CREATE.
+
+    ``ingest_owner_id`` (#1850): who delivered the document, stored on a created
+    row (``documents.ingest_owner_id``) -- the addressee rule's fallback owner.
+    The bridges pass it while the rule is on; a PDF-split child inherits its
+    parent's.
     """
     # 1. Reject bad extension / empty / oversize up front (before touching
     # disk/DB).
@@ -261,6 +331,13 @@ async def ingest_document(
     # (Paperless is filed out of band by the reconciler — Design Z), so there is
     # no longer a PAPERLESS_ONLY branch running an inline leg on the request.
     decision, existing = await classify_existing(db, file_hash, kb_id)
+
+    if decision is _Decision.CREATE and dedupe_across_inboxes:
+        moved = await auto_ingested_duplicate(db, file_hash, owner_user_id)
+        if moved is not None:
+            return IngestResult(
+                IngestStatus.DUPLICATE, document_id=moved, detail="already_ingested"
+            )
 
     if decision is _Decision.DUPLICATE:
         # Self-heal a completed-but-unstamped row: a filing-wanted doc that
@@ -359,6 +436,12 @@ async def ingest_document(
             logger.error(f"folder-ingest: create failed for {logged_content(meta.filename)}: {error_text_without_content(exc)}")
             return IngestResult(IngestStatus.FAILED, detail="create_error")
 
+    # Who delivered it (#1850), recorded BEFORE the enqueue: the worker runs the
+    # addressee rule, which falls back to this owner.
+    if ingest_owner_id is not None and doc.ingest_owner_id is None:
+        doc.ingest_owner_id = ingest_owner_id
+        await db.commit()
+
     # 4. Mark for async Paperless filing (Design Z), BEFORE enqueue. We do NOT run
     # the leg on the request path — that inline external round-trip is exactly what
     # pinned a pooled DB connection across a multi-second Paperless wait and
@@ -382,6 +465,12 @@ async def ingest_document(
         # so the poll-first guard must not re-poll an old task for possibly-changed
         # content; it should upload once and store the new task_id.
         doc.paperless_task_id = None
+        await db.commit()
+
+    if grant_admins and doc.atom_id:
+        from services.document_addressee import grant_admin_permission
+
+        await grant_admin_permission(db, doc.atom_id)
         await db.commit()
 
     queue = DocumentTaskQueue(redis_client=get_redis())
@@ -500,7 +589,8 @@ async def resolve_owner_user_id(db: AsyncSession, owner: str | None = None) -> i
     """Resolve an owner (username or numeric id) to a user id.
 
     ``owner`` comes from the authenticated CLIENT's credential row when it has
-    one; None falls back to ``folder_ingest_target_user``. Empty → None (the
-    bridge/worker handle an ownerless enqueue the same way the upload route does
-    for unauthenticated single-user mode)."""
-    return await resolve_user_id(db, (owner or "").strip() or settings.folder_ingest_target_user)
+    one; None falls back to ``folder_ingest_target_user``. Empty → None only
+    with auth off (single-user mode); with auth on it raises
+    :class:`~services.ingest_common.NoOwnerError` (#1850), an unknown one
+    :class:`~services.ingest_common.UnknownOwnerError` (#1832)."""
+    return await resolve_ingest_owner(db, (owner or "").strip() or settings.folder_ingest_target_user)

@@ -59,6 +59,7 @@ from models.database import (
     DocumentFact,
     PdfSplitProposal,
 )
+from services.document_addressee import split_children_get_admin_grant
 from services.folder_ingest import IngestMeta, IngestStatus, ingest_document
 from services.pdf_split_detector import (
     VERDICT_MULTI,
@@ -355,6 +356,8 @@ async def execute_split(
     if owner_user_id is None:
         owner_user_id = user_id
     source = parent.source or PDF_SPLIT_CHILD_SOURCE
+    # #1850: the children reach every admin from creation on, like their parent.
+    grant_admins = await split_children_get_admin_grant(db, parent.id)
 
     # Which parts still need materializing? Strongest signal first (persisted
     # per-part resolution on the plan row), then the deterministic-filename
@@ -404,6 +407,8 @@ async def execute_split(
             default_tier=parent.circle_tier,
             file_to_paperless=to_paperless,
             source=source,
+            grant_admins=grant_admins,
+            ingest_owner_id=parent.ingest_owner_id,  # #1850: who delivered the parent
         )
         if result.status is IngestStatus.INGESTED:
             child = await db.get(Document, result.document_id)

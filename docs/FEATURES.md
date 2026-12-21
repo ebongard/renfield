@@ -651,6 +651,20 @@ RAG_HYBRID_FTS_CONFIG=german       # simple/german/english (german für BM25 mit
 RAG_CONTEXT_WINDOW=1              # Benachbarte Chunks (0=deaktiviert)
 ```
 
+### Eingegangene Post gehört dem Adressaten (`INGEST_ADDRESSEE_OWNERSHIP_ENABLED`, #1850)
+
+Ein Dokument aus Watch-Folder, Scanner oder Postfach (samt PDF-Split-Teilen) gehört dem Menschen, an den es
+adressiert ist: die Empfänger-Fakten werden normalisiert und exakt gegen Vor- + Nachname und gegen die Aliasse
+geprüft, die ein Admin im Benutzerdialog pflegt („Weitere Namen als Adressat“, z. B. „Familie Muster“ — ein
+Haushaltsname zählt NUR als Alias). Erster Adressat = Eigentümer, weitere erhalten einen Grant. Kein Treffer: ein
+ausdrücklich eingetragener Eigentümer des Zugangs oder Postfachs behält es; nur bei einem Zugang ohne Eigentümer
+gehört es dem Admin-Konto. Ein mehrdeutiger Adressat (eine Zeile nennt zwei Personen, ein Name passt auf zwei) bleibt
+ebenso dort und erscheint auf **/brain/review** („Adressat unklar“): ein Klick auf die Person ordnet um. Jeder Admin
+erreicht diese Dokumente immer. Ein altes Dokument, das jemand schon von Hand aus dem Eingang verschoben hat, bleibt,
+wo es ist; dieselbe Datei ein zweites Mal eingeliefert ist ein Duplikat des schon umgezogenen Dokuments — nur
+wenn der Einliefernde es schon erreicht; landet derselbe Brief in zwei Postfächern, bekommt jeder sein eigenes. Wissensgraph und Kontaktdaten entstehen erst nach der Regel, beim richtigen
+Eigentümer. Code-Vorgabe aus, in allen Instanzen an. Langform: `docs/CIRCLES.md` → *Addressee ownership*.
+
 ### PDF-Split (Multi-Dokument-PDFs automatisch trennen, `PDF_SPLIT_ENABLED`, opt-in/dark)
 
 Stapelscans enthalten oft 10+ unabhängige Einzeldokumente in EINER PDF-Datei.

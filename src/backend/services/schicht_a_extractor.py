@@ -2028,8 +2028,14 @@ async def schicht_a_post_document_ingest_hook(
             # committed. Dark (CONTACT_POINTS_FROM_DOCUMENTS_ENABLED); best-effort,
             # own session, never fails the ingest. The early returns above (LLM
             # outage on a re-extraction) skip it; the backfill catches those up.
-            from services.document_contact_points import contact_points_post_extraction
+            # #1850: with the addressee rule on they run as their own hook after
+            # the rule and the KG instead, under the owner the rule decided.
+            from services.document_contact_points import (
+                contact_points_post_extraction,
+                contact_points_run_after_kg,
+            )
 
-            await contact_points_post_extraction(document_id, field_text)
+            if not contact_points_run_after_kg():
+                await contact_points_post_extraction(document_id, field_text)
     except Exception as e:
         logger.warning(f"Schicht A post_document_ingest hook failed: {error_text_without_content(e)}")

@@ -880,7 +880,12 @@
       "formell": "Formale",
       "casual": "Informale"
     },
-    "stillReferenced": "Impossibile eliminare \"{{username}}\": l'account contiene ancora dati ({{table}}). È conoscenza che altri membri continuano a leggere. Disattiva l'account — l'accesso sparisce, la conoscenza resta."
+    "stillReferenced": "Impossibile eliminare \"{{username}}\": l'account contiene ancora dati ({{table}}). È conoscenza che altri membri continuano a leggere. Disattiva l'account — l'accesso sparisce, la conoscenza resta.",
+    "addresseeAliases": "Altri nomi come destinatario",
+    "addresseeAliasesPlaceholder": "Un nome per riga, ad es. Famiglia Muster",
+    "addresseeAliasesHint": "La posta indirizzata a uno di questi nomi appartiene a questa persona. Ogni nome richiede almeno due parole (titoli come «Signor» non contano).",
+    "addresseeAliasesTwoWords": "Ogni nome richiede almeno due parole.",
+    "addresseeAliasTooLong": "Un nome può avere al massimo 100 caratteri."
   },
   "roles": {
     "title": "Gestione Ruoli",
@@ -2545,6 +2550,16 @@
     "pageThumbAlt": "Anteprima pagina {{page}}",
     "couldNotLoad": "Impossibile caricare le proposte di suddivisione PDF.",
     "loadThumbs": "Carica anteprime pagine"
+  },
+  "addresseeReviews": {
+    "sectionTitle": "Destinatario incerto",
+    "documentFallback": "Documento {{id}}",
+    "pickLabel": "A chi appartiene questo documento?",
+    "assignTo": "Appartiene a {{name}}",
+    "reason": {
+      "recipient_names_several": "La riga del destinatario nomina più persone.",
+      "alias_claimed_by_several": "Il nome corrisponde a più persone."
+    }
   },
   "documentDuplicates": {
     "sectionTitle": "Possibili duplicati nella base di conoscenza",

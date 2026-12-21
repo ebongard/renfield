@@ -730,6 +730,29 @@ class Document(Base):
     # and is picked up by the document worker's catch-up sweep. Migration
     # pc20261220_post_ingest_marker (backfilled for documents processed before).
     post_ingest_completed_at = Column(DateTime, nullable=True)
+    # The owner the addressee rule last gave this document (#1850,
+    # services/document_addressee.py). NULL = the rule never ran. When the
+    # effective owner later differs from this value, somebody moved the document
+    # by hand and a re-run of the rule leaves the ownership alone. SET NULL: pure
+    # provenance must never block deleting a user. Migration pc20261220b.
+    addressee_owner_id = Column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    # Why the addressee rule HOLDS the document where it is although it names
+    # somebody else (#1850): ``'target_duplicate'`` -- the addressee already has
+    # this file in her inbox, so the move would break the (file_hash, kb)
+    # uniqueness. The addressee gets an explicit grant instead and a re-run does
+    # not retry the move. NULL = nothing held. Migration pc20261220b.
+    addressee_hold = Column(String(32), nullable=True)
+    # Who DELIVERED the document (#1850): the provisional owner an auto-ingest
+    # bridge filed it under (an explicit credential/mailbox owner, or the admin
+    # account for an ownerless one); a PDF-split child inherits its parent's.
+    # The addressee rule's fallback when no addressee matches. Written only while
+    # the rule is on; NULL = delivered before (the rule then reads the holder).
+    # SET NULL: provenance never blocks deleting a user. Migration pc20261220b.
+    ingest_owner_id = Column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     # The document's OWN date (invoice/letter date), derived at Schicht-A
     # extraction by services/document_date.derive_document_date (explicit
     # document-date fact → event/period fact → the generated title's date; never an
@@ -1193,6 +1216,12 @@ PDF_SPLIT_CHILD_SOURCE = "pdf_split"
 # Used as the provenance gate for the xidra folder-ingest → Simba review flow.
 FOLDER_INGEST_SOURCE = "folder_ingest"
 
+# Document.source value for a document CREATED by an email-ingest push (#1850):
+# marks it as auto-ingested from the moment the row exists, independent of when
+# the email_ingest_log ledger row is written (after the enqueue). Older mailed
+# documents carry no source; AUTO_INGEST_SQL still finds them by the ledger.
+EMAIL_INGEST_SOURCE = "email_ingest"
+
 # simba_ingest_proposals.status values.
 SIMBA_PROPOSAL_PENDING = "pending"
 # Intermediate in-flight claim: a confirm() has claimed this row and is mid-upload
@@ -1314,6 +1343,14 @@ class User(Base):
     # presence booking, and a recognised speaker replaces it inside the turn.
     # Nothing keys on the username — the flag is the contract.
     is_device_account = Column(Boolean, default=False, nullable=False, server_default="false")
+    # Further names an admin maintains for the addressee rule (#1850,
+    # services/document_addressee.py): a married name, a spelling an issuer
+    # uses, or a household form like "Familie Muster". Matched normalised and
+    # exact, exactly like first + last name. Never inferred from the surname.
+    # Migration pc20261220b.
+    addressee_aliases = Column(
+        JSON().with_variant(JSONB(), "postgresql"), nullable=False, default=list, server_default="[]",
+    )
     # 🛑 Consent per person, not configuration. An ECAPA voiceprint is biometric
     # data (Art. 9 GDPR); the fact that a LOGIN requires it cannot be
     # decided for anybody by somebody else. Default `false`, individually
@@ -3301,6 +3338,11 @@ class AtomExplicitGrant(Base):
     permission_level = Column(String(16), nullable=False, default=ATOM_GRANT_READ)
     granted_by = Column(Integer, ForeignKey("users.id"), nullable=False)
     granted_at = Column(DateTime, default=_utcnow)
+    # Who wrote the grant. NULL = a share-derived grant (legacy KB-share
+    # materialisation), which a document move and a share revoke remove.
+    # ``ATOM_GRANT_ORIGIN_ADDRESSEE`` = a co-addressee of the document (#1850):
+    # it belongs to the document, not to its KB, so move and revoke keep it.
+    origin = Column(String(32), nullable=True)
 
     __table_args__ = (
         Index("idx_grants_grantee", "granted_to_user_id"),
@@ -3309,6 +3351,66 @@ class AtomExplicitGrant(Base):
     atom = relationship("Atom", back_populates="explicit_grants")
     grantee = relationship("User", foreign_keys=[granted_to_user_id])
     granter = relationship("User", foreign_keys=[granted_by])
+
+
+# atom_explicit_grants.origin of a grant the addressee rule wrote (#1850).
+ATOM_GRANT_ORIGIN_ADDRESSEE = "addressee"
+
+
+class AtomPermissionGrant(Base):
+    """A grant to every user whose role holds ``permission`` (#1850).
+
+    Evaluated at QUERY time (``circle_sql``: the asker's CURRENT role must hold
+    the permission), so it follows the role: a user who gains the permission
+    reaches the atom at once, a user who loses it loses the atom with the same
+    statement. Nothing is synchronised on a role change, so nothing can be
+    forgotten. Used for ``kb_document`` atoms only (the document filters; the
+    facts follow their document): the addressee rule grants every ``admin``.
+    """
+    __tablename__ = "atom_permission_grants"
+
+    atom_id = Column(String(36), ForeignKey("atoms.atom_id", ondelete="CASCADE"), primary_key=True)
+    permission = Column(String(64), primary_key=True)
+    granted_at = Column(DateTime, default=_utcnow)
+
+
+#: Review states of an addressee review (#1850).
+ADDRESSEE_REVIEW_PENDING = "pending"
+ADDRESSEE_REVIEW_RESOLVED = "resolved"
+#: Why an addressee review exists: one recipient line names more than one
+#: person, or a name/alias is claimed by more than one person.
+ADDRESSEE_REVIEW_REASON_RECIPIENT = "recipient_names_several"
+ADDRESSEE_REVIEW_REASON_ALIAS = "alias_claimed_by_several"
+
+
+class DocumentAddresseeReview(Base):
+    """An auto-ingested document whose addressee is ambiguous (#1850).
+
+    The addressee rule files the document under the admin account and opens
+    ONE row per document here; an admin resolves it on ``/brain/review`` by
+    picking the person, which re-homes the document through the same rule
+    (``services/document_addressee.resolve_review``). A resolved row is the
+    rule's memory: a re-run gives the document to ``resolved_user_id`` instead
+    of calling it ambiguous again. Ids and a reason code only -- no name, no
+    title is stored or logged.
+    """
+    __tablename__ = "document_addressee_reviews"
+
+    id = Column(Integer, primary_key=True)
+    document_id = Column(
+        Integer, ForeignKey("documents.id", ondelete="CASCADE"), nullable=False, unique=True,
+    )
+    reason = Column(String(32), nullable=False)
+    #: The people the ambiguous recipient names (ids, document order).
+    candidate_user_ids = Column(
+        JSON().with_variant(JSONB(), "postgresql"), nullable=False, default=list, server_default="[]",
+    )
+    status = Column(String(16), nullable=False, default=ADDRESSEE_REVIEW_PENDING,
+                    server_default=ADDRESSEE_REVIEW_PENDING)
+    resolved_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    resolved_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=_utcnow, nullable=False, server_default=sa_text("now()"))
+    resolved_at = Column(DateTime, nullable=True)
 
 
 class DocumentFact(Base):
