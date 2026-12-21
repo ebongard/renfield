@@ -546,6 +546,16 @@ history, the tooling and the frontend wiring.
   `mietbeginn_datum`, `betriebskostenvorauszahlung` → `art=betriebskosten`, umlaut spellings …); a label implies a key
   only where unambiguous (`nebenkostenvorauszahlung` names no `art`). Generic contract labels (`vertragsbeginn`,
   `vertragspartei`) stay. The model's own key wins. Counted per target kind (`ExtractionRun.lease_folded`).
+- **Identity:** a lease kind's normalized form is no identity (`role=mieter` for every tenant, `unit_label=Nr. 3`
+  for two houses). The window merge and the tier-override carry-over therefore key a lease fact on its normalized
+  form AND its printed value (`lease_facts.identity_text`): two tenants on two pages stay two facts, and an override
+  of one party is never carried to the other. A value quoted differently on a second reading stays a second fact —
+  a visible duplicate instead of a silently lost party.
+- **Lease kinds ≠ a lease:** with the flag on, lease kinds also appear on documents that are no lease — a utility
+  statement prints the prepayment (`vorauszahlung`), the area, the persons, and drifted labels such as `vermieter`
+  are folded whatever the document is. "This document has lease kinds" never means "this document is a lease"; a
+  caller that needs the lease decides on the document (its type, the parties, a `mietbeginn`), not on the presence
+  of a kind.
 - **Who reads it:** `parse_lease_facts(facts)` over facts the caller fetched with
   `DocumentFactRetrieval.facts_for_document(document_id, asker_id=…)` — it never queries. Every record is kept
   (two printed start dates are two records; which applies is the caller's question); a lease-kind fact without the
@@ -611,7 +621,8 @@ history, the tooling and the frontend wiring.
 - **Merge** (`merge_window_facts`) removes only what the OVERLAP duplicated: a fact is a duplicate when an EARLIER
   window already yielded the same one. Two equal facts in ONE window's answer both stay, exactly as a single call
   keeps them, and one kept fact absorbs at most one fact per later window. First occurrence wins.
-  - Same fact = same category + kind + normalized value (the value where there is none).
+  - Same fact = same category + kind + normalized value (the value where there is none); a lease kind also needs
+    the same value (`lease_facts.identity_text`: `role=mieter` alone is every tenant).
   - A dated obligation = kind + date + amount AND the same passage: its value is an excerpt the model cuts
     differently in every window, so equality is too strict — but two appointments on one day are two facts. Same
     passage = one excerpt contains the other, or they share one run of at least 8 characters that is at least half

@@ -11,7 +11,7 @@ paths:
   - "src/backend/api/routes/knowledge.py"
 ---
 # Documents & Schicht-A facts — invariants and traps
-Long form + history: `docs/SECOND_BRAIN.md`; access model: `circles.md` / `docs/CIRCLES.md`.
+Long form + history: `docs/SECOND_BRAIN.md`; access: `circles.md` / `docs/CIRCLES.md`.
 
 ## Visibility
 - A fact can be MORE visible than its document: fact-source titles are circle-filtered SEPARATELY
@@ -20,10 +20,9 @@ Long form + history: `docs/SECOND_BRAIN.md`; access model: `circles.md` / `docs/
   (auth off: all; on: `mcp.paperless.read` / `mcp.paperless` / `mcp.*`; no identity denies). `in_paperless` (no id)
   stays. Decide it BEFORE `expire_all()` on the request session — after it the role is a lazy load that denies.
 - Document search (`document_search.search_documents`): NAME/FACTS/CHUNKS RRF-fused, then ONE circle gate on the fused
-  ids (`documents_circles_filter`). The NAME signal is NOT filtered on its own — safe only through that Postgres-only
-  gate (`gate_available = not enforce_circles or postgres`). 🛑 `enforce_circles` has NO default (omitting it =
-  `TypeError`; the route passes `settings.auth_enabled`); it means only "apply the filter at all" — peer limits live
-  in `circle_sql.PeerScope`.
+  ids (`documents_circles_filter`); NAME is NOT filtered on its own — safe only through that Postgres-only gate
+  (`gate_available = not enforce_circles or postgres`). 🛑 `enforce_circles` has NO default (`TypeError`; the route
+  passes `settings.auth_enabled`) and means only "apply the filter at all"; peer limits: `circle_sql.PeerScope`.
 
 ## Titles and document date
 - `generate_document_title(facts)` works from the FACTS, never the OCR text (ingest and backfill must agree);
@@ -32,30 +31,26 @@ Long form + history: `docs/SECOND_BRAIN.md`; access model: `circles.md` / `docs/
   event/period kind → the title's date; the last two only up to `created_at + FUTURE_TOLERANCE_DAYS` (7). A rejected
   candidate falls through to the next source, NEVER to a clamped date. `parse_full_date`: ISO → D.M.YYYY → day with a
   de/en month name ("15. Dez. 2026"); numeric wins within a string; a month without a day ("Dezember 2026") is NO date.
-- NEVER count obligations or unlisted kinds (`faelligkeit*`, `gueltigkeit`, `zahlungsdatum`, bare `stichtag`, `_am`).
-- Kinds match via ONE key, `_canonical_kind` (kind and list entry alike): no "contains datum"; 4-digit year tail = other fact.
+- NEVER count obligations or unlisted kinds (`faelligkeit*`, `gueltigkeit`, `zahlungsdatum`, bare `stichtag`, `_am`);
+  kinds match via ONE key, `_canonical_kind` (kind and list entry alike): no "contains datum"; 4-digit year tail = other fact.
 
 ## Per-fact tier override (`document_facts.tier_overridden`)
 - Sticky in BOTH directions: the kb_document cascade re-tiers only `WHERE NOT tier_overridden`; cleared only by
   `reset_fact_tier` (owner-only). A manual cross-owner move resets it (#1460); the addressee rule's move does NOT
   (`rehome_document(reset_fact_overrides=False)`, #1850).
-- Re-extraction carries overrides over by `_fact_identity_key`; a drifted fact reverts to the doc tier (never more
-  visible than the parent); a reset is not resurrected.
-- Write-new-then-purge-old under the per-document advisory lock `_reindex_lock` (NS `0x5341`, own connection, bounded
-  wait, degrades to UNLOCKED); the loser skips.
+- Re-extraction carries overrides over by `_fact_identity_key` (lease kinds: form + value); a drifted fact reverts
+  to the doc tier; a reset is not resurrected. Write-new-then-purge-old under the per-document advisory lock
+  `_reindex_lock` (NS `0x5341`, own connection, bounded wait, degrades to UNLOCKED); the loser skips.
 
 ## Ingest hook and storage
 - 🛑 No DB session is held while the model runs: read doc/owner/tier, commit + close, extract, then a FRESH session
   that re-checks the document (deleted → nothing stored, counted).
-- Every fact goes through `fit_fact_columns` before the INSERT (amount beyond Numeric(14,2) → dropped, fact kept): one
-  unstorable fact must never fail the flush of the whole set.
+- Every fact goes through `fit_fact_columns` before the INSERT (too big an amount dropped, fact kept): never fail the set.
 
-## Meter/lease facts + long texts (`meter_facts.py`, `lease_facts.py`, `schicht_a_windowing.py`)
-- Meter kinds always; the 9 lease kinds only with `SCHICHT_A_LEASE_FACTS_ENABLED` (off = prompt + mapping unchanged).
-  `normalized_value` only via `compose_*`; 🛑 `parse_*_facts` take facts ALREADY fetched (`asker_id=…`); no guessing.
-- 🛑 One window PER PAGE (`field_pages` → hook → `extract(pages=)`); a new caller passes pages (else counted cut).
-- 🛑 NO fixed limits that cost content: every window read (size from the server's slot context, asked per document);
-  no wall-clock bound — stop only on no progress on OUR slot (queue/prefill/growing chunks never count; seen
-  then gone with no new chunk = no progress), a loop or no completed entry. No fact count cap: loosen the MATCHER, never add a cap.
-- CPU work off the event loop; an early stop closes the stream. A failed window → `llm_extraction_partial`
-  (re-extraction keeps the prior model facts); fail-over pieces count apart.
+## Fixed kinds + long texts (`meter_facts.py`, `lease_facts.py`, `schicht_a_windowing.py`)
+- Meter kinds always; 9 lease kinds only with `SCHICHT_A_LEASE_FACTS_ENABLED`; off = prompt + mapping byte-identical.
+- `normalized_value` only via `compose_*`, nothing guessed. 🛑 `parse_*_facts` take facts ALREADY fetched
+  (`asker_id=…`). Lease kinds ≠ a lease (a utility statement carries them too).
+- 🛑 One window PER PAGE (`field_pages` → `extract(pages=)`; none = counted cut); a failed one → `llm_extraction_partial`.
+- 🛑 NO fixed limits that cost content: every window read (size from the slot context, per document); no wall-clock
+  bound, no fact cap — stop only on no progress on OUR slot, a loop or no completed entry (closes the stream). CPU off the loop.

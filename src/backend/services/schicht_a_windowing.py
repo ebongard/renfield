@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from typing import Any
 
+from services.lease_facts import identity_text
 from services.meter_facts import METER_READING_KIND, ROLE_UNKNOWN, parse_normalized_reading
 
 # The stored category of an obligation (models.database.DOC_FACT_CATEGORY_OBLIGATION).
@@ -286,15 +287,20 @@ def _is_obligation(fact: Any) -> bool:
 def _generic_key(fact: Any) -> tuple:
     """Bucket of facts that MAY be the same one. For a dated obligation that is
     kind + date + amount (its value is an excerpt, see :func:`_same_excerpt`);
-    for everything else category + kind + normalized value (the value where
-    there is none), which already is the identity."""
+    for a lease kind category + kind + normalized form + value (the form alone
+    is ``role=mieter`` for every tenant, lease_facts.identity_text); for
+    everything else category + kind + normalized value (the value where there
+    is none), which already is the identity."""
     category = str(getattr(fact, "category", "") or "").lower()
     kind = str(getattr(fact, "kind", "") or "").lower()
     due = getattr(fact, "obligation_date", None)
     if category == _OBLIGATION and due is not None:
         return (category, kind, due, getattr(fact, "amount_value", None))
     normalized = getattr(fact, "normalized_value", None)
-    signature = normalized if normalized not in (None, "") else getattr(fact, "value", None)
+    value = getattr(fact, "value", None)
+    signature = identity_text(kind, normalized, value)
+    if signature is None:
+        signature = normalized if normalized not in (None, "") else value
     return (category, kind, _squish(signature))
 
 

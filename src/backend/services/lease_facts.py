@@ -20,7 +20,13 @@ by ``;`` in a fixed order per kind:
 
 A fact with no known part has no normalized form. The value stays the text as
 printed. Several parties, prepayments … per document are several rows; no count
-is capped.
+is capped. The normalized form is no identity (every tenant is ``role=mieter``):
+whoever deduplicates lease facts keys on :func:`identity_text`.
+
+🛑 Lease kinds are not a lease. With the flag on they also appear on documents
+that are none — a utility statement (Nebenkostenabrechnung) prints the
+prepayment, the area and the persons, and a drifted label (``vermieter``) is
+folded whatever the document is. "Has lease kinds" never means "is a lease".
 
 The write end (:func:`compose_lease_fact`, :func:`fold_lease_kind`,
 :func:`ground_lease_parts`) is called by the extractor's payload mapping and
@@ -290,6 +296,22 @@ def fold_lease_kind(kind: str) -> tuple[str, dict[str, str], bool]:
         return kind, {}, False
     folded, implied = alias
     return folded, dict(implied), True
+
+
+def identity_text(kind: Any, normalized: Any, value: Any) -> str | None:
+    """The text that tells two facts of a lease kind apart, or None for any
+    other kind (whose normalized form, or else value, already is the identity).
+
+    A lease kind's normalized form carries no identity of its own: two tenants
+    are both ``role=mieter``, two flats both ``unit_label=Nr. 3``. So the
+    identity is the normalized form AND the printed value. Used by the window
+    merge and by the tier-override carry-over, which must neither collapse two
+    parties into one nor carry one party's override to the other. A value the
+    model quotes differently on a second reading is a second fact there: a
+    duplicate is visible, a lost party is not."""
+    if str(kind or "").lower() not in LEASE_KINDS:
+        return None
+    return f"{normalized or ''}|{value or ''}"
 
 
 # ---------------------------------------------------------------------------

@@ -78,6 +78,18 @@ class TestFactIdentityKey:
         assert _fact_identity_key("obligation", "zahlung", None, "100 EUR") != \
             _fact_identity_key("obligation", "frist", None, "100 EUR")
 
+    def test_two_parties_of_one_role_do_not_share_an_identity(self):
+        """A lease kind's normalized form (``role=mieter``) is no identity: an
+        override of one tenant must not be carried to the other."""
+        assert _fact_identity_key("party", "mietvertrag_partei", "role=mieter", "Erika Beispiel") != \
+            _fact_identity_key("party", "mietvertrag_partei", "role=mieter", "Max Muster")
+        assert _fact_identity_key("other", "mietobjekt", "unit_label=Nr. 3", "Gartenweg 1") != \
+            _fact_identity_key("other", "mietobjekt", "unit_label=Nr. 3", "Gartenweg 5")
+
+    def test_the_same_party_keeps_its_identity_across_spacing(self):
+        assert _fact_identity_key("party", "mietvertrag_partei", "role=mieter", "Erika Beispiel") == \
+            _fact_identity_key("Party", "MIETVERTRAG_PARTEI", "role=mieter", "Erika  Beispiel")
+
 
 # ---------------------------------------------------------------------------
 # End-to-end: the hook

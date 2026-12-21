@@ -60,6 +60,7 @@ from services.lease_facts import (
     compose_lease_fact,
     fold_lease_kind,
     ground_lease_parts,
+    identity_text,
 )
 from services.meter_facts import (
     METER_NUMBER_KIND,
@@ -310,8 +311,14 @@ def _fact_identity_key(
     LLM summaries may drift between passes — a drifted summary simply doesn't
     match and the re-extracted fact reverts to the doc tier (the documented
     fail-safe: never MORE visible than the parent doc).
+
+    A lease kind keys on its normalized form AND its value
+    (``lease_facts.identity_text``): ``role=mieter`` is every tenant's form, and
+    one tenant's override must not be carried to the other.
     """
-    sig_src = normalized_value if (normalized_value not in (None, "")) else value
+    sig_src = identity_text(kind, normalized_value, value)
+    if sig_src is None:
+        sig_src = normalized_value if (normalized_value not in (None, "")) else value
     return (
         str(category or "").lower(),
         str(kind or "").lower(),
