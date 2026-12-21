@@ -51,6 +51,9 @@ class PaperlessAuditService:
         self._cancel_requested = False
         # Lazily created on first local re-OCR (mirrors PaperlessMetadataExtractor).
         self._document_processor = None
+        # Whether the last _fetch_all_doc_ids() covered the whole archive (None =
+        # no enumeration this run, e.g. explicit document_ids).
+        self._last_enumeration_complete: bool | None = None
 
     async def start(self):
         """Start only if Paperless MCP server is available."""
@@ -124,6 +127,7 @@ class PaperlessAuditService:
 
         try:
             # 1. Get document list via MCP
+            self._last_enumeration_complete = None
             if document_ids:
                 doc_ids = document_ids
             else:
@@ -189,6 +193,9 @@ class PaperlessAuditService:
                 "total": total,
                 "processed": processed,
                 "changes_found": changes_found,
+                # False = the enumeration did not reach the whole archive; the run
+                # must never be read as "everything audited".
+                "enumeration_complete": self._last_enumeration_complete,
             }
         finally:
             self._running = False
@@ -212,12 +219,105 @@ class PaperlessAuditService:
         self._task = asyncio.create_task(_run(), name="paperless-audit")
         return "started"
 
-    async def _fetch_all_doc_ids(self) -> list[int]:
-        """Fetch all document IDs from Paperless via MCP.
+    async def run_scheduled(self) -> str:
+        """Daily run from the scheduled-task engine (built-in ``paperless_audit``).
 
-        Uses date-based pagination since MCP responses are truncated
-        to ~10KB (mcp_max_response_size). Each page yields ~20 results
-        with snippets, so we walk backwards by created date.
+        Re-asserts the runtime gate here (H4) — the engine's seed row is enabled
+        and the platform handler cannot read ha_glue settings. Incremental only
+        (``new_only``) with the configured fix_mode; skips while any audit (manual
+        or scheduled) runs. The run itself is started in the background, like a
+        manual start: a first pass over a large backlog takes hours and must not
+        hold one of the engine's few concurrency slots that long. Returns the
+        engine's run-detail line.
+        """
+        if not ha_glue_settings.paperless_audit_enabled:
+            return "skipped: paperless_audit_enabled is off"
+        if self._running:
+            return "skipped: audit already running"
+        status = await self.run_audit_background(
+            mode="new_only", fix_mode=ha_glue_settings.paperless_audit_fix_mode
+        )
+        return f"{status}: mode=new_only fix_mode={ha_glue_settings.paperless_audit_fix_mode}"
+
+    async def _fetch_all_doc_ids(self) -> list[int]:
+        """Enumerate EVERY Paperless document id, index-INDEPENDENT.
+
+        Primary path: ``mcp.paperless.list_all_documents`` (renfield-mcp-paperless
+        >= 1.11.0): DB-ordered by id, fully paginated, never touches the search
+        index. The same enumeration the dedupe uses (#1135). The old
+        ``created_before`` sweep found 1567 of 2995 documents live: a date holding
+        more documents than one truncated (~20-result) page skipped or stalled
+        the cursor, and it only saw what the search index held.
+
+        Accepts the response ONLY when its summary carries the ``total_count``
+        contract marker. An unknown tool is NOT an error in MCPManager: it
+        fuzzy-falls-back to another paperless tool (search_documents), whose
+        success-shaped answer carries ``total_matching`` instead. Reading that as
+        the full list would audit the newest slice and call it the archive.
+        Anything without the marker degrades to the legacy sweep, loudly.
+
+        Records ``self._last_enumeration_complete``: True only when the list
+        reached ``total_count`` and was not truncated. A short, truncated or
+        contract-less enumeration is never complete.
+        """
+        result = await self._mcp.execute_tool(
+            "mcp.paperless.list_all_documents",
+            {"include_checksum": False},
+            # The full list is far above mcp_max_response_size; a byte-cut
+            # envelope would be unparseable.
+            truncate=False,
+            call_timeout=ha_glue_settings.paperless_audit_list_timeout_s,
+        )
+        result = result or {}
+        parsed = self._parse_mcp_result(result) if result.get("success") else None
+        summary = parsed.get("summary") if isinstance(parsed, dict) else None
+        if isinstance(summary, dict) and "total_count" in summary and not parsed.get("error"):
+            ids: list[int] = []
+            seen: set[int] = set()
+            for doc in parsed.get("results") or []:
+                doc_id = doc.get("id") if isinstance(doc, dict) else None
+                if isinstance(doc_id, int) and doc_id not in seen:
+                    seen.add(doc_id)
+                    ids.append(doc_id)
+            total = summary.get("total_count")
+            complete = (
+                isinstance(total, int)
+                and len(ids) >= total
+                and not summary.get("truncated")
+            )
+            self._last_enumeration_complete = complete
+            if complete:
+                logger.info(f"Enumerated {len(ids)} document IDs via list_all_documents")
+            else:
+                logger.warning(
+                    f"list_all_documents returned a PARTIAL enumeration: {len(ids)} ids, "
+                    f"total_count={total}, truncated={bool(summary.get('truncated'))}; "
+                    "this audit run does not cover the whole archive"
+                )
+            return ids
+
+        if not result.get("success"):
+            reason = "transport error"
+        elif parsed is None:
+            reason = "unparseable response"
+        else:
+            reason = "no total_count contract marker (Paperless MCP < 1.11.0 or fuzzy fallback)"
+        logger.warning(
+            f"PAPERLESS AUDIT ENUMERATION DEGRADED: list_all_documents unavailable ({reason}). "
+            "Falling back to the created_before search sweep, which depends on the search "
+            "index and misses documents on crowded dates; this run will NOT cover the "
+            "whole archive. Upgrade renfield-mcp-paperless to >= 1.11.0."
+        )
+        self._last_enumeration_complete = False
+        return await self._fetch_doc_ids_via_search_sweep()
+
+    async def _fetch_doc_ids_via_search_sweep(self) -> list[int]:
+        """LEGACY fallback: walk ``search_documents`` backwards by created date.
+
+        Only for an MCP without ``list_all_documents``. Never complete by
+        contract: responses are truncated to ~20 results per page, a date with
+        more documents than a page fits stalls the cursor, and the search index
+        decides what is visible at all.
         """
         all_ids: list[int] = []
         created_before: str | None = None
@@ -269,7 +369,7 @@ class PaperlessAuditService:
             else:
                 break
 
-        logger.info(f"Fetched {len(all_ids)} document IDs in {page + 1} page(s)")
+        logger.warning(f"Search sweep (fallback) fetched {len(all_ids)} document IDs in {page + 1} page(s)")
         return all_ids
 
     async def _filter_unaudited(self, doc_ids: list[int]) -> list[int]:

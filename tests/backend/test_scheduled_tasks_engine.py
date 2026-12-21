@@ -12,6 +12,7 @@ one test engine needs). AsyncSessionLocal is monkeypatched onto the per-test
 engine, mirroring test_paperless_finalize_reconciler.
 """
 import asyncio
+import importlib.util
 import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -450,6 +451,34 @@ class TestPaperlessDedupeHandler:
             await builtins._paperless_dedupe_handler(app, {})
 
 
+class TestPaperlessAuditHandler:
+    """The daily audit built-in reaches the ha_glue service only via app.state."""
+
+    async def test_no_service_skips(self):
+        from services.scheduled_tasks import builtins
+
+        out = await builtins._paperless_audit_handler(SimpleNamespace(state=SimpleNamespace()), {})
+        assert out.startswith("skipped")
+
+    async def test_delegates_to_run_scheduled(self):
+        from services.scheduled_tasks import builtins
+
+        svc = SimpleNamespace(run_scheduled=AsyncMock(return_value="started: mode=new_only"))
+        app = SimpleNamespace(state=SimpleNamespace(paperless_audit=svc))
+        out = await builtins._paperless_audit_handler(app, {})
+        svc.run_scheduled.assert_awaited_once_with()
+        assert out == "started: mode=new_only"
+
+    def test_seed_is_daily_cron_not_at_boot(self):
+        from models.database import SCHEDULE_KIND_CRON
+        from services.scheduled_tasks import builtins
+
+        [seed] = [s for s in builtins.builtin_task_seeds() if s.handler_key == "paperless_audit"]
+        assert seed.schedule_kind == SCHEDULE_KIND_CRON
+        assert seed.cron_expr == "0 2 * * *"
+        assert seed.run_at_boot is False
+
+
 @pytest.mark.database
 class TestUploadCleanupHandler:
     async def test_gate_off_skips(self, monkeypatch):
@@ -728,7 +757,9 @@ class TestBatchBCHandlers:
         # feature off never keeps proposed texts past their deadline.
         # +1: document ingest health (#1825 review) -- the worker never gives up
         # on a document, so one not done after N hours is reported instead.
-        assert len(seeds) == 34
+        # +1: the daily Paperless audit -- PAPERLESS_AUDIT_SCHEDULE promised it
+        # for months and nothing ever read the setting.
+        assert len(seeds) == 35
         names = [s.name for s in seeds]
         # Names are the ON CONFLICT seed key — a duplicate would silently drop a
         # built-in. Expressed against len(seeds) so adding a built-in updates ONE
@@ -739,6 +770,11 @@ class TestBatchBCHandlers:
             if seed.interval_seconds is not None:
                 # must not be below the engine tick (interval floor)
                 engine._validate_interval_floor(seed.interval_seconds)
+            if seed.cron_expr is not None and importlib.util.find_spec("croniter"):
+                # a cron seed must parse, or the row backs off forever (croniter
+                # is pinned in the image; the drifted dev container may lack it,
+                # like the importorskip in TestPureHelpers)
+                assert engine._cron_next(seed.cron_expr, _naive_now()) is not None, seed.cron_expr
 
 
 @pytest.mark.database

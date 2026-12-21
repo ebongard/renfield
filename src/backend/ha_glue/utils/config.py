@@ -81,11 +81,15 @@ class HaGlueSettings(BaseSettings):
     # === Paperless Audit ===
     paperless_audit_enabled: bool = False
     paperless_audit_model: str = ""              # Empty = use default model
-    paperless_audit_schedule: str = "02:00"      # Daily at 02:00
+    # The daily run is the built-in scheduled task `paperless_audit` (seeded
+    # 02:00 local, edited in Admin → Geplante Aufgaben); no schedule setting here.
     paperless_audit_fix_mode: str = "review"     # review | auto_threshold | auto_all
     paperless_audit_confidence_threshold: float = 0.9
     paperless_audit_ocr_threshold: int = 2       # OCR <= 2 → suggest re-OCR
     paperless_audit_batch_delay: float = 2.0     # Seconds between documents
+    # Per-call timeout for the full-archive enumeration (list_all_documents walks
+    # every page of the archive in one MCP call; the default 30 s is too short).
+    paperless_audit_list_timeout_s: float = Field(default=180.0, ge=30.0, le=600.0)
     # After a successful audit re-OCR (local OCR beat the stored text and was
     # written back to Paperless), also enqueue a renfield reindex for the SAME
     # document so the KB's chunks/facts/KG pick up the improved OCR — otherwise the

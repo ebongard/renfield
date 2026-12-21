@@ -519,8 +519,178 @@ class TestGetStatus:
 # ============================================================================
 
 
+def _fake_archive_mcp(docs, *, list_all=None):
+    """A fake MCPManager over ``docs`` (dicts with id + created).
+
+    ``search_documents`` behaves like the real truncated responses: at most 20
+    results per call, newest first, ``created_before`` inclusive of nothing
+    newer — so a date holding more than 20 documents stalls the sweep.
+    ``list_all`` overrides the list_all_documents payload; by default it is the
+    real contract (all docs, total_count, truncated False).
+    """
+    calls: list[tuple[str, dict, dict]] = []
+
+    async def execute_tool(tool, params, **kw):
+        calls.append((tool, params, kw))
+        if tool == "mcp.paperless.list_all_documents":
+            payload = list_all if list_all is not None else {
+                "summary": {"total_count": len(docs), "returned": len(docs), "truncated": False},
+                "results": [{"id": d["id"], "created": d["created"]} for d in docs],
+            }
+            return {"success": True, "message": json.dumps(payload)}
+        if tool == "mcp.paperless.search_documents":
+            pool = sorted(docs, key=lambda d: (d["created"], d["id"]), reverse=True)
+            if params.get("created_before"):
+                pool = [d for d in pool if d["created"] <= params["created_before"]]
+            return {"success": True, "message": json.dumps({
+                "summary": {"total_matching": len(docs)},
+                "results": pool[:20],
+            })}
+        return {"success": False, "message": f"unexpected tool {tool}"}
+
+    manager = MagicMock()
+    manager.has_server = MagicMock(return_value=True)
+    manager.execute_tool = AsyncMock(side_effect=execute_tool)
+    manager.calls = calls
+    return manager
+
+
+class TestListAllDocumentsEnumeration:
+    """The audit enumerates via list_all_documents (index-independent), like the dedupe."""
+
+    @staticmethod
+    def _crowded_archive():
+        # 45 documents on ONE created date + 5 older ones: the truncated
+        # search sweep cannot page past the crowded date.
+        docs = [{"id": i, "created": "2024-05-01"} for i in range(1, 46)]
+        docs += [{"id": 100 + i, "created": f"2023-01-0{i}"} for i in range(1, 6)]
+        return docs
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_crowded_date_gets_every_id(self, mock_db_factory):
+        docs = self._crowded_archive()
+        mcp = _fake_archive_mcp(docs)
+        svc = PaperlessAuditService(mcp, mock_db_factory)
+
+        ids = await svc._fetch_all_doc_ids()
+
+        assert sorted(ids) == sorted(d["id"] for d in docs)
+        assert svc._last_enumeration_complete is True
+        tools = [c[0] for c in mcp.calls]
+        assert tools == ["mcp.paperless.list_all_documents"]
+        # the whole list must not be byte-cut by the response cap
+        assert mcp.calls[0][2].get("truncate") is False
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_sweep_alone_misses_the_crowded_date(self, mock_db_factory):
+        """Control on the fake: the legacy sweep really does lose documents here,
+        so the test above proves the switch, not a friendly fake."""
+        docs = self._crowded_archive()
+        svc = PaperlessAuditService(_fake_archive_mcp(docs), mock_db_factory)
+        ids = await svc._fetch_doc_ids_via_search_sweep()
+        assert len(ids) < len(docs)
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_short_list_is_not_complete(self, mock_db_factory):
+        docs = self._crowded_archive()
+        mcp = _fake_archive_mcp(docs, list_all={
+            "summary": {"total_count": 50, "returned": 30, "truncated": False},
+            "results": [{"id": d["id"]} for d in docs[:30]],
+        })
+        svc = PaperlessAuditService(mcp, mock_db_factory)
+        ids = await svc._fetch_all_doc_ids()
+        assert len(ids) == 30
+        assert svc._last_enumeration_complete is False
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_truncated_list_is_not_complete(self, mock_db_factory):
+        mcp = _fake_archive_mcp([], list_all={
+            "summary": {"total_count": 2, "returned": 2, "truncated": True},
+            "results": [{"id": 1}, {"id": 2}],
+        })
+        svc = PaperlessAuditService(mcp, mock_db_factory)
+        assert await svc._fetch_all_doc_ids() == [1, 2]
+        assert svc._last_enumeration_complete is False
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_contract_less_response_falls_back_and_is_not_complete(self, mock_db_factory):
+        """An old MCP fuzzy-falls-back to search_documents: success-shaped, no
+        total_count. Never read as the archive; the sweep runs, marked partial."""
+        docs = self._crowded_archive()
+        mcp = _fake_archive_mcp(docs, list_all={
+            "summary": {"total_matching": 50},
+            "results": [{"id": d["id"]} for d in docs[:20]],
+        })
+        svc = PaperlessAuditService(mcp, mock_db_factory)
+        await svc._fetch_all_doc_ids()
+        assert svc._last_enumeration_complete is False
+        assert "mcp.paperless.search_documents" in [c[0] for c in mcp.calls]
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_run_audit_reports_enumeration_completeness(self, mock_db_factory):
+        mcp = _fake_archive_mcp([], list_all={
+            "summary": {"total_count": 3, "returned": 1, "truncated": False},
+            "results": [{"id": 7}],
+        })
+        svc = PaperlessAuditService(mcp, mock_db_factory)
+        with patch.object(svc, "_filter_unaudited", new=AsyncMock(side_effect=lambda ids: ids)), \
+             patch.object(svc, "_fetch_available_metadata", new=AsyncMock(return_value={})), \
+             patch.object(svc, "_analyze_document", new=AsyncMock(return_value=None)), \
+             patch("ha_glue.services.paperless_audit_service.ha_glue_settings.paperless_audit_batch_delay", 0):
+            result = await svc.run_audit(mode="new_only", fix_mode="review")
+        assert result["total"] == 1
+        assert result["enumeration_complete"] is False
+
+
+class TestRunScheduled:
+    """The daily built-in: new_only, configured fix_mode, gated, single-flight."""
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_triggers_new_only_with_configured_fix_mode(self, service, monkeypatch):
+        from ha_glue.utils.config import ha_glue_settings
+
+        monkeypatch.setattr(ha_glue_settings, "paperless_audit_enabled", True)
+        monkeypatch.setattr(ha_glue_settings, "paperless_audit_fix_mode", "auto_threshold")
+        with patch.object(service, "run_audit", new=AsyncMock(return_value={})) as run:
+            out = await service.run_scheduled()
+            await service._task
+        run.assert_awaited_once_with(mode="new_only", fix_mode="auto_threshold")
+        assert out.startswith("started")
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_skips_while_an_audit_runs(self, service, monkeypatch):
+        from ha_glue.utils.config import ha_glue_settings
+
+        monkeypatch.setattr(ha_glue_settings, "paperless_audit_enabled", True)
+        service._running = True
+        with patch.object(service, "run_audit", new=AsyncMock()) as run:
+            out = await service.run_scheduled()
+        run.assert_not_called()
+        assert out == "skipped: audit already running"
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_gated_on_paperless_audit_enabled(self, service, monkeypatch):
+        from ha_glue.utils.config import ha_glue_settings
+
+        monkeypatch.setattr(ha_glue_settings, "paperless_audit_enabled", False)
+        with patch.object(service, "run_audit", new=AsyncMock()) as run:
+            out = await service.run_scheduled()
+        run.assert_not_called()
+        assert out.startswith("skipped")
+        assert service._task is None
+
+
 class TestFetchAllDocIds:
-    """Test _fetch_all_doc_ids method with date-based pagination."""
+    """_fetch_all_doc_ids falling back to / the legacy date-based sweep."""
 
     @pytest.mark.unit
     @pytest.mark.asyncio
@@ -565,7 +735,7 @@ class TestFetchAllDocIds:
             }),
         }
         mock_mcp_manager.execute_tool.side_effect = [page1, page2]
-        ids = await service._fetch_all_doc_ids()
+        ids = await service._fetch_doc_ids_via_search_sweep()
         assert ids == [1, 2, 3, 4]
         # Second call should include created_before from oldest date of page1
         call_args = mock_mcp_manager.execute_tool.call_args_list
@@ -648,7 +818,7 @@ class TestFetchAllDocIds:
             }),
         }
         mock_mcp_manager.execute_tool.side_effect = [page1, page2]
-        ids = await service._fetch_all_doc_ids()
+        ids = await service._fetch_doc_ids_via_search_sweep()
         assert ids == [1, 2, 3]
 
 
