@@ -28,6 +28,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from typing import Any
 
 import aiofiles
 from loguru import logger
@@ -35,6 +36,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.database import (
+    ATOM_GRANT_ORIGIN_ADDRESSEE,
     DOC_STATUS_COMPLETED,
     DOC_STATUS_FAILED,
     DOC_STATUS_PENDING,
@@ -46,6 +48,7 @@ from models.database import (
     Document,
     KnowledgeBase,
 )
+from models.permissions import Permission
 
 # paperless_state values that mean "the Paperless leg is settled" — either it
 # was filed/duplicate (done) or terminally rejected for a non-duplicate reason
@@ -170,32 +173,44 @@ async def auto_ingested_duplicate(
 ) -> int | None:
     """The completed auto-ingested document with these bytes that the
     DELIVERING owner already reaches, or None (#1850) -- wherever the addressee
-    rule put it. "Reaches": the owner holds it, holds a co-addressee grant on it
-    (``origin='addressee'``), or is the admin account (an ownerless credential's
-    provisional owner) and it carries the admin permission grant.
+    rule put it. "Reaches": the owner delivered these bytes before
+    (``documents.ingest_owner_id``, inherited by PDF-split children), holds it,
+    holds a co-addressee grant on it (``origin='addressee'``), or is the admin
+    account (an ownerless credential's provisional owner) and it carries the
+    admin permission grant.
 
     A copy someone else holds is NOT a duplicate of this delivery: the same
     letter mailed to two people is two documents, and the answer must not tell a
-    deliverer whether a file exists where they cannot see it."""
-    if owner_user_id is None:
-        return None
+    deliverer whether a file exists where they cannot see it. With auth off
+    there is one trust domain: any auto-ingested copy is the duplicate."""
     from services.document_addressee import admin_account_id
     from services.obligation_bundles import AUTO_INGEST_PARAMS, AUTO_INGEST_SQL
 
-    is_admin_account = owner_user_id == await admin_account_id(db)
+    params: dict[str, Any] = {
+        "h": file_hash, "done": DOC_STATUS_COMPLETED, "archived": DOC_STATUS_SPLIT_ARCHIVED,
+        **AUTO_INGEST_PARAMS,
+    }
+    reach = ""
+    if settings.auth_enabled:
+        if owner_user_id is None:
+            return None
+        reach = (
+            " AND (d.ingest_owner_id = :o OR a.owner_user_id = :o"
+            " OR EXISTS (SELECT 1 FROM atom_explicit_grants g WHERE g.atom_id = d.atom_id"
+            "            AND g.granted_to_user_id = :o AND g.origin = :addressee)"
+            " OR (:admin_account AND EXISTS (SELECT 1 FROM atom_permission_grants pg"
+            "            WHERE pg.atom_id = d.atom_id AND pg.permission = :admin_perm)))"
+        )
+        params |= {
+            "o": owner_user_id, "addressee": ATOM_GRANT_ORIGIN_ADDRESSEE,
+            "admin_account": owner_user_id == await admin_account_id(db),
+            "admin_perm": Permission.ADMIN.value,
+        }
     return (await db.execute(text(
-        "SELECT d.id FROM documents d JOIN atoms a ON a.atom_id = d.atom_id "
-        "WHERE d.file_hash = :h AND d.status IN (:done, :archived) "
-        f"AND {AUTO_INGEST_SQL} AND ("
-        " a.owner_user_id = :o"
-        " OR EXISTS (SELECT 1 FROM atom_explicit_grants g WHERE g.atom_id = d.atom_id"
-        "            AND g.granted_to_user_id = :o AND g.origin = :addressee)"
-        " OR (:admin_account AND EXISTS (SELECT 1 FROM atom_permission_grants pg"
-        "            WHERE pg.atom_id = d.atom_id AND pg.permission = :admin_perm))"
-        ") ORDER BY d.id LIMIT 1"
-    ), {"h": file_hash, "done": DOC_STATUS_COMPLETED, "archived": DOC_STATUS_SPLIT_ARCHIVED,
-        "o": owner_user_id, "addressee": "addressee", "admin_account": is_admin_account,
-        "admin_perm": "admin", **AUTO_INGEST_PARAMS})).scalar()
+        "SELECT d.id FROM documents d LEFT JOIN atoms a ON a.atom_id = d.atom_id "
+        f"WHERE d.file_hash = :h AND d.status IN (:done, :archived) AND {AUTO_INGEST_SQL}"
+        f"{reach} ORDER BY d.id LIMIT 1"
+    ), params)).scalar()
 
 
 # A Paperless leg is an injected coroutine used by the document-worker's

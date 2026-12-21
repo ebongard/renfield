@@ -49,7 +49,7 @@ addressee rule `docs/CIRCLES.md` → *Addressee ownership*.
   never placed moves only while still in an ingest inbox, else `kept_manual`. Never log a matched name.
   Addressee already holds the file → it stays, she gets a grant, `addressee_hold` stops retries.
 - 🛑 Cross-inbox dedup (`auto_ingested_duplicate`, rule on) answers DUPLICATE only for a document the DELIVERING
-  owner already reaches — anyone else's copy stays a CREATE (no withheld delivery, no existence oracle).
+  owner already reaches or delivered before (`ingest_owner_id`) — anyone else's copy stays a CREATE. Auth off: any.
 - 🛑 With the rule on, the hook ORDER puts derived data with the right owner: Schicht A → addressee → KG → contact
   points. A move outside the chain re-derives (`rederive_document`); a review resolution always does.
 - Mailed documents carry `source='email_ingest'` from creation (also with the rule off; PDF-split children inherit

@@ -342,11 +342,13 @@ only provisional. `services/document_addressee.py`, hook `post_document_ingest` 
   the `(file_hash, kb)` check no longer sees the moved document, so a CREATE first looks for a completed
   auto-ingested document with the same `file_hash` in ANY KB (`auto_ingested_duplicate`) and answers DUPLICATE with
   its id — no new row, no Paperless re-stamp — 🛑 but ONLY when the DELIVERING owner already reaches that document:
-  they hold it, they hold an `origin='addressee'` grant on it, or they are the admin account (an ownerless
+  they delivered these bytes before (`documents.ingest_owner_id`, inherited by PDF-split children — no oracle, and
+  no permanent `target_duplicate` copy left with an explicit owner), they hold it, they hold an
+  `origin='addressee'` grant on it, or they are the admin account (an ownerless
   credential's provisional owner) and it carries the admin permission grant. Anyone else's copy (the same letter
   mailed to two people, a copy hand-sorted into another person's KB) leaves the delivery a CREATE: no withheld
-  delivery, and no answer that tells a deliverer whether a file exists where they cannot see it. Flag off: the
-  per-inbox dedup, unchanged.
+  delivery, and no answer that tells a deliverer whether a file exists where they cannot see it. Auth off (one trust
+  domain): any auto-ingested copy is the duplicate, plain hash match. Flag off: the per-inbox dedup, unchanged.
 - **Mailed documents are marked at creation:** `documents.source = 'email_ingest'` (`EMAIL_INGEST_SOURCE`), so
   `AUTO_INGEST_SQL` finds them before the ledger row (written after the enqueue) exists. Older mailed documents
   are still found through `email_ingest_log`. 🛑 This marker is written with the rule OFF too (the flag-off path is

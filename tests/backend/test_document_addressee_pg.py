@@ -1544,7 +1544,7 @@ class TestRedeliveryAfterTheMove:
 
         await _ingested_doc(db_session, people["paula"].id, "eigen", [], source=None)
         assert await bridge.auto_ingested_duplicate(db_session, "h-eigen", people["paula"].id) is None
-        # Nobody to reach it for (auth off, ownerless): never a cross-inbox duplicate.
+        # Auth on and no deliverer: nobody to reach it for.
         assert await bridge.auto_ingested_duplicate(db_session, "h-eigen", None) is None
 
     async def test_an_email_redelivery_is_the_moved_document(self, db_session, people, monkeypatch):
@@ -1702,3 +1702,34 @@ class TestRedeliveryReachesItsOwnOwner:
     async def test_the_delivering_owner_is_recorded(self, db_session, people, monkeypatch):
         result = await self._mail(db_session, monkeypatch, "box-b", b"%PDF-1.4 wer", 1)
         assert (await db_session.get(Document, result.document_id)).ingest_owner_id == people["max"].id
+
+
+class TestRedeliveryThirdReview:
+    async def test_an_explicit_owner_re_delivering_after_a_match_is_a_duplicate(
+        self, db_session, people, monkeypatch,
+    ):
+        """The deliverer already delivered these bytes (ingest_owner_id): no
+        oracle, and no permanent target_duplicate copy left with them."""
+        mail = TestRedeliveryReachesItsOwnOwner()
+        first = await mail._mail(db_session, monkeypatch, "box-a", b"%PDF-1.4 an-erika", 1)
+        await mail._complete(db_session, first.document_id, ["Erika Musterfrau"])
+        assert (await _owner_and_kb(db_session, first.document_id))[0] == people["erika"].id
+        before = (await db_session.execute(text("SELECT count(*) FROM documents"))).scalar()
+
+        again = await mail._mail(db_session, monkeypatch, "box-a", b"%PDF-1.4 an-erika", 2)
+
+        assert again.status.value == "duplicate" and again.document_id == first.document_id
+        assert (await db_session.execute(text("SELECT count(*) FROM documents"))).scalar() == before
+
+    async def test_auth_off_dedups_by_hash_across_inboxes(self, db_session, people, monkeypatch):
+        """Auth off is one trust domain: a re-delivery after a move is the moved
+        document, whoever holds it."""
+        from services import folder_ingest as bridge
+
+        doc = await _ingested_doc(db_session, people["paula"].id, "einraum", [])
+        monkeypatch.setattr(settings, "auth_enabled", False)
+        assert await bridge.auto_ingested_duplicate(db_session, "h-einraum", None) == doc.id
+        assert await bridge.auto_ingested_duplicate(db_session, "h-einraum", people["max"].id) == doc.id
+        # A hand upload is still no auto-ingested duplicate.
+        await _ingested_doc(db_session, people["paula"].id, "einraum-hand", [], source=None)
+        assert await bridge.auto_ingested_duplicate(db_session, "h-einraum-hand", None) is None

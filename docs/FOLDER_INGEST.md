@@ -149,6 +149,9 @@ the role descriptions in `config/agent_roles.yaml`.
 
 ## Behavior notes
 
+- **A pushed file name is content (#1835).** Log it only through `logged_content`, and an
+  exception only through `error_text_without_content`: an `OSError`'s `str()` ends with the
+  file path, so a plain `{exc}` writes the name into the log.
 - **Dedup (completion-aware).** A re-pushed file is a `duplicate` once the row is
   `completed` — Paperless filing is decoupled (the async reconciler owns it), so the
   file moves to `processed/` without waiting on filing. A previously `failed` document
@@ -191,7 +194,8 @@ the role descriptions in `config/agent_roles.yaml`.
   rule ran keeps its owner on a re-run (`documents.addressee_owner_id`); an older document moved out
   of the inbox by hand before the rule existed is not touched at all. A re-push of the same file
   after the move answers `duplicate` with the moved document's id (no new row) when the
-  delivering owner already reaches it; otherwise it is a new document of its own. Existing documents:
+  delivering owner already reaches it (or delivered it before — `ingest_owner_id`); otherwise it
+  is a new document of its own. With auth off (one trust domain) any auto-ingested copy counts. Existing documents:
   `bin/backfill_document_addressee_ownership.py --dry-run` (counts only), then `--commit` after
   approval. Design: `docs/CIRCLES.md` → *Addressee ownership*.
 - **A lost enqueue heals on the re-push (#1836).** The bridge commits the row, then
@@ -221,7 +225,9 @@ the role descriptions in `config/agent_roles.yaml`.
   DISTINCT` (migration `pc20261031_kb_name_per_owner`, replaced the global
   `UNIQUE(name)`; its downgrade refuses while a name is shared). Two concurrent first pushes of one
   owner both miss the lookup; the helper inserts inside a SAVEPOINT and, on a violation of
-  exactly that index, re-selects the winner's row instead of failing the push. Chat uploads and
+  exactly that index, re-selects the winner's row instead of failing the push. Because a name
+  repeats across owners, a KB lookup by name alone with `scalar_one_or_none()` raises
+  `MultipleResultsFound` — always scope it by owner (`owned_kb_filter`), never "take the oldest". Chat uploads and
   meeting transcripts follow the same rule: one `Chat Uploads` / `Meetings` KB per
   uploader / meeting owner (see `docs/CIRCLES.md` → "System KBs are per owner"). The health
   `kb_resolved` reports whether the configured target user's inbox exists.
