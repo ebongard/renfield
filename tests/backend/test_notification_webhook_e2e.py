@@ -243,9 +243,9 @@ class TestWebhookE2E:
         flag on and its event type on the allow-list the text stays verbatim,
         because only a server-side technical sender vouches ``llm_eligible``."""
         mock_llm_response = MagicMock()
-        mock_llm_response.response = "Guten Morgen! Draußen ist es sonnig bei 18 Grad."
+        mock_llm_response.message.content = "Guten Morgen! Draußen ist es sonnig bei 18 Grad."
         mock_llm_client = AsyncMock()
-        mock_llm_client.generate = AsyncMock(return_value=mock_llm_response)
+        mock_llm_client.chat = AsyncMock(return_value=mock_llm_response)
 
         payload = _briefing_payload(enrich=True)
         original_msg = payload["message"]
@@ -288,7 +288,7 @@ class TestWebhookE2E:
         assert n.enriched is False
         assert n.original_message is None
         assert n.message == original_msg
-        mock_llm_client.generate.assert_not_called()
+        mock_llm_client.chat.assert_not_called()
 
     @pytest.mark.integration
     async def test_auto_urgency(
@@ -303,9 +303,9 @@ class TestWebhookE2E:
         asked; ``auto`` collapses to the ``info`` fallback, ``urgency_auto``
         stays False."""
         mock_llm_response = MagicMock()
-        mock_llm_response.response = "critical"
+        mock_llm_response.message.content = "critical"
         mock_llm_client = AsyncMock()
-        mock_llm_client.generate = AsyncMock(return_value=mock_llm_response)
+        mock_llm_client.chat = AsyncMock(return_value=mock_llm_response)
 
         payload = _briefing_payload(
             event_type="security.motion_detected",
@@ -351,4 +351,4 @@ class TestWebhookE2E:
 
         assert n.urgency == "info"
         assert n.urgency_auto is False
-        mock_llm_client.generate.assert_not_called()
+        mock_llm_client.chat.assert_not_called()

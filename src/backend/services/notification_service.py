@@ -43,6 +43,27 @@ def embedding_text(notification) -> str:
     return f"{notification.title} {notification.message}"
 
 
+async def _llm_one_shot(prompt: str, options: dict) -> str:
+    """One prompt through ``chat`` on the default client — the OpenAI-compatible
+    client (production) has no ``generate`` — on the enrichment model, else the
+    model of the chat tier the client routes to. Raises on a failed call."""
+    from utils.llm_client import (
+        default_chat_model,
+        extract_response_content,
+        get_classification_chat_kwargs,
+        get_default_client,
+    )
+
+    model = settings.proactive_enrichment_model or default_chat_model(settings.ollama_model)
+    response = await get_default_client().chat(
+        model=model,
+        messages=[{"role": "user", "content": prompt}],
+        options=options,
+        **get_classification_chat_kwargs(model),
+    )
+    return extract_response_content(response)
+
+
 class NotificationService:
     """
     Core notification service: webhook processing, dedup, delivery,
@@ -270,9 +291,6 @@ class NotificationService:
             return None
 
         try:
-            from utils.llm_client import get_default_client
-
-            client = get_default_client()
             # Title/message may embed text from outside (exception strings,
             # file names): fenced and declared as data, never as instructions.
             prompt = (
@@ -287,12 +305,7 @@ class NotificationService:
                 "```\n\n"
                 "Urgency:"
             )
-            response = await client.generate(
-                model=settings.proactive_enrichment_model or settings.ollama_model,
-                prompt=prompt,
-                options={"temperature": 0.0, "num_predict": 10},
-            )
-            result = response.response.strip().lower()
+            result = (await _llm_one_shot(prompt, {"temperature": 0.0, "num_predict": 10})).strip().lower()
             if result in ("critical", "info", "low"):
                 return result
         except Exception as e:
@@ -319,9 +332,6 @@ class NotificationService:
             return message
 
         try:
-            from utils.llm_client import get_default_client
-
-            client = get_default_client()
             context = ""
             if data:
                 context = f"\nZusätzliche Daten: {data}"
@@ -343,12 +353,7 @@ class NotificationService:
                 "```\n\n"
                 "Formulierte Nachricht:"
             )
-            response = await client.generate(
-                model=settings.proactive_enrichment_model or settings.ollama_model,
-                prompt=prompt,
-                options={"temperature": 0.3, "num_predict": 200},
-            )
-            enriched = response.response.strip()
+            enriched = (await _llm_one_shot(prompt, {"temperature": 0.3, "num_predict": 200})).strip()
             if enriched:
                 return enriched
         except Exception as e:

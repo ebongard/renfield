@@ -152,9 +152,6 @@ class _FallbackLLMClient:
     async def list(self, *args: Any, **kwargs: Any) -> Any:
         return await self._call("list", *args, **kwargs)
 
-    async def generate(self, *args: Any, **kwargs: Any) -> Any:
-        return await self._call("generate", *args, **kwargs)
-
 
 def _make_client_with_fallback(primary_url: str) -> LLMClient:
     """Return a client for *primary_url*, wrapped with fallback if configured."""
@@ -698,9 +695,6 @@ class _CountingEmbedClient:
     async def list(self, *args: Any, **kwargs: Any) -> Any:
         return await self.inner.list(*args, **kwargs)
 
-    async def generate(self, *args: Any, **kwargs: Any) -> Any:
-        return await self.inner.generate(*args, **kwargs)
-
 
 def get_intent_client() -> LLMClient:
     """Return the client for the small/fast "intent" tier.
@@ -1219,6 +1213,20 @@ def default_agent_model() -> str:
     if use_openai_for_tier("agent"):
         return settings.agent_model or settings.llm_openai_model
     return settings.agent_model or settings.ollama_model
+
+
+def default_chat_model(ollama_model: str) -> str:
+    """The model a one-shot call on the default (chat-tier) client names.
+
+    ``get_default_client()`` routes the chat tier to the OpenAI-compatible
+    endpoint when it opts in; that endpoint serves ``llm_openai_model``, not
+    the Ollama model names (``qwen3:14b``). Otherwise the given Ollama model.
+    A caller's own explicit model setting still goes first:
+    ``settings.<feature>_model or default_chat_model(settings.ollama_chat_model)``.
+    """
+    if use_openai_for_tier("chat") and settings.llm_openai_model:
+        return settings.llm_openai_model
+    return ollama_model
 
 
 def effective_agent_num_ctx() -> int:

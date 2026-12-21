@@ -112,6 +112,121 @@ async def test_contextualize_disabled_returns_unchanged(rag_service):
         assert "text_for_embedding" not in result[0]
 
 
+def _openai_compat_client(monkeypatch, answer: str):
+    """A real ``OpenAICompatibleClient`` — the production default client when
+    ``LLM_OPENAI_BASE_URL`` is set — over a fake ``openai.AsyncOpenAI``. It has
+    ``chat``/``embeddings``/``list`` and no ``generate``."""
+    from types import SimpleNamespace
+
+    from utils.llm_client import OpenAICompatibleClient
+
+    fake = MagicMock()
+    fake.chat.completions.create = AsyncMock(return_value=SimpleNamespace(
+        choices=[SimpleNamespace(
+            message=SimpleNamespace(content=answer, tool_calls=None, reasoning_content=None, role="assistant"),
+            finish_reason="stop", index=0,
+        )],
+        usage=None, model="qwen3.6",
+    ))
+    monkeypatch.setattr("openai.AsyncOpenAI", MagicMock(return_value=fake))
+    client = OpenAICompatibleClient(base_url="http://llama:8080/v1", api_key="k", default_model="qwen3.6")
+    return client, fake.chat.completions.create
+
+
+@pytest.fixture
+def openai_chat_tier(monkeypatch):
+    """The chat tier routed to the OpenAI-compatible endpoint, as in production."""
+    monkeypatch.setattr(settings, "llm_openai_base_url", "http://llama:8080/v1")
+    monkeypatch.setattr(settings, "llm_openai_model", "qwen3.6")
+    monkeypatch.setattr(settings, "llm_openai_for_chat", None)
+    monkeypatch.setattr(settings, "llm_openai_for_agent", None)
+    monkeypatch.setattr(settings, "llm_openai_reasoning_effort", None)
+    monkeypatch.setattr(settings, "ollama_chat_model", "qwen3:14b")
+    monkeypatch.setattr(settings, "rag_contextual_model", None)
+    monkeypatch.setattr(settings, "rag_contextual_retrieval", True)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_context_prefix_works_on_the_openai_compatible_client(rag_service, monkeypatch, openai_chat_tier):
+    """Production regression: the OpenAI-compatible default client has no
+    ``generate`` — the prefix must come through ``chat``, name the endpoint's
+    model (not the Ollama ``qwen3:14b``), keep the short low-temperature
+    budget and switch thinking off."""
+    client, create = _openai_compat_client(monkeypatch, "  Aus einer Kfz-Rechnung.  ")
+    assert not hasattr(client, "generate")
+
+    with patch("utils.llm_client.get_default_client", return_value=client):
+        prefix = await rag_service._generate_context_prefix("Der Beitrag betraegt 234,50 EUR.", "Rechnung")
+
+    assert prefix == "Aus einer Kfz-Rechnung."
+    kwargs = create.await_args.kwargs
+    assert kwargs["model"] == "qwen3.6"
+    assert kwargs["max_tokens"] == 80
+    assert kwargs["temperature"] == 0.1
+    assert kwargs["extra_body"] == {"chat_template_kwargs": {"enable_thinking": False}}
+    assert kwargs["messages"][-1]["role"] == "user"
+    assert "Textabschnitt" in kwargs["messages"][-1]["content"]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_context_prefix_explicit_model_wins(rag_service, monkeypatch, openai_chat_tier):
+    """``RAG_CONTEXTUAL_MODEL`` set by the operator is what the call names."""
+    monkeypatch.setattr(settings, "rag_contextual_model", "qwen3-small")
+    client, create = _openai_compat_client(monkeypatch, "Kontext.")
+
+    with patch("utils.llm_client.get_default_client", return_value=client):
+        assert await rag_service._generate_context_prefix("x", "y") == "Kontext."
+    assert create.await_args.kwargs["model"] == "qwen3-small"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_context_prefix_on_ollama_names_the_ollama_chat_model(rag_service, monkeypatch):
+    """Without the OpenAI-compatible endpoint the Ollama chat model is used,
+    through ``chat`` as well (thinking off for a qwen3 model)."""
+    monkeypatch.setattr(settings, "llm_openai_base_url", "")
+    monkeypatch.setattr(settings, "ollama_chat_model", "qwen3:14b")
+    monkeypatch.setattr(settings, "rag_contextual_model", None)
+    monkeypatch.setattr(settings, "rag_contextual_retrieval", True)
+    response = MagicMock()
+    response.message.content = "Aus einem Vertrag."
+    client = MagicMock(spec=["chat"])
+    client.chat = AsyncMock(return_value=response)
+
+    with patch("utils.llm_client.get_default_client", return_value=client):
+        assert await rag_service._generate_context_prefix("x", "y") == "Aus einem Vertrag."
+    kwargs = client.chat.await_args.kwargs
+    assert kwargs["model"] == "qwen3:14b"
+    assert kwargs["options"] == {"temperature": 0.1, "num_predict": 80}
+    assert kwargs["think"] is False
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_context_prefix_failure_and_empty_answer_return_none(rag_service, monkeypatch, openai_chat_tier):
+    client = MagicMock(spec=["chat"])
+    client.chat = AsyncMock(side_effect=RuntimeError("down"))
+    with patch("utils.llm_client.get_default_client", return_value=client):
+        assert await rag_service._generate_context_prefix("x", "y") is None
+
+    empty, _ = _openai_compat_client(monkeypatch, "   ")
+    with patch("utils.llm_client.get_default_client", return_value=empty):
+        assert await rag_service._generate_context_prefix("x", "y") is None
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_context_prefix_flag_off_makes_no_call(rag_service, monkeypatch):
+    monkeypatch.setattr(settings, "rag_contextual_retrieval", False)
+    client = MagicMock(spec=["chat"])
+    client.chat = AsyncMock()
+    with patch("utils.llm_client.get_default_client", return_value=client):
+        assert await rag_service._generate_context_prefix("x", "y") is None
+    client.chat.assert_not_called()
+
+
 # ===========================================================================
 # 4. Parent-Child chunk creation
 # ===========================================================================
@@ -441,16 +556,37 @@ async def test_eval_score_parses_number():
     svc = RAGEvalService(mock_db)
 
     mock_response = MagicMock()
-    mock_response.response = "8"
+    mock_response.message.content = "8"
 
     with patch("services.rag_eval_service.get_default_client") as mock_get:
-        mock_client = AsyncMock()
-        mock_client.generate = AsyncMock(return_value=mock_response)
+        mock_client = MagicMock(spec=["chat"])
+        mock_client.chat = AsyncMock(return_value=mock_response)
         mock_get.return_value = mock_client
 
         score = await svc._score("relevance", query="test", context="test context")
 
     assert score == 8.0
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_eval_answer_and_score_work_on_the_openai_compatible_client(monkeypatch, openai_chat_tier):
+    """The eval answers and judges through ``chat`` on the OpenAI-compatible
+    default client (which has no ``generate``) and names its model."""
+    from services.rag_eval_service import RAGEvalService
+
+    svc = RAGEvalService(AsyncMock())
+    answer_client, answer_create = _openai_compat_client(monkeypatch, " Die Antwort. ")
+    with patch("services.rag_eval_service.get_default_client", return_value=answer_client):
+        assert await svc._generate_answer("Frage?", "Kontext") == "Die Antwort."
+    assert answer_create.await_args.kwargs["model"] == "qwen3.6"
+    assert answer_create.await_args.kwargs["max_tokens"] == 500
+
+    score_client, score_create = _openai_compat_client(monkeypatch, "7")
+    with patch("services.rag_eval_service.get_default_client", return_value=score_client):
+        assert await svc._score("relevance", query="q", context="c") == 7.0
+    assert score_create.await_args.kwargs["model"] == "qwen3.6"
+    assert score_create.await_args.kwargs["temperature"] == 0.0
 
 
 # ===========================================================================

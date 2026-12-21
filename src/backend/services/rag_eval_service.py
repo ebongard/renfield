@@ -21,7 +21,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from services.rag_service import RAGService
 from utils.config import settings
-from utils.llm_client import get_default_client
+from utils.llm_client import (
+    default_chat_model,
+    extract_response_content,
+    get_classification_chat_kwargs,
+    get_default_client,
+)
 from utils.log_safety import logged_content
 
 logger = logging.getLogger(__name__)
@@ -40,6 +45,18 @@ CRITERIA = {
     "faithfulness": "Basiert die folgende Antwort ausschließlich auf dem gegebenen Kontext? 10 = komplett kontextbasiert, 0 = frei erfunden.\n\nKontext:\n{context}\n\nAntwort:\n{answer}",
     "answer_quality": "Beantwortet die folgende Antwort die gestellte Frage vollständig und korrekt?\n\nFrage: {query}\n\nAntwort:\n{answer}",
 }
+
+
+async def _one_shot(client: Any, prompt: str, options: dict[str, Any]) -> Any:
+    """One prompt through ``chat`` on the default client — the OpenAI-compatible
+    client has no ``generate`` — on the model of the chat tier it routes to."""
+    model = default_chat_model(settings.ollama_chat_model)
+    return await client.chat(
+        model=model,
+        messages=[{"role": "user", "content": prompt}],
+        options=options,
+        **get_classification_chat_kwargs(model),
+    )
 
 
 class RAGEvalService:
@@ -135,14 +152,10 @@ class RAGEvalService:
             client = get_default_client()
             prompt = f"Kontext:\n{context}\n\nFrage: {query}\n\nAntwort:"
             response = await asyncio.wait_for(
-                client.generate(
-                    model=settings.ollama_chat_model,
-                    prompt=prompt,
-                    options={"temperature": 0.3, "num_predict": 500},
-                ),
+                _one_shot(client, prompt, {"temperature": 0.3, "num_predict": 500}),
                 timeout=settings.rag_eval_answer_timeout,
             )
-            return response.response.strip()
+            return extract_response_content(response).strip()
         except Exception as e:
             logger.error(f"Answer generation failed: {e}")
             return f"[ERROR: {e}]"
@@ -156,15 +169,11 @@ class RAGEvalService:
 
             client = get_default_client()
             response = await asyncio.wait_for(
-                client.generate(
-                    model=settings.ollama_chat_model,
-                    prompt=prompt,
-                    options={"temperature": 0.0, "num_predict": 5},
-                ),
+                _one_shot(client, prompt, {"temperature": 0.0, "num_predict": 5}),
                 timeout=settings.rag_eval_score_timeout,
             )
             # Extract number from response
-            text = response.response.strip()
+            text = extract_response_content(response).strip()
             for token in text.split():
                 try:
                     score = float(token)
