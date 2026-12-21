@@ -368,13 +368,16 @@ async def _process_text_input(
 
         # Generate response
         response_text = ""
+        # Current date/time, fresh for THIS turn (see satellite_handler).
+        from services.daypart_service import build_time_context
+        time_context = build_time_context(lang=settings.default_language)
         if action_result and action_result.get("success"):
             result_info = action_result.get("message", "")
             enhanced_prompt = f"""Der Nutzer hat gefragt: "{text}"
 Die Aktion wurde ausgeführt: {result_info}
 Gib eine kurze, natürliche Antwort. KEIN JSON, nur Text."""
 
-            async for chunk in ollama.chat_stream(enhanced_prompt):
+            async for chunk in ollama.chat_stream(enhanced_prompt, time_context=time_context):
                 response_text += chunk
                 # Send streaming chunks to display-capable devices
                 if device.capabilities.has_display:
@@ -386,7 +389,7 @@ Gib eine kurze, natürliche Antwort. KEIN JSON, nur Text."""
                 await device_manager.send_stream_chunk(session_id, response_text)
         else:
             # Normal conversation
-            async for chunk in ollama.chat_stream(text):
+            async for chunk in ollama.chat_stream(text, time_context=time_context):
                 response_text += chunk
                 if device.capabilities.has_display:
                     await device_manager.send_stream_chunk(session_id, chunk)

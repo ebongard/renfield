@@ -1668,13 +1668,18 @@ async def satellite_websocket(
                     )
 
                     response_text = ""
+                    # Current date/time, fresh for THIS turn: without it a spoken
+                    # "Wie spät ist es?" had no clock at all and answered from the
+                    # room history or the model's guess.
+                    from services.daypart_service import build_time_context
+                    sat_time_context = build_time_context(lang=satellite_language)
                     if action_result and action_result.get("success"):
                         result_info = action_result.get("message", "")
                         enhanced_prompt = f"""Der Nutzer hat gefragt: "{text}"
 Die Aktion wurde ausgeführt: {result_info}
 Gib eine kurze, natürliche Antwort. KEIN JSON, nur Text."""
 
-                        async for chunk in ollama.chat_stream(enhanced_prompt, history=satellite_conversation_history):
+                        async for chunk in ollama.chat_stream(enhanced_prompt, history=satellite_conversation_history, time_context=sat_time_context):
                             response_text += chunk
                     elif action_result and action_result.get("permission_denied"):
                         # Spoken refusal — never the gate's technical message.
@@ -1696,7 +1701,7 @@ Gib eine kurze, natürliche Antwort. KEIN JSON, nur Text."""
                             response_text += chunk
                     else:
                         # Normal conversation (with history for follow-up questions)
-                        async for chunk in ollama.chat_stream(text, history=satellite_conversation_history):
+                        async for chunk in ollama.chat_stream(text, history=satellite_conversation_history, time_context=sat_time_context):
                             response_text += chunk
 
                     # The answer text is ready: the filler window closes. A

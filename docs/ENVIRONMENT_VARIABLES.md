@@ -4613,7 +4613,8 @@ REST-Pfad fahren — der `pre_mcp_call`-Guard ist Verteidigung, kein Ersatz.
 
 ```bash
 # --- Tag/Nacht-Bewusstsein (services/daypart_service.py) ---
-# Der Agent bekommt in jedem Prompt eine ZEITKONTEXT-Zeile (Tageszeit + Wochentag);
+# Jeder Antwortpfad (Agent, Gespräch, RAG, Sprache) bekommt je Zug eine frische
+# ZEITKONTEXT-Zeile (Datum, Wochentag, Uhrzeit, Tageszeit);
 # ein 5-Minuten-Watcher feuert bei Übergängen den daypart_changed-Hook. Immer aktiv
 # (kein Flag) — die Uhrzeit zu kennen ist immer korrekt. Fenster sind HH:MM lokal.
 DAYPART_NIGHT_START=22:00      # Beginn "Nacht"

@@ -1979,9 +1979,10 @@ async def websocket_endpoint(
                     user_personality_style, user_personality_prompt, turn_lang
                 )
 
-            # Build time-of-day context for agent prompts (day/evening/night).
-            # build_time_context wraps everything in try/except and returns ""
-            # on any error, so this can never break the agent path.
+            # Current date/time for EVERY reply path of this turn (agent, plain
+            # conversation, RAG), built fresh per turn, never cached on the
+            # session. build_time_context wraps everything in try/except and
+            # returns "" on any error, so this can never break the turn.
             from services.daypart_service import build_time_context
             time_context = build_time_context(lang=turn_lang)
 
@@ -2788,7 +2789,7 @@ WICHTIG: Nutze die ECHTEN Daten aus dem Ergebnis! Gib NUR die Antwort, KEIN JSON
 
                         from services.output_gate import stream_or_gate
                         full_response += await stream_or_gate(
-                            ollama.chat_stream(enhanced_prompt, history=session_state.conversation_history, memory_context=memory_context, document_context=document_context, personality_style=user_personality_style, personality_prompt=user_personality_prompt),
+                            ollama.chat_stream(enhanced_prompt, history=session_state.conversation_history, memory_context=memory_context, document_context=document_context, personality_style=user_personality_style, personality_prompt=user_personality_prompt, time_context=time_context),
                             websocket,
                             role_name=role.name if role else None,
                             user_id=user_id,

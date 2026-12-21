@@ -12,7 +12,7 @@ Loaded only when the daypart / LED-dimming / presence services are read. BLE/IRK
 ## Day/Night Awareness (`services/daypart_service.py`, platform core)
 - day / evening / night from configurable clock windows in the LOCAL timezone: `DAYPART_NIGHT_START`,
   `DAYPART_NIGHT_END`, `DAYPART_EVENING_START`, `DAYPART_TIMEZONE`. The night window wraps midnight.
-- Injects a `{time_context}` line into EVERY agent prompt.
+- `build_time_context`: EVERY reply path, fresh PER TURN, 🛑 on the sent user turn (`_current_user_turn`), never atop the prompt.
 - A 5-min watcher fires `daypart_changed` on TRANSITIONS only; consumers must not assume a periodic tick.
 
 ## Night LED Dimming (`ha_glue/services/led_dimming_service.py`) — backend-driven

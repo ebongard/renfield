@@ -1392,7 +1392,7 @@ Moderne Telefone senden eine **rotierende** BLE-Adresse (Resolvable Private Addr
 
 ### Tag/Nacht-Bewusstsein
 
-Renfield kennt die Tageszeit (Tag / Abend / Nacht, aus konfigurierbaren Uhrzeit-Fenstern in der lokalen Zeitzone). Der Agent bekommt in **jedem** Prompt eine `ZEITKONTEXT`-Zeile ("Aktuelle Zeit: 22:14 Uhr (Nacht, Donnerstag)"), kann seine Antworten also tageszeitgerecht anpassen. Ein Hintergrund-Watcher (alle 5 Min) feuert bei Übergängen den `daypart_changed`-Hook, an den sich weitere Funktionen hängen. Konfiguration: `DAYPART_NIGHT_START`/`DAYPART_NIGHT_END`/`DAYPART_EVENING_START`/`DAYPART_TIMEZONE`.
+Renfield kennt die Tageszeit (Tag / Abend / Nacht, aus konfigurierbaren Uhrzeit-Fenstern in der lokalen Zeitzone). **Jeder** Antwortpfad — Agent, einfaches Gespräch, RAG, Sprachsatellit — bekommt je Zug eine frisch berechnete `ZEITKONTEXT`-Zeile ("Heute ist Donnerstag, der 2026-06-11. Aktuelle Zeit: 22:14 Uhr (Nacht)."), die Zeitangaben aus früheren Nachrichten ausdrücklich für veraltet erklärt; Renfield kann seine Antworten also tageszeitgerecht anpassen und beantwortet „Wie spät ist es?" auch in einem wieder geöffneten Gespräch richtig. Im Gesprächs- und RAG-Pfad steht die Zeile hinter dem Verlauf, an der aktuellen Nachricht — nicht im System-Prompt. Ein Hintergrund-Watcher (alle 5 Min) feuert bei Übergängen den `daypart_changed`-Hook, an den sich weitere Funktionen hängen. Konfiguration: `DAYPART_NIGHT_START`/`DAYPART_NIGHT_END`/`DAYPART_EVENING_START`/`DAYPART_TIMEZONE`.
 
 ### LED-Nachtdimmung der Satelliten
 

@@ -2,10 +2,12 @@
 
 Tests chat_stream() and chat_stream_with_rag() with mocked ollama client.
 """
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+import services.daypart_service as daypart
 from services.ollama_service import OllamaService
 
 # ============================================================================
@@ -375,3 +377,121 @@ class TestChatStreamWithRag:
         system_content = messages[0]["content"]
         assert "User prefers German" in system_content
         assert "doc ctx" in system_content
+
+
+# ============================================================================
+# The current date/time on the plain reply paths (2026-12-21)
+# ============================================================================
+#
+# A reopened conversation answered "Wie spät ist es?" with yesterday's answer
+# from its own history, word for word. The time line stood at the TOP of the
+# system prompt, and the replayed history between it and the question won.
+# It now rides on the current user turn, behind the history (the agent prompt
+# puts {time_context} after {conv_context} for the same reason).
+
+_STALE_HISTORY = [
+    {"role": "user", "content": "Wie spät ist es?"},
+    {"role": "assistant", "content": "Es ist Samstag, der 20. Dezember, 11:01 Uhr."},
+]
+
+
+def _clock(hour: int, minute: int, tz: str = "Europe/Berlin") -> str:
+    """The real time line for a frozen UTC instant on 2026-12-21."""
+    with patch.object(daypart.settings, "daypart_timezone", tz):
+        return daypart.build_time_context("de", _now=datetime(2026, 12, 21, hour, minute, tzinfo=UTC))
+
+
+def _service(mock_settings, mock_get_client):
+    mock_settings.ollama_model = "test-model"
+    mock_settings.ollama_chat_model = "chat-model"
+    mock_settings.ollama_rag_model = "rag-model"
+    mock_settings.ollama_embed_model = "test-embed"
+    mock_settings.ollama_intent_model = "test-model"
+    mock_settings.ollama_num_ctx = 4096
+    mock_settings.default_language = "de"
+    client = AsyncMock()
+    client.chat.side_effect = lambda **_kw: _async_iter([_make_chunk("ok")])
+    mock_get_client.return_value = client
+    return OllamaService(), client
+
+
+def _sent(client, call: int = -1) -> list[dict]:
+    return client.chat.call_args_list[call].kwargs["messages"]
+
+
+@pytest.mark.backend
+class TestCurrentTimeOnReplyPaths:
+
+    @patch("services.ollama_service.get_default_client")
+    @patch("services.ollama_service.settings")
+    @patch("services.ollama_service.llm_circuit_breaker", new_callable=AsyncMock)
+    async def test_conversation_turn_carries_the_clock_behind_the_history(
+        self, mock_cb, mock_settings, mock_get_client,
+    ):
+        mock_cb.allow_request.return_value = True
+        service, client = _service(mock_settings, mock_get_client)
+        history = [dict(m) for m in _STALE_HISTORY]
+
+        async for _ in service.chat_stream(
+            "Wie spät ist es?", history=history, time_context=_clock(19, 48),
+        ):
+            pass
+
+        messages = _sent(client)
+        current = messages[-1]
+        assert current["role"] == "user"
+        assert current["content"].startswith("Wie spät ist es?")
+        # 19:48 UTC is 20:48 in Europe/Berlin.
+        assert "2026-12-21" in current["content"] and "20:48" in current["content"]
+        assert "veraltet" in current["content"], "the line declares earlier times stale"
+        # Behind the history, nowhere before it.
+        assert all("ZEITKONTEXT" not in m["content"] for m in messages[:-1])
+        assert history == _STALE_HISTORY, "the caller's history is never touched"
+
+    @patch("services.ollama_service.get_default_client")
+    @patch("services.ollama_service.settings")
+    @patch("services.ollama_service.llm_circuit_breaker", new_callable=AsyncMock)
+    async def test_each_turn_sends_its_own_clock(self, mock_cb, mock_settings, mock_get_client):
+        mock_cb.allow_request.return_value = True
+        service, client = _service(mock_settings, mock_get_client)
+        history: list[dict] = []
+
+        async for _ in service.chat_stream("Wie spät ist es?", history=history, time_context=_clock(10, 1)):
+            pass
+        # What the handler appends to the history is the BARE message.
+        history += [{"role": "user", "content": "Wie spät ist es?"},
+                    {"role": "assistant", "content": "Es ist 11:01 Uhr."}]
+        async for _ in service.chat_stream("Wie spät ist es?", history=history, time_context=_clock(19, 48)):
+            pass
+
+        first, second = _sent(client, 0), _sent(client, 1)
+        assert "11:01" in first[-1]["content"]
+        assert "20:48" in second[-1]["content"]
+        assert "11:01" not in second[-1]["content"], "no clock carried over from turn 1"
+        assert sum("ZEITKONTEXT" in m["content"] for m in second) == 1
+
+    @patch("services.ollama_service.get_default_client")
+    @patch("services.ollama_service.settings")
+    async def test_rag_turn_carries_the_clock_behind_the_history(self, mock_settings, mock_get_client):
+        service, client = _service(mock_settings, mock_get_client)
+
+        async for _ in service.chat_stream_with_rag(
+            "Wie spät ist es?", rag_context="doc ctx",
+            history=[dict(m) for m in _STALE_HISTORY], time_context=_clock(19, 48),
+        ):
+            pass
+
+        messages = _sent(client)
+        assert "20:48" in messages[-1]["content"]
+        assert "doc ctx" in messages[0]["content"]
+        assert all("ZEITKONTEXT" not in m["content"] for m in messages[:-1])
+
+    @patch("services.ollama_service.get_default_client")
+    @patch("services.ollama_service.settings")
+    @patch("services.ollama_service.llm_circuit_breaker", new_callable=AsyncMock)
+    async def test_without_a_clock_the_message_goes_out_bare(self, mock_cb, mock_settings, mock_get_client):
+        mock_cb.allow_request.return_value = True
+        service, client = _service(mock_settings, mock_get_client)
+        async for _ in service.chat_stream("Hallo", time_context=""):
+            pass
+        assert _sent(client)[-1] == {"role": "user", "content": "Hallo"}

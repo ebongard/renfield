@@ -57,6 +57,25 @@ def _build_personality_context(personality_style: str, personality_prompt: str |
     )
 
 
+def _current_user_turn(message: str, time_context: str | None) -> str:
+    """The LLM-side content of the CURRENT user turn: the message, then the time block.
+
+    The current date/time goes AFTER the replayed history, next to the question —
+    the agent prompt places ``{time_context}`` after ``{conv_context}`` for the
+    same reason. At the top of the system prompt it lost against the history: a
+    reopened conversation answered "Wie spät ist es?" with yesterday's answer from
+    that history, word for word (2026-12-21; synthetic replay on qwen3.6: 0/10
+    correct with the line on top, 10/10 behind the question, and 0/10 time mentions
+    on an unrelated question). A trailing system message did not help (0/10).
+
+    Only what is SENT changes: history and persistence keep the bare message, so the
+    time never piles up in later turns.
+    """
+    if not time_context:
+        return message
+    return f"{message}\n\n{time_context}"
+
+
 _LLM_UNREACHABLE_DEFAULT = {
     "de": "Ich erreiche mein Sprachmodell gerade nicht.",
     "en": "I can't reach my language model right now.",
@@ -123,18 +142,14 @@ class OllamaService:
         memory_context: str | None = None,
         personality_style: str | None = None,
         personality_prompt: str | None = None,
-        time_context: str | None = None,
     ) -> str:
-        """Get system prompt for the specified language, optionally with memory and personality context."""
+        """Get system prompt for the specified language, optionally with memory and personality context.
+
+        The current date/time is NOT part of it: it rides on the current user turn
+        (``_current_user_turn``), behind the history it has to override.
+        """
         lang = lang or self.default_lang
         base = prompt_manager.get("chat", "system_prompt", lang=lang, default=self._default_system_prompt(lang))
-
-        # Current date/time FIRST — the plain chat/smalltalk path has no agent
-        # {time_context}, so without this the model invents a year from its
-        # training cutoff when asked "what's today" (a bad look for a release
-        # assistant). Best-effort: caller passes "" when unavailable.
-        if time_context:
-            base = f"{time_context}\n\n{base}"
 
         # Personality injection
         if personality_style:
@@ -278,7 +293,7 @@ WICHTIGE REGELN FÜR ANTWORTEN:
 
         try:
             message = _sanitize_user_input(message)
-            system_prompt = self.get_system_prompt(lang, memory_context=memory_context, personality_style=personality_style, personality_prompt=personality_prompt, time_context=time_context)
+            system_prompt = self.get_system_prompt(lang, memory_context=memory_context, personality_style=personality_style, personality_prompt=personality_prompt)
             if document_context:
                 system_prompt += f"\n\n{document_context}"
             messages = [{"role": "system", "content": system_prompt}]
@@ -286,7 +301,7 @@ WICHTIGE REGELN FÜR ANTWORTEN:
             if history:
                 messages.extend(history)
 
-            messages.append({"role": "user", "content": message})
+            messages.append({"role": "user", "content": _current_user_turn(message, time_context)})
 
             classification_kwargs = get_classification_chat_kwargs(self.chat_model)
             async for chunk in await self.client.chat(
@@ -1262,14 +1277,14 @@ WICHTIGE REGELN FÜR ANTWORTEN:
             model = self.rag_model if rag_context else self.chat_model
 
             # Build the system prompt with the RAG context
-            system_prompt = self._build_rag_system_prompt(rag_context, lang=lang, memory_context=memory_context, document_context=document_context, personality_style=personality_style, personality_prompt=personality_prompt, time_context=time_context)
+            system_prompt = self._build_rag_system_prompt(rag_context, lang=lang, memory_context=memory_context, document_context=document_context, personality_style=personality_style, personality_prompt=personality_prompt)
 
             messages = [{"role": "system", "content": system_prompt}]
 
             if history:
                 messages.extend(history)
 
-            messages.append({"role": "user", "content": message})
+            messages.append({"role": "user", "content": _current_user_turn(message, time_context)})
 
             logger.debug(f"RAG Stream: model={model}, context_len={len(rag_context) if rag_context else 0}")
 
@@ -1288,7 +1303,7 @@ WICHTIGE REGELN FÜR ANTWORTEN:
         except Exception as e:
             yield llm_failure_text(e, lang=lang, where="RAG streaming", tier="chat", default=f"Error: {e!s}")
 
-    def _build_rag_system_prompt(self, context: str | None = None, lang: str | None = None, memory_context: str | None = None, document_context: str | None = None, personality_style: str | None = None, personality_prompt: str | None = None, time_context: str | None = None) -> str:
+    def _build_rag_system_prompt(self, context: str | None = None, lang: str | None = None, memory_context: str | None = None, document_context: str | None = None, personality_style: str | None = None, personality_prompt: str | None = None) -> str:
         """
         Builds the system prompt with an optional RAG context.
 
@@ -1299,7 +1314,8 @@ WICHTIGE REGELN FÜR ANTWORTEN:
             document_context: Optional formatted document section
             personality_style: Optional personality style
             personality_prompt: Optional free-text personality fine-tuning
-            time_context: Optional current-date/time line (grounds date reasoning)
+
+        The current date/time rides on the user turn (``_current_user_turn``).
 
         Returns:
             The system prompt for the LLM
@@ -1308,11 +1324,6 @@ WICHTIGE REGELN FÜR ANTWORTEN:
 
         # Base RAG system prompt from externalized prompts
         base_prompt = prompt_manager.get("chat", "rag_system_prompt", lang=lang)
-
-        # Current date/time FIRST (see get_system_prompt) — the chat path lacks
-        # the agent {time_context}, so ground it here too.
-        if time_context:
-            base_prompt = f"{time_context}\n\n{base_prompt}"
 
         # Personality injection
         if personality_style:

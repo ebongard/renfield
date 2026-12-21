@@ -6,7 +6,7 @@ seam; settings windows are patched via ``patch.object`` on the module's
 ``settings`` instance.
 """
 
-from datetime import datetime
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 import pytest
@@ -161,6 +161,44 @@ def test_build_time_context_day_label_de():
         out = build_time_context(lang="de")
         assert "Tag" in out
         assert "12:00" in out
+
+
+# ---------------------------------------------------------------------------
+# build_time_context — local timezone, fresh per call, earlier times stale
+# ---------------------------------------------------------------------------
+
+_UTC_INSTANT = datetime(2026, 12, 21, 19, 48, tzinfo=UTC)  # a Monday
+
+
+def test_build_time_context_uses_the_configured_timezone():
+    """One instant, two zones: the line shows the LOCAL wall clock."""
+    with patch.object(ds.settings, "daypart_timezone", "Europe/Berlin"):
+        berlin = build_time_context("de", _now=_UTC_INSTANT)
+    with patch.object(ds.settings, "daypart_timezone", "UTC"):
+        utc = build_time_context("de", _now=_UTC_INSTANT)
+    assert "20:48 Uhr" in berlin and "Montag, der 2026-12-21" in berlin
+    assert "19:48 Uhr" in utc
+    # Across midnight the DATE follows the zone too.
+    late = datetime(2026, 12, 21, 23, 30, tzinfo=UTC)
+    with patch.object(ds.settings, "daypart_timezone", "Europe/Berlin"):
+        assert "Dienstag, der 2026-12-22" in build_time_context("de", _now=late)
+
+
+def test_build_time_context_is_computed_on_every_call():
+    with patch.object(ds.settings, "daypart_timezone", "Europe/Berlin"):
+        first = build_time_context("de", _now=datetime(2026, 12, 20, 10, 1, tzinfo=UTC))
+        second = build_time_context("de", _now=_UTC_INSTANT)
+    assert "11:01" in first and "2026-12-20" in first
+    assert "20:48" in second and "2026-12-21" in second
+
+
+@pytest.mark.parametrize("lang,marker", [("de", "veraltet"), ("en", "outdated")])
+def test_build_time_context_declares_earlier_times_stale(lang, marker):
+    """A reopened conversation replays yesterday's time answer; the line says
+    it alone is the current time (2026-12-21)."""
+    with patch.object(ds.settings, "daypart_timezone", "Europe/Berlin"):
+        out = build_time_context(lang, _now=_UTC_INSTANT)
+    assert marker in out
 
 
 # ---------------------------------------------------------------------------
