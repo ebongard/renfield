@@ -26,7 +26,9 @@ retried. Best-effort throughout: a Paperless hiccup never fails the KB ingest
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import hashlib
 import json
 
 from loguru import logger
@@ -72,10 +74,30 @@ def _parse_paperless_result(mcp_result: dict | None) -> dict:
     return {"error": "unparseable_paperless_response"}
 
 
-async def _resolve_paperless_id_by_checksum(checksum: str | None) -> int | None:
-    """Look up a filed document's Paperless id by content checksum — renfield's
-    ``documents.file_hash`` equals Paperless's ``checksum``. Read-only, best-effort
-    (returns None on any error or if ``paperless_api_url``/``_token`` is unset).
+def _paperless_checksum_of_file(file_path: str | None) -> str | None:
+    """The checksum Paperless stores for a document: the MD5 hex digest of the
+    ORIGINAL file bytes. Renfield's ``documents.file_hash`` is SHA-256 and never
+    matches it, so the lookup hashes the stored file itself. None when there is no
+    path or the file is missing/unreadable."""
+    if not file_path:
+        return None
+    try:
+        digest = hashlib.md5(usedforsecurity=False)
+        with open(file_path, "rb") as f:
+            for block in iter(lambda: f.read(1024 * 1024), b""):
+                digest.update(block)
+        return digest.hexdigest()
+    except OSError as e:
+        logger.debug(f"paperless-leg: stored file unreadable for checksum: {type(e).__name__}")
+        return None
+
+
+async def _resolve_paperless_id_by_file(file_path: str | None) -> int | None:
+    """Look up a filed document's Paperless id by the MD5 of its stored original
+    file (``documents.file_path``) — Paperless's ``checksum`` is that MD5, NOT
+    renfield's SHA-256 ``file_hash``. Read-only, best-effort (returns None on any
+    error, a missing/unreadable file, or if ``paperless_api_url``/``_token`` is
+    unset).
 
     Used when the consume task settles ``success`` but returns no
     ``related_document`` (a common Paperless quirk observed across the whole xidra
@@ -86,7 +108,10 @@ async def _resolve_paperless_id_by_checksum(checksum: str | None) -> int | None:
 
     base = (_s.paperless_api_url or "").rstrip("/")
     token = _s.paperless_api_token or ""
-    if not checksum or not base or not token:
+    if not file_path or not base or not token:
+        return None
+    checksum = await asyncio.to_thread(_paperless_checksum_of_file, file_path)
+    if not checksum:
         return None
     try:
         import httpx
@@ -140,8 +165,8 @@ async def _settle_from_outcome(
     status = outcome.get("status")
     if status in ("success", "duplicate"):
         doc.paperless_state = PAPERLESS_STATE_DONE
-        pid = outcome.get("document_id") or await _resolve_paperless_id_by_checksum(
-            getattr(doc, "file_hash", None)
+        pid = outcome.get("document_id") or await _resolve_paperless_id_by_file(
+            getattr(doc, "file_path", None)
         )
         if pid:
             doc.paperless_document_id = pid
@@ -604,8 +629,8 @@ def make_paperless_leg(
             # (observed across the whole xidra corpus) — fall back to a checksum
             # lookup so the KB row still links to the real Paperless id (#1166).
             task_pid = outcome.get("document_id")
-            pid = task_pid or await _resolve_paperless_id_by_checksum(
-                getattr(doc, "file_hash", None)
+            pid = task_pid or await _resolve_paperless_id_by_file(
+                getattr(doc, "file_path", None)
             )
             if pid:
                 doc.paperless_document_id = pid

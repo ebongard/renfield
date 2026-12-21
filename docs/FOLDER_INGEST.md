@@ -243,14 +243,17 @@ the role descriptions in `config/agent_roles.yaml`.
   pooled DB connection — that inline leg was the 2026-07-01 pool-exhaustion outage.
 - **Paperless-id link via checksum (#1166).** The consume task frequently settles
   `success`/`duplicate` with **no `related_document`** even though Paperless created/holds
-  the document, so the id came back NULL corpus-wide. `_resolve_paperless_id_by_checksum`
-  falls back to a read-only Paperless `?checksum__iexact=<file_hash>` lookup — renfield's
-  `documents.file_hash` equals Paperless's `checksum` (SHA256) — so the KB row still links
-  to the real Paperless doc. The deferred created_date/OCR PATCH stays guarded to the
+  the document, so the id came back NULL corpus-wide. `_resolve_paperless_id_by_file`
+  falls back to a read-only Paperless `?checksum__iexact=<md5>` lookup, with the MD5 computed
+  from the stored original (`documents.file_path`) — Paperless's `checksum` is the MD5 of the
+  original file, NOT renfield's SHA-256 `documents.file_hash` (that comparison never matched
+  until 2026-12-21) — so the KB row still links to the real Paperless doc. A missing or
+  unreadable stored file → no lookup, the id stays NULL. The deferred created_date/OCR PATCH stays guarded to the
   TASK-reported id (never a checksum-resolved one, which may be a pre-existing doc).
   `internal.ingest_status` reports `paperless_done_linked`/`paperless_done_unlinked` (the
   *verified* filing count, not just `state='done'`); `bin/backfill_paperless_document_ids.py`
-  (`--dry-run`/`--commit`) links pre-fix docs by checksum. Needs `PAPERLESS_API_URL` +
+  (`--dry-run`/`--commit`) links pre-fix docs by the same MD5 lookup (also the docs left NULL
+  while the lookup still used `file_hash`). Needs `PAPERLESS_API_URL` +
   `PAPERLESS_API_TOKEN` in the backend env (already provisioned for the MCP).
 - **Idempotent refile (no re-upload loop).** The leg persists the Paperless consume
   `task_id` on `documents.paperless_task_id` (migration `pc20260825`) BEFORE awaiting the

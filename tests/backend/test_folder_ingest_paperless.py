@@ -883,32 +883,111 @@ async def test_await_consume_uses_per_call_timeout(monkeypatch):
 # #1166: link paperless_document_id via checksum when the task returns no id
 # ---------------------------------------------------------------------------
 
-async def test_resolve_paperless_id_unconfigured_returns_none(monkeypatch):
+async def test_resolve_paperless_id_unconfigured_returns_none(monkeypatch, tmp_path):
     from utils.config import settings
+    stored = tmp_path / "doc.pdf"
+    stored.write_bytes(_PDF)
     monkeypatch.setattr(settings, "paperless_api_url", None, raising=False)
     monkeypatch.setattr(settings, "paperless_api_token", None, raising=False)
-    assert await leg_mod._resolve_paperless_id_by_checksum("abc123") is None
-    # no checksum → also None even if configured
+    assert await leg_mod._resolve_paperless_id_by_file(str(stored)) is None
+    # no file path → also None even if configured
     monkeypatch.setattr(settings, "paperless_api_url", "http://paperless:8000", raising=False)
     monkeypatch.setattr(settings, "paperless_api_token", "tok", raising=False)
-    assert await leg_mod._resolve_paperless_id_by_checksum(None) is None
+    assert await leg_mod._resolve_paperless_id_by_file(None) is None
+
+
+def _fake_paperless_checksum_api(monkeypatch, checksum_to_id: dict[str, int]) -> list[str]:
+    """Route every httpx.AsyncClient through a fake Paperless ``/api/documents/``
+    that answers ``checksum__iexact`` ONLY for the checksums in ``checksum_to_id``
+    (empty result list otherwise). Returns the checksums that were queried."""
+    import httpx
+
+    from utils.config import settings
+
+    monkeypatch.setattr(settings, "paperless_api_url", "http://paperless:8000", raising=False)
+    monkeypatch.setattr(settings, "paperless_api_token", "tok", raising=False)
+    queried: list[str] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/documents/"
+        checksum = request.url.params.get("checksum__iexact", "")
+        queried.append(checksum)
+        pid = checksum_to_id.get(checksum.lower())
+        return httpx.Response(200, json={"results": [{"id": pid}] if pid else []})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(_handler), **kw)
+    )
+    return queried
+
+
+async def test_resolve_paperless_id_uses_md5_of_stored_file(monkeypatch, tmp_path):
+    """Paperless's ``checksum`` is the MD5 of the original file — renfield's
+    ``file_hash`` is SHA-256 and never matches it. The resolver hashes the stored
+    file and finds the id by its MD5."""
+    import hashlib
+
+    stored = tmp_path / "doc.pdf"
+    stored.write_bytes(_PDF)
+    md5 = hashlib.md5(_PDF, usedforsecurity=False).hexdigest()
+    queried = _fake_paperless_checksum_api(monkeypatch, {md5: 41})
+
+    assert await leg_mod._resolve_paperless_id_by_file(str(stored)) == 41
+    assert queried == [md5]
+
+
+async def test_resolve_paperless_id_missing_file_returns_none_without_query(monkeypatch, tmp_path):
+    """A missing stored file means there is nothing to hash: None, no request."""
+    queried = _fake_paperless_checksum_api(monkeypatch, {})
+    assert await leg_mod._resolve_paperless_id_by_file(str(tmp_path / "gone.pdf")) is None
+    assert queried == []
+
+
+async def test_settle_without_task_id_links_by_md5_not_sha256(monkeypatch, tmp_path):
+    """Regression (live 2026-12-21): a consume task settled ``success`` without
+    ``related_document``; the fallback looked Paperless up by the SHA-256
+    ``file_hash`` and never matched, leaving ``paperless_document_id`` NULL. A
+    Paperless that answers only for the MD5 of the stored file must link the doc."""
+    import hashlib
+
+    stored = tmp_path / "doc.pdf"
+    stored.write_bytes(_PDF)
+    md5 = hashlib.md5(_PDF, usedforsecurity=False).hexdigest()
+    _fake_paperless_checksum_api(monkeypatch, {md5: 77})
+
+    async def _no_emit(_db, _doc):
+        return None
+
+    monkeypatch.setattr(leg_mod, "_emit_paperless_changed", _no_emit)
+    doc = MagicMock(
+        id=3,
+        paperless_state="pending",
+        paperless_task_id="t9",
+        paperless_document_id=None,
+        file_hash=hashlib.sha256(_PDF).hexdigest(),
+        file_path=str(stored),
+    )
+
+    assert await leg_mod._settle_from_outcome(AsyncMock(), doc, {"status": "success"}) is True
+    assert doc.paperless_state == PAPERLESS_STATE_DONE
+    assert doc.paperless_document_id == 77
 
 
 async def test_success_without_task_id_links_via_checksum(monkeypatch):
     """The consume task settled `success` but returned NO document_id → the leg
-    resolves the real Paperless id by the file checksum and persists it (#1166)."""
+    resolves the real Paperless id from the stored file (MD5) and persists it (#1166)."""
     _patch_extractor(monkeypatch)
     resolver = AsyncMock(return_value=32)
-    monkeypatch.setattr(leg_mod, "_resolve_paperless_id_by_checksum", resolver)
+    monkeypatch.setattr(leg_mod, "_resolve_paperless_id_by_file", resolver)
     leg = make_paperless_leg(_mcp(await_inner={"status": "success"}))  # NO document_id
     doc, db = _doc(), AsyncMock()
-    doc.file_hash = "5d7af995"
     doc.paperless_document_id = None
 
     assert await leg(db, doc, _PDF, _meta()) is True
     assert doc.paperless_state == PAPERLESS_STATE_DONE
     assert doc.paperless_document_id == 32
-    resolver.assert_awaited_once_with("5d7af995")
+    resolver.assert_awaited_once_with("/uploads/x.pdf")
 
 
 async def test_success_with_task_id_skips_checksum(monkeypatch):
@@ -916,7 +995,7 @@ async def test_success_with_task_id_skips_checksum(monkeypatch):
     checksum lookup (nor risk patching a pre-existing doc)."""
     _patch_extractor(monkeypatch)
     resolver = AsyncMock(return_value=99)
-    monkeypatch.setattr(leg_mod, "_resolve_paperless_id_by_checksum", resolver)
+    monkeypatch.setattr(leg_mod, "_resolve_paperless_id_by_file", resolver)
     leg = make_paperless_leg(_mcp(await_inner={"status": "success", "document_id": 7}))
     doc, db = _doc(), AsyncMock()
     doc.paperless_document_id = None

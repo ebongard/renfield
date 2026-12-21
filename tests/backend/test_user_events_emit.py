@@ -47,10 +47,10 @@ def _patch_emit(monkeypatch):
 async def test_settle_done_emits_paperless(monkeypatch):
     calls = _patch_emit(monkeypatch)
 
-    async def _no_checksum(_h):
+    async def _no_checksum(_path):
         return None
 
-    monkeypatch.setattr(fip, "_resolve_paperless_id_by_checksum", _no_checksum)
+    monkeypatch.setattr(fip, "_resolve_paperless_id_by_file", _no_checksum)
     doc = FakeDoc()
 
     settled = await fip._settle_from_outcome(FakeDB(), doc, {"status": "success"})
