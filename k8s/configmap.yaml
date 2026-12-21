@@ -667,10 +667,12 @@ data:
   TELEPHONY_AGENT_BARGE_IN: "true"  # Anrufer darf Renfield ins Wort fallen (#1696)
   SCHEDULED_TASKS_ENABLED: "true"
   SCHICHT_A_EXTRACTION_ENABLED: "true"
-  # #1847/#1848: Mietvertrags- und Kontoauszug-Fakten bleiben AUS -- Messlauf
-  # 2026-12-21 (qwen3.6) no-go: Parteien mit Adresse/zusammengezogen, Mietvertrags-
-  # Arten auf einer Nebenkostenabrechnung, Haben-Spalte mit falschem Vorzeichen,
-  # englische Daten verworfen. Erst nach grünem Messlauf einschalten.
+  # #1847/#1848: Mietvertrags- und Kontoauszug-Fakten. Erster Messlauf 2026-12-21
+  # (qwen3.6) no-go; nach dem Prompt-/Grounding-Fix zweiter Messlauf grün (3 Wdh.):
+  # Parteien vollständig, 0 Mietvertragsarten auf Nebenkosten-/Stromrechnung,
+  # Soll/Haben-Spalte und Schrägstrich-Daten richtig, 0 Buchungen auf einer Rechnung.
+  SCHICHT_A_LEASE_FACTS_ENABLED: "true"
+  SCHICHT_A_BANK_TRANSACTIONS_ENABLED: "true"
   # #1162: functional health probe for the search MCP (degraded when too few
   # distinct general engines contribute / backbone in unresponsive_engines).
   SEARCH_FUNCTIONAL_PROBE_ENABLED: "true"
