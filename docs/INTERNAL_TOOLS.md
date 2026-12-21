@@ -444,5 +444,25 @@ agent-advertised.
 A **plugin's** `internal.*` tools skip step 1: the plugin registers them itself through the `register_tools` /
 `execute_tool` hooks (and gets the turn's identity from the hook kwargs). Step 2 is the same. Example: the role
 `rental` lists the tools of the rental plugin (`renfield-plugin-rental`, README "Chat tools") — its four reading tools
-and the six draft tools that exist only while the plugin's `RENTAL_AUTODRAFT_ENABLED` is on. A role may name a tool
-that is not registered on an instance; it is simply not offered there.
+(registered whenever the plugin is loaded) and the six draft tools, which exist **only while the plugin's
+`RENTAL_AUTODRAFT_ENABLED` is on**. A role may name a tool that is not registered on an instance; it is simply not
+offered there. Because the ConfigMap serves `agent_roles.yaml`, a plugin role reaches production only once
+`renfield-mcp-config` is patched — merging the core change alone changes nothing live.
+
+**`requires_tools`** (optional, per role): the tools without which the role is not offered to the router at all.
+`rental` requires its six draft tools — with the plugin absent or `RENTAL_AUTODRAFT_ENABLED` off, the role is dropped
+at startup and the router's role list is byte for byte that of a config without it (requests about a utility
+statement go where they went before, `general` keeps every tool). The check runs once in `api/lifecycle.py`
+(`_restrict_roles_to_registered_tools`) after `_load_plugin_module`, because the router is built before the plugins
+register their hooks; a failing registration drops every role that requires tools (fail-closed). It is opt-in, never
+inferred from `internal_tools`: `reminders` lists `internal.phone_call`, which core registers only while outbound
+calls are on, and must stay available without it.
+
+**Outstanding before `RENTAL_AUTODRAFT_ENABLED` goes on** (needs a live model endpoint, owner approval):
+- `bin/measure-router.py` before/after the `rental` role description (agent-loop rule). Its `--dry-run` calls nothing
+  and only prints the peer-rule blocks; its cases (`router-cases-peer.json`) are peer cases, so a rental case set
+  (utility statement, meter of a rented flat vs. smart-home meter, document search vs. draft) has to be written first.
+- `bin/measure-preselect.py` for `general`: it has `internal_tools: null`, so with the flag on EVERY user's
+  `general` turn carries the ten rental tool descriptions in the pre-selection prompt — a known cost (prompt length,
+  latency, mis-picks), unmeasured. `measure-preselect.py` has no offline mode (its `--url` defaults to the live model).
+- `max_steps: 20` for `rental` is a guess, not a measurement.

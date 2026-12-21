@@ -341,6 +341,11 @@ class TestParseRoles:
             assert booked in prompt, lang
             for tool in sorted(draft_tools | reading_tools):
                 assert tool in prompt, (lang, tool)
+            # find_documents answers page by page; the model must follow
+            # next_page until it is empty or it misses documents.
+            step3 = next(line for line in prompt.splitlines() if line.strip().startswith("3."))
+            assert "internal.rental_find_documents" in step3, lang
+            assert "next_page" in step3 and "page" in step3.replace("next_page", ""), lang
 
     @pytest.mark.unit
     def test_conversation_role_no_agent_loop(self):

@@ -7,6 +7,8 @@
 #   description:     Bilingual description (de/en) shown to the router LLM
 #   mcp_servers:     List of MCP server names to include (null = all servers)
 #   internal_tools:  List of internal tool names to include (null = all)
+#   requires_tools:  Optional. Tools that must be registered at runtime, else the
+#                    role is not offered to the router (plugin-conditional tools)
 #   federation:      May this role query PAIRED PEERS? (default false)
 #                    mcp_servers cannot name them — a peer server is
 #                    `peer_<id>`, created when the pairing is made.
@@ -120,16 +122,21 @@ roles:
     # The rental plugin (renfield-plugin-rental, PLUGIN_MODULES) registers these
     # tools through the register_tools hook — they are no core InternalToolService
     # tools. The four reading tools exist whenever the plugin is loaded; the six
-    # draft tools only while the plugin's RENTAL_AUTODRAFT_ENABLED is on (a name
-    # here that is not registered is simply not offered). Every draft tool reads
-    # and stages only: the owner's Sammelbestaetigung on the rental page is the
-    # one way a draft becomes binding. No utterances: they would switch on the
-    # semantic fast path for every turn. Only for an instance that LOADS the
-    # plugin (household); xidra does not and carries no such role.
-    # max_steps: a draft run reads several documents and stages one item per
-    # call (parallel calls allowed) — 20 is a starting value, to be measured.
+    # draft tools only while the plugin's RENTAL_AUTODRAFT_ENABLED is on.
+    # requires_tools: without the six draft tools (plugin absent, or the flag
+    # off) the role is NOT offered to the router at all — routing and the
+    # router prompt are then exactly those of a config without this role.
+    # Every draft tool reads and stages only: the owner's Sammelbestaetigung on
+    # the rental page is the one way a draft becomes binding. No utterances:
+    # they would switch on the semantic fast path for every turn. Only for an
+    # instance that LOADS the plugin (household); xidra does not.
+    # max_steps 20: UNMEASURED. A draft run opens the draft, pages
+    # find_documents, reads each document's facts and stages one item per call
+    # (parallel calls allowed); 20 is a guess, not a measurement. Measure it on
+    # a real billing period before RENTAL_AUTODRAFT_ENABLED goes on.
     mcp_servers: []
     internal_tools: [internal.rental_overview, internal.rental_statement_summary, internal.rental_proposals, internal.rental_issue_check, internal.rental_draft_open, internal.rental_find_documents, internal.rental_document_facts, internal.rental_stage_item, internal.rental_ask, internal.rental_draft_status, internal.knowledge_search, internal.render_table]
+    requires_tools: [internal.rental_draft_open, internal.rental_find_documents, internal.rental_document_facts, internal.rental_stage_item, internal.rental_ask, internal.rental_draft_status]
     max_steps: 20
     prompt_key: agent_prompt_rental
 

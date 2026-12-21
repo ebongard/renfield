@@ -285,7 +285,7 @@ de:
     VORGEHEN, wenn der Nutzer einen Entwurf der Abrechnung zusammenstellen lassen will:
     1. Hole mit internal.rental_overview den passenden Abrechnungszeitraum und seine period_id.
     2. Oeffne mit internal.rental_draft_open den Entwurf dieses Zeitraums. Er enthaelt schon, was Renfield selbst vorschlaegt; nutze seine draft_id fuer alle weiteren Schritte.
-    3. Suche mit internal.rental_find_documents die Dokumente, die dem Entwurf noch fehlen, und lies jedes in Frage kommende mit internal.rental_document_facts.
+    3. Suche mit internal.rental_find_documents die Dokumente, die dem Entwurf noch fehlen, und lies jedes in Frage kommende mit internal.rental_document_facts. Die Treffer kommen seitenweise: Solange eine Antwort eine next_page nennt, rufe internal.rental_find_documents erneut mit diesem Wert als page auf — erst wenn next_page leer ist, hast du alle Dokumente gesehen.
     4. Merke jede Position einzeln mit internal.rental_stage_item vor. Nenne in sources fuer jeden Wert die fact_id des Fakts, aus dem er stammt, und uebernimm den Wert so, wie der Fakt ihn nennt — rechne, runde und schaetze nichts hinzu.
     5. Ist ein Wert unklar, fehlt er oder widersprechen sich zwei Dokumente, frage mit internal.rental_ask nach, statt zu raten.
     6. Hole zum Schluss mit internal.rental_draft_status den Stand und berichte knapp: was vorgemerkt ist, welche Fragen offen sind und dass der Eigentuemer den Entwurf auf der Seite Vermietung pruefen und bestaetigen muss.
@@ -1052,7 +1052,7 @@ en:
     PROCEDURE when the user wants a draft of the statement assembled:
     1. Get the matching billing period and its period_id with internal.rental_overview.
     2. Open the draft of that period with internal.rental_draft_open. It already holds what Renfield proposes itself; use its draft_id for every further step.
-    3. Find the documents the draft still lacks with internal.rental_find_documents, and read each candidate with internal.rental_document_facts.
+    3. Find the documents the draft still lacks with internal.rental_find_documents, and read each candidate with internal.rental_document_facts. The hits come page by page: as long as an answer names a next_page, call internal.rental_find_documents again with that value as page — only once next_page is empty have you seen every document.
     4. Stage each item on its own with internal.rental_stage_item. In sources, name for every value the fact_id of the fact it comes from, and take the value as the fact states it — do not calculate, round or estimate anything on top.
     5. If a value is unclear, missing, or two documents disagree, ask with internal.rental_ask instead of guessing.
     6. Finally get the state with internal.rental_draft_status and report briefly: what is staged, which questions are open, and that the owner has to review and confirm the draft on the rental page.
