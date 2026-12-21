@@ -408,6 +408,7 @@ async def execute_split(
             file_to_paperless=to_paperless,
             source=source,
             grant_admins=grant_admins,
+            ingest_owner_id=parent.ingest_owner_id,  # #1850: who delivered the parent
         )
         if result.status is IngestStatus.INGESTED:
             child = await db.get(Document, result.document_id)

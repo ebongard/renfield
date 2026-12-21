@@ -279,10 +279,13 @@ only provisional. `services/document_addressee.py`, hook `post_document_ingest` 
   from the surname (two households can share it).
 - **Owner.** One person per matching recipient: the FIRST is the owner, further matched people get an explicit
   grant (`origin='addressee'`, synced: a person no longer named loses it, a share-derived grant of the same person
-  is never touched). No match (owner decision 2026-12-20): an EXPLICITLY configured ingest owner keeps it
-  (`FOLDER_INGEST_TARGET_USER`, a credential's `owner`, a mailbox's `owner` — `load_ingest_inboxes`); only the
-  provisional owner of an OWNERLESS credential/mailbox hands it to the admin account = the lowest-id active person
-  (never a device account) whose role holds `admin`. Every admin reaches it either way (branch 6).
+  is never touched). No match (owner decision 2026-12-20): the owner who DELIVERED it keeps it if configured
+  explicitly (`FOLDER_INGEST_TARGET_USER`, a credential's `owner`, a mailbox's `owner` — `load_ingest_inboxes`);
+  the provisional owner of an OWNERLESS credential/mailbox hands it to the admin account = the lowest-id active
+  person (never a device account) whose role holds `admin`. Every admin reaches it either way (branch 6). "Who
+  delivered it" is `documents.ingest_owner_id`, written by both bridges while the rule is on (a PDF-split child
+  inherits its parent's; FK SET NULL): a document that stops matching its addressee returns to that configured
+  deliverer, otherwise to the admin account. A row from before that column (NULL) reads its current holder.
 - **Ambiguous → the same fallback owner + review.** ONE recipient reaching two people — one line naming two
   (`recipient_names_several`), or a name/alias two people share (`alias_claimed_by_several`) — makes the whole
   document ambiguous: the configured owner keeps it (ownerless credential: the admin account) and ONE row in
@@ -329,17 +332,27 @@ only provisional. `services/document_addressee.py`, hook `post_document_ingest` 
   computes the same and writes nothing new; if the effective owner differs from it, somebody moved the document by
   hand — the owner stays, only the grants are kept in line. 🛑 A document the rule never placed
   (`addressee_owner_id` NULL — every pre-#1850 document) moves ONLY while it still sits in an ingest inbox
-  (`IngestInboxes.holds`: no KB, an ownerless KB, or a KB named like an ingest inbox — `FOLDER_INGEST_KB_NAME`,
-  credential `kb_name`, mailbox `kb` — of a configured owner or the admin account). Anything else was moved by hand
+  (`IngestInboxes.holds`: no KB, or a KB named like an ingest inbox — `FOLDER_INGEST_KB_NAME` (always `Eingang` by
+  default), a credential's `kb_name`, a mailbox's `kb` (default `Eingang`) — that is ownerless (the pre-#1850 inbox
+  of an ownerless credential, e.g. the household scanner's) or belongs to a configured owner or the admin
+  account). An ownerless KB with any other name is NOT an inbox. Anything else was moved by hand
   before the rule existed: `kept_manual`, untouched (no move, no grant, no review), counted separately by the dry
   run.
 - **A re-delivery after the move** (`ingest_document(dedupe_across_inboxes=True)`, both bridges with the rule on):
   the `(file_hash, kb)` check no longer sees the moved document, so a CREATE first looks for a completed
   auto-ingested document with the same `file_hash` in ANY KB (`auto_ingested_duplicate`) and answers DUPLICATE with
-  its id — no new row, no Paperless re-stamp. Flag off: the per-inbox dedup, unchanged.
+  its id — no new row, no Paperless re-stamp — 🛑 but ONLY when the DELIVERING owner already reaches that document:
+  they hold it, they hold an `origin='addressee'` grant on it, or they are the admin account (an ownerless
+  credential's provisional owner) and it carries the admin permission grant. Anyone else's copy (the same letter
+  mailed to two people, a copy hand-sorted into another person's KB) leaves the delivery a CREATE: no withheld
+  delivery, and no answer that tells a deliverer whether a file exists where they cannot see it. Flag off: the
+  per-inbox dedup, unchanged.
 - **Mailed documents are marked at creation:** `documents.source = 'email_ingest'` (`EMAIL_INGEST_SOURCE`), so
   `AUTO_INGEST_SQL` finds them before the ledger row (written after the enqueue) exists. Older mailed documents
-  are still found through `email_ingest_log`.
+  are still found through `email_ingest_log`. 🛑 This marker is written with the rule OFF too (the flag-off path is
+  equivalent, not byte-identical): every reader was checked — `AUTO_INGEST_SQL` already counted those documents
+  through the ledger, the Simba review flow and the processed-file rename compare `source` to `folder_ingest`
+  only. Email PDF-split children inherit `email_ingest` (a child takes its parent's source).
 - **A credential / mailbox WITHOUT an owner, auth on** (`ingest_common.resolve_ingest_owner`). Rule ON: the
   admin account is the PROVISIONAL owner (whom the rule gives an unmatched document of an ownerless credential), and the bridge writes
   the admin permission grant at creation (`ingest_document(grant_admins=True)`) so the provisional window is never

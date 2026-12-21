@@ -8,7 +8,8 @@ What must hold:
 - it chains after ``pc20261220_post_ingest_marker`` and is the single head;
 - upgrade adds ``atom_permission_grants`` (cascading with its atom), the NULL
   ``atom_explicit_grants.origin`` on existing rows, and
-  ``documents.addressee_owner_id`` (SET NULL when the user goes, as the model);
+  ``documents.addressee_owner_id`` and ``documents.ingest_owner_id`` (both SET
+  NULL when the user goes, as the model);
 - it also adds ``documents.addressee_hold``, ``users.addressee_aliases``
   (``[]`` for every existing user) and ``document_addressee_reviews`` (one row
   per document, cascading with it, SET NULL on the users);
@@ -133,11 +134,12 @@ async def _shape(conn, schema) -> tuple[bool, ...]:
         await _table("atom_permission_grants"), await _col("atom_explicit_grants", "origin"),
         await _col("documents", "addressee_owner_id"), await _col("documents", "addressee_hold"),
         await _col("users", "addressee_aliases"), await _table("document_addressee_reviews"),
+        await _col("documents", "ingest_owner_id"),
     )
 
 
-ALL = (True,) * 6
-NONE = (False,) * 6
+ALL = (True,) * 7
+NONE = (False,) * 7
 
 
 def test_builds_on_the_single_head():
@@ -167,12 +169,14 @@ async def test_upgrade_shape_and_delete_rules(schema_conn):
         "to_regclass('documents'), to_regclass('document_addressee_reviews'))"))).all())
     assert live == {
         "atom_permission_grants.atom_id": "c", "documents.addressee_owner_id": "n",
+        "documents.ingest_owner_id": "n",
         "document_addressee_reviews.document_id": "c", "document_addressee_reviews.resolved_user_id": "n",
         "document_addressee_reviews.resolved_by": "n",
     }
     model = {fk.parent.name: fk.ondelete for fk in AtomPermissionGrant.__table__.foreign_keys}
     assert model == {"atom_id": "CASCADE"}
     assert Document.__table__.c.addressee_owner_id.foreign_keys.pop().ondelete == "SET NULL"
+    assert Document.__table__.c.ingest_owner_id.foreign_keys.pop().ondelete == "SET NULL"
     reviews = {fk.parent.name: fk.ondelete for fk in DocumentAddresseeReview.__table__.foreign_keys}
     assert reviews == {"document_id": "CASCADE", "resolved_user_id": "SET NULL", "resolved_by": "SET NULL"}
     # Every existing user starts with no alias; one review per document.
@@ -190,11 +194,12 @@ async def test_upgrade_shape_and_delete_rules(schema_conn):
     await conn.execute(text("DELETE FROM document_addressee_reviews"))
 
     await conn.execute(text("INSERT INTO atom_permission_grants VALUES ('a-1', 'admin', now())"))
-    await conn.execute(text("UPDATE documents SET addressee_owner_id = :u"), {"u": uid})
+    await conn.execute(text("UPDATE documents SET addressee_owner_id = :u, ingest_owner_id = :u"), {"u": uid})
     await conn.commit()
     await conn.execute(text("DELETE FROM atom_explicit_grants"))
     await conn.execute(text("DELETE FROM users"))
-    assert (await conn.execute(text("SELECT addressee_owner_id FROM documents"))).scalar() is None
+    assert tuple((await conn.execute(text(
+        "SELECT addressee_owner_id, ingest_owner_id FROM documents"))).one()) == (None, None)
     await conn.execute(text("DELETE FROM atoms"))
     assert (await conn.execute(text("SELECT count(*) FROM atom_permission_grants"))).scalar() == 0
     await conn.rollback()

@@ -1382,15 +1382,37 @@ class TestLegacyHandMoves:
         assert (await da.apply_addressee_rule(db_session, provisional.id)).owner_id == p["erika"].id
         assert (await da.apply_addressee_rule(db_session, configured.id)).owner_id == p["max"].id
 
-    async def test_a_legacy_document_in_an_ownerless_kb_moves(self, db_session, people):
-        p = people
-        doc = await _admin_doc(db_session, p, "alt-niemand", ["Erika Musterfrau"])
-        shared = await get_or_create_owned_kb(db_session, "Eingang", None, description="x")
+    async def _in_ownerless_kb(self, db_session, people, label: str, kb_name: str) -> int:
+        doc = await _admin_doc(db_session, people, label, ["Erika Musterfrau"])
+        shared = await get_or_create_owned_kb(db_session, kb_name, None, description="x")
         await db_session.execute(text("UPDATE documents SET knowledge_base_id = :k WHERE id = :d"),
                                  {"k": shared.id, "d": doc.id})
         await db_session.commit()
-        outcome = await da.apply_addressee_rule(db_session, doc.id)
-        assert outcome.moved and outcome.owner_id == p["erika"].id
+        return doc.id
+
+    async def test_a_legacy_document_in_the_ownerless_inbox_moves(self, db_session, people):
+        """The household's pre-#1850 scanner inbox: ownerless, named
+        FOLDER_INGEST_KB_NAME (or a credential's kb_name)."""
+        doc_id = await self._in_ownerless_kb(db_session, people, "alt-niemand", "Eingang")
+        outcome = await da.apply_addressee_rule(db_session, doc_id)
+        assert outcome.moved and outcome.owner_id == people["erika"].id
+
+    async def test_a_legacy_document_in_a_credentials_ownerless_inbox_moves(self, db_session, people):
+        from services import ingest_credentials as ic
+
+        await ic.mint_credential(db_session, client_id="keller", label="K", route=ic.ROUTE_FOLDER)
+        await db_session.execute(text("UPDATE ingest_credentials SET kb_name = 'Keller-Scans'"))
+        await db_session.commit()
+        doc_id = await self._in_ownerless_kb(db_session, people, "alt-keller", "Keller-Scans")
+        outcome = await da.apply_addressee_rule(db_session, doc_id)
+        assert outcome.moved and outcome.owner_id == people["erika"].id
+
+    async def test_a_legacy_document_in_another_ownerless_kb_stays(self, db_session, people):
+        doc_id = await self._in_ownerless_kb(db_session, people, "alt-gemeinsam", "Gemeinsame Ablage")
+        before = await _owner_and_kb(db_session, doc_id)
+        outcome = await da.apply_addressee_rule(db_session, doc_id)
+        assert outcome.kept_manual and not outcome.moved
+        assert await _owner_and_kb(db_session, doc_id) == before
 
 
 class TestMoveDropsShareGrants:
@@ -1521,7 +1543,9 @@ class TestRedeliveryAfterTheMove:
         from services import folder_ingest as bridge
 
         await _ingested_doc(db_session, people["paula"].id, "eigen", [], source=None)
-        assert await bridge.auto_ingested_duplicate(db_session, "h-eigen") is None
+        assert await bridge.auto_ingested_duplicate(db_session, "h-eigen", people["paula"].id) is None
+        # Nobody to reach it for (auth off, ownerless): never a cross-inbox duplicate.
+        assert await bridge.auto_ingested_duplicate(db_session, "h-eigen", None) is None
 
     async def test_an_email_redelivery_is_the_moved_document(self, db_session, people, monkeypatch):
         import services.email_ingest as svc
@@ -1571,3 +1595,110 @@ class TestMailedDocumentIsMarked:
         await _fact(db_session, doc, "empfaenger", "Erika Musterfrau")
         outcome = await da.apply_addressee_rule(db_session, doc.id)
         assert outcome.status == da.MATCHED and outcome.owner_id == people["erika"].id
+
+
+class TestDeliveringOwnerIsTheFallback:
+    """The explicit-owner fallback reads who DELIVERED the document
+    (documents.ingest_owner_id), not who holds it now."""
+
+    async def _delivered(self, db_session, people, who: str, label: str) -> int:
+        p = people
+        doc = await _ingested_doc(db_session, p[who].id, label, ["Erika Musterfrau"])
+        await db_session.execute(text("UPDATE documents SET ingest_owner_id = :u WHERE id = :d"),
+                                 {"u": p[who].id, "d": doc.id})
+        await db_session.commit()
+        assert (await da.apply_addressee_rule(db_session, doc.id)).owner_id == p["erika"].id
+        await db_session.execute(text(
+            "UPDATE document_facts SET value = 'Hans Unbekannt' WHERE document_id = :d "
+            "AND value = 'Erika Musterfrau'"), {"d": doc.id})
+        await db_session.commit()
+        return doc.id
+
+    async def test_no_longer_matching_returns_to_the_configured_deliverer(self, db_session, people):
+        doc_id = await self._delivered(db_session, people, "scanner", "zurueck")
+        outcome = await da.apply_addressee_rule(db_session, doc_id)
+        assert outcome.status == da.NO_MATCH and outcome.moved
+        assert outcome.owner_id == people["scanner"].id
+        assert (await _owner_and_kb(db_session, doc_id))[:2] == (people["scanner"].id, people["scanner"].id)
+
+    async def test_an_ownerless_delivery_returns_to_the_admin_account(self, db_session, people):
+        doc_id = await self._delivered(db_session, people, "admin", "zurueck-admin")
+        outcome = await da.apply_addressee_rule(db_session, doc_id)
+        assert outcome.owner_id == people["admin"].id
+
+    async def test_a_deliverer_no_longer_configured_hands_it_to_the_admin_account(
+        self, db_session, people, monkeypatch,
+    ):
+        doc_id = await self._delivered(db_session, people, "scanner", "zurueck-alt")
+        monkeypatch.setattr(settings, "folder_ingest_target_user", "")
+        outcome = await da.apply_addressee_rule(db_session, doc_id)
+        assert outcome.owner_id == people["admin"].id
+
+
+class TestRedeliveryReachesItsOwnOwner:
+    """Cross-inbox dedup answers DUPLICATE only when the delivering owner
+    already reaches the found document; otherwise the delivery is its own."""
+
+    async def _mail(self, db_session, monkeypatch, box: str, payload: bytes, n: int):
+        import services.email_ingest as svc
+        from services import folder_ingest as bridge
+
+        monkeypatch.setattr(bridge, "DocumentTaskQueue", _Queue)
+        monkeypatch.setattr(bridge, "get_redis", lambda: None)
+        monkeypatch.setattr(bridge.settings, "upload_dir", "/tmp/addressee-uploads")
+        monkeypatch.setattr(settings, "ingest_addressee_ownership_enabled", True)
+        monkeypatch.setattr(svc.settings, "email_ingest_mailboxes_json", json.dumps([
+            {"id": "box-a", "owner": "paula", "tier": 0, "kb": "Post"},
+            {"id": "box-b", "owner": "max", "tier": 0, "kb": "Post"},
+            {"id": "box-e", "owner": "erika", "tier": 0, "kb": "Post"},
+        ]))
+        return await svc.ingest_email_document(
+            payload, db=db_session, mailbox_id=box, message_id=f"<{box}-{n}@example.invalid>",
+            filename="rechnung.pdf",
+        )
+
+    async def _complete(self, db_session, doc_id: int, recipients: list[str]) -> None:
+        doc = await db_session.get(Document, doc_id)
+        doc.status = "completed"
+        await db_session.commit()
+        for value in recipients:
+            await _fact(db_session, doc, "empfaenger", value)
+        await da.apply_addressee_rule(db_session, doc_id)
+
+    async def test_two_owners_each_get_their_copy(self, db_session, people, monkeypatch):
+        first = await self._mail(db_session, monkeypatch, "box-a", b"%PDF-1.4 beide", 1)
+        await self._complete(db_session, first.document_id, ["Hans Unbekannt"])
+
+        second = await self._mail(db_session, monkeypatch, "box-b", b"%PDF-1.4 beide", 2)
+
+        assert second.status.value == "ingested" and second.document_id != first.document_id
+        assert (await _owner_and_kb(db_session, second.document_id))[0] == people["max"].id
+        again = await self._mail(db_session, monkeypatch, "box-a", b"%PDF-1.4 beide", 3)
+        assert again.status.value == "duplicate" and again.document_id == first.document_id
+
+    async def test_a_hand_sorted_copy_keeps_its_owner_and_does_not_swallow_another(
+        self, db_session, people, monkeypatch,
+    ):
+        first = await self._mail(db_session, monkeypatch, "box-a", b"%PDF-1.4 privat", 1)
+        await self._complete(db_session, first.document_id, ["Hans Unbekannt"])
+        private = await get_or_create_owned_kb(db_session, "Privat", people["paula"].id, description="x")
+        await RAGService(db_session).move_documents([first.document_id], private.id)
+
+        own = await self._mail(db_session, monkeypatch, "box-a", b"%PDF-1.4 privat", 2)
+        assert own.status.value == "duplicate" and own.document_id == first.document_id
+
+        other = await self._mail(db_session, monkeypatch, "box-b", b"%PDF-1.4 privat", 3)
+        assert other.status.value == "ingested" and other.document_id != first.document_id
+
+    async def test_a_co_addressee_already_reaches_it(self, db_session, people, monkeypatch):
+        first = await self._mail(db_session, monkeypatch, "box-a", b"%PDF-1.4 mit", 1)
+        await self._complete(db_session, first.document_id, ["Erika Musterfrau", "Max Mustermann"])
+        assert (await _owner_and_kb(db_session, first.document_id))[0] == people["erika"].id
+
+        for n, box in enumerate(("box-b", "box-e"), start=2):
+            result = await self._mail(db_session, monkeypatch, box, b"%PDF-1.4 mit", n)
+            assert result.status.value == "duplicate" and result.document_id == first.document_id, box
+
+    async def test_the_delivering_owner_is_recorded(self, db_session, people, monkeypatch):
+        result = await self._mail(db_session, monkeypatch, "box-b", b"%PDF-1.4 wer", 1)
+        assert (await db_session.get(Document, result.document_id)).ingest_owner_id == people["max"].id

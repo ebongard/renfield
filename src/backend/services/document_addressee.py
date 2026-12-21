@@ -250,13 +250,16 @@ class IngestInboxes:
     explicit_owner_ids: set[int] = field(default_factory=set)
 
     def holds(self, row: Any, admin_id: int | None) -> bool:
-        """Whether the document still sits where ingest filed it: no KB, an
-        ownerless KB, or an inbox (by name) of a configured owner or of the
-        admin account (the provisional owner of an ownerless credential)."""
-        if row.knowledge_base_id is None or row.kb_owner_id is None:
+        """Whether the document still sits where ingest filed it: no KB, or a KB
+        named like an ingest inbox that is ownerless (the pre-#1850 inbox of an
+        ownerless credential) or belongs to a configured owner or the admin
+        account (the provisional owner of an ownerless credential)."""
+        if row.knowledge_base_id is None:
             return True
+        if row.kb_name not in self.names:
+            return False
         owners = self.explicit_owner_ids | ({admin_id} if admin_id is not None else set())
-        return row.kb_name in self.names and row.kb_owner_id in owners
+        return row.kb_owner_id is None or row.kb_owner_id in owners
 
 
 async def load_ingest_inboxes(db: AsyncSession) -> IngestInboxes:
@@ -300,7 +303,7 @@ class AddresseeOutcome:
 
 _DOC_SQL = (
     "SELECT d.id, d.atom_id, d.status, d.knowledge_base_id, d.circle_tier, d.file_hash, "
-    "       d.addressee_owner_id, d.addressee_hold, kb.name AS kb_name, kb.description AS kb_description, "
+    "       d.addressee_owner_id, d.addressee_hold, d.ingest_owner_id, kb.name AS kb_name, kb.description AS kb_description, "
     "       kb.owner_id AS kb_owner_id, a.owner_user_id AS atom_owner_id, "
     f"      {AUTO_INGEST_SQL} AS auto_ingest "
     "FROM documents d "
@@ -364,8 +367,10 @@ async def apply_addressee_rule(
         )
     # No (unambiguous) addressee: an explicitly configured ingest owner keeps
     # it; only the provisional owner of an ownerless credential hands it to the
-    # admin account (owner decision 2026-12-20).
-    fallback = current if current in inboxes.explicit_owner_ids else admin_id
+    # admin account (owner decision 2026-12-20). "Who delivered it" is the
+    # recorded ingest owner; a row from before that record reads its holder.
+    deliverer = row.ingest_owner_id if row.ingest_owner_id is not None else current
+    fallback = deliverer if deliverer in inboxes.explicit_owner_ids else admin_id
     desired = match.user_ids[0] if match.status == MATCHED else fallback
     if desired is None:
         return AddresseeOutcome(document_id, SKIPPED, reason="no_admin")

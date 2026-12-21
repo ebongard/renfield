@@ -744,6 +744,15 @@ class Document(Base):
     # uniqueness. The addressee gets an explicit grant instead and a re-run does
     # not retry the move. NULL = nothing held. Migration pc20261220b.
     addressee_hold = Column(String(32), nullable=True)
+    # Who DELIVERED the document (#1850): the provisional owner an auto-ingest
+    # bridge filed it under (an explicit credential/mailbox owner, or the admin
+    # account for an ownerless one); a PDF-split child inherits its parent's.
+    # The addressee rule's fallback when no addressee matches. Written only while
+    # the rule is on; NULL = delivered before (the rule then reads the holder).
+    # SET NULL: provenance never blocks deleting a user. Migration pc20261220b.
+    ingest_owner_id = Column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     # The document's OWN date (invoice/letter date), derived at Schicht-A
     # extraction by services/document_date.derive_document_date (explicit
     # document-date fact → event/period fact → the generated title's date; never an

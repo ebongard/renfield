@@ -221,6 +221,7 @@ async def ingest_email_document(
         # run the addressee rule by then.
         source=EMAIL_INGEST_SOURCE,
         dedupe_across_inboxes=settings.ingest_addressee_ownership_enabled,
+        ingest_owner_id=owner_user_id if settings.ingest_addressee_ownership_enabled else None,
     )
 
     # Record provenance + idempotency keyed by the CONTENT hash (matches

@@ -68,6 +68,7 @@ def _parent(**over):
         chunk_count=0,
         split_from_document_id=None,
         split_heartbeat_at=None,
+        ingest_owner_id=None,
         paperless_document_id=None,
     )
     defaults.update(over)
@@ -202,6 +203,25 @@ async def test_children_get_the_admin_grant_at_creation_like_their_parent(monkey
 
     calls["admin_grant"].assert_awaited_once_with(db, parent.id)
     assert [kw["grant_admins"] for _, _, kw in calls["ingest"]] == [admin_grant, admin_grant]
+
+
+async def test_children_inherit_who_delivered_the_parent(monkeypatch):
+    """#1850: the addressee rule falls back to the DELIVERING owner; a child was
+    delivered by whoever delivered its parent."""
+    db = _db()
+    parent = _parent(ingest_owner_id=42)
+    db.get = AsyncMock(return_value=SimpleNamespace(id=101, split_from_document_id=None))
+    calls = _wire_split(
+        monkeypatch,
+        ingest_results=[
+            IngestResult(IngestStatus.INGESTED, document_id=101),
+            IngestResult(IngestStatus.INGESTED, document_id=102),
+        ],
+    )
+
+    await execute_split(db, parent, [_piece(1, 2), _piece(3, 5)])
+
+    assert [kw["ingest_owner_id"] for _, _, kw in calls["ingest"]] == [42, 42]
 
 
 async def test_the_parents_facts_are_purged_through_the_service(monkeypatch):

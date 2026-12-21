@@ -11,6 +11,8 @@ Additive changes, no backfill (the backfill is the separate, approved
   revoke keep;
 * ``documents.addressee_owner_id`` -- the owner the addressee rule last gave the
   document; a later difference means it was moved by hand;
+* ``documents.ingest_owner_id`` -- who delivered the document (the provisional
+  owner), the addressee rule's fallback owner; SET NULL when the user goes;
 * ``documents.addressee_hold`` -- why the rule holds a document where it is
   (``'target_duplicate'``), so a re-run does not retry the move;
 * ``users.addressee_aliases`` -- further names an admin maintains per person
@@ -37,6 +39,7 @@ depends_on = None
 TABLE = "atom_permission_grants"
 REVIEWS = "document_addressee_reviews"
 FK_NAME = "fk_documents_addressee_owner_id_users"
+INGEST_FK_NAME = "fk_documents_ingest_owner_id_users"
 
 
 def _columns(table: str) -> set[str]:
@@ -64,6 +67,11 @@ def upgrade() -> None:
         op.add_column("documents", sa.Column("addressee_owner_id", sa.Integer(), nullable=True))
         op.create_foreign_key(
             FK_NAME, "documents", "users", ["addressee_owner_id"], ["id"], ondelete="SET NULL",
+        )
+    if "ingest_owner_id" not in _columns("documents"):
+        op.add_column("documents", sa.Column("ingest_owner_id", sa.Integer(), nullable=True))
+        op.create_foreign_key(
+            INGEST_FK_NAME, "documents", "users", ["ingest_owner_id"], ["id"], ondelete="SET NULL",
         )
     if "addressee_hold" not in _columns("documents"):
         op.add_column("documents", sa.Column("addressee_hold", sa.String(32), nullable=True))
@@ -102,13 +110,14 @@ def downgrade() -> None:
         op.drop_column("users", "addressee_aliases")
     if "addressee_hold" in _columns("documents"):
         op.drop_column("documents", "addressee_hold")
-    if "addressee_owner_id" in _columns("documents"):
-        # Drop whatever FK sits on the column (a fresh install names it by the
-        # default convention, an upgraded one by FK_NAME).
-        for fk in sa.inspect(op.get_bind()).get_foreign_keys("documents"):
-            if fk.get("constrained_columns") == ["addressee_owner_id"] and fk.get("name"):
-                op.drop_constraint(fk["name"], "documents", type_="foreignkey")
-        op.drop_column("documents", "addressee_owner_id")
+    for column in ("ingest_owner_id", "addressee_owner_id"):
+        if column in _columns("documents"):
+            # Drop whatever FK sits on the column (a fresh install names it by
+            # the default convention, an upgraded one by FK_NAME / INGEST_FK_NAME).
+            for fk in sa.inspect(op.get_bind()).get_foreign_keys("documents"):
+                if fk.get("constrained_columns") == [column] and fk.get("name"):
+                    op.drop_constraint(fk["name"], "documents", type_="foreignkey")
+            op.drop_column("documents", column)
     if "origin" in _columns("atom_explicit_grants"):
         op.drop_column("atom_explicit_grants", "origin")
     if TABLE in _tables():

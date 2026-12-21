@@ -190,7 +190,8 @@ the role descriptions in `config/agent_roles.yaml`.
   hand uploads, fax and meeting transcripts are not touched. A document moved by hand after the
   rule ran keeps its owner on a re-run (`documents.addressee_owner_id`); an older document moved out
   of the inbox by hand before the rule existed is not touched at all. A re-push of the same file
-  after the move answers `duplicate` with the moved document's id (no new row). Existing documents:
+  after the move answers `duplicate` with the moved document's id (no new row) when the
+  delivering owner already reaches it; otherwise it is a new document of its own. Existing documents:
   `bin/backfill_document_addressee_ownership.py --dry-run` (counts only), then `--commit` after
   approval. Design: `docs/CIRCLES.md` → *Addressee ownership*.
 - **A lost enqueue heals on the re-push (#1836).** The bridge commits the row, then

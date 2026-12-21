@@ -661,7 +661,8 @@ ausdrücklich eingetragener Eigentümer des Zugangs oder Postfachs behält es; n
 gehört es dem Admin-Konto. Ein mehrdeutiger Adressat (eine Zeile nennt zwei Personen, ein Name passt auf zwei) bleibt
 ebenso dort und erscheint auf **/brain/review** („Adressat unklar“): ein Klick auf die Person ordnet um. Jeder Admin
 erreicht diese Dokumente immer. Ein altes Dokument, das jemand schon von Hand aus dem Eingang verschoben hat, bleibt,
-wo es ist; dieselbe Datei ein zweites Mal eingeliefert ist ein Duplikat des schon umgezogenen Dokuments. Wissensgraph und Kontaktdaten entstehen erst nach der Regel, beim richtigen
+wo es ist; dieselbe Datei ein zweites Mal eingeliefert ist ein Duplikat des schon umgezogenen Dokuments — nur
+wenn der Einliefernde es schon erreicht; landet derselbe Brief in zwei Postfächern, bekommt jeder sein eigenes. Wissensgraph und Kontaktdaten entstehen erst nach der Regel, beim richtigen
 Eigentümer. Code-Vorgabe aus, in allen Instanzen an. Langform: `docs/CIRCLES.md` → *Addressee ownership*.
 
 ### PDF-Split (Multi-Dokument-PDFs automatisch trennen, `PDF_SPLIT_ENABLED`, opt-in/dark)

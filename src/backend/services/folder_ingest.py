@@ -165,16 +165,37 @@ async def classify_existing(
     return _Decision.RETRY, doc
 
 
-async def auto_ingested_duplicate(db: AsyncSession, file_hash: str) -> int | None:
-    """The completed auto-ingested document (any inbox, any owner) that already
-    holds these bytes, or None (#1850). Wherever the addressee rule put it."""
+async def auto_ingested_duplicate(
+    db: AsyncSession, file_hash: str, owner_user_id: int | None
+) -> int | None:
+    """The completed auto-ingested document with these bytes that the
+    DELIVERING owner already reaches, or None (#1850) -- wherever the addressee
+    rule put it. "Reaches": the owner holds it, holds a co-addressee grant on it
+    (``origin='addressee'``), or is the admin account (an ownerless credential's
+    provisional owner) and it carries the admin permission grant.
+
+    A copy someone else holds is NOT a duplicate of this delivery: the same
+    letter mailed to two people is two documents, and the answer must not tell a
+    deliverer whether a file exists where they cannot see it."""
+    if owner_user_id is None:
+        return None
+    from services.document_addressee import admin_account_id
     from services.obligation_bundles import AUTO_INGEST_PARAMS, AUTO_INGEST_SQL
 
+    is_admin_account = owner_user_id == await admin_account_id(db)
     return (await db.execute(text(
-        f"SELECT d.id FROM documents d WHERE d.file_hash = :h AND d.status IN (:done, :archived) "
-        f"AND {AUTO_INGEST_SQL} ORDER BY d.id LIMIT 1"
+        "SELECT d.id FROM documents d JOIN atoms a ON a.atom_id = d.atom_id "
+        "WHERE d.file_hash = :h AND d.status IN (:done, :archived) "
+        f"AND {AUTO_INGEST_SQL} AND ("
+        " a.owner_user_id = :o"
+        " OR EXISTS (SELECT 1 FROM atom_explicit_grants g WHERE g.atom_id = d.atom_id"
+        "            AND g.granted_to_user_id = :o AND g.origin = :addressee)"
+        " OR (:admin_account AND EXISTS (SELECT 1 FROM atom_permission_grants pg"
+        "            WHERE pg.atom_id = d.atom_id AND pg.permission = :admin_perm))"
+        ") ORDER BY d.id LIMIT 1"
     ), {"h": file_hash, "done": DOC_STATUS_COMPLETED, "archived": DOC_STATUS_SPLIT_ARCHIVED,
-        **AUTO_INGEST_PARAMS})).scalar()
+        "o": owner_user_id, "addressee": "addressee", "admin_account": is_admin_account,
+        "admin_perm": "admin", **AUTO_INGEST_PARAMS})).scalar()
 
 
 # A Paperless leg is an injected coroutine used by the document-worker's
@@ -221,6 +242,7 @@ async def ingest_document(
     source: str | None = None,
     grant_admins: bool = False,
     dedupe_across_inboxes: bool = False,
+    ingest_owner_id: int | None = None,
 ) -> IngestResult:
     """Run the folder-ingest pipeline for one pushed file and return the
     4-state result (D9). See the module docstring for the contract.
@@ -253,7 +275,14 @@ async def ingest_document(
     the ``(file_hash, kb)`` check no longer sees it. A re-delivery of the same
     bytes is then answered with the auto-ingested document that already holds
     them (:func:`auto_ingested_duplicate`) as DUPLICATE -- no new row, and no
-    Paperless re-stamp (it was filed, or is being filed, under that row).
+    Paperless re-stamp (it was filed, or is being filed, under that row) --
+    but only a document the delivering owner already reaches; anyone else's
+    copy leaves this delivery a CREATE.
+
+    ``ingest_owner_id`` (#1850): who delivered the document, stored on a created
+    row (``documents.ingest_owner_id``) -- the addressee rule's fallback owner.
+    The bridges pass it while the rule is on; a PDF-split child inherits its
+    parent's.
     """
     # 1. Reject bad extension / empty / oversize up front (before touching
     # disk/DB).
@@ -289,7 +318,7 @@ async def ingest_document(
     decision, existing = await classify_existing(db, file_hash, kb_id)
 
     if decision is _Decision.CREATE and dedupe_across_inboxes:
-        moved = await auto_ingested_duplicate(db, file_hash)
+        moved = await auto_ingested_duplicate(db, file_hash, owner_user_id)
         if moved is not None:
             return IngestResult(
                 IngestStatus.DUPLICATE, document_id=moved, detail="already_ingested"
@@ -391,6 +420,12 @@ async def ingest_document(
             _cleanup(file_path)
             logger.error(f"folder-ingest: create failed for {logged_content(meta.filename)}: {error_text_without_content(exc)}")
             return IngestResult(IngestStatus.FAILED, detail="create_error")
+
+    # Who delivered it (#1850), recorded BEFORE the enqueue: the worker runs the
+    # addressee rule, which falls back to this owner.
+    if ingest_owner_id is not None and doc.ingest_owner_id is None:
+        doc.ingest_owner_id = ingest_owner_id
+        await db.commit()
 
     # 4. Mark for async Paperless filing (Design Z), BEFORE enqueue. We do NOT run
     # the leg on the request path — that inline external round-trip is exactly what
