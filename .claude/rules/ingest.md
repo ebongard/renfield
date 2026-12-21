@@ -26,8 +26,8 @@ addressee rule `docs/CIRCLES.md` → *Addressee ownership*.
   awaits the Paperless round-trip on a pooled DB connection** — a backlog exhausts the pool.
 - **The leg is idempotent:** the consume `task_id` is persisted BEFORE the await; a retry RE-POLLS it and never
   re-uploads. Only success / duplicate / failure are terminal; never clear a live `pending` task_id.
-- Two timeouts, not interchangeable: initial hook `paperless_consume_timeout_s` (300 s), sequential refile
-  `paperless_refile_poll_timeout_s` (30 s, no head-of-line blocking).
+- Two timeouts: initial hook `paperless_consume_timeout_s` (300 s), refile `paperless_refile_poll_timeout_s` (30 s).
+- 🛑 Paperless `checksum` = MD5 of the stored file (`_resolve_paperless_id_by_file`), never the SHA-256 `file_hash`.
 
 ## One inbox per person
 - Ingest resolves its KB by (name, owner) via `ingest_common.get_or_create_owned_kb`, created for exactly the

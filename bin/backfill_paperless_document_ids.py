@@ -7,14 +7,16 @@ The Paperless consume task frequently settles ``success`` with NO
 filing leg recorded ``paperless_state='done'`` but left ``paperless_document_id``
 NULL (observed across the whole xidra corpus: 398 done docs, 0 linked). Without
 the id there is no KB↔Paperless deep-link and no way to verify a doc is really in
-Paperless. renfield's ``documents.file_hash`` equals Paperless's ``checksum``, so
-we can resolve the real id with one read-only ``?checksum__iexact=`` query per doc.
+Paperless. Paperless's ``checksum`` is the MD5 of the original file (renfield's
+``documents.file_hash`` is SHA-256 and never matches it), so we hash the stored file
+(``documents.file_path``) and resolve the real id with one read-only
+``?checksum__iexact=`` query per doc.
 
 This is the batch companion to the live fix in
 ``services.folder_ingest_paperless`` (#1166) — it links the docs that were filed
 BEFORE the fix. Idempotent: rows that already have a ``paperless_document_id`` are
-skipped, and a doc with no checksum match in Paperless is left NULL (genuinely not
-filed → surfaces honestly). Per-document commit, so a crash keeps earlier links.
+skipped, and a doc with no checksum match in Paperless (or whose stored file is
+missing) is left NULL (genuinely not filed → surfaces honestly). Per-document commit, so a crash keeps earlier links.
 
 ALWAYS --dry-run first (prints what WOULD link, no writes).
 
@@ -69,7 +71,7 @@ from sqlalchemy import select  # noqa: E402
 
 from models.database import Document  # noqa: E402
 from services.database import AsyncSessionLocal  # noqa: E402
-from services.folder_ingest_paperless import _resolve_paperless_id_by_checksum  # noqa: E402
+from services.folder_ingest_paperless import _resolve_paperless_id_by_file  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
 logger = logging.getLogger("backfill_paperless_document_ids")
@@ -81,7 +83,7 @@ async def run(commit: bool, limit: int | None) -> None:
             select(Document)
             .where(
                 Document.paperless_document_id.is_(None),
-                Document.file_hash.isnot(None),
+                Document.file_path.isnot(None),
                 Document.paperless_state == "done",
             )
             .order_by(Document.id)
@@ -93,7 +95,7 @@ async def run(commit: bool, limit: int | None) -> None:
 
         linked = missing = 0
         for doc in docs:
-            pid = await _resolve_paperless_id_by_checksum(doc.file_hash)
+            pid = await _resolve_paperless_id_by_file(doc.file_path)
             if pid is None:
                 missing += 1
                 logger.info(f"  doc {doc.id}: NO checksum match in Paperless (genuinely not filed?)")
