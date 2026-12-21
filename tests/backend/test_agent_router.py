@@ -344,8 +344,10 @@ class TestParseRoles:
             # The tools answer page by page (AGENT_RESPONSE_TRUNCATION); the
             # model must follow next_page until it is empty or it misses
             # documents, facts, items or open questions.
-            def step(n: str) -> str:
-                return next(line for line in prompt.splitlines() if line.strip().startswith(n))
+            lines = prompt.splitlines()
+
+            def step(n: str, lines: list[str] = lines) -> str:
+                return next(line for line in lines if line.strip().startswith(n))
 
             for n, tools in (
                 # draft_open returns the first page; the rest via draft_status.
