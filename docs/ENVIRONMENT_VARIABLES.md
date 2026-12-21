@@ -2215,6 +2215,22 @@ RAG_TEXT_LAYER_MAX_CHARS=1000000          # Deckel gegen OOM bei pathologischen 
 SCHICHT_A_EXTRACTION_ENABLED=false
 SCHICHT_A_EXTRACTION_MODEL=        # leer => OLLAMA_CHAT_MODEL, sonst OLLAMA_MODEL
 SCHICHT_A_EXTRACTION_NUM_PREDICT=0 # Ausgabe-Token-Deckel; 0 = keiner
+SCHICHT_A_LEASE_FACTS_ENABLED=false  # Mietvertrags-Block im Extraktions-Prompt + neun feste Faktenarten
+                                   # (mietvertrag_partei, mietobjekt, wohnflaeche, mietbeginn, mietende,
+                                   # personenzahl, vorauszahlung, umlage_betriebskosten,
+                                   # heizkosten_verbrauchsanteil; services/lease_facts.py). Aus = Prompt und
+                                   # gespeicherte Fakten byteweise wie vorher. Kostet Prompt-Zeichen bei JEDEM
+                                   # Dokument: vor dem Einschalten bin/measure-lease-facts.py laufen lassen.
+                                   # Alte Dokumente tragen die Arten erst nach einer Neu-Extraktion.
+SCHICHT_A_BANK_TRANSACTIONS_ENABLED=false  # Kontoauszug-Block: je Buchung ein Fakt `buchung` (Betrag mit
+                                   # Vorzeichen, Buchungs-/Valutadatum, Gegenseite, Verwendungszweck) in einer
+                                   # auswertbaren Normalform (services/bank_facts.py); nur PDF-Auszüge. Aus = Prompt
+                                   # und Zuordnung byteidentisch. Vor dem Einschalten bin/measure-bank-facts.py
+                                   # laufen lassen.
+RENTAL_AUTODRAFT_ENABLED=false  # Vermietungs-Plugin (nicht Kern): Sammelentwurf je Abrechnungszeitraum
+                                   # (Routen /periods/{id}/drafts, Seite „Entwurf aus Dokumenten“, Assistenten-
+                                   # Werkzeuge rental_* und die Rolle rental via requires_tools). Aus = Routen 404,
+                                   # Werkzeuge nicht registriert, Rolle nicht angeboten. Liest das Plugin selbst.
 
 # Selbstheilung: Dokumente, deren letzter Lauf den Großteil des Inhalts verlor, erneut
 # einreihen, damit der VLM-Abdeckungs-Trigger sie rettet (eingebaute geplante Aufgabe)

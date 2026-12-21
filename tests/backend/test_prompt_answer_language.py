@@ -20,7 +20,7 @@ from services.prompt_manager import (
 AGENT_VARIANTS = (
     "agent_prompt", "agent_prompt_smart_home", "agent_prompt_research",
     "agent_prompt_documents", "agent_prompt_media", "agent_prompt_workflow",
-    "agent_prompt_routine",
+    "agent_prompt_routine", "agent_prompt_rental",
 )
 # Every prompt that tells the model which language to answer in.
 ANSWER_LANGUAGE_KEYS = (

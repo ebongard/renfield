@@ -291,6 +291,83 @@ class TestParseRoles:
         assert router.role_for_intent("internal.create_reminder") == "reminders"
 
     @pytest.mark.unit
+    def test_real_config_rental_role_holds_the_rental_tools_and_its_prompt(self):
+        """The `rental` role (rental plugin, design § 4.1): the plugin's four
+        reading and six draft tools plus knowledge search and tables, no MCP
+        server, no utterances (no semantic fast path), its own prompt in both
+        catalogues. The draft tools sit in no other listed role — general
+        (null = all) stays the fallback."""
+        from pathlib import Path
+
+        import yaml
+
+        config_file = next(
+            (p / "config" / "agent_roles.yaml"
+             for p in Path(__file__).resolve().parents
+             if (p / "config" / "agent_roles.yaml").exists()),
+            None,
+        )
+        if config_file is None:
+            pytest.skip("config/agent_roles.yaml not present in this environment")
+        raw = load_roles_config(str(config_file))
+        roles = _parse_roles(raw)
+        rental = roles["rental"]
+        draft_tools = {
+            "internal.rental_draft_open", "internal.rental_find_documents",
+            "internal.rental_document_facts", "internal.rental_stage_item",
+            "internal.rental_ask", "internal.rental_draft_status",
+        }
+        reading_tools = {
+            "internal.rental_overview", "internal.rental_statement_summary",
+            "internal.rental_proposals", "internal.rental_issue_check",
+        }
+        assert set(rental.internal_tools) == draft_tools | reading_tools | {
+            "internal.knowledge_search", "internal.render_table",
+        }
+        assert rental.mcp_servers == [] and rental.federation is False
+        assert rental.has_agent_loop is True and rental.max_steps > roles["general"].max_steps
+        assert rental.prompt_key == "agent_prompt_rental"
+        assert "utterances" not in raw["roles"]["rental"]
+        assert roles["general"].internal_tools is None
+        holders = {n for n, r in roles.items()
+                   if r.internal_tools and draft_tools & set(r.internal_tools)}
+        assert holders == {"rental"}
+        catalogue = yaml.safe_load(
+            (config_file.parent.parent / "src" / "backend" / "prompts" / "agent.yaml")
+            .read_text(encoding="utf-8")
+        )
+        for lang, booked in (("de", "NICHT gebucht"), ("en", "NOT booked")):
+            prompt = catalogue[lang]["agent_prompt_rental"]
+            assert booked in prompt, lang
+            for tool in sorted(draft_tools | reading_tools):
+                assert tool in prompt, (lang, tool)
+            # The tools answer page by page (AGENT_RESPONSE_TRUNCATION); the
+            # model must follow next_page until it is empty or it misses
+            # documents, facts, items or open questions.
+            lines = prompt.splitlines()
+
+            def step(n: str, lines: list[str] = lines) -> str:
+                return next(line for line in lines if line.strip().startswith(n))
+
+            for n, tools in (
+                # draft_open returns the first page; the rest via draft_status.
+                ("2.", ("internal.rental_draft_open", "internal.rental_draft_status")),
+                ("3.", ("internal.rental_find_documents", "internal.rental_document_facts")),
+                ("6.", ("internal.rental_draft_status",)),
+            ):
+                text = step(n)
+                for tool in tools:
+                    assert tool in text, (lang, n, tool)
+                assert "next_page" in text and "page" in text.replace("next_page", ""), (lang, n)
+            # Open questions are reported only after the last status page.
+            step6 = step("6.")
+            assert step6.index("next_page") < step6.rindex(
+                "offen" if lang == "de" else "open"
+            ), lang
+            for total in ("questions_open_total", "items_total"):
+                assert total in step6, (lang, total)
+
+    @pytest.mark.unit
     def test_conversation_role_no_agent_loop(self):
         roles = _parse_roles(SAMPLE_CONFIG)
         role = roles["conversation"]

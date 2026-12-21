@@ -489,8 +489,10 @@ history, the tooling and the frontend wiring.
 - **Limits:**
   - Only NEWLY extracted documents follow the convention. Existing facts keep their old labels until the document is
     re-extracted; the existing path for that is the per-document reindex (`POST /api/knowledge/documents/{id}/reindex`,
-    the `user_reindex` worker task — rebuild including Schicht A; the new chunks replace the old ones in one transaction, a failed run keeps them). There is no bulk re-extraction of facts;
-    `internal.reindex_documents` only covers documents without a searchable chunk. Older `zaehlernummer` facts are
+    the `user_reindex` worker task — rebuild including Schicht A; the new chunks replace the old ones in one transaction, a failed run keeps them). For a list of documents, code that acts for a person (a plugin)
+    calls `services.fact_reextraction.request_fact_reextraction(db, user_id, document_ids)` (#1849, see "Re-extraction
+    seam" below); there is no user-facing bulk button. `internal.reindex_documents` only covers documents without a
+    searchable chunk. Older `zaehlernummer` facts are
     read as they are; older reading labels are not.
   - A local model may still miss a reading, use another label, attach a reading to the wrong meter or state the
     wrong language. The mapping checks the form, not the truth; `excerpt` remains the trust anchor, and a consumer
@@ -502,6 +504,167 @@ history, the tooling and the frontend wiring.
   document date and the search use it and would make a wrong language visible in the UI; it needs a migration and
   was left out on purpose. `_parse_amount` still reads a STRING amount with one mark and three digits (`"1.234"`)
   as 1.234 — the prompt asks for a JSON number there, so a string is ambiguous between the print and the JSON form.
+
+### Lease facts — fixed labels behind a flag (#1847)
+
+- **Why:** the rental plugin assembles a utility-cost statement draft from documents. A lease left to the open
+  extraction arrives under drifting labels (`mietbeginn`, `beginn_mietverhaeltnis`, `vertragsbeginn` …) and with
+  the numbers a draft needs (area, prepayment, consumption share) only as printed text. As for meters, the core
+  fixes the labels and folds the data into `normalized_value`; the plugin never reads document text.
+- **Flag:** `SCHICHT_A_LEASE_FACTS_ENABLED` (default `false`). Off, the system prompt is the file's `system` key
+  byte for byte and the mapping is untouched — lease labels stay free labels. On, `_system_prompt` inserts the
+  file's `lease_block` in front of the line `lease_block_before` names (right after the meter block, before the
+  language section) and the mapping applies the convention below. The block is conditional in its wording ("only if
+  the document is a lease or an amendment to one"): the MODEL decides, there is no keyword pre-gate. Every document
+  pays for the block's characters (`bin/measure-lease-facts.py` prints how many), so it is measured before an
+  instance switches it on. Documents extracted before carry no lease kinds until they are re-extracted.
+- **Re-extraction seam for plugins** (`services/fact_reextraction.py`, #1849). `request_fact_reextraction(db, user_id,
+  document_ids)` enqueues the same `user_reindex` task as the reindex route for every listed document that `user_id`
+  may WRITE (`knowledge.check_document_access(..., "write")`: atom owner, KB owner, KB share with write, `kb.all`;
+  auth off: all). The caller injects `user_id` from the session or turn, never from a model parameter. Result per id,
+  input order, a repeated id counted once, each id in exactly one list: `enqueued`, `already_queued` (already
+  `pending`/`processing`), `not_reindexable` (writable but owned by a PDF split), `refused` (no write access OR no
+  such document: indistinguishable), `failed` (the enqueue failed; the document stays as it was). The status check
+  and the flip to `pending` run under `SELECT … FOR UPDATE` held across the XADD, so concurrent callers enqueue a
+  document once; enqueue-then-flip leaves nothing stranded `pending`. No cap: the ids go through in batches of
+  `BATCH_SIZE` (100) per locked transaction, and the function COMMITS the caller's session once per batch. No worker
+  heartbeat → `DocumentWorkerUnavailableError` before any document is looked at. An error inside a batch rolls that
+  batch back and raises `FactReextractionInterrupted` (a `RuntimeError`, original error as `__cause__`) whose
+  `result` keeps the earlier batches' lists; an id of the failing batch already queued counts as `enqueued` (the worker
+  runs a queued task whatever the row says), every id not handled yet as `failed`. Logs carry ids and counts only. No
+  flag of its own: nothing in the core calls it; a plugin gates its own caller — and calls it only while the fact flag
+  the re-extraction is for is ON (`SCHICHT_A_LEASE_FACTS_ENABLED` / `SCHICHT_A_BANK_TRANSACTIONS_ENABLED`): the reindex
+  rebuilds chunks and re-runs the whole post-ingest chain regardless, so with the flag off it pays a full reindex per
+  document for no new fact.
+- **Convention, no schema change** (`services/lease_facts.py`, both ends in one module). All nine kinds go to the
+  `universal` bucket whatever category the model picked; parts are `;`-separated in this fixed order and present
+  only when known:
+
+  | kind | `normalized_value` |
+  |---|---|
+  | `mietvertrag_partei` | `role=vermieter\|mieter` |
+  | `mietobjekt` | `unit_label=<as printed>;floor=<as printed>` |
+  | `wohnflaeche` | `area_sqm=<decimal>;scope=wohnung\|nutzflaeche\|gesamt` |
+  | `mietbeginn` / `mietende` | `date=<yyyy-mm-dd>` |
+  | `personenzahl` | `persons=<integer>` |
+  | `vorauszahlung` | `amount=<decimal>;art=betriebskosten\|heizkosten\|gesamt\|pauschale;valid_from=<yyyy-mm-dd>` |
+  | `umlage_betriebskosten` | `scope=betrkv_alle\|liste\|pauschale;items=<n,n,…>` (§ 2 BetrKV numbers 1–17) |
+  | `heizkosten_verbrauchsanteil` | `percent=<decimal>;part=heizung\|warmwasser` |
+
+  The `amount` column of a `vorauszahlung` keeps the model's amount as for any fact; a money amount on an area, a
+  person count or a percentage is dropped (`amount_dropped_quantity`).
+- **Nothing is guessed** (`compose_lease_fact`): a number only when the printed value holds ONE number, or the
+  model's own number equals the reading of exactly one of several (`2 Erwachsene, 1 Kind` gives no person count;
+  `150,00 EUR ab 01.01.2024` gives 150.00 only with the model's amount); `1.250` by the document language as for
+  meters. A start/end date the model states must be the date printed in the value; a printed date alone needs a
+  four-digit year (`01.03.98` is no 2098). Tokens outside the closed lists are dropped; an item list with one entry
+  that is no § 2 BetrKV number is dropped whole. Counted by reason (`ExtractionRun.lease_unread`, content-free).
+- **Grounding of parts** (`ground_lease_parts`, at admission): a `unit_label` / `floor` must occur in the text, a
+  `date` / `valid_from` must be a date printed in it — so a lease is never tied to a phantom flat or a computed
+  date (`ExtractionRun.lease_parts_dropped`).
+- **Drift:** `fold_lease_kind` folds a CLOSED list of variants (`vermieter` → party with `role=vermieter`,
+  `mietbeginn_datum`, `betriebskostenvorauszahlung` → `art=betriebskosten`, umlaut spellings …); a label implies a key
+  only where unambiguous (`nebenkostenvorauszahlung` names no `art`). Generic contract labels (`vertragsbeginn`,
+  `vertragspartei`) stay. The model's own key wins. Counted per target kind (`ExtractionRun.lease_folded`).
+- **Identity:** a lease kind's normalized form is no identity (`role=mieter` for every tenant, `unit_label=Nr. 3`
+  for two houses). The window merge and the tier-override carry-over therefore key a lease fact on its normalized
+  form AND its printed value (`lease_facts.identity_text`): two tenants on two pages stay two facts, and an override
+  of one party is never carried to the other. A value quoted differently on a second reading stays a second fact —
+  a visible duplicate instead of a silently lost party.
+- **Lease kinds ≠ a lease:** with the flag on, lease kinds also appear on documents that are no lease — a utility
+  statement prints the prepayment (`vorauszahlung`), the area, the persons, and drifted labels such as `vermieter`
+  are folded whatever the document is. "This document has lease kinds" never means "this document is a lease"; a
+  caller that needs the lease decides on the document (its type, the parties, a `mietbeginn`), not on the presence
+  of a kind.
+- **Who reads it:** `parse_lease_facts(facts)` over facts the caller fetched with
+  `DocumentFactRetrieval.facts_for_document(document_id, asker_id=…)` — it never queries. Every record is kept
+  (two printed start dates are two records; which applies is the caller's question); a lease-kind fact without the
+  datum its kind needs is counted in `skipped`. Facts of two documents raise.
+- **Measuring:** `bin/measure-lease-facts.py` (same conventions as the meter script: `--url` / `--model` without
+  default, `--dry-run`, `--json-out`) runs the real extractor on invented documents
+  (`bin/extraction-cases/lease-documents.json`: a lease, an amendment raising the prepayment, and two negative
+  controls — a utility statement and an electricity bill that must yield NO lease record) with the flag on and off,
+  and prints found/expected per lease class, lease records on the controls, drifted labels and the non-lease `keep`
+  families against the flag-off run. Not yet run against a real model (#1847: required before activation).
+
+### Bank bookings — one fixed-kind fact per booking of a statement (#1848)
+
+- **Why:** a utility-cost statement needs the prepayments a tenant actually PAID, and those stand on the
+  landlord's bank statements. An open extraction answered a Kontoauszug with free facts (`umsatz_1`,
+  `gutschrift_maerz` …) that no code can sum. Owner decision 2026-12-20: in scope, from **PDF statements only**
+  (no CAMT/CSV import).
+- **Dark by default:** `SCHICHT_A_BANK_TRANSACTIONS_ENABLED=false`. The block is a separate key `bank_block` in
+  `prompts/schicht_a_extraction.yaml` that `services/schicht_a_extractor.py::_system_prompt` inserts in front of the
+  line `bank_block_before` names (the language section, after the lease block when both are on) only with the flag
+  on — off, the prompt the model receives is the `system` key byte for byte, and the mapping takes the generic path
+  exactly as before (a `buchung` the model offers on its own stays a free fact). The window size counts the block
+  (`_prompt_chars`).
+- **One prompt function for both blocks:** `_system_prompt(lang, lease_facts=…, bank_bookings=…)` collects the
+  enabled blocks in a fixed order (lease, bank), each in front of its anchor, both before the JSON schema; with
+  neither on it returns `system` unchanged. The flags are read ONCE per document into `ExtractionRun.lease_facts` /
+  `bank_bookings` and passed to the prompt, the window size and the mapping (`_facts_from_payload`), so one document
+  never sees two flag states. Mapping order: meter fold, lease fold (only for a label the meter fold left alone), bank
+  fold, then the 32-character column width.
+- **Convention, no schema change** (`services/bank_facts.py`, both ends in one module):
+
+  | kind | category | `value` | `amount_value` | `normalized_value` |
+  |---|---|---|---|---|
+  | `buchung` | `universal` | the amount as printed, e.g. `120,50 S` | signed: `-120.50` | `{"amount":"-120.50","booking_date":"2024-03-04","counterparty":"Stadtwerke Musterstadt","currency":"EUR","purpose":"Abschlag","sign":"printed","value_date":"2024-03-04"}` |
+
+  Compact JSON with sorted keys — not `key=value;…` like the meter form, because a counterparty or a purpose is
+  free text holding any separator. `amount` and `sign` are always present; `sign` says where the sign came from:
+  `printed` (a `-`/`+` in front of or behind the number, `S`/`H`, `Soll`/`Haben`, `DR`/`CR`) or `model` (the
+  model's signed number, for statements with separate debit and credit columns). No counterparty IBAN is asked for
+  or stored.
+- **Nothing is guessed:** the magnitude comes from the PRINT (an ambiguous `1.234` by the document language, as for
+  meter readings); a print with a debit AND a credit mark (`sign_contradiction`), no sign anywhere
+  (`sign_unknown`) or a zero amount leave no normalized form (counted as `booking_<reason>`). The print's sign wins
+  over the model's number, counted as `sign_model_disagreed`.
+- **Grounding of the parts — in the booking's OWN line** (`ground_booking_parts`, in the extractor's `_admit`): the
+  fact itself is admitted as every fact (value or excerpt in the text; the amount unsigned). A statement lists many
+  bookings, so a part found ANYWHERE in it may belong to another one (amount of one line, counterparty of the next =
+  a phantom booking). The parts are therefore grounded against the booking's own line(s): the smallest run of
+  consecutive lines that holds the verbatim excerpt (the prompt asks for the booking line); of several such runs
+  (a standing order printed every month) the one holding the amount and most parts. The amount must stand there —
+  as a number, or as the verbatim print (a column layout like `Ref 03      180,00 H` collapses to `03 180,00`,
+  which the number matcher reads as 3180) — or the whole form goes AND the fact loses its `amount_value` (the fact
+  stays, as printed and admitted; a number nobody read from this booking's line is never summed). Dates,
+  counterparty and purpose (purpose by the excerpt rules: ellipsis, three-quarter coverage) not in that line are
+  dropped. An excerpt that is no verbatim run of the text (shortened, paraphrased, missing) leaves the line unknown:
+  the amount is grounded against the whole text and every other part goes (`line_not_found`). Counted by
+  `ExtractionRun.booking_parts_dropped`.
+- **Dates as printed, the year from the statement period:** the prompt asks for each date exactly as printed —
+  `yyyy-mm-dd` with a year, `dd.mm.` without; the model never adds a year (it used to be told to take the
+  statement's, which dates a `30.12.` carry-over on a January statement a year off). The write end keeps a year-less
+  date open (`--mm-dd`, ISO 8601's year-less form, `read_booking_date`); grounding fixes it: a date the line prints
+  in full stands; a day and month the line prints without a year get the year from the statement period
+  (`statement_period`: the printed period, `01.03.2024 bis 31.03.2024`; with none, the span of the full dates the
+  text prints with a four-digit year) — only when the period holds that day and month EXACTLY once
+  (`resolve_year`), else the date is left out (`booking_date_year_unresolved` / `value_date_year_unresolved`). The
+  model's own year never decides a year-less print. A stored form holds full dates only (`--mm-dd` is never read).
+- **`amount_value`:** a `buchung` under the convention carries the signed amount read from its PRINT, or none —
+  never the model's number (an unreadable booking such as `sign_unknown` stores no amount).
+- **Drifted labels** are folded back from closed lists (`fold_bank_kind`): `buchung_<n>`, `buchung_<soll|haben|
+  gutschrift|lastschrift|eingang|ausgang|ueberweisung|dauerauftrag>`, `kontobewegung`, `kontoumsatz`,
+  `bank_booking`, `bank_transaction`. `buchungsdatum`, `umsatz`, `transaction` stay as they are.
+- **No count cap:** a statement with hundreds of bookings yields hundreds of facts (one window per page, every
+  window read; tested with 360 bookings on three pages). Two equal bookings on one page stay two (the merge only
+  removes what the page OVERLAP duplicated).
+- **Who reads it:** `parse_bank_facts(facts)` over facts the caller already fetched with
+  `facts_for_document(document_id, asker_id=…)` — it never queries, so it cannot widen what the asker sees. The
+  rental plugin's bank importer (plugin phase P4) is the first consumer.
+- **Measured before switching on:** `bin/measure-bank-facts.py` on invented statements
+  (`bin/extraction-cases/bank-statements.json`: S/H marks, minus signs with Valuta, separate debit/credit columns, an
+  English statement, 240 generated bookings on four pages, and an invoice that must yield NO booking). It compares
+  every run with a run with the flag off (the production prompt) so a lost non-booking fact shows. Not yet run
+  against the production model. The block MOVED when it was merged with the lease block — from the end of the
+  prompt to the front of the language section, before the JSON schema — so any number taken before that is void:
+  re-run `bin/measure-bank-facts.py` (and, for an instance with both flags on, `bin/measure-lease-facts.py`).
+- **Limits:** only newly extracted documents carry the kind (re-extraction per document, see the meter limits). A
+  booking seen on two pages with differing parts (one page's copy lost its purpose) stays two facts. A statement
+  that prints no period and no full date (`Kontoauszug 3/2024` only) gives year-less bookings no date; a purpose
+  wrapped onto a line the excerpt does not cover is dropped (both: recall, measured, never a guess). Whether the
+  model recognises a statement and reads every line is measured, not assumed.
 
 ### Long texts — windows instead of a cut at 12,000 characters (#1742)
 
@@ -557,7 +720,8 @@ history, the tooling and the frontend wiring.
 - **Merge** (`merge_window_facts`) removes only what the OVERLAP duplicated: a fact is a duplicate when an EARLIER
   window already yielded the same one. Two equal facts in ONE window's answer both stay, exactly as a single call
   keeps them, and one kept fact absorbs at most one fact per later window. First occurrence wins.
-  - Same fact = same category + kind + normalized value (the value where there is none).
+  - Same fact = same category + kind + normalized value (the value where there is none); a lease kind also needs
+    the same value (`lease_facts.identity_text`: `role=mieter` alone is every tenant).
   - A dated obligation = kind + date + amount AND the same passage: its value is an excerpt the model cuts
     differently in every window, so equality is too strict — but two appointments on one day are two facts. Same
     passage = one excerpt contains the other, or they share one run of at least 8 characters that is at least half

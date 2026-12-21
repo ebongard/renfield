@@ -783,6 +783,17 @@ class Settings(BaseSettings):
     # Opt-in: the LLM obligation pass costs one classification call per ingest, and
     # the obligation/alert layer that consumes these facts isn't wired yet.
     schicht_a_extraction_enabled: bool = False
+    # Lease fixed kinds (services/lease_facts.py): the extraction prompt gains
+    # the conditional lease block and the mapping folds lease labels into nine
+    # fixed kinds with a normalized form. Off => prompt and stored facts
+    # byte-identical to before. Costs prompt tokens on EVERY document: measure
+    # with bin/measure-lease-facts.py before switching it on.
+    schicht_a_lease_facts_enabled: bool = False
+    # Bank-statement block of the Schicht-A prompt (#1848): one fixed-kind
+    # `buchung` fact per booking of a PDF Kontoauszug, with a linkable
+    # normalized value (services/bank_facts.py). Off => the extraction prompt
+    # and the mapping are byte-identical to before.
+    schicht_a_bank_transactions_enabled: bool = False
     # Unified "Wissen" workspace (frontend). When on, the 6 corpus nav entries
     # (knowledge/brain/review/fristen/memory/knowledge-graph) collapse into one
     # /wissen workspace and the old routes redirect in. Off => legacy flat nav.

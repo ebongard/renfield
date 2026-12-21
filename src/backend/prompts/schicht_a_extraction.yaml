@@ -21,7 +21,10 @@
 # meter. Consumption stays an ordinary fact under the label convention
 # verbrauch_<medium>, with _alt / _neu per meter on a meter exchange and _gesamt
 # for a printed total (never the compound gesamtverbrauch, which the model
-# misspelled as gesamterbrauch in 4 of 4 fixture reps). The answer also states
+# misspelled as gesamterbrauch in 4 of 4 fixture reps). Lease data has nine
+# fixed kinds of its own (services/lease_facts.py) in the separate key
+# `lease_block`, which the extractor inserts only while
+# SCHICHT_A_LEASE_FACTS_ENABLED is on (off: "system" is sent unchanged). The answer also states
 # `document_language` (the language of the DOCUMENT, not of this prompt): it
 # decides how an ambiguous printed number such as 12.345 is read.
 #
@@ -29,6 +32,15 @@
 # overlapping windows, one call each — the prompt is the same for every window.
 # Deterministic identifiers (Steuernummer, IBAN) are extracted in code BEFORE
 # this call — the prompt is told NOT to repeat them.
+#
+# Bank-statement block (#1848): the keys `bank_block` below are NOT part of
+# `system`. services/schicht_a_extractor.py inserts them in front of the line
+# `bank_block_before` names (after the lease block when both are on) only with
+# SCHICHT_A_BANK_TRANSACTIONS_ENABLED=true, so with the flag off the prompt is
+# byte-identical. The block asks, only for a bank statement, for ONE
+# fixed-kind `buchung` fact per booking (signed amount, dates, counterparty,
+# purpose); the mapping folds them into `normalized_value`, see
+# services/bank_facts.py. No count cap: every booking of the text.
 #
 # Recall is the safety axis: a missed obligation (a deadline that slips) is the
 # real harm, and a missed Eckdatum makes the doc un-queryable. Precision matters
@@ -119,6 +131,43 @@ de:
     ---
     Gib das JSON-Objekt zurueck.
 
+  # Lease block (SCHICHT_A_LEASE_FACTS_ENABLED): inserted into "system" right
+  # before the line "lease_block_before" names -- only while the flag is on, so
+  # the prompt above stays byte-identical while it is off. The fixed kinds and
+  # their extra keys are services/lease_facts.py.
+  lease_block_before: "Sprache des Dokuments:"
+  lease_block: |
+    Mietvertrag — NUR wenn das Dokument ein Mietvertrag oder ein Nachtrag dazu ist,
+    ZUSAETZLICH, ein Fakt je Angabe, genau diese Labels; Zusatzfelder nur, wenn gedruckt; nichts berechnen:
+    - {"category": "party", "kind": "mietvertrag_partei", "value": "<Name woertlich>", "role": "vermieter|mieter", "excerpt": "..."} je Partei
+    - {"category": "other", "kind": "mietobjekt", "value": "<Anschrift/Wohnung woertlich>", "unit_label": "...", "floor": "...", "excerpt": "..."}
+    - {"category": "other", "kind": "wohnflaeche", "value": "<woertlich>", "area_sqm": 0, "scope": "wohnung|nutzflaeche|gesamt", "excerpt": "..."}
+    - {"category": "date", "kind": "mietbeginn", "value": "<Datum woertlich>", "date": "yyyy-mm-dd", "excerpt": "..."}; "mietende" ebenso, nur wenn ein Ende oder eine feste Laufzeit gedruckt ist
+    - {"category": "other", "kind": "personenzahl", "value": "<woertlich>", "excerpt": "..."}
+    - {"category": "amount", "kind": "vorauszahlung", "value": "<Monatsbetrag woertlich>", "amount": {"value": 0, "currency": "EUR"}, "art": "betriebskosten|heizkosten|gesamt|pauschale", "valid_from": "yyyy-mm-dd", "excerpt": "..."} je Betrag
+    - {"category": "other", "kind": "umlage_betriebskosten", "value": "<woertlich>", "scope": "betrkv_alle|liste|pauschale", "items": [1, 2], "excerpt": "..."}; "items" = die gedruckten Nummern nach § 2 BetrKV
+    - {"category": "other", "kind": "heizkosten_verbrauchsanteil", "value": "<Prozent woertlich>", "part": "heizung|warmwasser", "excerpt": "..."}
+    - KEINE Varianten wie mietbeginn_datum, vermieter, betriebskostenvorauszahlung.
+
+  # Bank-statement block (SCHICHT_A_BANK_TRANSACTIONS_ENABLED): inserted the
+  # same way in front of "bank_block_before", after the lease block when both
+  # are on. services/bank_facts.py holds the convention.
+  bank_block_before: "Sprache des Dokuments:"
+  bank_block: |
+    Kontoauszug — NUR wenn das Dokument ein Kontoauszug einer Bank ist (Umsaetze
+    eines Kontos), ZUSAETZLICH je Buchung GENAU EIN Fakt, fuer JEDE Buchung des
+    Textes, auch bei sehr vielen Buchungen:
+    - {"category": "amount", "kind": "buchung", "value": "<Betrag woertlich, mit Vorzeichen bzw. S/H>",
+      "amount": {"value": 0, "currency": "EUR"}, "booking_date": "yyyy-mm-dd|dd.mm.", "value_date": "yyyy-mm-dd|dd.mm.",
+      "counterparty": "<Name der Gegenseite woertlich>", "purpose": "<Verwendungszweck woertlich>",
+      "excerpt": "<die Buchungszeile woertlich>"}
+    - "amount.value" mit Vorzeichen: Belastung / Soll / Abgang negativ, Gutschrift / Haben / Eingang positiv.
+    - Buchungs- und Valutadatum GENAU WIE GEDRUCKT: mit Jahr als yyyy-mm-dd; steht in der Zeile kein Jahr,
+      Tag und Monat als "dd.mm." — KEIN Jahr ergaenzen.
+    - Genau dieses Label "buchung" fuer jede Buchung — KEINE Varianten wie buchung_1 oder kontobewegung.
+      Zusatzfelder nur, wenn gedruckt. KEINE IBAN der Gegenseite. Anfangs- und Endsaldo bleiben
+      gewoehnliche Fakten mit eigenem Label (z. B. "kind": "saldo_alt", "saldo_neu").
+
 en:
   system: |
     You extract from a document's text (1) OBLIGATIONS (deadlines, due dates)
@@ -198,3 +247,35 @@ en:
     {document_text}
     ---
     Return the JSON object.
+
+  # Lease block: see the de section.
+  lease_block_before: "Language of the document:"
+  lease_block: |
+    Lease — ONLY if the document is a lease (Mietvertrag) or an amendment to one,
+    IN ADDITION, one fact per datum, exactly these labels; extra fields only if printed; compute nothing:
+    - {"category": "party", "kind": "mietvertrag_partei", "value": "<name verbatim>", "role": "vermieter|mieter", "excerpt": "..."} per party
+    - {"category": "other", "kind": "mietobjekt", "value": "<address/flat verbatim>", "unit_label": "...", "floor": "...", "excerpt": "..."}
+    - {"category": "other", "kind": "wohnflaeche", "value": "<verbatim>", "area_sqm": 0, "scope": "wohnung|nutzflaeche|gesamt", "excerpt": "..."}
+    - {"category": "date", "kind": "mietbeginn", "value": "<date verbatim>", "date": "yyyy-mm-dd", "excerpt": "..."}; "mietende" likewise, only if an end or a fixed term is printed
+    - {"category": "other", "kind": "personenzahl", "value": "<verbatim>", "excerpt": "..."}
+    - {"category": "amount", "kind": "vorauszahlung", "value": "<monthly amount verbatim>", "amount": {"value": 0, "currency": "EUR"}, "art": "betriebskosten|heizkosten|gesamt|pauschale", "valid_from": "yyyy-mm-dd", "excerpt": "..."} per amount
+    - {"category": "other", "kind": "umlage_betriebskosten", "value": "<verbatim>", "scope": "betrkv_alle|liste|pauschale", "items": [1, 2], "excerpt": "..."}; "items" = the printed numbers under § 2 BetrKV
+    - {"category": "other", "kind": "heizkosten_verbrauchsanteil", "value": "<percent verbatim>", "part": "heizung|warmwasser", "excerpt": "..."}
+    - NO variants such as mietbeginn_datum, vermieter, betriebskostenvorauszahlung.
+
+  # Bank-statement block: see the de section.
+  bank_block_before: "Language of the document:"
+  bank_block: |
+    Bank statement — ONLY if the document is a bank statement (the bookings of
+    an account), IN ADDITION exactly ONE fact per booking, for EVERY booking in
+    the text, also when there are very many:
+    - {"category": "amount", "kind": "buchung", "value": "<amount verbatim, with its sign or S/H mark>",
+      "amount": {"value": 0, "currency": "EUR"}, "booking_date": "yyyy-mm-dd|dd.mm.", "value_date": "yyyy-mm-dd|dd.mm.",
+      "counterparty": "<name of the other party verbatim>", "purpose": "<payment reference verbatim>",
+      "excerpt": "<the booking line verbatim>"}
+    - "amount.value" signed: debit / Soll / outgoing negative, credit / Haben / incoming positive.
+    - Booking and value date EXACTLY AS PRINTED: with a year as yyyy-mm-dd; if the line prints no year,
+      day and month as "dd.mm." — do NOT add a year.
+    - Exactly this label "buchung" for every booking — NO variants such as buchung_1 or kontobewegung.
+      Extra fields only if printed. NO IBAN of the other party. Opening and closing balance stay
+      ordinary facts with their own label (e.g. "kind": "saldo_alt", "saldo_neu").

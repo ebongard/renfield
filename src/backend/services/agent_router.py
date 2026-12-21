@@ -15,6 +15,7 @@ import asyncio
 import json
 import os
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Optional
 
@@ -97,6 +98,15 @@ class AgentRole:
     #: name is unknown when the configuration is written. Default: no.
     federation: bool = False
     internal_tools: list[str] | None = None  # None = all internal tools
+    #: Tools without which this role is not offered to the router at all. For a
+    #: role built around tools a plugin registers only conditionally (the rental
+    #: draft tools exist only while the plugin is loaded AND its own flag is on):
+    #: with one of them missing, the role is dropped at startup and routing is
+    #: what it would be without the role. Opt-in, NOT inferred from
+    #: `internal_tools` -- `reminders` lists `internal.phone_call`, which core
+    #: registers only while outbound calls are on, and must stay available
+    #: without it. None = no requirement.
+    requires_tools: list[str] | None = None
     max_steps: int = 8
     prompt_key: str = "agent_prompt"
     has_agent_loop: bool = True  # False for conversation and knowledge roles
@@ -182,12 +192,16 @@ def _parse_roles(config: dict) -> dict[str, AgentRole]:
         kb_raw = role_data.get("keyword_boost")
         keyword_boost = [str(k) for k in kb_raw if k] if isinstance(kb_raw, list) else None
 
+        rt_raw = role_data.get("requires_tools")
+        requires_tools = [str(t) for t in rt_raw if t] if isinstance(rt_raw, list) else None
+
         role = AgentRole(
             name=name,
             description=description,
             mcp_servers=role_data.get("mcp_servers"),
             federation=bool(role_data.get("federation", False)),
             internal_tools=role_data.get("internal_tools"),
+            requires_tools=requires_tools or None,
             max_steps=role_data.get("max_steps", 8),
             prompt_key=role_data.get("prompt_key", "agent_prompt"),
             has_agent_loop=has_agent_loop,
@@ -248,6 +262,26 @@ def _filter_available_roles(
     return filtered
 
 
+def _filter_roles_by_registered_tools(
+    roles: dict[str, AgentRole],
+    registered_tools: Iterable[str],
+) -> dict[str, AgentRole]:
+    """Drop every role whose `requires_tools` are not all registered.
+
+    A role without `requires_tools` is kept whatever its `internal_tools` list
+    names -- only a declared requirement can drop a role.
+    """
+    registered = set(registered_tools)
+    filtered = {}
+    for name, role in roles.items():
+        missing = sorted(set(role.requires_tools or ()) - registered)
+        if missing:
+            logger.info(f"Role '{name}' not offered: required tools not registered {missing}")
+            continue
+        filtered[name] = role
+    return filtered
+
+
 def render_peer_rule(
     file: str, key: str, lang: str, *, role: str | None, names: list[str] | None,
 ) -> str:
@@ -297,6 +331,18 @@ class AgentRouter:
             f"AgentRouter initialized: {len(self.roles)} roles available "
             f"({', '.join(sorted(self.roles.keys()))})"
         )
+
+    def restrict_to_registered_tools(self, registered_tools: Iterable[str]) -> list[str]:
+        """Drop the roles whose `requires_tools` are not all registered.
+
+        Called once at startup AFTER the plugins have registered their
+        `register_tools` hooks (the router itself is built before that, see
+        `api.lifecycle`). Returns the dropped role names, sorted.
+        """
+        kept = _filter_roles_by_registered_tools(self.roles, registered_tools)
+        dropped = sorted(set(self.roles) - set(kept))
+        self.roles = kept
+        return dropped
 
     def set_semantic_router(self, router: "SemanticRouter") -> None:
         """Attach a semantic router for embedding-based fast classification."""

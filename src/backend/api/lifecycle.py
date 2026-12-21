@@ -627,6 +627,35 @@ async def _load_one_plugin(spec: str):
         )
 
 
+async def _restrict_roles_to_registered_tools(app: "FastAPI") -> None:
+    """Drop the agent roles whose `requires_tools` are not registered.
+
+    Runs once the plugins are loaded: they register their `register_tools`
+    hook in `_load_plugin_module`, which comes AFTER `_init_agent_router`, so
+    the router cannot know the plugin tools when it is built. One full registry
+    (every MCP server, every internal tool, every hook) is built here and its
+    names decide. A failing registration drops every role that requires tools
+    (fail-closed): such a role is offered only when its tools are proven there.
+    """
+    router = getattr(app.state, "agent_router", None)
+    if router is None:
+        return
+    try:
+        from services.agent_tools import AgentToolRegistry
+
+        registry = await AgentToolRegistry.create(mcp_manager=getattr(app.state, "mcp_manager", None))
+        registered = registry.get_tool_names()
+    except Exception as e:
+        logger.error(
+            "Agent tool registry could not be built — roles that require tools are not offered"
+            f": {type(e).__name__}: {error_text_without_content(e)}"
+        )
+        registered = []
+    dropped = router.restrict_to_registered_tools(registered)
+    if dropped:
+        logger.info(f"Agent roles not offered (required tools missing): {', '.join(dropped)}")
+
+
 async def _load_plugin_module():
     """Load all configured startup plugins.
 
@@ -973,6 +1002,7 @@ async def lifespan(app: "FastAPI"):
     await _load_plugin_module()
     from utils.hooks import run_hooks
     await run_hooks("startup", app=app)
+    await _restrict_roles_to_registered_tools(app)
     await run_hooks("register_routes", app=app)
 
     # With the local password provider off, a login needs an identity consumer

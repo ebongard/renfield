@@ -17,6 +17,16 @@ What it compares
             not scored: it shows where "frag <Name>, ob ..." goes when the
             name is both. Nothing in the rule can tell the two apart.
 
+With `--baseline-roles FILE` it compares two ROLE CONFIGS instead, both
+without a pairing:
+
+    WITHOUT  the roles of FILE (e.g. `git show main:config/agent_roles.yaml`)
+    WITH     the roles of `--roles` (the branch that adds or changes a role)
+
+and prints the accuracy per expected role, the router prompt's length in
+both, and every case the WITH config sends to a wrong role although WITHOUT
+got it right -- what a new role costs its neighbours.
+
 🛑 What it does NOT measure
 ---------------------------
 Only the LLM classify layer. In production a turn passes the role hint, the
@@ -111,12 +121,58 @@ def _hit(case: dict, role: str, peer_roles: set[str], rule_role: str | None) -> 
     return role in (expect if isinstance(expect, list) else [expect])
 
 
+def expected_role(case: dict) -> str:
+    """The role a case is counted under in the per-role totals: its first."""
+    expect = case.get("expect", "?")
+    return expect[0] if isinstance(expect, list) else expect
+
+
+def per_role_totals(cases: list[dict], seen: dict, labels: list[str], hit) -> dict:
+    """{(label, expected role): [hits, played]} -- `hit(case, role)` scores one answer."""
+    totals: dict[tuple[str, str], list[int]] = defaultdict(lambda: [0, 0])
+    for index, case in enumerate(cases):
+        for label in labels:
+            counts = seen.get((label, index)) or Counter()
+            cell = totals[(label, expected_role(case))]
+            cell[0] += sum(c for role, c in counts.items() if hit(case, role))
+            cell[1] += sum(counts.values())
+    return totals
+
+
+def moved_to_wrong(cases: list[dict], seen: dict, before: str, after: str, hit) -> list[dict]:
+    """Cases whose majority answer is right under `before` and wrong under `after`."""
+    moved = []
+    for index, case in enumerate(cases):
+        old = seen.get((before, index)) or Counter()
+        new = seen.get((after, index)) or Counter()
+        if not old or not new:
+            continue
+        old_role, new_role = old.most_common(1)[0][0], new.most_common(1)[0][0]
+        if hit(case, old_role) and not hit(case, new_role):
+            moved.append({"task": case["task"], "expect": case["expect"],
+                          "before": dict(old), "after": dict(new)})
+    return moved
+
+
+def _prompt_chars(router, lang: str = "de") -> int:
+    """Characters of the classify prompt for an empty message -- the cost of every call."""
+    from services.prompt_manager import prompt_manager
+
+    return len(prompt_manager.get(
+        "router", "classify_prompt", lang=lang, message="", history_context="",
+        role_descriptions=router._build_role_descriptions(lang) + router._peer_rule(lang),
+    ))
+
+
 async def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--url", help="Ollama / OpenAI-compatible endpoint serving the router model")
     ap.add_argument("--model", help="router model (default: the configured intent model)")
     ap.add_argument("--cases", default=str(ROOT / "bin" / "router-cases-peer.json"))
     ap.add_argument("--roles", default=str(ROOT / "config" / "agent_roles.yaml"))
+    ap.add_argument("--baseline-roles", metavar="FILE",
+                    help="compare the roles of FILE (WITHOUT) against --roles (WITH), "
+                         "no pairing; the peer variants are not played")
     ap.add_argument("--instances", default="Nordhaus,Suedhaus",
                     help="names the NAMED variant lists; must match the cases")
     ap.add_argument("--clash", default="Kim",
@@ -135,21 +191,29 @@ async def main() -> int:
     roles_config = load_roles_config(args.roles)
     names = [n.strip() for n in args.instances.split(",") if n.strip()]
     cases = json.loads(Path(args.cases).read_text(encoding="utf-8"))
-    routers = {
-        "BEFORE": await _router(roles_config, paired=False, names=[]),
-        "AFTER": await _router(roles_config, paired=True, names=[]),
-        "NAMED": await _router(roles_config, paired=True, names=names),
-        "CLASH": await _router(roles_config, paired=True, names=[*names, args.clash]),
-    }
-    rule_role = routers["NAMED"].federation_role_name()
+    if args.baseline_roles:
+        routers = {
+            "WITHOUT": await _router(load_roles_config(args.baseline_roles), paired=False, names=[]),
+            "WITH": await _router(roles_config, paired=False, names=[]),
+        }
+        reference = routers["WITH"]
+    else:
+        routers = {
+            "BEFORE": await _router(roles_config, paired=False, names=[]),
+            "AFTER": await _router(roles_config, paired=True, names=[]),
+            "NAMED": await _router(roles_config, paired=True, names=names),
+            "CLASH": await _router(roles_config, paired=True, names=[*names, args.clash]),
+        }
+        reference = routers["NAMED"]
+    rule_role = reference.federation_role_name()
     peer_roles = {
-        name for name, role in routers["NAMED"].roles.items()
+        name for name, role in reference.roles.items()
         if role.has_agent_loop and (role.federation or role.mcp_servers is None)
     }
 
     if args.dry_run:
         for label, router in routers.items():
-            print(f"===== {label} (de) =====")
+            print(f"===== {label} (de, {_prompt_chars(router)} prompt chars) =====")
             print(router._build_role_descriptions("de") + router._peer_rule("de"))
         return 0
 
@@ -211,6 +275,23 @@ async def main() -> int:
         print(f"{kind:8} " + "  ".join(
             f"{label} {totals[(label, kind)][0]}/{totals[(label, kind)][1]}"
             for label in routers if label != "CLASH"))
+    if args.baseline_roles:
+        def hit(case: dict, role: str) -> bool:
+            return _hit(case, role, peer_roles, rule_role)
+
+        labels = list(routers)
+        print("\nprompt chars per call (de/en): " + "  ".join(
+            f"{label} {_prompt_chars(r, 'de')}/{_prompt_chars(r, 'en')}" for label, r in routers.items()))
+        totals_by_role = per_role_totals(cases, seen, labels, hit)
+        print(f"\n{'expected role':16} " + " ".join(f"{label:>12}" for label in labels))
+        for role in sorted({expected_role(c) for c in cases}):
+            print(f"{role:16} " + " ".join(
+                f"{totals_by_role[(label, role)][0]:>5}/{totals_by_role[(label, role)][1]:<6}"
+                for label in labels))
+        moved = moved_to_wrong(cases, seen, "WITHOUT", "WITH", hit)
+        print(f"\nmoved to a wrong role (right WITHOUT, wrong WITH): {len(moved)}")
+        for m in moved:
+            print(f"  {m['task']}  expect={m['expect']}  WITHOUT={m['before']}  WITH={m['after']}")
     return 0
 
 

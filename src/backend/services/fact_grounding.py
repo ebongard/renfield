@@ -34,6 +34,7 @@ import re
 import unicodedata
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from functools import cached_property
 from typing import Any
 
 # Content-free reasons for a dropped entry (counted, never logged with content).
@@ -79,6 +80,9 @@ _ISO_DATE_RE = re.compile(r"(?<!\d)(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)")
 _NUM_DATE_RE = re.compile(r"(?<!\d)(\d{1,2})\s?([./])\s?(\d{1,2})\s?\2\s?(\d{4}|\d{2})(?!\d)")
 _DAY_MONTH_RE = re.compile(rf"(?<!\d)(\d{{1,2}})\.?\s*({_MONTH_ALT})\.?\s*(\d{{4}}|\d{{2}})(?!\d)")
 _MONTH_DAY_RE = re.compile(rf"\b({_MONTH_ALT})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?,?\s+(\d{{4}})(?!\d)")
+# A day and month printed without a year ("15.03." on a bank statement line):
+# both dots, no digit around it -- "15.03.2024" and "1.234,56" are no match.
+_DAY_MONTH_ONLY_RE = re.compile(r"(?<![\d.,])(\d{1,2})\.(\d{1,2})\.(?![\d,])")
 
 _SHINGLE = 8
 _LONG_EXCERPT = 24          # squished characters from which partial coverage counts
@@ -185,9 +189,37 @@ class GroundingText:
     """The text a model read, prepared once for many lookups."""
 
     def __init__(self, text: str) -> None:
+        self._text = text
         self.squished = squish(text)
         self.numbers = _numbers_in(normalize(text))
         self.dates = dates_in(text)
+
+    @cached_property
+    def day_months(self) -> set[tuple[int, int]]:
+        """(day, month) of every date printed WITHOUT a year ("15.03."), as a
+        bank statement prints its booking lines. Computed on first use only."""
+        out: set[tuple[int, int]] = set()
+        for d, m in _DAY_MONTH_ONLY_RE.findall(normalize(self._text)):
+            day, month = int(d), int(m)
+            if 1 <= day <= 31 and 1 <= month <= 12:
+                out.add((day, month))
+        return out
+
+    @property
+    def text(self) -> str:
+        """The text as given."""
+        return self._text
+
+    @cached_property
+    def lines(self) -> tuple[str, ...]:
+        """The lines of the text as printed (empty ones included, so an index is
+        a line number). Computed on first use only."""
+        return tuple(self._text.splitlines())
+
+    @cached_property
+    def squished_lines(self) -> tuple[str, ...]:
+        """:attr:`lines`, each squished. Computed on first use only."""
+        return tuple(squish(line) for line in self.lines)
 
     def holds(self, snippet: Any) -> bool:
         """The snippet occurs verbatim (blanks, punctuation, case ignored)."""

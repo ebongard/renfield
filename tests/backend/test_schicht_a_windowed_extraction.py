@@ -578,9 +578,9 @@ class TestWindowSize:
         extractor = SchichtAExtractor(llm_client=model, context_probe=self._probe(40_000))
         await extractor.extract(text, lang="de")
         run = extractor.last_run
-        expected = window_chars_for_context(40_000, SchichtAExtractor._prompt_chars("de"))
+        expected = window_chars_for_context(40_000, SchichtAExtractor._prompt_chars("de", lease_facts=False, bank_bookings=False))
         assert run.window_chars == expected != _FALLBACK_WINDOW_CHARS and run.window_size_fallback == 0
-        assert all(len(sent) <= expected + SchichtAExtractor._prompt_chars("de") for sent in model.sent)
+        assert all(len(sent) <= expected + SchichtAExtractor._prompt_chars("de", lease_facts=False, bank_bookings=False) for sent in model.sent)
 
     async def test_a_larger_context_means_fewer_windows(self):
         small, large = _Model([{"facts": []}] * 40), _Model([{"facts": []}] * 40)

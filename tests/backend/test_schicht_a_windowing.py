@@ -332,6 +332,30 @@ class TestMerge:
         assert sum(1 for f in facts if f.category == "obligation") == 28
         assert sum(1 for f in facts if f.kind == "zaehlerstand") == 90
 
+    def test_two_tenants_of_one_role_on_two_pages_both_stay(self):
+        """A lease kind's normalized form holds no identity (``role=mieter``):
+        two different tenants, one per window, are two facts, not one."""
+        first = _fact("mietvertrag_partei", "Erika Beispiel", "party", "role=mieter")
+        second = _fact("mietvertrag_partei", "Max Muster", "party", "role=mieter")
+        facts, stats = _merge([[first], [second]])
+        assert facts == [first, second] and stats.duplicates == 0
+
+    def test_two_flats_or_head_counts_on_two_pages_both_stay(self):
+        facts, stats = _merge([
+            [_fact("mietobjekt", "Gartenweg 1, Wohnung Nr. 3", "other", "unit_label=Nr. 3"),
+             _fact("personenzahl", "2 Personen (Wohnung links)", "other", "persons=2")],
+            [_fact("mietobjekt", "Gartenweg 5, Wohnung Nr. 3", "other", "unit_label=Nr. 3"),
+             _fact("personenzahl", "2 Personen (Wohnung rechts)", "other", "persons=2")],
+        ])
+        assert len(facts) == 4 and stats.duplicates == 0
+
+    def test_the_same_tenant_read_twice_by_the_overlap_is_one(self):
+        """Negative control: the overlap's copy of the SAME party still merges."""
+        first = _fact("mietvertrag_partei", "Erika Beispiel", "party", "role=mieter")
+        again = _fact("mietvertrag_partei", "Erika  Beispiel", "party", "role=mieter")
+        facts, stats = _merge([[first], [again]])
+        assert facts == [first] and stats.duplicates == 1
+
     def test_empty_windows(self):
         assert _merge([[], []])[0] == []
         assert _merge([])[0] == []
