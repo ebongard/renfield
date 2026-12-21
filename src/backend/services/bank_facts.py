@@ -17,8 +17,9 @@ WITHOUT a schema change:
 
     ``amount`` (plain signed decimal) and ``sign`` (where the sign came from:
     ``printed`` — a sign, ``S``/``H`` or ``Soll``/``Haben`` in the print — or
-    ``model`` — the model's signed number, for statements that print debit
-    and credit in separate columns) are always present; every other key only
+    ``model`` — the model's signed number — or ``column`` — the debit or
+    credit column the amount stands in on its line, read from the layout at
+    grounding, see :func:`column_sign`) are always present; every other key only
     when the document states it. JSON and not ``key=value;…`` like the meter
     convention, because a counterparty or a purpose is free text that may hold
     any separator.
@@ -43,7 +44,10 @@ bookings, and an amount from one line with a counterparty from the next is a
 phantom booking. Dates are taken AS PRINTED; a day and month without a year
 (``15.03.``) stay open (``--03-15``) until grounding gives them the year of
 the statement period -- only when that period holds the day exactly once --
-or drops them. ``amount_value`` is the signed amount read from the print or
+or drops them. A slash date (``02/04/2024``) is day-first in one statement and
+month-first in another: it is read by the order the SAME text proves with a
+slash date that fits only one way (``19/04/2024`` -> day first); a text that
+proves neither order, or both, leaves every ambiguous slash date unread. ``amount_value`` is the signed amount read from the print or
 None, never the model's number.
 
 Nothing is guessed. A printed amount whose single separator could be a decimal
@@ -66,14 +70,15 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from services.fact_grounding import GroundingText, dates_in, normalize, squish
+from services.fact_grounding import GroundingText, dates_in, normalize, number_values, squish
 from services.meter_facts import READ_OK, read_printed
 
 BOOKING_KIND = "buchung"
 
 SIGN_PRINTED = "printed"
 SIGN_MODEL = "model"
-_SIGN_SOURCES = (SIGN_PRINTED, SIGN_MODEL)
+SIGN_COLUMN = "column"
+_SIGN_SOURCES = (SIGN_PRINTED, SIGN_MODEL, SIGN_COLUMN)
 
 # Why a booking has no normalized form (besides the meter_facts READ_* reasons
 # for the number itself). Content-free, counted by the extractor.
@@ -93,6 +98,9 @@ PART_PURPOSE_UNGROUNDED = "purpose_ungrounded"
 # (no period printed, or it holds that day and month never or more than once).
 PART_BOOKING_DATE_YEAR_UNRESOLVED = "booking_date_year_unresolved"
 PART_VALUE_DATE_YEAR_UNRESOLVED = "value_date_year_unresolved"
+# A slash date (02/04/2024) whose day/month order the text does not prove.
+PART_BOOKING_DATE_ORDER_UNRESOLVED = "booking_date_order_unresolved"
+PART_VALUE_DATE_ORDER_UNRESOLVED = "value_date_order_unresolved"
 # The excerpt is no verbatim run of lines of the text, so the booking's own line
 # is unknown: every part but the amount goes (it could come from another line).
 PART_LINE_NOT_FOUND = "line_not_found"
@@ -105,11 +113,16 @@ _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _YEARLESS_RE = re.compile(r"^--(\d{2})-(\d{2})$")
 _MODEL_FULL_DATE_RE = re.compile(r"^(\d{1,2})\.(\d{1,2})\.(\d{4})$")
 _MODEL_DAY_MONTH_RE = re.compile(r"^(\d{1,2})\.(\d{1,2})\.?$")
+# A date the model copied with slashes (02/04/2024): held in the form as printed
+# (``dd/dd/yyyy``, zero-padded) until grounding reads it by the text's order.
+_SLASH_FORM_RE = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})$")
+_SLASH_DATE_RE = re.compile(r"(?<![\d/])(\d{1,2})/(\d{1,2})/(\d{4})(?![\d/])")
 # A statement period: two full dates joined by "bis" / "-" / "to" / "until"
 # (normalized text: lower case, every dash a "-").
 # Full dates count with a FOUR-digit year only: on a booking line "30.12. 02.01."
 # would otherwise read as 30.12.(20)02.
-_FULL_DATE = r"(?<![\d.])(?:\d{1,2}\.\s?\d{1,2}\.\s?\d{4}|\d{4}-\d{2}-\d{2})(?!\d)"
+_FULL_DATE = (r"(?:(?<![\d.])(?:\d{1,2}\.\s?\d{1,2}\.\s?\d{4}|\d{4}-\d{2}-\d{2})(?!\d)"
+              r"|(?<![\d/])\d{1,2}/\d{1,2}/\d{4}(?![\d/]))")
 _FULL_DATE_RE = re.compile(_FULL_DATE)
 _PERIOD_RE = re.compile(rf"({_FULL_DATE})\s*(?:bis(?:\s+zum)?|-|to|until)\s*({_FULL_DATE})")
 _CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
@@ -269,7 +282,9 @@ def read_booking_date(raw: Any) -> str | None:
     """A booking or value date as the model gave it, AS PRINTED: ``yyyy-mm-dd``
     for a date with a year (ISO or ``dd.mm.yyyy``), ``--mm-dd`` for a day and
     month without one (``15.03.``) -- the year is then fixed at grounding from
-    the statement period, never here. Anything else is None."""
+    the statement period, never here -- and ``dd/dd/yyyy`` for a slash date,
+    whose day/month order only grounding fixes (:func:`slash_day_first`).
+    Anything else is None."""
     if isinstance(raw, date):
         return raw.isoformat()
     if not isinstance(raw, str):
@@ -285,6 +300,11 @@ def read_booking_date(raw: Any) -> str | None:
             return date(*full).isoformat()
         except ValueError:
             return None
+    if m := _SLASH_FORM_RE.match(v):
+        a, b, year = int(m[1]), int(m[2]), int(m[3])
+        if _date_or_none(year, b, a) is None and _date_or_none(year, a, b) is None:
+            return None
+        return f"{a:02d}/{b:02d}/{year}"
     m = _YEARLESS_RE.match(v) or _MODEL_DAY_MONTH_RE.match(v)
     if m is None:
         return None
@@ -294,6 +314,13 @@ def read_booking_date(raw: Any) -> str | None:
     except ValueError:
         return None
     return f"--{month:02d}-{day:02d}"
+
+
+def _date_or_none(year: int, month: int, day: int) -> date | None:
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return None
 
 
 def _encode(fields: Mapping[str, str | None]) -> str:
@@ -343,25 +370,62 @@ def compose_booking(
 # ---------------------------------------------------------------------------
 
 
-def _full_dates(text: str) -> set[date]:
-    """The dates the text prints in full, with a four-digit year."""
-    return {d for m in _FULL_DATE_RE.finditer(normalize(text)) for d in dates_in(m.group())}
+def slash_day_first(grounding: GroundingText) -> bool | None:
+    """The day/month order of the text's slash dates: True day first
+    (``19/04/2024``), False month first (``04/19/2024``), None when no slash
+    date fits only one way or the text holds both kinds."""
+    day_first = month_first = False
+    for a, b, _year in _SLASH_DATE_RE.findall(normalize(grounding.text)):
+        first, second = int(a), int(b)
+        if first > 12 >= second >= 1:
+            day_first = True
+        elif second > 12 >= first >= 1:
+            month_first = True
+    return None if day_first == month_first else day_first
 
 
-def statement_period(grounding: GroundingText) -> tuple[date, date] | None:
+def _slash_date(first: int, second: int, year: int, day_first: bool | None) -> date | None:
+    """A slash date read by the text's order; a date that fits one way only
+    (``19/04/2024``) or reads the same both ways needs none. None when the
+    order is unknown and both readings are real, different dates."""
+    day_month = _date_or_none(year, second, first)
+    month_day = _date_or_none(year, first, second)
+    if day_month is None or month_day is None or day_month == month_day:
+        return day_month or month_day
+    if day_first is None:
+        return None
+    return day_month if day_first else month_day
+
+
+def _full_dates(text: str, day_first: bool | None = None) -> set[date]:
+    """The dates the text prints in full, with a four-digit year; a slash date
+    only when ``day_first`` says how to read it."""
+    out: set[date] = set()
+    for m in _FULL_DATE_RE.finditer(normalize(text)):
+        slash = _SLASH_DATE_RE.fullmatch(m.group())
+        if slash:
+            read = _slash_date(int(slash[1]), int(slash[2]), int(slash[3]), day_first)
+            if read is not None:
+                out.add(read)
+        else:
+            out |= dates_in(m.group())
+    return out
+
+
+def statement_period(grounding: GroundingText, day_first: bool | None = None) -> tuple[date, date] | None:
     """The period the statement covers: the printed period(s) (``01.03.2024
     bis 31.03.2024``, several -> from the first start to the last end); with
     none printed, the span of all full dates the text prints; None when it
     prints no full date. Only ever used to fix the year of a year-less date."""
     starts, ends = [], []
     for first, second in _PERIOD_RE.findall(normalize(grounding.text)):
-        a, b = dates_in(first), dates_in(second)
+        a, b = _full_dates(first, day_first), _full_dates(second, day_first)
         if len(a) == 1 and len(b) == 1 and min(a) <= min(b):
             starts.append(min(a))
             ends.append(min(b))
     if starts:
         return min(starts), max(ends)
-    printed = _full_dates(grounding.text)
+    printed = _full_dates(grounding.text, day_first)
     return (min(printed), max(printed)) if printed else None
 
 
@@ -415,21 +479,31 @@ def amount_grounded(amount: Decimal, grounding: GroundingText, printed: Any = No
     return grounding.holds_number(abs(amount)) or (isinstance(printed, str) and grounding.holds(printed))
 
 
-def _ground_date(stored: str, line: GroundingText, period: tuple[date, date] | None) -> tuple[str | None, bool]:
-    """``(the date this line prints for the stored one, year unresolved)``.
+def _ground_date(
+    stored: str, line: GroundingText, period: tuple[date, date] | None, day_first: bool | None = None,
+) -> tuple[str | None, bool]:
+    """``(the date this line prints for the stored one, year or order unresolved)``.
 
     A date printed in full in the line stands as printed. A day and month the
     line prints without a year take the year from the statement period -- only
     when the period holds that day and month exactly once; the model's year
     never decides (a ``30.12.`` carry-over on a January statement is not dated
-    a year off). Not printed in the line at all: ``(None, False)``."""
+    a year off). A slash date the model copied is read by ``day_first``, the
+    order the whole text proves (:func:`slash_day_first`); unknown order:
+    ``(None, True)``. Not printed in the line at all: ``(None, False)``."""
     yearless = _YEARLESS_RE.match(stored)
+    slash = _SLASH_FORM_RE.match(stored)
     if yearless:
         full, month, day = None, int(yearless[1]), int(yearless[2])
+    elif slash:
+        full = _slash_date(int(slash[1]), int(slash[2]), int(slash[3]), day_first)
+        if full is None:
+            return None, True
+        stored, month, day = full.isoformat(), full.month, full.day
     else:
         full = date.fromisoformat(stored)
         month, day = full.month, full.day
-    in_line = _full_dates(line.text)
+    in_line = _full_dates(line.text, day_first)
     if full is not None and full in in_line:
         return stored, False
     printed_full = {d for d in in_line if (d.month, d.day) == (month, day)}
@@ -439,6 +513,59 @@ def _ground_date(stored: str, line: GroundingText, period: tuple[date, date] | N
         return None, False
     resolved = resolve_year(day, month, period)
     return (resolved.isoformat(), False) if resolved else (None, True)
+
+
+# A header line of a statement that prints debit and credit in separate
+# columns: one debit and one credit heading as whole words on the same line.
+_DEBIT_HEADING_RE = re.compile(r"(?<!\w)(soll|belastung(?:en)?|ausgang|ausgaben|debit|debits|paid out|withdrawals?)(?!\w)",
+                               re.IGNORECASE)
+_CREDIT_HEADING_RE = re.compile(r"(?<!\w)(haben|gutschrift(?:en)?|eingang|einnahmen|credit|credits|paid in|deposits?)(?!\w)",
+                                re.IGNORECASE)
+_AMOUNT_TOKEN_RE = re.compile(r"(?<![\d.,])\d{1,3}(?:[.,' ]\d{3})*(?:[.,]\d{2})(?![\d.,])|(?<![\d.,])\d+[.,]\d{2}(?![\d.,])")
+_MARK_AFTER_RE = re.compile(r"^\s?(?:[-+−–]|(?:S|H|Soll|Haben|DR|CR|Dr|Cr)\b)")
+_MARK_BEFORE_RE = re.compile(r"[-+−–]\s?$")
+
+
+def _column_heading(lines: tuple[str, ...], index: int) -> tuple[tuple[int, int], tuple[int, int]] | None:
+    """The spans of the debit and the credit heading of the nearest header line
+    above line ``index`` that prints one of each (tabs expanded), or None."""
+    for i in range(index - 1, -1, -1):
+        line = lines[i].expandtabs()
+        debit = list(_DEBIT_HEADING_RE.finditer(line))
+        credit = list(_CREDIT_HEADING_RE.finditer(line))
+        if len(debit) == 1 and len(credit) == 1:
+            return debit[0].span(), credit[0].span()
+    return None
+
+
+def column_sign(grounding: GroundingText, index: int, magnitude: Decimal) -> int | None:
+    """The direction (-1 debit, +1 credit) the LAYOUT gives the amount on line
+    ``index``: the line prints the magnitude once, without a sign or S/H mark
+    of its own, under a header line with one debit and one credit heading, and
+    the amount stands clearly nearer one of them (by the centres of the
+    amount and the heading). None when any of that is missing or a tie.
+
+    A model reads a plain-text column layout badly (qwen3.6 put the Haben
+    credits of a Soll/Haben statement on the debit side 3 of 3 times); the
+    print's own geometry is the document, so it decides."""
+    if not 0 <= index < len(grounding.lines):
+        return None
+    line = grounding.lines[index].expandtabs()
+    hits = [m for m in _AMOUNT_TOKEN_RE.finditer(line)
+            if abs(magnitude) in number_values(m.group().replace(" ", ""))]
+    if len(hits) != 1:
+        return None
+    token = hits[0]
+    if _MARK_AFTER_RE.match(line[token.end():]) or _MARK_BEFORE_RE.search(line[:token.start()]):
+        return None
+    heading = _column_heading(grounding.lines, index)
+    if heading is None:
+        return None
+    centre = (token.start() + token.end()) / 2
+    debit, credit = ((abs(centre - (a + b) / 2)) for a, b in heading)
+    if debit == credit:
+        return None
+    return -1 if debit < credit else 1
 
 
 _COMPUTE = object()
@@ -451,6 +578,7 @@ def ground_booking_parts(
     excerpt: Any = None,
     *,
     period: Any = _COMPUTE,
+    day_first: Any = _COMPUTE,
 ) -> tuple[str | None, list[str]]:
     """``(normalized form with only what the booking's OWN line holds, dropped
     part labels)``.
@@ -467,8 +595,10 @@ def ground_booking_parts(
 
     A year-less date (``--mm-dd``, as the model answered a ``15.03.``) gets
     its year from ``period`` (default: :func:`statement_period` of the text)
-    or is dropped; after grounding the form holds full dates only. A form that
-    is not this convention is returned unchanged."""
+    or is dropped; a slash date (``dd/dd/yyyy``) is read by ``day_first``
+    (default: :func:`slash_day_first` of the text) or is dropped. After
+    grounding the form holds full ISO dates only. A form that is not this
+    convention is returned unchanged."""
     parsed = _decode(normalized, yearless=True)
     if parsed is None:
         return normalized, []
@@ -483,22 +613,32 @@ def ground_booking_parts(
         for key in extra:
             del parsed[key]
         return _encode(parsed), [PART_LINE_NOT_FOUND]
+    if day_first is _COMPUTE:
+        day_first = slash_day_first(grounding)
     if period is _COMPUTE:
-        period = statement_period(grounding)
+        period = statement_period(grounding, day_first)
     best: tuple[int, str | None, list[str]] | None = None
     for first, last in spans:
         line = GroundingText("\n".join(grounding.lines[first:last + 1]))
         if not amount_grounded(amount, line, printed):
             continue
         out, dropped = dict(parsed), []
-        for key, label, unresolved in (
-                ("booking_date", PART_BOOKING_DATE_UNGROUNDED, PART_BOOKING_DATE_YEAR_UNRESOLVED),
-                ("value_date", PART_VALUE_DATE_UNGROUNDED, PART_VALUE_DATE_YEAR_UNRESOLVED)):
+        direction = next((d for d in (column_sign(grounding, i, amount) for i in range(first, last + 1))
+                          if d is not None), None)
+        if direction is not None:
+            out["amount"] = format(abs(amount) if direction > 0 else -abs(amount), "f")
+            out["sign"] = SIGN_COLUMN
+        for key, label, year_label, order_label in (
+                ("booking_date", PART_BOOKING_DATE_UNGROUNDED, PART_BOOKING_DATE_YEAR_UNRESOLVED,
+                 PART_BOOKING_DATE_ORDER_UNRESOLVED),
+                ("value_date", PART_VALUE_DATE_UNGROUNDED, PART_VALUE_DATE_YEAR_UNRESOLVED,
+                 PART_VALUE_DATE_ORDER_UNRESOLVED)):
             if key in out:
-                fixed, year_open = _ground_date(out[key], line, period)
+                fixed, open_ = _ground_date(out[key], line, period, day_first)
                 if fixed is None:
                     del out[key]
-                    dropped.append(unresolved if year_open else label)
+                    unresolved = order_label if _SLASH_FORM_RE.match(parsed[key]) else year_label
+                    dropped.append(unresolved if open_ else label)
                 else:
                     out[key] = fixed
         if "counterparty" in out and not line.holds(out["counterparty"]):
@@ -522,8 +662,8 @@ def ground_booking_parts(
 
 def _decode(normalized: Any, *, yearless: bool = False) -> dict[str, str] | None:
     """Strict inverse of the encoding; anything off returns None. ``yearless``
-    (grounding only) also accepts a ``--mm-dd`` date the write end left open;
-    a stored form never holds one."""
+    (grounding only) also accepts a ``--mm-dd`` or ``dd/dd/yyyy`` date the
+    write end left open; a stored form never holds one."""
     if not isinstance(normalized, str) or not normalized.startswith("{"):
         return None
     try:
@@ -542,7 +682,7 @@ def _decode(normalized: Any, *, yearless: bool = False) -> dict[str, str] | None
         return None
     for key in ("booking_date", "value_date"):
         if key in raw:
-            if yearless and _YEARLESS_RE.match(raw[key]):
+            if yearless and (_YEARLESS_RE.match(raw[key]) or _SLASH_FORM_RE.match(raw[key])):
                 continue
             if not _ISO_DATE_RE.match(raw[key]):
                 return None

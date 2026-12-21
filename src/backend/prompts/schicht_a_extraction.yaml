@@ -40,7 +40,9 @@
 # byte-identical. The block asks, only for a bank statement, for ONE
 # fixed-kind `buchung` fact per booking (signed amount, dates, counterparty,
 # purpose); the mapping folds them into `normalized_value`, see
-# services/bank_facts.py. No count cap: every booking of the text.
+# services/bank_facts.py. No count cap: every booking of the text. The
+# mapping reads a copied slash date (02/04/2024) by the order the statement
+# itself proves, so the model's date conversion is checked, never trusted.
 #
 # Recall is the safety axis: a missed obligation (a deadline that slips) is the
 # real harm, and a missed Eckdatum makes the doc un-queryable. Precision matters
@@ -173,8 +175,13 @@ de:
       "counterparty": "<Name der Gegenseite woertlich>", "purpose": "<Verwendungszweck woertlich>",
       "excerpt": "<die Buchungszeile woertlich>"}
     - "amount.value" mit Vorzeichen: Belastung / Soll / Abgang negativ, Gutschrift / Haben / Eingang positiv.
-    - Buchungs- und Valutadatum GENAU WIE GEDRUCKT: mit Jahr als yyyy-mm-dd; steht in der Zeile kein Jahr,
-      Tag und Monat als "dd.mm." — KEIN Jahr ergaenzen.
+    - Getrennte Spalten "Soll" und "Haben" (oder "Belastung"/"Gutschrift", "Ausgang"/"Eingang"): die Spalte, unter
+      deren Ueberschrift der Betrag steht, bestimmt das Vorzeichen — Betrag in der Haben-Spalte POSITIV, in der
+      Soll-Spalte NEGATIV; ein Betrag ohne Minuszeichen ist NICHT deshalb eine Belastung. "value" bleibt der
+      Betrag woertlich, OHNE angehaengtes S oder H.
+    - Buchungs- und Valutadatum: das Datum, das die Zeile druckt, VOLLSTAENDIG — mit Jahr umgerechnet als
+      yyyy-mm-dd (03.06.2024 -> 2024-06-03); NUR wenn die Zeile kein Jahr druckt, Tag und Monat als "dd.mm." —
+      dann KEIN Jahr ergaenzen.
     - Genau dieses Label "buchung" fuer jede Buchung — KEINE Varianten wie buchung_1 oder kontobewegung.
       Zusatzfelder nur, wenn gedruckt. KEINE IBAN der Gegenseite. Anfangs- und Endsaldo bleiben
       gewoehnliche Fakten mit eigenem Label (z. B. "kind": "saldo_alt", "saldo_neu").
@@ -296,8 +303,13 @@ en:
       "counterparty": "<name of the other party verbatim>", "purpose": "<payment reference verbatim>",
       "excerpt": "<the booking line verbatim>"}
     - "amount.value" signed: debit / Soll / outgoing negative, credit / Haben / incoming positive.
-    - Booking and value date EXACTLY AS PRINTED: with a year as yyyy-mm-dd; if the line prints no year,
-      day and month as "dd.mm." — do NOT add a year.
+    - Separate columns "Debit" and "Credit" (or "Soll"/"Haben", "Paid out"/"Paid in"): the column whose
+      heading the amount stands under decides the sign — an amount in the credit column is POSITIVE, in the
+      debit column NEGATIVE; an amount without a minus is NOT a debit for that reason. "value" stays the
+      amount verbatim, WITHOUT an appended CR or DR.
+    - Booking and value date: the date the line prints, converted to yyyy-mm-dd by the date convention of
+      the document (a British 02/04/2024 is 2024-04-02, 03.06.2024 is 2024-06-03); ONLY if the line prints
+      no year, day and month as "dd.mm." — then do NOT add a year.
     - Exactly this label "buchung" for every booking — NO variants such as buchung_1 or kontobewegung.
       Extra fields only if printed. NO IBAN of the other party. Opening and closing balance stay
       ordinary facts with their own label (e.g. "kind": "saldo_alt", "saldo_neu").

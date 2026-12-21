@@ -165,6 +165,18 @@ class TestPrompt:
                 else "ONLY if the document is a bank statement" in block)
         assert "IBAN" in block       # tells the model NOT to give the other party's IBAN
 
+    def test_the_block_states_the_column_sign_and_does_not_contradict_itself_on_dates(self, lang):
+        """Measured on qwen3.6 (2026-12-21): Haben-column credits read as debits,
+        and "EXACTLY AS PRINTED" next to "as yyyy-mm-dd" made the model copy
+        02/04/2024 verbatim. The block names the column rule and the conversion."""
+        block = _block(lang)
+        if lang == "de":
+            assert "Haben-Spalte POSITIV" in block and "Soll-Spalte NEGATIV" in block
+            assert "GENAU WIE GEDRUCKT" not in block and "VOLLSTAENDIG" in block
+        else:
+            assert "credit column is POSITIVE" in block and "debit column NEGATIVE" in block
+            assert "EXACTLY AS PRINTED" not in block and "02/04/2024 is 2024-04-02" in block
+
     def test_the_json_schema_example_carries_no_booking(self, lang):
         """An example in the schema is what a small model copies into every
         document; the booking shape lives in the conditional block only."""
