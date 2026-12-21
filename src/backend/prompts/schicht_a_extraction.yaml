@@ -40,7 +40,9 @@
 # byte-identical. The block asks, only for a bank statement, for ONE
 # fixed-kind `buchung` fact per booking (signed amount, dates, counterparty,
 # purpose); the mapping folds them into `normalized_value`, see
-# services/bank_facts.py. No count cap: every booking of the text.
+# services/bank_facts.py. No count cap: every booking of the text. The
+# mapping reads a copied slash date (02/04/2024) by the order the statement
+# itself proves, so the model's date conversion is checked, never trusted.
 #
 # Recall is the safety axis: a missed obligation (a deadline that slips) is the
 # real harm, and a missed Eckdatum makes the doc un-queryable. Precision matters
@@ -137,16 +139,27 @@ de:
   # their extra keys are services/lease_facts.py.
   lease_block_before: "Sprache des Dokuments:"
   lease_block: |
-    Mietvertrag — NUR wenn das Dokument ein Mietvertrag oder ein Nachtrag dazu ist,
-    ZUSAETZLICH, ein Fakt je Angabe, genau diese Labels; Zusatzfelder nur, wenn gedruckt; nichts berechnen:
-    - {"category": "party", "kind": "mietvertrag_partei", "value": "<Name woertlich>", "role": "vermieter|mieter", "excerpt": "..."} je Partei
+    Mietvertrag — NUR wenn das Dokument SELBST ein Mietvertrag oder ein Nachtrag dazu ist (es schliesst
+    oder aendert das Mietverhaeltnis zwischen Vermieter und Mieter). Ein Pachtvertrag (auch gewerblich, z. B.
+    eine Gaststaette) zaehlt dazu: Verpaechter = "vermieter", Paechter = "mieter", Pachtbeginn = mietbeginn. Eine Betriebskosten- oder
+    Nebenkostenabrechnung, eine Rechnung oder ein Brief, der einen Mietvertrag nur erwaehnt, ist KEIN
+    Mietvertrag: dann KEINES dieser Labels, auch nicht vorauszahlung, wohnflaeche oder umlage_betriebskosten —
+    solche Angaben bleiben dort gewoehnliche Fakten mit eigenem Label.
+    Bei einem Mietvertrag ZUSAETZLICH, ein Fakt je Angabe, genau diese Labels; Zusatzfelder nur, wenn gedruckt; nichts berechnen:
+    - {"category": "party", "kind": "mietvertrag_partei", "value": "<NUR der Name woertlich>", "role": "vermieter|mieter", "excerpt": "..."}
+      je PERSON ein eigener Fakt: zwei Mieter ("Max Muster und Moritz Muster") sind zwei Fakten; "value" ist nur
+      der Name — KEINE Anschrift, kein "bisher wohnhaft", kein "nachfolgend … genannt"
     - {"category": "other", "kind": "mietobjekt", "value": "<Anschrift/Wohnung woertlich>", "unit_label": "...", "floor": "...", "excerpt": "..."}
     - {"category": "other", "kind": "wohnflaeche", "value": "<woertlich>", "area_sqm": 0, "scope": "wohnung|nutzflaeche|gesamt", "excerpt": "..."}
-    - {"category": "date", "kind": "mietbeginn", "value": "<Datum woertlich>", "date": "yyyy-mm-dd", "excerpt": "..."}; "mietende" ebenso, nur wenn ein Ende oder eine feste Laufzeit gedruckt ist
+    - {"category": "date", "kind": "mietbeginn", "value": "<Datum woertlich>", "date": "yyyy-mm-dd", "excerpt": "..."}; "mietende" ebenso, nur wenn ein Ende oder eine feste Laufzeit gedruckt ist;
+      mietbeginn ist der Beginn des Mietverhaeltnisses — NICHT das Datum, an dem der Vertrag geschlossen wurde ("Mietvertrag vom …")
     - {"category": "other", "kind": "personenzahl", "value": "<woertlich>", "excerpt": "..."}
     - {"category": "amount", "kind": "vorauszahlung", "value": "<Monatsbetrag woertlich>", "amount": {"value": 0, "currency": "EUR"}, "art": "betriebskosten|heizkosten|gesamt|pauschale", "valid_from": "yyyy-mm-dd", "excerpt": "..."} je Betrag
+      NUR Vorauszahlungen oder Pauschalen auf Betriebs- oder Heizkosten — NICHT die Miete selbst (Nettokaltmiete,
+      Grundmiete, Kaltmiete, Pachtzins): sie bleibt ein gewoehnlicher Fakt (z. B. "kind": "nettokaltmiete")
     - {"category": "other", "kind": "umlage_betriebskosten", "value": "<woertlich>", "scope": "betrkv_alle|liste|pauschale", "items": [1, 2], "excerpt": "..."}; "items" = die gedruckten Nummern nach § 2 BetrKV
     - {"category": "other", "kind": "heizkosten_verbrauchsanteil", "value": "<Prozent woertlich>", "part": "heizung|warmwasser", "excerpt": "..."}
+      NUR der nach VERBRAUCH verteilte Anteil, nicht der nach Wohnflaeche verteilte Rest
     - KEINE Varianten wie mietbeginn_datum, vermieter, betriebskostenvorauszahlung.
 
   # Bank-statement block (SCHICHT_A_BANK_TRANSACTIONS_ENABLED): inserted the
@@ -162,8 +175,13 @@ de:
       "counterparty": "<Name der Gegenseite woertlich>", "purpose": "<Verwendungszweck woertlich>",
       "excerpt": "<die Buchungszeile woertlich>"}
     - "amount.value" mit Vorzeichen: Belastung / Soll / Abgang negativ, Gutschrift / Haben / Eingang positiv.
-    - Buchungs- und Valutadatum GENAU WIE GEDRUCKT: mit Jahr als yyyy-mm-dd; steht in der Zeile kein Jahr,
-      Tag und Monat als "dd.mm." — KEIN Jahr ergaenzen.
+    - Getrennte Spalten "Soll" und "Haben" (oder "Belastung"/"Gutschrift", "Ausgang"/"Eingang"): die Spalte, unter
+      deren Ueberschrift der Betrag steht, bestimmt das Vorzeichen — Betrag in der Haben-Spalte POSITIV, in der
+      Soll-Spalte NEGATIV; ein Betrag ohne Minuszeichen ist NICHT deshalb eine Belastung. "value" bleibt der
+      Betrag woertlich, OHNE angehaengtes S oder H.
+    - Buchungs- und Valutadatum: das Datum, das die Zeile druckt, VOLLSTAENDIG — mit Jahr umgerechnet als
+      yyyy-mm-dd (03.06.2024 -> 2024-06-03); NUR wenn die Zeile kein Jahr druckt, Tag und Monat als "dd.mm." —
+      dann KEIN Jahr ergaenzen.
     - Genau dieses Label "buchung" fuer jede Buchung — KEINE Varianten wie buchung_1 oder kontobewegung.
       Zusatzfelder nur, wenn gedruckt. KEINE IBAN der Gegenseite. Anfangs- und Endsaldo bleiben
       gewoehnliche Fakten mit eigenem Label (z. B. "kind": "saldo_alt", "saldo_neu").
@@ -251,16 +269,27 @@ en:
   # Lease block: see the de section.
   lease_block_before: "Language of the document:"
   lease_block: |
-    Lease — ONLY if the document is a lease (Mietvertrag) or an amendment to one,
-    IN ADDITION, one fact per datum, exactly these labels; extra fields only if printed; compute nothing:
-    - {"category": "party", "kind": "mietvertrag_partei", "value": "<name verbatim>", "role": "vermieter|mieter", "excerpt": "..."} per party
+    Lease — ONLY if the document ITSELF is a lease (Mietvertrag) or an amendment to one (it concludes or
+    changes the tenancy between landlord and tenant). A Pachtvertrag (also commercial, e.g. a restaurant)
+    counts: Verpaechter = "vermieter", Paechter = "mieter", Pachtbeginn = mietbeginn. A service-charge or utility statement
+    (Betriebskosten-/Nebenkostenabrechnung), an invoice or a letter that merely mentions a lease is NO
+    lease: then NONE of these labels, not even vorauszahlung, wohnflaeche or umlage_betriebskosten —
+    such data stays ordinary facts with their own label there.
+    For a lease IN ADDITION, one fact per datum, exactly these labels; extra fields only if printed; compute nothing:
+    - {"category": "party", "kind": "mietvertrag_partei", "value": "<ONLY the name verbatim>", "role": "vermieter|mieter", "excerpt": "..."}
+      one fact per PERSON: two tenants ("Max Muster und Moritz Muster") are two facts; "value" is the name
+      only — NO address, no "bisher wohnhaft", no "nachfolgend … genannt"
     - {"category": "other", "kind": "mietobjekt", "value": "<address/flat verbatim>", "unit_label": "...", "floor": "...", "excerpt": "..."}
     - {"category": "other", "kind": "wohnflaeche", "value": "<verbatim>", "area_sqm": 0, "scope": "wohnung|nutzflaeche|gesamt", "excerpt": "..."}
-    - {"category": "date", "kind": "mietbeginn", "value": "<date verbatim>", "date": "yyyy-mm-dd", "excerpt": "..."}; "mietende" likewise, only if an end or a fixed term is printed
+    - {"category": "date", "kind": "mietbeginn", "value": "<date verbatim>", "date": "yyyy-mm-dd", "excerpt": "..."}; "mietende" likewise, only if an end or a fixed term is printed;
+      mietbeginn is the start of the tenancy — NOT the date the contract was concluded ("Mietvertrag vom …")
     - {"category": "other", "kind": "personenzahl", "value": "<verbatim>", "excerpt": "..."}
     - {"category": "amount", "kind": "vorauszahlung", "value": "<monthly amount verbatim>", "amount": {"value": 0, "currency": "EUR"}, "art": "betriebskosten|heizkosten|gesamt|pauschale", "valid_from": "yyyy-mm-dd", "excerpt": "..."} per amount
+      ONLY prepayments or flat rates for operating or heating costs — NOT the rent itself (Nettokaltmiete,
+      Grundmiete, Kaltmiete, Pachtzins): it stays an ordinary fact (e.g. "kind": "nettokaltmiete")
     - {"category": "other", "kind": "umlage_betriebskosten", "value": "<verbatim>", "scope": "betrkv_alle|liste|pauschale", "items": [1, 2], "excerpt": "..."}; "items" = the printed numbers under § 2 BetrKV
     - {"category": "other", "kind": "heizkosten_verbrauchsanteil", "value": "<percent verbatim>", "part": "heizung|warmwasser", "excerpt": "..."}
+      ONLY the share distributed by CONSUMPTION, not the rest distributed by floor area
     - NO variants such as mietbeginn_datum, vermieter, betriebskostenvorauszahlung.
 
   # Bank-statement block: see the de section.
@@ -274,8 +303,13 @@ en:
       "counterparty": "<name of the other party verbatim>", "purpose": "<payment reference verbatim>",
       "excerpt": "<the booking line verbatim>"}
     - "amount.value" signed: debit / Soll / outgoing negative, credit / Haben / incoming positive.
-    - Booking and value date EXACTLY AS PRINTED: with a year as yyyy-mm-dd; if the line prints no year,
-      day and month as "dd.mm." — do NOT add a year.
+    - Separate columns "Debit" and "Credit" (or "Soll"/"Haben", "Paid out"/"Paid in"): the column whose
+      heading the amount stands under decides the sign — an amount in the credit column is POSITIVE, in the
+      debit column NEGATIVE; an amount without a minus is NOT a debit for that reason. "value" stays the
+      amount verbatim, WITHOUT an appended CR or DR.
+    - Booking and value date: the date the line prints, converted to yyyy-mm-dd by the date convention of
+      the document (a British 02/04/2024 is 2024-04-02, 03.06.2024 is 2024-06-03); ONLY if the line prints
+      no year, day and month as "dd.mm." — then do NOT add a year.
     - Exactly this label "buchung" for every booking — NO variants such as buchung_1 or kontobewegung.
       Extra fields only if printed. NO IBAN of the other party. Opening and closing balance stay
       ordinary facts with their own label (e.g. "kind": "saldo_alt", "saldo_neu").

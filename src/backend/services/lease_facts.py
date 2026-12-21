@@ -27,6 +27,17 @@ whoever deduplicates lease facts keys on :func:`identity_text`.
 that are none — a utility statement (Nebenkostenabrechnung) prints the
 prepayment, the area and the persons, and a drifted label (``vermieter``) is
 folded whatever the document is. "Has lease kinds" never means "is a lease".
+So the read end decides it: :func:`parse_lease_facts` yields records only for
+a document whose facts carry a lease's own anchor -- a ``mietbeginn``, a
+``mietobjekt`` or a party (any role, or none: an amendment may name only the
+tenant) -- the same rule the rental plugin's draft applies, and counts the
+lease-kind facts of any other document in ``LeaseFacts.not_a_lease``. A
+prepayment, area, persons or cost list alone is what a utility statement
+prints too; it never makes a lease.
+
+A lease (Pacht) of commercial premises -- a Gaststaette -- is a lease here too:
+``paechter`` / ``verpaechter`` are the roles ``mieter`` / ``vermieter``, and the
+Pacht labels fold to the lease kinds.
 
 The write end (:func:`compose_lease_fact`, :func:`fold_lease_kind`,
 :func:`ground_lease_parts`) is called by the extractor's payload mapping and
@@ -83,6 +94,9 @@ LEASE_ENTRY_KEYS = ("role", "unit_label", "floor", "area_sqm", "scope", "date", 
                     "valid_from", "items", "part")
 
 ROLES = ("vermieter", "mieter")
+# Role words of a Pachtvertrag (and the feminine forms) read as the lease roles.
+_ROLE_ALIASES = {"verpaechter": "vermieter", "verpaechterin": "vermieter", "vermieterin": "vermieter",
+                 "paechter": "mieter", "paechterin": "mieter", "mieterin": "mieter"}
 AREA_SCOPES = ("wohnung", "nutzflaeche", "gesamt")
 PREPAYMENT_ARTS = ("betriebskosten", "heizkosten", "gesamt", "pauschale")
 ALLOCATION_SCOPES = ("betrkv_alle", "liste", "pauschale")
@@ -210,7 +224,9 @@ class LeaseFacts:
     """The lease data of one document. Every list keeps every fact -- which of
     two printed start dates applies is the caller's question, never this
     module's guess. ``skipped`` counts lease-kind facts that could not be read
-    under the convention (older facts, or the datum the kind needs is missing)."""
+    under the convention (older facts, or the datum the kind needs is missing);
+    ``not_a_lease`` the readable ones of a document without a lease's anchor
+    (see the module docstring), whose lists then stay empty."""
     parties: list[LeaseParty] = field(default_factory=list)
     objects: list[LeaseObject] = field(default_factory=list)
     areas: list[LeaseArea] = field(default_factory=list)
@@ -221,6 +237,20 @@ class LeaseFacts:
     allocations: list[LeaseAllocation] = field(default_factory=list)
     heating_shares: list[LeaseHeatingShare] = field(default_factory=list)
     skipped: int = 0
+    not_a_lease: int = 0
+
+    def is_anchored(self) -> bool:
+        """The records hold a lease's own anchor: a start date, the leased
+        object or a party (any role, or none -- an amendment may name only the
+        tenant). The rental plugin's draft uses the same rule. Prepayments,
+        areas, persons and cost lists do not count -- a utility statement
+        prints them too."""
+        return bool(self.starts or self.objects or self.parties)
+
+    def record_count(self) -> int:
+        return sum(len(records) for records in (
+            self.parties, self.objects, self.areas, self.starts, self.ends, self.persons,
+            self.prepayments, self.allocations, self.heating_shares))
 
 
 # ---------------------------------------------------------------------------
@@ -245,6 +275,20 @@ _KIND_ALIASES: dict[str, tuple[str, dict[str, str]]] = {
     "mietvertrag_partei_mieter": (LEASE_PARTY_KIND, {"role": "mieter"}),
     "mietvertragspartei": (LEASE_PARTY_KIND, {}),
     "mietpartei": (LEASE_PARTY_KIND, {}),
+    "verpaechter": (LEASE_PARTY_KIND, {"role": "vermieter"}),
+    "verpaechterin": (LEASE_PARTY_KIND, {"role": "vermieter"}),
+    "paechter": (LEASE_PARTY_KIND, {"role": "mieter"}),
+    "paechterin": (LEASE_PARTY_KIND, {"role": "mieter"}),
+    "pachtvertrag_partei": (LEASE_PARTY_KIND, {}),
+    "pachtvertragspartei": (LEASE_PARTY_KIND, {}),
+    "pachtobjekt": (LEASE_OBJECT_KIND, {}),
+    "pachtsache": (LEASE_OBJECT_KIND, {}),
+    "pachtbeginn": _START,
+    "pachtvertragsbeginn": _START,
+    "beginn_pachtverhaeltnis": _START,
+    "pachtende": _END,
+    "pachtvertragsende": _END,
+    "ende_pachtverhaeltnis": _END,
     "mietsache": (LEASE_OBJECT_KIND, {}),
     "mietobjekt_adresse": (LEASE_OBJECT_KIND, {}),
     "mietbeginn_datum": _START,
@@ -325,6 +369,8 @@ def _token(kind: str, key: str, raw: Any, problems: list[str]) -> str | None:
     allowed = _TOKENS[(kind, key)]
     if isinstance(raw, str):
         folded = raw.strip().lower().translate(_UMLAUTS)
+        if key == "role":
+            folded = _ROLE_ALIASES.get(folded, folded)
         if folded in allowed:
             return folded
     problems.append(UNREAD_TOKEN)
@@ -503,7 +549,10 @@ def compose_lease_fact(
             parts["valid_from"] = stated.isoformat() if stated else None
     elif kind == LEASE_ALLOCATION_KIND:
         parts["scope"] = _token(kind, "scope", entry.get("scope"), found)
-        items = _items(entry.get("items"), found)
+        # "All cost types of § 2 BetrKV" is complete by itself; a list next to it
+        # is what the model makes up when none is printed (qwen3.6 added 1-7 to
+        # a Pachtvertrag that prints no number, 3 of 3 reps).
+        items = None if parts["scope"] == "betrkv_alle" else _items(entry.get("items"), found)
         parts["items"] = ",".join(map(str, items)) if items else None
     else:  # LEASE_HEATING_SHARE_KIND
         percent = read_number(printed, None, language)
@@ -614,9 +663,11 @@ def parse_lease_facts(facts: Iterable[Mapping[str, Any]]) -> LeaseFacts:
     the read rule in the module docstring. Facts of other kinds are ignored; a
     lease-kind fact whose normalized form is off, or that lacks the datum its
     kind needs (an area without ``area_sqm``, a start without ``date``, a
-    prepayment without ``amount`` …), is counted in ``skipped``. Raises
-    ``ValueError`` when the facts span several documents: a prepayment must
-    never be attached to another document's lease.
+    prepayment without ``amount`` …), is counted in ``skipped``. A document
+    whose records hold no lease anchor (:meth:`LeaseFacts.is_anchored`) is no
+    lease: every list comes back empty and its records are counted in
+    ``not_a_lease``. Raises ``ValueError`` when the facts span several
+    documents: a prepayment must never be attached to another document's lease.
     """
     rows = [f for f in facts if isinstance(f, Mapping)]
     document_ids = {f.get("document_id") for f in rows if f.get("document_id") is not None}
@@ -659,4 +710,6 @@ def parse_lease_facts(facts: Iterable[Mapping[str, Any]]) -> LeaseFacts:
                                                         part=parts.get("part"), fact_id=fact_id))
         else:
             out.skipped += 1
+    if not out.is_anchored():
+        return LeaseFacts(skipped=out.skipped, not_a_lease=out.record_count())
     return out

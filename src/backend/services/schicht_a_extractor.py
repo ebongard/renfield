@@ -51,6 +51,8 @@ from services.bank_facts import (
     compose_booking,
     fold_bank_kind,
     ground_booking_parts,
+    parse_normalized_booking,
+    slash_day_first,
     statement_period,
 )
 from services.fact_grounding import (
@@ -681,6 +683,7 @@ class SchichtAExtractor:
         run = self.last_run
         kept: list[ExtractedFact] = []
         period: Any = _UNSET             # the statement period, computed for the first booking
+        day_first: bool | None = None    # the slash-date order, computed with it
         for f in facts:
             reading = (parse_normalized_reading(f.normalized_value)
                        if f.kind == METER_READING_KIND else None)
@@ -710,9 +713,10 @@ class SchichtAExtractor:
                     parts[label] = parts.get(label, 0) + 1
             elif booking and f.normalized_value:
                 if period is _UNSET:
-                    period = statement_period(grounding)
+                    day_first = slash_day_first(grounding)
+                    period = statement_period(grounding, day_first)
                 f.normalized_value, dropped = ground_booking_parts(
-                    f.normalized_value, grounding, f.value, f.excerpt, period=period)
+                    f.normalized_value, grounding, f.value, f.excerpt, period=period, day_first=day_first)
                 for label in dropped:
                     run.booking_parts_dropped[label] = run.booking_parts_dropped.get(label, 0) + 1
                 if f.normalized_value is None:
@@ -720,6 +724,9 @@ class SchichtAExtractor:
                     # printed (admitted like any fact), but carries no amount --
                     # a number nobody read from THIS booking's line is never summed.
                     f.amount_value = None
+                elif (grounded := parse_normalized_booking(f.normalized_value)) is not None:
+                    # The column of a debit/credit layout may have set the sign.
+                    f.amount_value = grounded["amount"]
             kept.append(f)
         return kept
 

@@ -139,7 +139,9 @@ def test_lease_records_on_a_document_that_is_no_lease_are_reported(offline_extra
     ]})
     run = asyncio.run(mlf.run_once(case, mlf.build_text(case), _recorder(reply), lease_on=True))
     verdict = mlf.score(case, run["facts"])
-    assert verdict["extra"] == ["areas: 72.5"]
+    # The model broke the condition; the read end refuses the record (no lease
+    # anchor) and the script reports it as gated, not as a lease record.
+    assert verdict["extra"] == [] and verdict["not_a_lease"] == 1
     assert verdict["drifted"] == ["vorauszahlungen"]
 
 
@@ -207,7 +209,8 @@ def test_main_reports_lease_records_on_a_control(offline_extractor, monkeypatch,
     reply = json.dumps({"facts": [_entry("wohnflaeche", "72,5 m²", "Ihre Wohnfläche: 72,5 m²")]})
     out, _ = _run_main(monkeypatch, capsys, tmp_path, reply, "--case", "nebenkostenabrechnung-kein-mietvertrag",
                        "--url", "http://fixture.invalid/v1", "--model", "m", "--reps", "1", "--no-baseline")
-    assert "lease records on a document that is no lease: ['areas: 72.5']" in out
+    assert "lease kinds the model emitted on a document that is no lease, refused by the read end: 1" in out
+    assert "lease records on a document that is no lease" not in out
     assert "NON-lease family NOT found" in out
 
 

@@ -22,7 +22,12 @@ and reads the `on` result with the real `parse_lease_facts`. It prints per run
                 found / expected lease records of each class
     extra       lease records nobody expected -- on a fixture marked
                 `lease: false` (a utility statement, an invoice) every one is a
-                false positive of the condition "only if the document is a lease"
+                false positive that reached the read end
+    gated       lease-kind facts the read end refused because the document's
+                facts hold no lease anchor (a start date, or a landlord AND a
+                tenant; lease_facts.LeaseFacts.not_a_lease) -- on a control
+                these are the MODEL's misses of "only if the document is a
+                lease" that the read end caught; on a lease, lost records
     skip        lease-kind facts the read end could not use
     drift       facts under a lease-LIKE label that is none of the nine
     keep        NON-lease fact families found / expected, and in brackets how
@@ -150,6 +155,7 @@ def score(case: dict, facts: list) -> dict:
         verdict[cls] = [hit, len(wanted)]
         verdict["extra"] += [f"{cls}: {g}" for g in left]
     verdict["skipped"] = parsed.skipped
+    verdict["not_a_lease"] = parsed.not_a_lease
     verdict["drifted"] = sorted({f.kind for f in facts if LEASE_LIKE.search(f.kind) and f.kind not in LEASE_KINDS})
     return verdict
 
@@ -290,7 +296,7 @@ async def main() -> int:
     print("EXTRACT ONLY -- real prompt, options, parser, windows and merge; nothing is stored, "
           "no database is opened, every document is invented.\n")
     header = (f"{'fixture':38} {'rep':>3} " + " ".join(f"{COLUMNS[c]:>7}" for c in CLASSES)
-              + f" {'extra':>5} {'skip':>4} {'drift':>5} {'keep':>10} {'sec':>13}  other")
+              + f" {'extra':>5} {'gated':>5} {'skip':>4} {'drift':>5} {'keep':>10} {'sec':>13}  other")
     print(header)
     jobs: list[dict] = []
     notes: list[str] = []
@@ -324,6 +330,10 @@ async def main() -> int:
                 label = "🛑 lease records on a document that is no lease" if not case["expect"].get("lease") \
                     else "lease records nobody expected"
                 notes.append(f"{case['id']} rep {rep}: {label}: {verdict['extra']}")
+            if verdict["not_a_lease"]:
+                label = "lease kinds the model emitted on a document that is no lease, refused by the read end" \
+                    if not case["expect"].get("lease") else "🛑 lease records refused for want of a lease anchor"
+                notes.append(f"{case['id']} rep {rep}: {label}: {verdict['not_a_lease']}")
             for key, label in (("missing", "lease record NOT found"), ("drifted", "drifted label")):
                 if verdict[key]:
                     notes.append(f"{case['id']} rep {rep}: {label}: {verdict[key]}")
@@ -333,7 +343,8 @@ async def main() -> int:
             if on["error"]:
                 notes.append(f"{case['id']} rep {rep}: 🛑 run failed: {on['error']}")
             print(f"{case['id'][:38]:38} {rep:>3} " + " ".join(f"{_pair(verdict[c]):>7}" for c in CLASSES)
-                  + f" {len(verdict['extra']):>5} {verdict['skipped']:>4} {len(verdict['drifted']):>5}"
+                  + f" {len(verdict['extra']):>5} {verdict['not_a_lease']:>5} {verdict['skipped']:>4}"
+                  f" {len(verdict['drifted']):>5}"
                   f" {keep:>10} {seconds:>13}  {other}")
             jobs.append({
                 "case": case["id"], "rep": rep, "chars": len(text), "verdict": verdict,

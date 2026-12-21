@@ -168,7 +168,10 @@ class TestPrompt:
 def test_block_is_conditional_and_names_the_variants_it_forbids(monkeypatch):
     monkeypatch.setattr(_FLAG, True)
     system = _system_prompt("de", lease_facts=True, bank_bookings=False)
-    assert "NUR wenn das Dokument ein Mietvertrag oder ein Nachtrag dazu ist" in system
+    assert "NUR wenn das Dokument SELBST ein Mietvertrag oder ein Nachtrag dazu ist" in system
+    assert "Nebenkostenabrechnung" in system and "ist KEIN" in system
+    assert "je PERSON ein eigener Fakt" in system and "KEINE Anschrift" in system
+    assert 'Verpaechter = "vermieter", Paechter = "mieter"' in system
     assert "nichts berechnen" in system
     assert "KEINE Varianten wie mietbeginn_datum, vermieter, betriebskostenvorauszahlung" in system
 

@@ -23,16 +23,19 @@ from services.bank_facts import (
     FOLD_SYNONYM,
     NOTE_SIGN_MODEL_DISAGREED,
     PART_AMOUNT_UNGROUNDED,
+    PART_BOOKING_DATE_ORDER_UNRESOLVED,
     PART_BOOKING_DATE_UNGROUNDED,
     PART_BOOKING_DATE_YEAR_UNRESOLVED,
     PART_COUNTERPARTY_UNGROUNDED,
     PART_LINE_NOT_FOUND,
     PART_PURPOSE_UNGROUNDED,
     PART_VALUE_DATE_UNGROUNDED,
+    SIGN_COLUMN,
     SIGN_CONTRADICTION,
     SIGN_MODEL,
     SIGN_PRINTED,
     SIGN_UNKNOWN,
+    column_sign,
     compose_booking,
     fold_bank_kind,
     ground_booking_parts,
@@ -41,6 +44,7 @@ from services.bank_facts import (
     read_booking_date,
     read_signed_amount,
     resolve_year,
+    slash_day_first,
     statement_period,
 )
 from services.fact_grounding import GroundingText
@@ -379,8 +383,16 @@ class TestYearOfAYearLessDate:
         assert read_booking_date("--03-15") == "--03-15"
         assert read_booking_date("29.02.") == "--02-29"
         assert read_booking_date(date(2024, 3, 15)) == "2024-03-15"
-        for bad in ("31.02.", "15.13.2024", "März", "", None, 15, "15.03.24"):
+        for bad in ("31.02.", "15.13.2024", "März", "", None, 15, "15.03.24", "31/31/2024", "2/4/24"):
             assert read_booking_date(bad) is None, bad
+
+    def test_a_slash_date_stays_open_until_grounding(self):
+        """`02/04/2024` is 2 April or 4 February: the write end keeps the print."""
+        assert read_booking_date("02/04/2024") == "02/04/2024"
+        assert read_booking_date("2/4/2024") == "02/04/2024"
+        assert read_booking_date("19/04/2024") == "19/04/2024"
+        form, _ = compose_booking("1,250.00", amount_hint=1250, booking_date="02/04/2024", language="en")
+        assert '"02/04/2024"' in form and parse_normalized_booking(form) is None
 
     def test_a_stored_form_never_holds_a_year_less_date(self):
         form, _ = compose_booking("850,00 H", booking_date="15.03.", language="de")
@@ -453,3 +465,117 @@ class TestParseBankFacts:
         a, _ = compose_booking("9,99 S", language="de")
         with pytest.raises(ValueError):
             parse_bank_facts([_row(1, "9,99 S", a, document_id=1), _row(2, "9,99 S", a, document_id=2)])
+
+
+STATEMENT_EN = """Example Savings Bank plc - Account statement
+Statement period 1 April 2024 to 30 April 2024
+Date        Description                                   Amount (EUR)
+02/04/2024  Credit transfer Erika Beispiel rent April        1,250.00
+08/04/2024  Direct debit City Utilities Example Ltd           -142.18
+19/04/2024  Standing order Property Insurance Example         -1,036.40
+"""
+LINE_EN_RENT = "02/04/2024  Credit transfer Erika Beispiel rent April        1,250.00"
+
+
+class TestSlashDates:
+    """A slash date is read by the order the statement itself proves."""
+
+    def _form(self, booking_date, printed="1,250.00", hint=1250):
+        normalized, _ = compose_booking(printed, amount_hint=hint, booking_date=booking_date, language="en")
+        return normalized
+
+    def test_the_order_comes_from_a_date_that_fits_one_way_only(self):
+        assert slash_day_first(_g(STATEMENT_EN)) is True
+        assert slash_day_first(_g("04/19/2024 Rent 10.00\n04/02/2024 Fee 1.00")) is False
+        # Negative: no date that fits one way only, or both kinds -> unknown.
+        assert slash_day_first(_g("02/04/2024 Rent 10.00\n08/04/2024 Fee 1.00")) is None
+        assert slash_day_first(_g("19/04/2024 Rent 10.00\n04/19/2024 Fee 1.00")) is None
+        assert slash_day_first(_g(STATEMENT)) is None
+
+    def test_the_models_copied_slash_date_is_read_day_first(self):
+        out, dropped = ground_booking_parts(self._form("02/04/2024"), _g(STATEMENT_EN), "1,250.00", LINE_EN_RENT)
+        assert dropped == [] and parse_normalized_booking(out)["booking_date"] == date(2024, 4, 2)
+
+    def test_the_models_iso_answer_grounds_on_a_slash_line(self):
+        out, dropped = ground_booking_parts(self._form("2024-04-02"), _g(STATEMENT_EN), "1,250.00", LINE_EN_RENT)
+        assert dropped == [] and parse_normalized_booking(out)["booking_date"] == date(2024, 4, 2)
+
+    def test_the_other_reading_is_no_date_of_this_line(self):
+        """Negative: 4 February is the month-first reading the statement refutes."""
+        out, dropped = ground_booking_parts(self._form("2024-02-04"), _g(STATEMENT_EN), "1,250.00", LINE_EN_RENT)
+        assert dropped == [PART_BOOKING_DATE_UNGROUNDED]
+        assert "booking_date" not in parse_normalized_booking(out)
+
+    def test_an_unproven_order_leaves_the_date_unread(self):
+        text = STATEMENT_EN.replace("19/04/2024", "09/04/2024")
+        out, dropped = ground_booking_parts(self._form("02/04/2024"), _g(text), "1,250.00", LINE_EN_RENT)
+        assert dropped == [PART_BOOKING_DATE_ORDER_UNRESOLVED]
+        assert parse_normalized_booking(out) == {"amount": Decimal("1250.00"), "sign": "model"}
+        out, dropped = ground_booking_parts(self._form("2024-04-02"), _g(text), "1,250.00", LINE_EN_RENT)
+        assert dropped == [PART_BOOKING_DATE_UNGROUNDED]
+
+    def test_a_slash_period_is_read_by_the_same_order(self):
+        text = "Statement 01/04/2024 to 30/04/2024\n02/04/2024 Rent 10.00"
+        assert statement_period(_g(text), True) == (date(2024, 4, 1), date(2024, 4, 30))
+        ambiguous = "Statement 01/04/2024 to 03/04/2024\n02/04/2024 Rent 10.00"
+        assert statement_period(_g(ambiguous), None) is None
+
+
+STATEMENT_COLUMNS = """Volksbank Musterland eG - Umsatzuebersicht
+Konto 0012345678 - Zeitraum 01.06.2024 - 30.06.2024
+
+Datum       Empfaenger/Auftraggeber         Verwendungszweck            Soll      Haben
+03.06.2024  Erika Beispiel                  Miete Juni Whg 3                   890,00
+10.06.2024  Abfallwirtschaft Musterland     Muellgebuehr 2. Quartal  146,70
+Summe                                                                146,70    890,00
+"""
+LINE_COL_RENT = "03.06.2024  Erika Beispiel                  Miete Juni Whg 3                   890,00"
+LINE_COL_WASTE = "10.06.2024  Abfallwirtschaft Musterland     Muellgebuehr 2. Quartal  146,70"
+
+
+class TestColumnSign:
+    """Separate debit and credit columns: the layout decides the sign, never
+    the model (qwen3.6 put the Haben credits on the debit side 3 of 3 times)."""
+
+    def _ground(self, text, printed, hint, excerpt):
+        form, _ = compose_booking(printed, amount_hint=hint, booking_date="2024-06-03", language="de")
+        return ground_booking_parts(form, _g(text), printed, excerpt)
+
+    def test_an_amount_under_haben_is_a_credit_whatever_the_model_said(self):
+        out, dropped = self._ground(STATEMENT_COLUMNS, "890,00", -890, LINE_COL_RENT)
+        parsed = parse_normalized_booking(out)
+        assert dropped == [] and (parsed["amount"], parsed["sign"]) == (Decimal("890.00"), SIGN_COLUMN)
+
+    def test_an_amount_under_soll_is_a_debit_whatever_the_model_said(self):
+        form, _ = compose_booking("146,70", amount_hint=146.7, booking_date="2024-06-10", language="de")
+        out, _ = ground_booking_parts(form, _g(STATEMENT_COLUMNS), "146,70", LINE_COL_WASTE)
+        parsed = parse_normalized_booking(out)
+        assert (parsed["amount"], parsed["sign"]) == (Decimal("-146.70"), SIGN_COLUMN)
+
+    def test_column_sign_needs_a_header_with_both_headings(self):
+        g = _g(STATEMENT_COLUMNS)
+        assert column_sign(g, 4, Decimal("890.00")) == 1
+        assert column_sign(g, 5, Decimal("146.70")) == -1
+        # Negative: a single amount column (no debit/credit pair) decides nothing.
+        single = STATEMENT_COLUMNS.replace("Soll      Haben", "    Betrag     ")
+        assert column_sign(_g(single), 4, Decimal("890.00")) is None
+        # Negative: a magnitude the line does not print, or the header line itself.
+        assert column_sign(g, 4, Decimal("891.00")) is None
+        assert column_sign(g, 3, Decimal("890.00")) is None
+
+    def test_a_printed_mark_on_the_line_is_left_to_the_print(self):
+        """Negative: `120,50 S` / `-95,00` carry their own sign; the column is not read."""
+        text = ("Datum  Vorgang                 Soll      Haben\n"
+                "04.03. Stadtwerke Abschlag              120,50 S\n"
+                "15.03. Max Muster Nebenkosten           -95,00\n")
+        g = _g(text)
+        assert column_sign(g, 1, Decimal("120.50")) is None
+        assert column_sign(g, 2, Decimal("95.00")) is None
+        form, _ = compose_booking("120,50 S", language="de")
+        out, _ = ground_booking_parts(form, g, "120,50 S", "04.03. Stadtwerke Abschlag              120,50 S")
+        assert parse_normalized_booking(out)["sign"] == SIGN_PRINTED
+
+    def test_an_amount_halfway_between_the_headings_decides_nothing(self):
+        text = "Ausgang   Eingang\n01.06 15,00\n"       # centres 3.5 and 13.5, amount 8.5
+        assert column_sign(_g(text), 1, Decimal("15.00")) is None
+        assert column_sign(_g("Ausgang   Eingang\n01.06  15,00\n"), 1, Decimal("15.00")) == 1

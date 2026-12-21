@@ -573,19 +573,44 @@ history, the tooling and the frontend wiring.
   a visible duplicate instead of a silently lost party.
 - **Lease kinds ≠ a lease:** with the flag on, lease kinds also appear on documents that are no lease — a utility
   statement prints the prepayment (`vorauszahlung`), the area, the persons, and drifted labels such as `vermieter`
-  are folded whatever the document is. "This document has lease kinds" never means "this document is a lease"; a
-  caller that needs the lease decides on the document (its type, the parties, a `mietbeginn`), not on the presence
-  of a kind.
+  are folded whatever the document is. "This document has lease kinds" never means "this document is a lease".
+  The prompt says so explicitly (a Betriebskosten-/Nebenkostenabrechnung, an invoice or a letter that mentions a
+  lease is NO lease), but qwen3.6 still answered the utility-statement control with `vorauszahlung`,
+  `umlage_betriebskosten` and `wohnflaeche` in 3 of 3 reps (2026-12-21). So the READ end decides:
+  `parse_lease_facts` yields records only when the document's facts carry a lease's own anchor — a `mietbeginn`, a
+  `mietobjekt` or a party of any role or none (an amendment or rent increase may name only the tenant; a generic
+  label such as `mietvertragspartei` folds to a party without role) — the same rule the rental plugin's draft
+  applies; otherwise it returns empty lists and counts the readable lease-kind facts in `LeaseFacts.not_a_lease`.
+  Prepayment, area, persons and cost list alone never anchor: a utility statement prints them too. (A first
+  version demanded a start or both roles and dropped real amendments naming only the tenant — review of c96b7702.)
+- **Pacht is a lease:** a commercial lease (Pachtvertrag, e.g. a Gaststaette) uses the same kinds — the prompt
+  says Verpaechter = `vermieter`, Paechter = `mieter`, Pachtbeginn = `mietbeginn`, and the Pachtzins (like the
+  rent) is no `vorauszahlung`; the role words `verpaechter(in)` / `paechter(in)` and the labels `verpaechter`,
+  `paechter`, `pachtbeginn`, `pachtende`, `pachtobjekt`, `pachtsache` fold to the lease roles and kinds. The
+  fixture `pachtvertrag-gaststaette` measures it.
 - **Who reads it:** `parse_lease_facts(facts)` over facts the caller fetched with
   `DocumentFactRetrieval.facts_for_document(document_id, asker_id=…)` — it never queries. Every record is kept
   (two printed start dates are two records; which applies is the caller's question); a lease-kind fact without the
-  datum its kind needs is counted in `skipped`. Facts of two documents raise.
+  datum its kind needs is counted in `skipped`, the records of a document without a lease anchor in
+  `not_a_lease`. Facts of two documents raise.
+- **Parties:** the prompt asks for ONLY the name, one fact per person — qwen3.6 had appended the address
+  ("Erika Beispiel, Musterweg 5, …") and joined two tenants into one entry ("Max Muster und Moritz Muster, bisher
+  wohnhaft …"), 1 of 9 parties found.
 - **Measuring:** `bin/measure-lease-facts.py` (same conventions as the meter script: `--url` / `--model` without
   default, `--dry-run`, `--json-out`) runs the real extractor on invented documents
   (`bin/extraction-cases/lease-documents.json`: a lease, an amendment raising the prepayment, and two negative
   controls — a utility statement and an electricity bill that must yield NO lease record) with the flag on and off,
   and prints found/expected per lease class, lease records on the controls, drifted labels and the non-lease `keep`
-  families against the flag-off run. Not yet run against a real model (#1847: required before activation).
+  families against the flag-off run, plus `gated`: lease-kind facts the read end refused for want of an anchor.
+  **Measured 2026-12-21 on qwen3.6, 3 reps:** before the fix, parties 1/9 on the lease (address appended, two
+  tenants joined) and 2–3 lease records on the utility-statement control in every rep. After it: parties 3/3 and
+  2/2 in every rep, all other classes complete, no lease record on either control (the model still emits 2–3 lease
+  kinds on the utility statement; the read end gates them), `keep` equal to the flag-off run. With the widened
+  anchor and the Pacht fixture (final run, 3 reps): lease 3/3 parties, amendment 2/2, Pachtvertrag 2/2 parties,
+  area, start, end, both prepayments and the cost list in every rep, both controls 0 lease records, `keep` equal
+  to flag off. Seen in between: the amendment's contract date (`Mietvertrag vom 15.01.2019`) as `mietbeginn` in 1
+  of 3 reps (not in the final run), and an invented item list 1–7 next to `betrkv_alle` on the Pachtvertrag —
+  `betrkv_alle` now carries no item list (it means every cost type).
 
 ### Bank bookings — one fixed-kind fact per booking of a statement (#1848)
 
@@ -613,8 +638,8 @@ history, the tooling and the frontend wiring.
 
   Compact JSON with sorted keys — not `key=value;…` like the meter form, because a counterparty or a purpose is
   free text holding any separator. `amount` and `sign` are always present; `sign` says where the sign came from:
-  `printed` (a `-`/`+` in front of or behind the number, `S`/`H`, `Soll`/`Haben`, `DR`/`CR`) or `model` (the
-  model's signed number, for statements with separate debit and credit columns). No counterparty IBAN is asked for
+  `printed` (a `-`/`+` in front of or behind the number, `S`/`H`, `Soll`/`Haben`, `DR`/`CR`), `column` (the debit
+  or credit column the amount stands in, read from the layout at grounding) or `model` (the model's signed number). No counterparty IBAN is asked for
   or stored.
 - **Nothing is guessed:** the magnitude comes from the PRINT (an ambiguous `1.234` by the document language, as for
   meter readings); a print with a debit AND a credit mark (`sign_contradiction`), no sign anywhere
@@ -642,6 +667,23 @@ history, the tooling and the frontend wiring.
   text prints with a four-digit year) — only when the period holds that day and month EXACTLY once
   (`resolve_year`), else the date is left out (`booking_date_year_unresolved` / `value_date_year_unresolved`). The
   model's own year never decides a year-less print. A stored form holds full dates only (`--mm-dd` is never read).
+- **Slash dates by the statement's own order:** `02/04/2024` is 2 April in a British statement and 4 February in
+  an American one. `slash_day_first` reads the order from the SAME text — a slash date that fits one way only
+  (`19/04/2024` → day first); none, or both kinds, leave the order unknown. The model's ISO answer stands only when
+  it is the line's date under that order; a slash date the model copied verbatim is held open (`dd/dd/yyyy`) and
+  read the same way at grounding; with the order unknown and both readings real, the date is left out
+  (`booking_date_order_unresolved` / `value_date_order_unresolved`). Before (#1848 measurement 2026-12-21) a
+  slash line grounded NO date at all — the full-date matcher knew only `dd.mm.yyyy` and ISO — so `statement-en`
+  scored 0/9 whatever the model answered. The prompt no longer says "EXACTLY AS PRINTED" next to "as yyyy-mm-dd".
+- **Separate debit/credit columns — the layout decides** (`column_sign`, at grounding): qwen3.6 read the Haben
+  credits of `kontoauszug-spalten` as debits in 3 of 3 reps, and kept doing so (and inverted the debits) when
+  the prompt spelled out the column rule and asked it to name the column — a model does not read plain-text
+  column geometry. So when the booking's own line prints the magnitude once, with no sign or S/H mark of its own,
+  under a header line holding exactly one debit heading (`Soll`, `Belastung`, `Ausgang`, `Debit`, `Paid out` …)
+  and one credit heading (`Haben`, `Gutschrift`, `Eingang`, `Credit`, `Paid in` …), the heading whose centre is
+  nearer the amount's centre sets the sign (`sign: "column"`), overriding the model's number; a tie, a second
+  occurrence or a missing header decide nothing. `amount_value` follows the grounded form. The prompt still states
+  the rule and asks for `value` verbatim (an appended `S`/`H` broke the verbatim fallback of `amount_grounded`).
 - **`amount_value`:** a `buchung` under the convention carries the signed amount read from its PRINT, or none —
   never the model's number (an unreadable booking such as `sign_unknown` stores no amount).
 - **Drifted labels** are folded back from closed lists (`fold_bank_kind`): `buchung_<n>`, `buchung_<soll|haben|
@@ -656,8 +698,12 @@ history, the tooling and the frontend wiring.
 - **Measured before switching on:** `bin/measure-bank-facts.py` on invented statements
   (`bin/extraction-cases/bank-statements.json`: S/H marks, minus signs with Valuta, separate debit/credit columns, an
   English statement, 240 generated bookings on four pages, and an invoice that must yield NO booking). It compares
-  every run with a run with the flag off (the production prompt) so a lost non-booking fact shows. Not yet run
-  against the production model. The block MOVED when it was merged with the lease block — from the end of the
+  every run with a run with the flag off (the production prompt) so a lost non-booking fact shows.
+  **Measured 2026-12-21 on qwen3.6:** before the fix `kontoauszug-spalten` 0/4 (credits read as debits) and
+  `statement-en` 0/9 (no date on a slash line). After it (3 reps, `grosser-auszug` 1 rep): S/H 6/6, minus signs 4/4,
+  columns 4/4, English 3/3 — all with sign 0 and every counterparty; 240/240 on the large statement; the invoice
+  control 0 bookings; `keep` equal to the flag-off run everywhere. The large statement takes 785 s for four
+  60-booking pages (~200 s a page, on a shared model server). The block MOVED when it was merged with the lease block — from the end of the
   prompt to the front of the language section, before the JSON schema — so any number taken before that is void:
   re-run `bin/measure-bank-facts.py` (and, for an instance with both flags on, `bin/measure-lease-facts.py`).
 - **Limits:** only newly extracted documents carry the kind (re-extraction per document, see the meter limits). A

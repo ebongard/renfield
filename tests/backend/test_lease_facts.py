@@ -194,10 +194,15 @@ class TestAllocation:
         assert _compose(LEASE_ALLOCATION_KIND, "Nr. 1-3, 5 und 17", scope="liste",
                         items=["Nr. 1-3", 5, "17"]) == ("scope=liste;items=1,2,3,5,17", [])
 
-    def test_all_items_by_word(self):
-        assert _compose(LEASE_ALLOCATION_KIND, "alle Betriebskosten nach § 2 BetrKV",
-                        scope="betrkv_alle", items="1 bis 17")[0] == "scope=betrkv_alle;items=" + ",".join(
+    def test_a_range_by_word(self):
+        assert _compose(LEASE_ALLOCATION_KIND, "§ 2 Nr. 1 bis 17 BetrKV",
+                        scope="liste", items="1 bis 17")[0] == "scope=liste;items=" + ",".join(
             map(str, range(1, 18)))
+
+    def test_all_items_need_no_list(self):
+        """`betrkv_alle` means every cost type; no list is stored beside it."""
+        assert _compose(LEASE_ALLOCATION_KIND, "alle Betriebskosten nach § 2 BetrKV",
+                        scope="betrkv_alle", items="1 bis 17") == ("scope=betrkv_alle", [])
 
     @pytest.mark.parametrize("items", [["1", "Hauswart"], [18], ["3-1"], [True], [0], [{"n": 1}]])
     def test_one_unreadable_item_drops_the_whole_list(self, items):
@@ -405,3 +410,95 @@ class TestParseLeaseFacts:
     def test_garbage_rows_are_ignored(self):
         assert parse_lease_facts(["garbage", None, 5]).skipped == 0
         assert parse_lease_facts([]).parties == []
+
+
+class TestOnlyALeaseYieldsLeaseRecords:
+    """Lease kinds are not a lease: a utility statement prints the prepayment,
+    the area and the cost list too. Records come only with a lease's anchor --
+    a start date, the leased object or a party (any role, or none), the rule
+    the rental plugin's draft applies as well."""
+
+    UTILITY_STATEMENT = [
+        _row(1, LEASE_PREPAYMENT_KIND, "1.800,00 EUR", "amount=1800.00;art=gesamt"),
+        _row(2, LEASE_ALLOCATION_KIND, "Grundsteuer, Müllabfuhr", "scope=liste"),
+        _row(3, LEASE_AREA_KIND, "72,5 m²", "area_sqm=72.5;scope=wohnung"),
+        _row(4, LEASE_PERSONS_KIND, "2 Personen", "persons=2"),
+        _row(5, "nachzahlung", "112,40 EUR", None),
+    ]
+    PREPAYMENT = _row(9, LEASE_PREPAYMENT_KIND, "175,00 EUR", "amount=175.00;art=betriebskosten;valid_from=2024-07-01")
+
+    def test_prepayment_area_persons_and_cost_list_alone_are_no_lease(self):
+        out = parse_lease_facts(self.UTILITY_STATEMENT)
+        assert out.not_a_lease == 4 and out.skipped == 0
+        assert not (out.prepayments or out.allocations or out.areas or out.persons)
+
+    def test_an_amendment_naming_only_the_tenant_is_a_lease(self):
+        out = parse_lease_facts([_row(1, LEASE_PARTY_KIND, "Max Muster", "role=mieter"), self.PREPAYMENT])
+        assert out.not_a_lease == 0 and len(out.parties) == 1 and len(out.prepayments) == 1
+
+    def test_tenant_and_object_without_a_start_are_a_lease(self):
+        out = parse_lease_facts([_row(1, LEASE_OBJECT_KIND, "Musterweg 5, Wohnung Nr. 3", None),
+                                 _row(2, LEASE_PARTY_KIND, "Max Muster", "role=mieter"), self.PREPAYMENT])
+        assert out.not_a_lease == 0 and len(out.objects) == 1 and len(out.prepayments) == 1
+
+    def test_the_object_alone_anchors(self):
+        out = parse_lease_facts([_row(1, LEASE_OBJECT_KIND, "Musterweg 5", None), self.PREPAYMENT])
+        assert out.not_a_lease == 0 and len(out.prepayments) == 1
+
+    def test_a_party_without_a_role_anchors(self):
+        """A generic label (`mietvertragspartei`) folds to a party with no role."""
+        kind, implied, _ = fold_lease_kind("mietvertragspartei")
+        assert (kind, implied) == (LEASE_PARTY_KIND, {})
+        out = parse_lease_facts([_row(1, LEASE_PARTY_KIND, "Erika Beispiel", None), self.PREPAYMENT])
+        assert out.not_a_lease == 0 and out.parties[0].role is None and len(out.prepayments) == 1
+
+    def test_a_start_date_anchors_a_lease(self):
+        out = parse_lease_facts([_row(1, LEASE_START_KIND, "01.03.2019", "date=2019-03-01"),
+                                 *self.UTILITY_STATEMENT])
+        assert out.not_a_lease == 0 and len(out.prepayments) == 1 and len(out.starts) == 1
+
+    def test_skipped_facts_still_count_on_a_non_lease(self):
+        out = parse_lease_facts([*self.UTILITY_STATEMENT, _row(9, LEASE_START_KIND, "ab sofort", None)])
+        assert out.skipped == 1 and out.not_a_lease == 4
+
+
+class TestPachtvertrag:
+    """A commercial lease (Pacht, e.g. a Gaststaette) is a lease: Verpaechter
+    and Paechter are the landlord and the tenant."""
+
+    @pytest.mark.parametrize("word,role", [
+        ("Verpächter", "vermieter"), ("verpaechterin", "vermieter"), ("Pächter", "mieter"),
+        ("paechterin", "mieter"), ("Vermieterin", "vermieter"), ("mieter", "mieter")])
+    def test_pacht_roles_read_as_lease_roles(self, word, role):
+        assert compose_lease_fact(LEASE_PARTY_KIND, "Paul Platzhalter", {"role": word}) == f"role={role}"
+
+    def test_an_unknown_role_is_still_refused(self):
+        problems: list[str] = []
+        assert compose_lease_fact(LEASE_PARTY_KIND, "Paul Platzhalter", {"role": "buerge"}, problems=problems) is None
+        assert problems == [UNREAD_TOKEN]
+
+    @pytest.mark.parametrize("label,kind,implied", [
+        ("verpächter", LEASE_PARTY_KIND, {"role": "vermieter"}),
+        ("paechter", LEASE_PARTY_KIND, {"role": "mieter"}),
+        ("pachtbeginn", LEASE_START_KIND, {}), ("pachtende", LEASE_END_KIND, {}),
+        ("pachtobjekt", LEASE_OBJECT_KIND, {}), ("pachtsache", LEASE_OBJECT_KIND, {})])
+    def test_pacht_labels_fold_to_the_lease_kinds(self, label, kind, implied):
+        assert fold_lease_kind(label)[:2] == (kind, implied)
+
+    def test_pachtzins_is_no_lease_kind(self):
+        assert fold_lease_kind("pachtzins") == ("pachtzins", {}, False)
+
+
+class TestAllCostTypes:
+    def test_all_cost_types_carry_no_item_list(self):
+        """`betrkv_alle` is complete; an item list beside it is dropped (a model
+        invented 1-7 on a lease that prints no number)."""
+        out = compose_lease_fact(LEASE_ALLOCATION_KIND, "alle Betriebskosten nach § 2 BetrKV",
+                                 {"scope": "betrkv_alle", "items": [1, 2, 3, 4, 5, 6, 7]})
+        assert out == "scope=betrkv_alle"
+
+    def test_a_printed_list_keeps_its_items(self):
+        """Negative control: scope `liste` keeps the printed numbers."""
+        out = compose_lease_fact(LEASE_ALLOCATION_KIND, "§ 2 Nr. 1 bis 3 BetrKV",
+                                 {"scope": "liste", "items": "1-3"})
+        assert out == "scope=liste;items=1,2,3"
