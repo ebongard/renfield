@@ -620,6 +620,11 @@ data:
   # trash, keeping the oldest. Self-gates on this flag; needs the scheduled
   # task row active. Rollback: "false".
   PAPERLESS_DEDUPE_RECONCILER_ENABLED: "true"
+  # Metadata match OFF (2026-12-21): the (correspondent, type, date, title,
+  # page_count) key trashed 12 DIFFERENT documents in one day (split-scan parts,
+  # same-template letters; OCR text similarity to the kept "twin" 18-87 %).
+  # Only byte-identical copies (file checksum / identical OCR text) are removed.
+  PAPERLESS_DEDUPE_METADATA_MATCH_ENABLED: "false"
   # Paperless search-index health (Fix B, #1247; scheduled task
   # "Paperless-Suchindex prüfen"): probes one page of DB document ids against
   # the full-text index per run and RAISES on a proven gap / index_error →

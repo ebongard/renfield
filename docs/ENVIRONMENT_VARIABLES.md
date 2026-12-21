@@ -2318,6 +2318,10 @@ PAPERLESS_AUTOCREATE_TAGS=true
 # byte-identischen Vergleich zurück (fail-safe: ein unvollständiges Metadatum ist
 # nicht „identisch", ein distinktes Dokument wird nie auf schwachem Signal gelöscht).
 # false = Legacy: nur byte-identischer OCR-Text.
+# Haushalt: false seit 2026-12-21 — der Metadaten-Schlüssel hat an einem Tag 12
+# VERSCHIEDENE Dokumente in den Papierkorb gelegt (Teile eines Sammelscans,
+# gleichförmige Schreiben desselben Absenders am selben Tag; OCR-Ähnlichkeit zum
+# behaltenen „Zwilling" 18–87 %). Gleiche Metadaten beweisen keine Identität.
 PAPERLESS_DEDUPE_METADATA_MATCH_ENABLED=true
 # Max. Duplikat-Kopien, die internal.paperless_dedupe pro Aufruf löscht. Die
 # Paperless-MCP ist auf 60/min gedrosselt, daher wird portionsweise gelöscht: jeder
