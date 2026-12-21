@@ -267,6 +267,7 @@ Jede Nachricht wird vom Router in genau eine Rolle klassifiziert:
 | `workflow` | n8n | 10 | Workflow-Automation |
 | `presence` | *(nur `internal.*`)* | 5 | Wer ist wo, Nachricht ausrichten, Rundansage |
 | `reminders` | *(nur `internal.*`)* | 4 | Erinnerungen, Timer, „ruf mich an" |
+| `rental` | *(nur `internal.*` des Vermietungs-Plugins)* | 20 | Nebenkostenabrechnung, Fristen, Nachzahlung/Guthaben; Entwurf der Abrechnung aus Dokumenten (Werkzeuge des Plugins `renfield-plugin-rental`, nur auf einer Instanz, die es lädt; die sechs Entwurfs-Werkzeuge nur mit dessen `RENTAL_AUTODRAFT_ENABLED`; sie merken nur vor — verbindlich wird erst die Sammelbestätigung des Eigentümers) |
 | `routine` | homeassistant, calendar, weather, jellyfin, dlna, radio, samsung | 15 | Gute-Nacht-/Guten-Morgen-Routinen |
 | `knowledge` | *(RAG-Pfad)* | — | Wissensbasis-Suche (kein Agent Loop) |
 | `general` | alle Server | 12 | Komplexe domänenübergreifende Anfragen, Kalender, Listen/Tabellen |

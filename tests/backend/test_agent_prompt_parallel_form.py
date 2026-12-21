@@ -58,7 +58,8 @@ def _teaches_parallel(text: str, lang: str) -> bool:
 def test_every_variant_exists_in_both_languages():
     cat = _catalogue()
     assert _variants(cat) == sorted(k for k in cat["en"] if k.startswith("agent_prompt"))
-    assert len(_variants(cat)) == 7
+    # agent_prompt_rental (role `rental`, the rental plugin's tools) is the eighth.
+    assert len(_variants(cat)) == 8
 
 
 @pytest.mark.unit

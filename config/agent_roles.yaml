@@ -113,6 +113,26 @@ roles:
     max_steps: 4
     prompt_key: agent_prompt
 
+  rental:
+    description:
+      de: "Vermietung (Vermieter-Sicht): Nebenkostenabrechnung / Betriebskostenabrechnung vermieteter Wohnungen — Abrechnungszeitraeume und Abrechnungsfrist, Nachzahlung oder Guthaben eines Mieters, fehlende Rechnungen der Abrechnung, ob eine Abrechnung ausgestellt werden kann; Mietvertrag, Vorauszahlungen, Zaehler und Zaehlerstaende EINER VERMIETETEN Wohnung; den ENTWURF einer Nebenkostenabrechnung aus den eigenen Dokumenten zusammenstellen. NICHT fuer Smart-Home-Zaehler oder Raumwerte (das ist 'smart_home') und NICHT fuer das reine Suchen oder Einscannen von Dokumenten (das ist 'documents')"
+      en: "Rentals (landlord's view): utility cost statement (Nebenkostenabrechnung / Betriebskostenabrechnung) of rented flats — billing periods and statement deadline, a tenant's back payment or credit, invoices missing from the statement, whether a statement can be issued; lease, prepayments, meters and meter readings of a RENTED flat; ASSEMBLE THE DRAFT of a utility cost statement from one's own documents. NOT for smart-home meters or room values (that is 'smart_home') and NOT for merely searching or scanning documents (that is 'documents')"
+    # The rental plugin (renfield-plugin-rental, PLUGIN_MODULES) registers these
+    # tools through the register_tools hook — they are no core InternalToolService
+    # tools. The four reading tools exist whenever the plugin is loaded; the six
+    # draft tools only while the plugin's RENTAL_AUTODRAFT_ENABLED is on (a name
+    # here that is not registered is simply not offered). Every draft tool reads
+    # and stages only: the owner's Sammelbestaetigung on the rental page is the
+    # one way a draft becomes binding. No utterances: they would switch on the
+    # semantic fast path for every turn. Only for an instance that LOADS the
+    # plugin (household); xidra does not and carries no such role.
+    # max_steps: a draft run reads several documents and stages one item per
+    # call (parallel calls allowed) — 20 is a starting value, to be measured.
+    mcp_servers: []
+    internal_tools: [internal.rental_overview, internal.rental_statement_summary, internal.rental_proposals, internal.rental_issue_check, internal.rental_draft_open, internal.rental_find_documents, internal.rental_document_facts, internal.rental_stage_item, internal.rental_ask, internal.rental_draft_status, internal.knowledge_search, internal.render_table]
+    max_steps: 20
+    prompt_key: agent_prompt_rental
+
   routine:
     description:
       de: "Routinen: Gute-Nacht-Routine, Guten-Morgen-Routine, Schlafenszeit, Aufstehen — mehrstufige Smart-Home-Ablaeufe mit Statusbericht"

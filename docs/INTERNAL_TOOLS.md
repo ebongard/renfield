@@ -440,3 +440,9 @@ and the role filters tools (e.g. `internal.bluetooth_scan` → `smart_home`, `in
 
 A tool that is in `_HANDLERS` only (NOT `TOOLS`), such as `internal.device_action`, is frame-dispatched and never
 agent-advertised.
+
+A **plugin's** `internal.*` tools skip step 1: the plugin registers them itself through the `register_tools` /
+`execute_tool` hooks (and gets the turn's identity from the hook kwargs). Step 2 is the same. Example: the role
+`rental` lists the tools of the rental plugin (`renfield-plugin-rental`, README "Chat tools") — its four reading tools
+and the six draft tools that exist only while the plugin's `RENTAL_AUTODRAFT_ENABLED` is on. A role may name a tool
+that is not registered on an instance; it is simply not offered there.
