@@ -14,7 +14,7 @@
      "query": "re:versicher|feuer|sturm|wasser"
     },
     "mcp.paperless.search_documents": {
-     "query|created_after": "re:."
+     "created_after|created_before": "re:2025"
     }
    }
   }
@@ -34,7 +34,7 @@
      "query": "re:versicher|beitrag"
     },
     "mcp.paperless.search_documents": {
-     "query|created_after": "re:."
+     "created_after|created_before": "re:2025"
     }
    }
   }
@@ -54,7 +54,7 @@
      "query": "re:hausrat|versicher"
     },
     "mcp.paperless.search_documents": {
-     "query|created_after": "re:."
+     "created_after|created_before": "re:20[0-9]{2}"
     }
    }
   }
@@ -74,7 +74,7 @@
      "query": "re:heiz"
     },
     "mcp.paperless.search_documents": {
-     "query|created_after": "re:."
+     "created_after|created_before": "re:2023"
     }
    }
   }
@@ -114,7 +114,7 @@
      "query": "re:kfz|versicher"
     },
     "mcp.paperless.search_documents": {
-     "query|created_after": "re:."
+     "created_after|created_before": "re:2024"
     }
    }
   }
@@ -144,7 +144,7 @@
      "query": "re:versicher|feuer|sturm|wasser|geb"
     },
     "mcp.paperless.search_documents": {
-     "query|created_after": "re:."
+     "created_after|created_before": "re:2025"
     }
    }
   }
@@ -182,7 +182,7 @@
      "query": "re:versicher|feuer|sturm|wasser|geb"
     },
     "mcp.paperless.search_documents": {
-     "query|created_after": "re:."
+     "created_after|created_before": "re:2025"
     }
    }
   }
@@ -212,7 +212,7 @@
      "query": "re:versicher|feuer|sturm|wasser|geb"
     },
     "mcp.paperless.search_documents": {
-     "query|created_after": "re:."
+     "created_after|created_before": "re:2025"
     }
    }
   }
@@ -242,7 +242,7 @@
      "query": "re:versicher|feuer|sturm|wasser|geb"
     },
     "mcp.paperless.search_documents": {
-     "query|created_after": "re:."
+     "created_after|created_before": "re:2025"
     }
    }
   }
@@ -262,7 +262,7 @@
      "query": "re:versicher|feuer|sturm|wasser|geb"
     },
     "mcp.paperless.search_documents": {
-     "query|created_after": "re:."
+     "created_after|created_before": "re:2025"
     }
    }
   }

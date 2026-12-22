@@ -2,9 +2,9 @@
 
 Measured 2026-12-22 against a captured real prompt (``AGENT_PROMPT_DUMP_DIR``, one
 household session): with about 16 000 characters of conversation and memory context
-between the REGELN and the end, qwen3.6 searched only Paperless in 52 of 52 replays,
+between the REGELN and the end, qwen3.6 searched only Paperless in 62 of 62 replays,
 although the rule "ALWAYS search BOTH sources" stood in the REGELN. Extra wording at
-the rule or in the conversation block changed nothing (0/40). The same rule placed
+the rule or in the conversation block changed nothing (0/30). The same rule placed
 directly before the step directive: 16 of 16 replays called internal.knowledge_search
 AND mcp.paperless.search_documents. Position, not wording, decided.
 
@@ -52,7 +52,9 @@ def test_reminder_is_the_block_right_before_the_step_directive(lang: str) -> Non
 @pytest.mark.parametrize("lang", ["de", "en"])
 def test_reminder_repeats_the_rule_word_for_word(lang: str) -> None:
     prompt = _documents_prompt(lang)
-    rule_line = next(line for line in prompt.splitlines() if line.startswith(_RULE[lang]))
+    rule_line = next((line for line in prompt.splitlines() if line.startswith(_RULE[lang])), None)
+    assert rule_line, "the both-sources rule left the REGELN"
     rule = rule_line.removeprefix("- ")
-    reminder_line = next(line for line in prompt.splitlines() if line.startswith(_REMINDER[lang]))
+    reminder_line = next((line for line in prompt.splitlines() if line.startswith(_REMINDER[lang])), None)
+    assert reminder_line, "the reminder left the prompt"
     assert reminder_line == f"{_REMINDER[lang]}{rule}."
