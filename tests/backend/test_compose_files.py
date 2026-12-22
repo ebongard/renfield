@@ -98,3 +98,17 @@ def test_secret_without_a_script_line_is_detected():
     compose = {"secrets": {"secret_key": {}, "openweather_api_key": {}}}
     script = 'generate_secret "secret_key"\n'
     assert secrets_not_created(compose, script) == {"openweather_api_key"}
+
+
+@pytest.mark.parametrize("name", ALL_FILES)
+def test_postgres_password_secret_is_wired_end_to_end(name):
+    compose = _load(name)
+    if "postgres_password" not in compose.get("secrets", {}):
+        return
+    pg = compose["services"]["postgres"]
+    be = compose["services"]["backend"]
+    assert pg["environment"].get("POSTGRES_PASSWORD_FILE") == "/run/secrets/postgres_password"
+    assert "POSTGRES_PASSWORD" not in pg["environment"]
+    assert "postgres_password" in pg.get("secrets", [])
+    assert "postgres_password" in be.get("secrets", [])
+    assert "DATABASE_URL" not in be.get("environment", {})
