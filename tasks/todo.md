@@ -336,3 +336,43 @@ GEGENSEITE (`offer.display_name`) und ist nicht unter eigener Kontrolle. Ohne di
 ## Was beide Schichten NICHT sind
 Keine Voraussetzung für Stufe 3. Die 92 % reichen für die gemeldeten Formulierungen; diese
 zwei Schichten schließen den letzten Fall und machen den Text justierbar.
+
+## 2026-12-22 — Dokumentsuche: Zeitraum = Dokumentdatum, beide Quellen (PR #1865 + renfield-mcp-paperless)
+
+Auslöser: Chat-Suche „Versicherung Feuer Wasser Sturm 2025" fand nichts. Der Agent durchsuchte nur
+Paperless (0/62 am echten Prompt); die Erinnerung vor `{step_directive}` behebt das (16/16), drängt aber
+bei kurzen Jahresanfragen das Datumsfilter heraus (0/5 gegen 5/5 vorher). Entscheidung des Eigentümers:
+Ein Zeitraum meint das DOKUMENTDATUM; nur wer ausdrücklich nach dem Hochladen fragt, meint den Upload.
+
+Fakten: In Paperless ist `created` bereits das Dokumentdatum (Renfield setzt es beim Ablegen, PR #1052),
+der Upload heißt `added`. `internal.knowledge_search` hat kein Datumsfilter, ein Jahr wird dort Suchwort.
+
+### Teil A — Kern (PR #1865)
+- [ ] `internal.knowledge_search`: `date_from` / `date_to` (YYYY-MM-DD, optional). Ungültig → Fehlermeldung,
+      nie still ignoriert. Beschreibung: filtert auf das Dokumentdatum, nicht den Upload.
+- [ ] `RAGService.search` → `RAGRetrieval.search` (dense, BM25, hybrid): Fenster als zusätzliches
+      `AND COALESCE(d.document_date, d.created_at::date) BETWEEN …` neben dem Kreisfilter, der unverändert bleibt.
+      Ein Dokument ohne eigenes Datum zählt mit dem Tag der Aufnahme (wie das Vermietungs-Plugin).
+- [ ] `DocumentFactRetrieval.search`: dasselbe Fenster über das Dokument des Fakts.
+- [ ] Prompt `agent_prompt_documents` (de + en): Zeitraum-Regel neu = Dokumentdatum → `knowledge_search`
+      `date_from/date_to` UND `search_documents` `created_after/created_before`; nur bei ausdrücklicher Frage
+      nach Hochladen/Hinzufügen → `added_after/added_before`. Die Erinnerung vor `{step_directive}` nennt
+      beide Quellen UND den Zeitraum, wortgleich mit den Regeln.
+- [ ] Tests (echtes Postgres): Fenster greift in dense + BM25, Fallback auf `created_at`, Kreisfilter bleibt
+      (fremdes Dokument im Fenster bleibt unsichtbar), Fakten im Fenster; Parametervalidierung im Werkzeug;
+      Prompt-Test angepasst.
+- [ ] Prüfstand: Jahresfälle erwarten Datumsfilter in BEIDEN Werkzeugen; neu: Upload-Frage → `added_*`,
+      Anfrage ohne Zeitraum → keine Datumsparameter. `bin/agent-step-tools.json` um `added_*` ergänzen.
+
+### Teil B — renfield-mcp-paperless (eigener PR)
+- [ ] `search_documents`: `added_after` / `added_before` → `added__date__gte/lte`; Docstring: `created` =
+      Dokumentdatum, `added` = Upload. Tests in `tests/test_server.py`. Kein Versions-Tag.
+- [ ] Nach Merge: Pin in `src/backend/requirements.txt` auf den neuen Commit (Teil A hängt daran).
+
+### Messen (vor dem Merge)
+- [ ] Prüfstand gegen `qwen3.6`: alle Dokument- und Fehlerfälle, ~100 Aufrufe.
+- [ ] Echter Prompt: neuer Mitschnitt der betroffenen Sitzung (2 Neustarts, eine Frage des Eigentümers),
+      weil sich der gemessene Wortlaut ändert.
+
+### Ausrollen
+- [ ] Backend-Image auf beiden Instanzen (Haushalt + xidra), danach Browser-Abnahme.
