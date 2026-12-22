@@ -99,6 +99,18 @@ Loaded only when `agent_service.py`, `prompts/agent.yaml` or the chat handler is
   darum muss die Grenze dafür reichen. Wer eine neue Werkzeugquelle anbindet, entscheidet: Hinweis anlegen oder
   die Anleitung in die ersten `_PRESELECT_DESC_CHARS` Zeichen setzen.
 
+## Die POSITION einer Regel schlägt ihren Wortlaut (2026-12-22)
+- Langer Verlauf + Erinnerungsblock (~16 000 Zeichen zwischen REGELN und Prompt-Ende) überstimmt eine Regel weiter
+  oben: am mitgeschnittenen echten Prompt suchte der Dokument-Agent 52/52 nur in Paperless, obwohl „IMMER BEIDE
+  Quellen" in den REGELN stand. Mehr Wortlaut an der Regel oder im Verlaufsblock: 0/40. Dieselbe Regel direkt vor
+  `{step_directive}`: 16/16. Darum steht sie in `agent_prompt_documents` (de + en) dort als `ERINNERUNG`/`REMINDER`,
+  wortgleich mit der Regel (`test_agent_prompt_documents_reminder.py`).
+- 🛑 Der Prüfstand (`bin/measure-agent-step.py`) baut weder echten Verlauf noch Erinnerungen und war vorher 95/95
+  grün — ein grüner Prüfstand widerlegt einen Live-Fehlgriff nicht. Den echten Prompt fängt `AGENT_PROMPT_DUMP_DIR`
+  mit dem Präfix GENAU der betroffenen Sitzung ein; danach abschalten.
+- 🛑 Der Verlauf zeigt je Zug nur EIN Werkzeugergebnis (`chat_handler._build_agent_action_result`, das letzte
+  „search/list/get_"): nach einer parallelen Suche steht dort nur Paperless, und das Modell ahmt das Muster nach.
+
 ## Stale-error marker — the two halves must stay together
 - A failed tool turn is persisted with `action_success: False` in the message metadata.
 - The `conv_context` builder in `services/agent_service.py` prepends `[VORHERIGE_FEHLGESCHLAGENE_AKTION]` to those
