@@ -1,208 +1,221 @@
 # Optimierungsschleife für den Agenten — Plan zur Prüfung
 
-Stand 2026-12-22. Status: **Entwurf zur Prüfung durch den Eigentümer**. Nichts davon ist umgesetzt.
+Stand 2026-12-22, Fassung 2 (nach unabhängigem Review). Status: **Entwurf zur Prüfung durch den Eigentümer**.
+
+## Ziel und Leitlinie
+
+Das Ziel ist das Beste, was Renfield mit seiner Hardware und seinen lokalen Modellen erreichen kann. Die erste
+Messung soll so schnell wie möglich laufen. Weg dorthin: eine Schleife aus Messen, Ursachenklasse finden, KLASSE
+strukturell beheben und alles neu messen. Keine Einzelfixes außerhalb dieser Schleife.
 
 ## Warum
 
-Renfield ist als Assistent im Alltag nicht verlässlich. Allein am 2026-12-22 sind drei Fehler aufgetreten,
-die jeder für sich das Gespräch abbrechen:
+Allein am 2026-12-22 sind drei Fehler aufgetreten, die jeder für sich ein Gespräch abbrechen:
 
 1. „Versicherungsrechnungen Feuer, Wasser, Sturm für 2025“ fand nichts: Der Agent fragte nur Paperless und
    schrieb die Jahreszahl als Suchwort in den Suchtext.
-2. „Die Rechnung von <Person>“, direkt nach einer Suche mit 11 Treffern: Der Agent suchte von vorn. Im
-   Verlauf stand nur das zuletzt geöffnete Dokument, nicht die Trefferliste. Selbst eine erhaltene Liste
-   wäre im nächsten Prompt auf 3 Einträge gekürzt worden.
+2. „Die Rechnung von <Person>“, direkt nach einer Suche mit 11 Treffern: Der Agent suchte von vorn. Im Verlauf
+   stand nur das zuletzt geöffnete Dokument.
 3. Ein Prüfstand, der grün war (95/95), während der echte Prompt 62/62 danebenlag.
 
-Diese Fehler wurden bisher einzeln repariert, immer erst nachdem jemand darüber gestolpert war. Das endet
-nie. Die Ursache liegt eine Ebene tiefer: **Es gibt kein Messverfahren, das Renfield so prüft, wie es
-benutzt wird.** Gemeint sind mehrere Züge, mit Verlauf, Erinnerungen und gelernten Fähigkeiten, in allen
-Bereichen und mit Router, Vorauswahl und Agent zusammen. Die vorhandenen Prüfstände messen je einen Schritt
-isoliert:
+Die Ursache liegt eine Ebene tiefer: **Kein Messverfahren prüft Renfield so, wie es benutzt wird**, also mit
+mehreren Zügen, Verlauf, Erinnerungen, gelernten Blöcken, Router und Vorauswahl zusammen. Die vorhandenen
+Prüfstände messen je einen Schritt; `bin/measure-agent-step.py` sagt in seinem Kopf selbst, dass Router,
+Vorauswahl, Mehrschritt, Erinnerungen und gelernte Blöcke fehlen.
 
 | Werkzeug | misst | blind für |
 |---|---|---|
-| `bin/measure-agent-step.py` | einen Agentenschritt | echten Verlauf, Erinnerungen, Selbstlern-Blöcke, Router, Folgezüge |
+| `bin/measure-agent-step.py` | einen Agentenschritt | Verlauf, Erinnerungen, gelernte Blöcke, Router, Folgezüge |
 | `bin/measure-router.py` | die Rollenwahl | was danach passiert |
-| `bin/measure-preselect.py` | die Werkzeug-Vorauswahl | ob der Agent mit der Auswahl ans Ziel kommt |
+| `bin/measure-preselect.py` | die Werkzeug-Vorauswahl | ob der Agent damit ans Ziel kommt |
 | `bin/measure-intent.py`, `measure-planner.py` | Teilentscheidungen | das Gespräch |
 | `bin/measure-rag-answer.py` | Antwortqualität RAG | die Agentenschleife |
 
-**Ziel des Plans:** eine Schleife aus Messen, Ursachenklasse finden, strukturell beheben und alles neu messen.
-Am Anfang steht ein Fragenkatalog über alle Bereiche, der als Gespräch durch den echten Chat-Pfad läuft. Eine
-Änderung gilt erst als fertig, wenn der ganze Katalog nicht schlechter geworden ist.
+## Was Renfield heute vom Gespräch wegwirft (Kontext)
 
-## Was die vorhandenen Daten sagen (nur Summen, 30 Tage)
+Der Modellserver ist nicht die Grenze. `qwen3.6` läuft mit 262 144 Token Kontext und 4 Plätzen. Jeder Platz darf
+die volle Länge nutzen, alle Plätze teilen sich den Speicher (gemessen über `/props` und `/slots`,
+2026-12-22). Die Züge des Vorfalls hatten Prompts von 5 800 bis 9 000 Token, also 2 bis 3 % davon. Gekürzt wird
+vorher, in Renfield selbst (Produktionswerte aus `k8s/configmap.yaml`):
 
-- **Folgezüge wechseln oft die Rolle.** Haushalt: In `documents` landeten 3 von 8 Folgezügen in einer anderen
-  Rolle als der Zug davor, in `general` 5 von 16, in `conversation` 4 von 4. Der Router bekommt den Verlauf
-  (`agent_router.classify(conversation_history=…)`). Warum er trotzdem wechselt, ist offen und eine Frage an
-  die Messung, nicht an eine Vermutung.
-- Die Trajektorien (`agent_trajectories`) sind auf beiden Instanzen eingeschaltet. Sie sind eine Quelle für
-  ZAHLEN: Ausgang, Schrittzahl, Werkzeuge. Inhalte lese ich nicht. Echte fehlerhafte Dialoge kommen nur vom
-  Eigentümer selbst (siehe Fragen).
-- Der echte Betrieb ist zu dünn, um daraus einen Prüfkatalog zu gewinnen. Er muss gebaut werden.
+| Stelle | Grenze | verliert, was ein Folgezug braucht? |
+|---|---|---|
+| `chat_handler._build_agent_action_result` | EIN Werkzeugergebnis je Zug, das letzte „search/list/get_“ gewinnt | **ja**: ein abschließendes `get_document` verdrängt die Trefferliste |
+| `chat_handler._build_action_summary` | 10 Einträge, 2 000 Zeichen, nur `id, title, name, subject, created, date` | **ja**: kein Korrespondent, „die von <Person>“ ist nicht auflösbar |
+| `agent_service._compress_history_message` | fest 3 Einträge je Ergebnisblock, ohne Schalter | **ja** |
+| `agent_router` (Verlauf für die Rollenwahl) | letzte 3 Nachrichten × 200 Zeichen, `num_ctx` 4096 | vermutlich: Kandidat für die Rollenwechsel bei Folgezügen |
+| `_preselect_tools` | sieht nur die aktuelle Nachricht, keinen Verlauf | vermutlich: „die zweite“ wird blind vorausgewählt |
+| Budget-Stufen in `agent_service` | Verlauf auf 3, Erinnerungen und Dokumente raus, Ergebnisse auf 500 Zeichen | nur bei Überlauf, aber still |
+| `AGENT_CONV_CONTEXT_MESSAGES` 30, `AGENT_HISTORY_MESSAGE_MAX_CHARS` 2000 | Verlaufsfenster | offen |
+| `AGENT_TOOL_RESULT_TEXT_MAX_CHARS` 32000, `AGENT_PROMPT_TARGET_TOKENS` 65536 | Werkzeugergebnis, weiches Ziel | offen |
+| `conversation_summary_threshold` 10, `memory_retrieval_budget_chars` 2000, `kg_max_context_triples` 15 | Zusammenfassung, Erinnerung, Graph | offen |
+
+Gegenläufig wirkt: Ein langer Prompt verdrängt Regeln, auch das ist gemessen (0/62 → 16/16 nur durch die
+Position einer Regel). Mehr Kontext ist also nicht automatisch besser. **Die Kontextlänge wird deshalb eine
+gemessene Achse der Schleife (Durchgang K)**, keine Schätzung.
 
 ## Bekannte Befunde — Kandidaten, keine Fixes
 
-Diese Liste ist der Startpunkt für die Ursachenklassen. Keiner der Punkte wird umgesetzt, bevor die
-Grundmessung (Phase 3) zeigt, wie viel er im Katalog kostet.
-
-| # | Befund | Klasse | Beleg |
-|---|---|---|---|
-| B1 | Verlauf trägt je Zug nur EIN Werkzeugergebnis (`_build_agent_action_result`), danach auf 3 Einträge gekürzt (`_compress_history_message`) | Gedächtnis im Gespräch | Vorfall 2026-12-22; Entwurf im Worktree `fix/agent-history-keeps-all-search-results`, uncommittet |
-| B2 | Regeln weit vor dem Prompt-Ende werden vom langen Verlauf überstimmt; die Position entscheidet, nicht der Wortlaut | Prompt-Architektur | 0/62 → 16/16, Regel `agent-loop.md` |
-| B3 | Eine Erinnerung verdrängt, was sie nicht nennt (Zeitraum-Regel fiel weg) | Prompt-Architektur | 0/5 → 4/4 |
-| B4 | Der Prüfstand bildet weder Verlauf noch Erinnerungen noch Selbstlern-Blöcke ab | Messung | grün 95/95, live 0/62 |
-| B5 | Folgezüge wechseln die Rolle (siehe oben) | Router | Summen oben |
-| B6 | Die Vorauswahl gibt dem Agenten 3 von 35 Werkzeugen | Vorauswahl | Logzeile `3/35` |
-| B7 | Der Parser repariert eine fehlende letzte Klammer nicht | Format | 2/4 im Upload-Fall |
-| B8 | `update_document`-Beschreibung seit dem letzten Paperless-Pin: Das Modell holt erst, statt zu ändern (4/4 → 1/4) | Werkzeugbeschreibung | Prüfstand 2026-12-22 |
-| B9 | `doc-scan-to-target` und `chat-knowledge` sind auf `main` rot (0/4) | diverse | Prüfstand 2026-12-22 |
-| B10 | 20 s zwischen Eingang und Routing im zweiten Zug einer Sitzung (erster Zug: 0,4 s) | Latenz | Log 2026-12-22 14:10 MEZ |
-| B11 | Rolle `knowledge` sucht ohne Agentenschleife mit der rohen Nachricht | Architektur | `chat_handler` |
-| B12 | Paperless-Volltext verlangt jedes Wort, ein zusammengesetztes Wort findet fast nichts | Werkzeugsemantik | Vorfall 2026-12-22 |
-| B13 | Fristen-Frage: Das Modell setzt trotz Regel das Dokumentdatum (0/4) | Prompt | PR #1865 |
-
-Offene Arbeit, die in die Schleife eingeht statt daneben zu laufen:
-- PR #1865 (beide Quellen + Datumsfenster)
-- Branch `feat/search-document-date-and-added` in `renfield-mcp-paperless`
-- Worktree `fix/agent-history-keeps-all-search-results` (B1)
-
-Alle drei sind unveröffentlicht und werden erst gegen den Katalog gemessen.
+| # | Befund | Klasse |
+|---|---|---|
+| B1 | Ein Werkzeugergebnis je Zug, auf 3 Einträge gekürzt, ohne Korrespondent (Tabelle oben) | Gedächtnis im Gespräch |
+| B2 | Regeln weit vor dem Prompt-Ende werden überstimmt; die Position entscheidet | Prompt-Architektur |
+| B3 | Eine Erinnerung am Ende verdrängt, was sie nicht nennt | Prompt-Architektur |
+| B4 | Prüfstände ohne echtes Gespräch | Messung |
+| B5 | Folgezüge wechseln die Rolle (Router sieht 3 × 200 Zeichen) | Router |
+| B6 | Vorauswahl gibt 3 von 35 Werkzeugen, ohne Verlauf | Vorauswahl |
+| B7 | Parser repariert eine fehlende letzte Klammer nicht | Format |
+| B8 | `update_document`-Beschreibung seit dem letzten Paperless-Pin: 4/4 → 1/4 | Werkzeugbeschreibung |
+| B9 | `doc-scan-to-target`, `chat-knowledge` auf `main` rot | diverse |
+| B10 | 20 s vor dem Routing im zweiten Zug einer Sitzung | Latenz |
+| B11 | Abkürzungen an Router und Agent vorbei: Rolle `knowledge`, Medien-Abkürzung, Paperless-Bestätigung | Architektur |
+| B12 | Paperless-Volltext verlangt jedes Wort | Werkzeugsemantik |
+| B13 | Fristen-Frage setzt trotz Regel das Dokumentdatum | Prompt |
 
 ## Phasen
 
-### Phase 1 — Fragenkatalog über alle Bereiche
+### Phase 0 — Erster Messpunkt (Tage 1 bis 3)
 
-Ein Katalog von **Gesprächen**, nicht von Einzelfragen. Jedes Gespräch hat 1 bis 6 Züge. Jeder Zug hält fest,
-was erwartet wird: Rolle, Werkzeuge, Parameter, Fakten, die in der Antwort stehen müssen, und solche, die
-nicht darin stehen dürfen (erfundener Erfolg, fremde Daten).
+Der kritische Pfad. Alles andere läuft parallel oder danach.
 
-**Abdeckung als Matrix, Bereich × Fähigkeit**, damit Lücken sichtbar statt zufällig sind:
+**Gesprächsläufer `bin/measure-conversation.py`** auf der Naht, die es schon gibt:
+- **Vorbild:** `tests/backend/test_chat_document_links_turn.py` startet die echte `chat_handler`-Route als
+  FastAPI-App und spricht sie über `TestClient.websocket_connect("/ws")` an, auf echtem Postgres.
+- **Was sich ändert:** Der Läufer ersetzt dort die Attrappen durch echte Objekte, gebaut wie in
+  `api/lifecycle.py`: `OllamaService`, `AgentRouter`, Erinnerungen und Extraktion. Die MCP-Werkzeuglisten kommen
+  aus `_llm_bench.standin_manager`.
+- **Was neu ist:** Platzhalter, die auf `call_tool` **antworten**. Die Antworten stehen je Gespräch im Fall,
+  zugeordnet über Werkzeugname und Parametermuster (`value_matches`). Es gibt keinen Weltsimulator.
+- **Kein Umbau:** Die 2 150 Zeilen von `websocket_endpoint` werden nicht umgebaut.
+- **Produktionswerte:** Der Läufer lädt die Werte der Produktions-ConfigMap. Die Standardwerte in `config.py`
+  weichen ab, etwa 500 statt 2 000 Zeichen, und messen sonst ein anderes System.
+- **Zwei Arten, den Verlauf zu messen:** eine Verbindung je Gespräch für den Verlauf im Speicher. Eine neue
+  Verbindung je Zug lädt den Verlauf aus der Datenbank (`load_conversation_context`). Beides wird gemessen.
+- **Erinnerungs-Extraktion:** Sie läuft im Hintergrund. Gemessen wird einmal mit Warten zwischen den Zügen und
+  einmal mit realistischem Abstand.
+- **Aufzeichnung je Zug:**
+  - Rolle und vorausgewählte Werkzeuge
+  - der vollständige Prompt jedes Schritts
+  - Aufrufe mit Parametern und die Antwort
+  - Prompt-Tokens und welche Budget-Stufe gegriffen hat
+  - Latenz je Abschnitt
+  - gleichzeitige Last auf dem Modellserver
 
-- **Bereiche (Rollen):** smart_home, media, documents, research, presence, reminders, workflow, routine,
-  knowledge, general, conversation, rental (Plugin); dazu die querliegenden: Erinnerungen (merken/abrufen),
-  Wissensgraph, Notizen, Kalender, E-Mail, Scanner, Nachrichten weitergeben.
+**Erster Katalog:**
+- **Umfang:** 15 bis 20 Gespräche in documents, general und smart_home.
+- **Schwerpunkt:** Folgefragen und Korrekturen, denn die Vorfälle sind Folgefragen.
+- **Prüfung:** nur feste Prüfungen, also Rolle, Werkzeuge, Parameter, Pflicht- und Verbotsfakten, mit der
+  Grammatik aus `_llm_bench.py`.
+- **Zurückgelegt:** Ein Viertel der Gespräche wird sofort beiseitegelegt (Hold-out). Wer Fixes baut, sieht es
+  nie.
+
+**Grundmessung auf `main`:** je Zug mit 5 Wiederholungen, Zahlen je Bereich, Fähigkeit und Ursachenklasse.
+
+### Phase 1 — Erste Durchgänge (Woche 1)
+
+Gegen die Grundmessung gemessen, parallel entwickelt:
+- **D1, Gedächtnis im Gespräch:**
+  - alle Ergebnisse eines Zugs in den Verlauf
+  - Korrespondent und Dokumentdatum in die Zusammenfassung
+  - keine feste 3er-Kürzung mehr
+  - Der Entwurf im Worktree `fix/agent-history-keeps-all-search-results` ist der Ausgangspunkt.
+- **D2, Vorauswahl und Router mit Verlauf:** Die Vorauswahl sieht den Vorzug. Das Router-Fenster wird
+  gemessen, nicht geschätzt.
+- **K, Kontext-Achse:**
+  - Erst werden die festen Grenzen (3 Einträge, 10 Einträge, Feldliste) zu Einstellungen. Sie sind dunkel, der
+    Standard bleibt byte-gleich.
+  - Dann ein Lauf über `AGENT_CONV_CONTEXT_MESSAGES`, `AGENT_HISTORY_MESSAGE_MAX_CHARS`,
+    `AGENT_PROMPT_TARGET_TOKENS`, das Router-Fenster und die Vorauswahl mit Verlauf.
+  - Gemessen werden Trefferquote, Prompt-Tokens und Latenz.
+  - Der Gewinner wird der neue Produktionswert.
+- **Laufende Arbeit:** PR #1865 und der Paperless-Branch werden im selben Takt gegen den Katalog gemessen. Sie
+  ruhen nicht bis zu einem großen Katalog.
+
+Parallel dazu:
+- Der Eigentümer bringt fehlgeschlagene Dialoge ein, als Text mit ersetzten Namen.
+- 50 Antworten bekommen ein Urteil vom Eigentümer, für die spätere Richter-Kalibrierung.
+
+### Phase 2 — Katalog auf alle Bereiche (Wochen 2 bis 3)
+
+- **Bereiche:** smart_home, media, documents, research, presence, reminders, workflow, routine, knowledge,
+  general, conversation und rental (Plugin). Querliegend kommen dazu: Erinnerungen merken und abrufen,
+  Wissensgraph, Notizen, Kalender, E-Mail, Scanner, Nachricht weitergeben.
 - **Fähigkeiten:**
-  - Einzelfrage
-  - Folgefrage mit Bezug („die zweite“, „die von <Person>“, „schick sie mir“)
-  - Korrektur („nein, die von letztem Jahr“)
-  - Mehrschritt-Auftrag
-  - Bereichswechsel mitten im Gespräch
-  - Mehrdeutigkeit (nachfragen statt raten)
-  - Fehler eines Werkzeugs (ehrlich bleiben)
-  - „nichts gefunden“ ist die richtige Antwort
-  - Zeitangaben (Zeitraum, relativ)
-  - Sprache: de, en, it, fr
-  - Sprachweg (kurze, gesprochene Formulierungen)
+  - Einzelfrage, Folgefrage mit Bezug, Korrektur
+  - Mehrschritt, Bereichswechsel, Mehrdeutigkeit (nachfragen statt raten)
+  - Werkzeugfehler (ehrlich bleiben), „nichts gefunden“ als richtige Antwort
+  - Zeitangaben, Sprache (de/en/it/fr, Spracherkennung je Zug), gesprochene Kurzformen
   - Kreise: Was Person A nicht sehen darf, bleibt unsichtbar
-- **Umfang zum Start:** etwa 12 Bereiche × 8 Fähigkeiten ≈ 100 Gespräche, rund 300 Züge. Er wächst mit jedem
-  gefundenen Fehler um das Gespräch, das ihn zeigt (Regressionsfall).
-- **Quellen:** die Vorfälle dieser und früherer Sitzungen (in Gesprächsform nachgestellt), die vorhandenen
-  Prüfstandsfälle (`bin/agent-step-cases*.json`, `tests/eval/golden_dataset.json`) und Dialoge, die der
-  Eigentümer selbst einbringt.
-- **Datenwelt:** eine erfundene Haushaltswelt als Fixture. Dazu gehören Personen, Räume, Geräte, rund 200
-  Dokumente mit Fakten und Datum (auch undatierte), Paperless-Bestand, Kalender, Erinnerungen,
-  KG-Einträge und zwei Nutzer mit Kreisen. Keine echten Daten, keine echten Namen. Jeder Erwartungswert ist
-  aus der Datenwelt ableitbar, deshalb kann eine Antwort objektiv richtig oder falsch sein.
+- **Eigene Fälle:**
+  - die Abkürzungen aus B11
+  - eine verfälschte gelernte Lektion
+  - gelernte Blöcke (Fähigkeiten, Werkzeugkorrekturen, Gesundheitswarnungen), gezielt gesät
+- **Antwortstil:** Länge und Form, besonders für Sprachausgabe.
+- **Latenzbudget:** je Zug ein Bestanden/Nicht-bestanden, nicht nur eine Logzeile.
+- **Datenwelt:** wächst nur dort, wo gescriptete Antworten nicht mehr tragen, also bei Kreisen mit zwei
+  Nutzern und beim Abruf von Erinnerungen. Fixture-Namen sind erfunden und laufen durch
+  `bin/check_private_names.py`.
+- **Richter:**
+  - kommt erst jetzt dazu, nur für Stil und Hilfreichkeit
+  - Alles, was sich aus dem Fall ableiten lässt, bleibt feste Prüfung.
+  - Der Richter ist ein lokales Modell, aber NICHT `qwen3.6` selbst, damit es sich nicht selbst bevorzugt.
+  - Die Übereinstimmung mit den 50 Urteilen des Eigentümers steht im Bericht.
+- **Rollen-Gegenprobe:** ein Lauf mit erzwungen richtiger Rolle. Er trennt Router-Fehler von Agent-Fehlern.
 
-### Phase 2 — Gesprächs-Prüfstand durch den echten Pfad
-
-Ein neuer Läufer `bin/measure-conversation.py`. Er schickt jedes Gespräch Zug für Zug durch **denselben Code
-wie der Chat**: WebSocket-Handler, Router, Vorauswahl, Agentenschleife, Speichern des Verlaufs, Erinnerungen,
-Selbstlern-Blöcke. Nichts wird nachgebaut. Das schließt die Lücke B4.
-
-- **Datenbank:** eigene Testdatenbank je Lauf (`renfield_test_<suffix>`, wie `run-backend-tests.sh`), mit der
-  Datenwelt befüllt. Die Erinnerungs- und KG-Extraktion nach jedem Zug läuft mit, sonst fehlt der Zustand,
-  den der nächste Zug sieht.
-- **MCP-Server:** Platzhalter, die aus der Datenwelt antworten (Paperless, HA, Kalender, Mail, Suche,
-  Medien). Ihre Werkzeuglisten werden aus den echten Servern eingefangen, wie `bin/agent-step-tools.json`,
-  damit Beschreibungen nicht veralten (B8).
-- **Modelle:** die Produktionsmodelle an ihren echten Endpunkten (Agent `qwen3.6` auf `gpu-server.local`, Router
-  `qwen3:8b`). Ein Lauf ist nur gültig, wenn die Modellversionen im Ergebnis stehen.
-- **Aufzeichnung je Zug:** gewählte Rolle, vorausgewählte Werkzeuge, der vollständige Prompt jedes Schritts,
-  Aufrufe mit Parametern, Antwort, Latenz je Abschnitt (B10), Tokens. Alles landet lokal in einer Datei, die
-  Daten sind ja erfunden.
-- **Wiederholungen:** jeder Zug 3×. Ein Ergebnis zählt nur mit seiner Streuung. Der KV-Cache macht einen
-  einzelnen Lauf stabiler, als er ist.
-
-### Phase 3 — Bewertung und Grundmessung
-
-- **Feste Prüfungen:** Rolle, Werkzeuge, Parameter, Pflicht- und Verbotsfakten. Die Abgleichsgrammatik
-  übernehme ich aus `bin/_llm_bench.py`, einschließlich `null` und `not:`.
-- **Antwortqualität:** ein lokaler Richter (Modell auf `gpu-server.local`, nie ein Cloud-Dienst) gegen die
-  Wahrheit aus der Datenwelt. Ich kalibriere ihn einmal an 50 Antworten, die der Eigentümer selbst bewertet.
-  Ohne diese Kalibrierung zählt der Richter nicht.
-- **Ursachenklasse je Fehlzug, automatisch vorsortiert:** Router falsch, Werkzeug von der Vorauswahl
-  verworfen, Regel missachtet, Verlauf ohne die nötigen Daten, Suche ohne Treffer bei vorhandenem Dokument,
-  Werkzeugbeschreibung, Format/Parser, erfundener Erfolg, Latenz.
-- **Grundmessung auf `main`:** Zahlen je Bereich, je Fähigkeit und je Ursachenklasse. Sie ersetzt die Tabelle
-  oben durch gemessene Gewichte. Danach entscheidet der Eigentümer die Reihenfolge.
-
-### Phase 4 — Die Schleife
+### Phase 3 — Die Schleife
 
 Je Durchgang:
-1. Die Ursachenklasse mit dem größten gemessenen Verlust nehmen, nicht den lautesten Einzelfall.
-2. Die Ursache im Code finden und die KLASSE beheben, nicht den Fall. Beispiele:
-   - B1: alle Ergebnisse eines Zugs in den Verlauf
-   - B2/B3: eine Prompt-Architektur mit festen Plätzen für Regeln am Ende statt immer längerer REGELN
-   - B5: Folgezug-Erkennung vor dem Router
-   - B6: Vorauswahl gegen Folgezüge
-3. Den ganzen Katalog neu messen.
-4. **Annahmeregel:** Die Klasse wird besser, und kein Bereich und keine Fähigkeit wird schlechter als ihre
-   Streuung. Eine Verschlechterung wird verstanden, nicht weggewogen.
-5. Ein PR je Durchgang, mit den Zahlen davor und danach. Die Invariante kommt in die Rule des Subsystems, der
-   zeigende Gesprächsfall in den Katalog.
+1. Die Ursachenklasse mit dem größten gemessenen Verlust nehmen.
+2. Die KLASSE im Code beheben.
+3. Den Katalog neu messen, gepaart: dieselben Gespräche, mindestens 5 Wiederholungen in den betroffenen
+   Bereichen, Bootstrap-Vertrauensintervall.
+4. **Annahmeregel:**
+   - Die Klasse wird signifikant besser.
+   - Kein Bereich und keine Fähigkeit wird signifikant schlechter.
+   - Der Hold-out wird nicht schlechter.
+5. Ein PR je Durchgang, mit den Zahlen davor und danach. Die Invariante kommt in die Rule, der zeigende Fall
+   in den Übungsteil des Katalogs, nie in den Hold-out.
 
-Vorgesehene Durchgänge, Reihenfolge nach der Grundmessung:
-- **D1, Gedächtnis im Gespräch:** B1 und die Frage, was ein Folgezug vom Vorzug sehen muss.
-- **D2, Prompt-Architektur:** B2, B3, B13. Wie viele Regeln trägt ein Rollen-Prompt, wo stehen sie, was
-  wiederholt sich am Ende? Ziel sind kürzere Rollen-Prompts mit festem Schluss.
-- **D3, Router und Folgezüge:** B5, B11.
-- **D4, Vorauswahl:** B6.
-- **D5, Werkzeuge und Beschreibungen:** B8, B12, B9, die Datumsnamen aus PR #1865.
-- **D6, Format und Robustheit:** B7.
-- **D7, Latenz:** B10 und Latenz je Abschnitt über den ganzen Katalog.
+Durchgänge nach D1, D2 und K, Reihenfolge nach der Messung:
+- **D3, Prompt-Architektur:** B2, B3, B13. Kürzere Rollen-Prompts mit festem Schluss statt immer längerer
+  REGELN.
+- **D4, Abkürzungen:** B11.
+- **D5, Werkzeuge und Beschreibungen:** B8, B9, B12.
+- **D6, Format:** B7.
+- **D7, Latenz:** B10. Dafür wird die Reihenfolge zufällig gewählt, die erste Wiederholung verworfen und die
+  Last aufgezeichnet.
 
-Modellwechsel sind nicht Teil der Schleife, solange der Eigentümer nichts anderes entscheidet: Erst die
-Architektur, dann das Modell. Der Katalog macht einen späteren Modellvergleich aber billig.
+Ein Modellwechsel erst nach der Architektur. Der Katalog macht ihn dann billig zu bewerten.
 
-### Phase 5 — Tor vor dem Ausrollen
+### Phase 4 — Tor und Dauerbetrieb
 
-- Kein Agenten-relevanter Merge ohne Katalog-Lauf. Die Zahlen gehören in die PR-Beschreibung.
-- Nach dem Ausrollen auf beiden Instanzen: die Browser-Abnahme (`smoke-tester`) plus 5 Gespräche aus dem
-  Katalog live, die der Eigentümer im echten Chat nachspielt.
-- **Dauerbetrieb:** ein nächtlicher Katalog-Lauf auf der Build-Box. Er meldet, wenn ein Bereich unter seine
-  Grundlinie fällt. Das fängt auch Abweichungen von außen, etwa einen neuen Paperless-Pin oder ein
-  Modell-Update.
+- Kein Merge am Agenten ohne Katalog-Lauf. Die Zahlen gehören in den PR.
+- Nach dem Ausrollen auf beiden Instanzen: Browser-Abnahme (`smoke-tester`) und 5 Katalog-Gespräche, die der
+  Eigentümer live nachspielt.
+- Der nächtliche Volllauf kommt erst, wenn der Katalog stabil misst.
 
-## Was nicht dazugehört
+## Leitplanken
 
-- keine Einzelfixes außerhalb eines Durchgangs, auch nicht für die bekannten Befunde
-- kein Lesen echter Gespräche oder Dokumente: Fehlerfälle aus dem Betrieb bringt der Eigentümer selbst ein,
-  sonst gibt es nur Summen
-- keine Cloud-Modelle als Richter oder Agent
+- Kein Lesen echter Gespräche oder Dokumente. Fehlerfälle aus dem Betrieb bringt der Eigentümer selbst ein.
+- **Offenlegung:** Am 2026-12-22 habe ich auf beiden Instanzen zwei reine Zählabfragen gestellt:
+  - Ausgänge der Trajektorien nach `outcome`
+  - Assistenten-Züge nach `agent_role` und `action_success`, plus Rollenwechsel zwischen aufeinanderfolgenden
+    Zügen
 
-## Aufwand und Last
-
-- **Bau:** Phase 1 und 2 sind der größte Block, Datenwelt plus Läufer plus Platzhalter. Phase 3 kommt danach.
-- **Modelllast je vollem Lauf:** etwa 300 Züge × 3 Wiederholungen × im Mittel 3 Modellaufrufe ≈ 2 700 Aufrufe,
-  dazu Router und Richter. Bei rund 1,5 s je Aufruf dauert das etwa 1 bis 1,5 Stunden. `gpu-server.local` teilt seine
-  4 Plätze mit anderen Diensten, deshalb laufen volle Läufe nachts. Tagsüber messen die Durchgänge die
-  betroffenen Bereiche und vor dem PR einmal alles.
+  Es wurde kein Text gelesen. Weitere solche Abfragen nur mit deiner Freigabe (Frage 6).
+- Neue Einstellungen sind dunkel, und der Standard bleibt byte-gleich.
+- Getestet wird auf echtem Postgres. Richter und Agent sind lokale Modelle.
+- **Modelllast:** Der Modellserver teilt seine Plätze mit dem Betrieb und anderen Diensten. Messläufe zeichnen
+  die gleichzeitige Last auf. Große Läufe gehen nachts.
 
 ## Fragen an den Eigentümer
 
-1. **Reihenfolge der Bereiche:** Welche drei sind dir am wichtigsten? Ich würde mit documents, general
-   (Wissen/Gespräch) und smart_home beginnen.
-2. **Eigene Fehldialoge:** Magst du Gespräche, die schiefgingen, als Text einbringen (Namen ersetzt)? Das sind
-   die wertvollsten Fälle, und ich darf sie mir nicht aus der Datenbank holen.
-3. **Richter-Kalibrierung:** Bist du bereit, einmal etwa 50 Antworten mit richtig/falsch zu bewerten?
-4. **Modelllast:** Sind nächtliche Läufe von rund 1,5 Stunden auf `gpu-server.local` in Ordnung, und tagsüber
-   kleinere?
-5. **Annahmeregel:** Reicht „keine Verschlechterung über der Streuung“, oder willst du feste Zielwerte je
-   Bereich (etwa ≥ 90 % je Gespräch)?
-6. **Offene Arbeit:** Sollen PR #1865, der Paperless-Branch und der Verlauf-Entwurf bis zur Grundmessung
-   ruhen und dann als Teil von D1/D5 gemessen werden? Das ist meine Empfehlung.
-7. **xidra:** Bekommt xidra einen eigenen Katalogteil (Geschäftsdokumente, Twin) oder zunächst denselben?
+1. **Reihenfolge der Bereiche:** Ist documents, general und smart_home als Start richtig?
+2. **Eigene Fehldialoge:** Magst du schiefgelaufene Gespräche als Text einbringen, mit ersetzten Namen?
+3. **Richter-Kalibrierung:** Bewertest du einmal etwa 50 Antworten?
+4. **Modelllast:** Sind tagsüber Läufe von bis zu einer Stunde und nachts längere in Ordnung?
+5. **Annahmeregel:** Reicht „signifikant besser, nirgends signifikant schlechter, Hold-out stabil“? Oder
+   willst du zusätzlich feste Zielwerte je Bereich?
+6. **Zählabfragen:** Darf ich weitere Zählabfragen auf den Produktionsdatenbanken stellen, nach Rolle, Ausgang
+   und Werkzeugnamen, ohne Text?
+7. **xidra:** Bekommt xidra einen eigenen Katalogteil oder zunächst denselben?
