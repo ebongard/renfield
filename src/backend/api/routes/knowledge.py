@@ -23,6 +23,7 @@ from models.permissions import Permission, has_permission, holds_no_rung_above
 from services.atom_service import AtomService
 from services.auth_service import get_optional_user
 from services.database import get_db
+from services.document_preview import render_page_jpeg
 from services.paperless_visibility import paperless_visible_to
 from services.progress import DocumentProgress
 from services.rag_service import (
@@ -895,6 +896,39 @@ async def get_document(
     kwargs = _doc_to_response_kwargs(document, paperless_visible=paperless_visible_to(user))
     await _augment_with_progress(document, kwargs, include_queue_position=True)
     return DocumentResponse(**kwargs)
+
+
+@router.get("/documents/{document_id}/preview")
+async def get_document_preview(
+    document_id: int,
+    rag: RAGService = Depends(get_rag_service),
+    user: User | None = Depends(get_optional_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """The first page as a picture, to recognise a document without opening it.
+
+    The read rule of ``GET /documents/{id}``, checked before the file is
+    touched. 404 also when there is no picture (a text file, a file that is
+    gone or unreadable). ``no-store``: the next person at the same browser may
+    not be allowed to see this page.
+    """
+    if not settings.document_preview_enabled:
+        raise HTTPException(status_code=404, detail="Not found")
+    document = await rag.get_document(document_id)
+    if not document:
+        raise HTTPException(status_code=404, detail="Dokument nicht gefunden")
+    if settings.auth_enabled:
+        if not user:
+            raise HTTPException(status_code=401, detail="Authentication required")
+        if not await check_document_access(document, user, "read", db):
+            raise HTTPException(status_code=403, detail="No access to this document")
+
+    file_path = document.file_path
+    await db.commit()  # hand the connection back: renders queue behind each other
+    data = await render_page_jpeg(file_path)
+    if data is None:
+        raise HTTPException(status_code=404, detail="Keine Vorschau")
+    return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @router.delete("/documents/{document_id}")

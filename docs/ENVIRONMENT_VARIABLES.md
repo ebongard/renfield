@@ -4398,6 +4398,12 @@ PAPERLESS_API_URL=http://paperless.local:8000
 # nicht taugt (`http://paperless:8000` unter Compose, LAN-Adresse ausserhalb des Heimnetzes).
 # PAPERLESS_PUBLIC_URL=https://paperless.example.org
 
+# Dokumentvorschau: `GET /api/knowledge/documents/<id>/preview` liefert die erste Seite eines
+# Dokuments als JPEG (längere Kante höchstens 1200 Pixel), gerendert aus der in Renfield
+# gespeicherten Datei. Dieselbe Leseregel wie `GET /api/knowledge/documents/<id>`; `no-store`.
+# 404, wenn es kein Bild gibt (Textdatei, fehlende oder unlesbare Datei). Aus (Vorgabe): immer 404.
+DOCUMENT_PREVIEW_ENABLED=false
+
 # Chat-Dokumentlinks: ein Quellen-Chip unter einer Chat-Antwort ÖFFNET das Dokument.
 # Aus (Vorgabe): Chips wie bisher -- nur Wissensdatenbank-Treffer von
 # `internal.knowledge_search`, Ziel `/knowledge?doc=<id>`; `done`-Frame und

@@ -1239,6 +1239,10 @@ class Settings(BaseSettings):
     # OFF ⇒ the legacy shared-token path only, byte-identical to before.
     ingest_credentials_enabled: bool = False
 
+    # First page of a document as a picture (GET /api/knowledge/documents/{id}/preview),
+    # for callers that may read the document. Off: the route answers 404.
+    document_preview_enabled: bool = False
+
     # PDF-split: ingest-time detection + splitting of multi-document PDFs
     # (docs/design/pdf-split.md). Runs as a document-worker pre-stage on EVERY
     # ingested PDF when enabled. Deliberately NO page-count settings: input is
