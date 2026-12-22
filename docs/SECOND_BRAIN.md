@@ -659,7 +659,8 @@ history, the tooling and the frontend wiring.
   then (`_reordered_places`) the place is ONE line that holds all its words and no amount or date beyond the quoted
   ones, or a stretch (over several lines, or inside a table cell listing many bookings) that prints EXACTLY its
   words — a word in between that the excerpt does not quote may be where the next booking begins. There the column
-  layout decides the sign only for a line that is wholly this booking's, and only if all places agree. Anything else
+  layout decides the sign only for a line that is wholly this booking's, and only if all places say the same
+  (one without a sign decides against it). Anything else
   (paraphrased, missing, without the amount) leaves the line unknown: the amount is grounded against the whole text and every other part goes (`line_not_found`). Counted by
   `ExtractionRun.booking_parts_dropped`.
 - **Dates as printed, the year from the statement period:** the prompt asks for each date exactly as printed —
@@ -670,7 +671,7 @@ history, the tooling and the frontend wiring.
   `30.12. 02.01.` stays two year-less dates; never used for the period); a day and month the line prints without a year get the year from the
   statement period (`statement_period`: the printed period, `01.03.2024 bis 31.03.2024`; with none, the span of the full dates the
   text prints with a four-digit year) — only when the period holds that day and month EXACTLY once
-  (`resolve_year`), else the date is left out (`booking_date_year_unresolved` / `value_date_year_unresolved`). The
+  (`resolve_year`), and also when the line prints a full date of the same day besides (a due date a year earlier), else the date is left out (`booking_date_year_unresolved` / `value_date_year_unresolved`). The
   model's own year never decides a year-less print. A stored form holds full dates only (`--mm-dd` is never read).
 - **Slash dates by the statement's own order:** `02/04/2024` is 2 April in a British statement and 4 February in
   an American one. `slash_day_first` reads the order from the SAME text — a slash date that fits one way only

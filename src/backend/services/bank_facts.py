@@ -493,10 +493,12 @@ def _line_spans(grounding: GroundingText, excerpt: Any) -> list[tuple[int, int]]
 
 
 class _Place(NamedTuple):
-    """One place of a booking in the text: its lines and its own print."""
+    """One place of a booking in the text: its lines, its own print, and (of a
+    reordered place) which of the lines are its own from end to end."""
     first: int
     last: int
     text: str
+    whole: tuple[int, ...] = ()
 
 
 def _tokens(pattern: re.Pattern[str], text: str) -> Counter[str]:
@@ -526,8 +528,9 @@ def _reordered_places(grounding: GroundingText, excerpt: Any) -> list[_Place]:
         return (_tokens(_AMOUNT_TOKEN_RE, printed) <= amounts
                 and _tokens(_ANY_DATE_RE, printed) <= dates)
 
-    places = [_Place(i, i, grounding.lines[i]) for i, line in enumerate(text.split("\n"))
-              if need <= Counter(words_in(line)) and one_booking(line)]
+    lines = text.split("\n")
+    places = [_Place(i, i, grounding.lines[i], (i,)) for i, held in enumerate(grounding.line_words)
+              if need <= held and one_booking(lines[i])]
     # The words the window of ``size`` words still lacks (> 0) or has too many
     # of (< 0); empty = the same words.
     open_ = Counter(need)
@@ -554,7 +557,9 @@ def _reordered_places(grounding: GroundingText, excerpt: Any) -> list[_Place]:
         # The same digits can still print other numbers ("20,50 1" / "1,20 50").
         if Counter(words_in(stretch)) == need and one_booking(stretch):
             first = text.count("\n", 0, start)
-            places.append(_Place(first, first + stretch.count("\n"), stretch))
+            printed = stretch.split("\n")
+            whole = tuple(i for i, own in enumerate(printed, first) if own == lines[i])
+            places.append(_Place(first, first + len(printed) - 1, stretch, whole))
     return places
 
 
@@ -593,11 +598,13 @@ def _ground_date(
     in_line = _full_dates(line.text, day_first) | _short_dates(line.text)
     if full is not None and full in in_line:
         return stored, False
-    printed_full = {d for d in in_line if (d.month, d.day) == (month, day)}
-    if full is None and len(printed_full) == 1:
-        return min(printed_full).isoformat(), False
     if (day, month) not in line.day_months:
+        printed_full = {d for d in in_line if (d.month, d.day) == (month, day)}
+        if full is None and len(printed_full) == 1:
+            return min(printed_full).isoformat(), False
         return None, False
+    # The line prints the day without a year: a full date of the same day next
+    # to it may be another one (what the payment is for), so the period decides.
     resolved = resolve_year(day, month, period)
     return (resolved.isoformat(), False) if resolved else (None, True)
 
@@ -712,25 +719,23 @@ def ground_booking_parts(
     if period is _COMPUTE:
         period = statement_period(grounding, day_first)
 
-    def layout(first: int, last: int) -> int | None:
-        signs = (column_sign(grounding, i, amount) for i in range(first, last + 1))
+    def layout(lines: Iterable[int]) -> int | None:
+        signs = (column_sign(grounding, i, amount) for i in lines)
         return next((sign for sign in signs if sign is not None), None)
 
     # Reordered places: a column position means nothing in a line that lists
     # several bookings, so only lines that are wholly the place's count; and
-    # places that disagree may be two bookings, so none of them decides.
-    signs = {layout(i, i) for first, last, own in places if reordered
-             for i in range(first, last + 1)
-             if normalize(grounding.lines[i]) in [normalize(line) for line in own.split("\n")]} - {None}
+    # places that do not all say the same may be two bookings, so none decides.
+    signs = {layout(place.whole) for place in places} if reordered else set()
     shared = signs.pop() if len(signs) == 1 else None
 
     best: tuple[int, str | None, list[str]] | None = None
-    for first, last, own in places:
-        line = GroundingText(own)
+    for place in places:
+        line = GroundingText(place.text)
         if not amount_grounded(amount, line, printed):
             continue
         out, dropped = dict(parsed), []
-        direction = layout(first, last) if not reordered else shared
+        direction = layout(range(place.first, place.last + 1)) if not reordered else shared
         if direction is not None:
             out["amount"] = format(abs(amount) if direction > 0 else -abs(amount), "f")
             out["sign"] = SIGN_COLUMN

@@ -12,9 +12,11 @@ from __future__ import annotations
 import json
 from datetime import date
 from decimal import Decimal
+from unittest.mock import patch
 
 import pytest
 
+from services import bank_facts
 from services.bank_facts import (
     AMOUNT_ZERO,
     BOOKING_KIND,
@@ -470,6 +472,30 @@ class TestReorderedExcerpt:
         assert json.loads(one)["sign"] == "column"
         assert json.loads(one)["amount"] == "-120.50"
 
+    def test_a_place_without_a_column_sign_keeps_the_other_from_deciding(self):
+        """One line prints the credit mark itself, the other only stands under
+        Soll: they may be two bookings, so the column of one is not lent."""
+        head = "Text               Soll        Haben\n"
+        marked, plain = "Emil Miete                     120,50 H\n", "Emil Miete         120,50\n"
+        form, _ = compose_booking("120,50", amount_hint=120.5, language="de")
+        for text in (head + marked + plain, head + plain + marked):
+            out, _ = ground_booking_parts(form, _g(text), "120,50", "120,50 Miete")
+            assert json.loads(out) == json.loads(form)
+
+    def test_a_long_single_line_is_read_in_bounded_time(self):
+        """A table cell can hold the whole list: the work per booking must not
+        re-normalize the line for every place in it (counted, not timed)."""
+        text = " ".join(f"05.03.2024 Muster {'x' * (i % 5 + 1)} -120,50 Miete" for i in range(300))
+        grounding = _g(text)
+        form, _ = compose_booking("-120,50", language="de", booking_date="2024-03-05")
+        ground_booking_parts(form, grounding, "-120,50", "Muster 05.03.2024 xx -120,50 Miete")
+        long_reads = []
+        original = bank_facts.normalize
+        with patch.object(bank_facts, "normalize", side_effect=lambda v: long_reads.append(len(str(v))) or original(v)):
+            ground_booking_parts(form, grounding, "-120,50", "Muster 05.03.2024 xx -120,50 Miete",
+                                 period=None, day_first=None)
+        assert sum(size >= len(text) for size in long_reads) == 0
+
     def test_an_excerpt_mixed_from_two_bookings_has_no_line(self):
         parsed, dropped = self._ground(
             "04.03.2024 Max Muster Lastschrift Nebenkosten -120,50",
@@ -506,6 +532,17 @@ class TestTwoDigitYear:
 
 
 class TestYearOfAYearLessDate:
+    @pytest.mark.parametrize("fee", ["15.03.23", "15.03.2023"])
+    def test_a_full_date_beside_the_year_less_one_does_not_date_the_booking(self, fee):
+        """The day stands without a year AND as the date a fee fell due a year
+        earlier: the statement period decides."""
+        line = f"15.03. Beitrag faellig {fee} -50,00"
+        form, _ = compose_booking("-50,00", language="de", booking_date="15.03.")
+        text = f"Kontoauszug 01.03.2024 bis 31.03.2024\n{line}\n"
+        out, dropped = ground_booking_parts(form, _g(text), "-50,00", line)
+        assert dropped == []
+        assert parse_normalized_booking(out)["booking_date"] == date(2024, 3, 15)
+
     def test_read_booking_date_keeps_the_print(self):
         assert read_booking_date("2024-03-15") == "2024-03-15"
         assert read_booking_date("15.03.2024") == "2024-03-15"

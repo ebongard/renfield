@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from functools import cached_property
@@ -239,6 +240,11 @@ class GroundingText:
     def words(self) -> tuple[tuple[str, int, int], ...]:
         """(word, start, end) in :attr:`normalized_lines`. Computed on first use only."""
         return tuple((m.group(), m.start(), m.end()) for m in _WORD_RE.finditer(self.normalized_lines))
+
+    @cached_property
+    def line_words(self) -> tuple[Counter[str], ...]:
+        """The words of each of :attr:`lines`, counted. Computed on first use only."""
+        return tuple(Counter(words_in(line)) for line in self.normalized_lines.split("\n"))
 
     def holds(self, snippet: Any) -> bool:
         """The snippet occurs verbatim (blanks, punctuation, case ignored)."""
