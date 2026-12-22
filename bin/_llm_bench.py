@@ -269,13 +269,26 @@ def value_matches(expected, got) -> bool:
     return loosely(expected) == loosely(got)
 
 
+def _key_matches(key: str, want, got: dict) -> bool:
+    """One expected key. `a|b` is satisfied by either parameter -- except for
+    the two negative forms, which must hold for EVERY name: `null` (the
+    parameter must be absent or empty) and `not:<pattern>` (absent, or a value
+    the pattern does not find)."""
+    names = key.split("|")
+    if want is None:
+        return all(got.get(name) in (None, "", []) for name in names)
+    if isinstance(want, str) and want.startswith("not:"):
+        return all(got.get(name) is None or not value_matches("re:" + want[4:], got.get(name))
+                   for name in names)
+    return any(value_matches(want, got.get(name)) for name in names)
+
+
 def params_match(expected: dict | None, got: dict | None) -> tuple[bool, list[str]]:
-    """Every expected key has to be there with a matching value; extra keys
-    the model sent are not judged. A key written `a|b` is satisfied by either
-    parameter. Returns (ok, the keys that failed)."""
+    """Every expected key has to hold; extra keys the model sent are not
+    judged. See `_key_matches` for `a|b`, `null` and `not:`. Returns (ok, the
+    keys that failed)."""
     got = got if isinstance(got, dict) else {}
-    failed = [key for key, want in (expected or {}).items()
-              if not any(value_matches(want, got.get(name)) for name in key.split("|"))]
+    failed = [key for key, want in (expected or {}).items() if not _key_matches(key, want, got)]
     return not failed, failed
 
 

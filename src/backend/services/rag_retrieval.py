@@ -53,6 +53,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.database import TIER_PUBLIC
 from services.circle_sql import PeerScope, document_chunks_circles_filter
+from services.document_date_window import DocumentDateWindow, local_tz_name
 from services.fts_languages import build_tsquery_union_sql
 from utils.config import settings
 from utils.llm_client import get_embed_client
@@ -111,9 +112,14 @@ class RAGRetrieval:
         similarity_threshold: float | None = None,
         user_id: int | None = None,
         peer: PeerScope | None = None,
+        window: DocumentDateWindow | None = None,
     ) -> list[dict[str, Any]]:
         """
         Search relevant chunks for a query.
+
+        ``window``: restrict to documents whose own date (or upload day) falls
+        in it -- see ``services.document_date_window``. None or empty adds no
+        SQL, so every caller that passes none runs byte-identical queries.
 
         ``enforce_circles`` (federation): force circle filtering even when
         ``AUTH_ENABLED=false`` and scope it peer-safely (drops owner/grant
@@ -134,7 +140,7 @@ class RAGRetrieval:
         """
         with observe_duration(record_rag_search):
             return await self._search_pipeline(
-                query, top_k, knowledge_base_id, similarity_threshold, user_id, peer
+                query, top_k, knowledge_base_id, similarity_threshold, user_id, peer, window
             )
 
     async def _search_pipeline(
@@ -145,6 +151,7 @@ class RAGRetrieval:
         similarity_threshold: float | None,
         user_id: int | None,
         peer: PeerScope | None,
+        window: DocumentDateWindow | None = None,
     ) -> list[dict[str, Any]]:
         """The body of `search`, which wraps it for timing."""
         top_k = top_k or settings.rag_top_k
@@ -157,7 +164,7 @@ class RAGRetrieval:
             query_embedding = None
 
         if query_embedding is None:
-            results = await self._search_bm25(query, top_k, knowledge_base_id, user_id, peer)
+            results = await self._search_bm25(query, top_k, knowledge_base_id, user_id, peer, window)
             logger.info(
                 f"📚 RAG BM25-only Fallback: query={logged_content(query)}, kb_id={knowledge_base_id}, "
                 f"found={len(results)}"
@@ -165,10 +172,10 @@ class RAGRetrieval:
         elif settings.rag_hybrid_enabled:
             candidate_k = top_k * 3
             dense_results = await self._search_dense(
-                query_embedding, candidate_k, knowledge_base_id, threshold, user_id, peer
+                query_embedding, candidate_k, knowledge_base_id, threshold, user_id, peer, window
             )
             bm25_results = await self._search_bm25(
-                query, candidate_k, knowledge_base_id, user_id, peer
+                query, candidate_k, knowledge_base_id, user_id, peer, window
             )
             results = self._reciprocal_rank_fusion(dense_results, bm25_results, top_k)
             logger.info(
@@ -177,7 +184,7 @@ class RAGRetrieval:
             )
         else:
             results = await self._search_dense(
-                query_embedding, top_k, knowledge_base_id, threshold, user_id, peer
+                query_embedding, top_k, knowledge_base_id, threshold, user_id, peer, window
             )
             logger.info(
                 f"📚 RAG Dense Search: query={logged_content(query)}, kb_id={knowledge_base_id}, "
@@ -208,9 +215,11 @@ class RAGRetrieval:
         threshold: float | None = None,
         user_id: int | None = None,
         peer: PeerScope | None = None,
+        window: DocumentDateWindow | None = None,
     ) -> list[dict[str, Any]]:
         embedding_str = f"[{','.join(map(str, query_embedding))}]"
-        kb_filter = "AND d.knowledge_base_id = :kb_id" if knowledge_base_id else ""
+        window_sql, window_params = self._window_filter(window)
+        kb_filter = ("AND d.knowledge_base_id = :kb_id" if knowledge_base_id else "") + window_sql
         circles_clause, circles_params = self._chunk_circles_filter(user_id, peer)
 
         # LEFT JOIN on knowledge_bases so documents without a KB (legacy
@@ -258,7 +267,9 @@ class RAGRetrieval:
             LIMIT :limit
         """)
 
-        params: dict[str, Any] = {"embedding": embedding_str, "limit": top_k, **circles_params}
+        params: dict[str, Any] = {
+            "embedding": embedding_str, "limit": top_k, **circles_params, **window_params,
+        }
         if knowledge_base_id:
             params["kb_id"] = knowledge_base_id
 
@@ -316,8 +327,10 @@ class RAGRetrieval:
         knowledge_base_id: int | None = None,
         user_id: int | None = None,
         peer: PeerScope | None = None,
+        window: DocumentDateWindow | None = None,
     ) -> list[dict[str, Any]]:
-        kb_filter = "AND d.knowledge_base_id = :kb_id" if knowledge_base_id else ""
+        window_sql, window_params = self._window_filter(window)
+        kb_filter = ("AND d.knowledge_base_id = :kb_id" if knowledge_base_id else "") + window_sql
         circles_clause, circles_params = self._chunk_circles_filter(user_id, peer)
 
         # OR-match: any query term can match; ts_rank_cd ranks by coverage.
@@ -368,7 +381,7 @@ class RAGRetrieval:
 
         params: dict[str, Any] = {
             "or_query": or_query, "limit": top_k,
-            **circles_params,
+            **circles_params, **window_params,
         }
         if knowledge_base_id:
             params["kb_id"] = knowledge_base_id
@@ -675,6 +688,13 @@ class RAGRetrieval:
             query, top_k, knowledge_base_id, user_id=user_id, peer=peer
         )
         return self.format_context_from_results(results)
+
+    @staticmethod
+    def _window_filter(window: DocumentDateWindow | None) -> tuple[str, dict[str, Any]]:
+        """The window's SQL on ``d`` -- ``("", {})`` when there is none."""
+        if not window:
+            return "", {}
+        return window.sql(tz_name=local_tz_name())
 
     @staticmethod
     def _chunk_circles_filter(

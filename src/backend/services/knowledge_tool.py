@@ -21,6 +21,7 @@ from typing import Any
 
 from loguru import logger
 
+from services.document_date_window import DocumentDateWindow
 from utils.config import settings
 from utils.log_safety import error_text_without_content
 
@@ -34,14 +35,25 @@ KNOWLEDGE_TOOL: dict = {
             "Search the user's local knowledge base (uploaded documents, "
             "invoices, contracts) by semantic similarity. Returns matching "
             "text passages AND precise extracted facts (Steuernummer, IBAN, "
-            "issuer, obligations/Fristen) with source document info."
+            "issuer, obligations/Fristen) with source document info. "
+            "A period the user names is the DOCUMENT date: pass it as "
+            "date_from/date_to, not as words in the query."
         ),
         "parameters": {
             "query": "Search query (required)",
             "top_k": "Maximum number of results to return (optional, default: from server config)",
+            "date_from": "Only documents whose DOCUMENT date is on or after this day, YYYY-MM-DD (optional)",
+            "date_to": "Only documents whose DOCUMENT date is on or before this day, YYYY-MM-DD (optional)",
+            "added_after": "Only documents UPLOADED on or after this day, YYYY-MM-DD (optional; only for questions about uploading)",
+            "added_before": "Only documents UPLOADED on or before this day, YYYY-MM-DD (optional; only for questions about uploading)",
         },
     },
 }
+
+def _date_label(document_date: str | None) -> str:
+    """MODEL-facing (German by rule): the document's own date, or that it has none."""
+    return f"Dokumentdatum {document_date}" if document_date else "Datum unbekannt"
+
 
 # Facts are short, precise, and few — a small cap keeps the injected context
 # tight and never lets the fact block crowd out the retrieved passages.
@@ -68,7 +80,7 @@ def _format_fact_line(fact: dict[str, Any], doc_title: str) -> str:
 
 
 async def _retrieve_facts(
-    db: Any, query: str, user_id_int: int | None
+    db: Any, query: str, user_id_int: int | None, window: DocumentDateWindow | None = None,
 ) -> tuple[list[dict], dict[Any, dict]]:
     """Circle-filtered Schicht A fact search + source-document titles.
 
@@ -80,9 +92,10 @@ async def _retrieve_facts(
     try:
         from services.document_fact_retrieval import DocumentFactRetrieval
 
-        facts = await DocumentFactRetrieval(db).search(
-            query, asker_id=user_id_int, top_k=_FACT_SEARCH_TOP_K,
-        )
+        search_kwargs: dict[str, Any] = {"asker_id": user_id_int, "top_k": _FACT_SEARCH_TOP_K}
+        if window:
+            search_kwargs["window"] = window
+        facts = await DocumentFactRetrieval(db).search(query, **search_kwargs)
     except Exception as e:
         logger.warning(f"knowledge_search: fact retrieval failed (ignored): {error_text_without_content(e)}")
         return [], {}
@@ -188,13 +201,22 @@ async def knowledge_search(params: dict, *, user_id: int | None = None) -> dict:
         except (ValueError, TypeError):
             pass
 
+    window, window_error = DocumentDateWindow.from_params(params)
+    if window_error:
+        return {"success": False, "message": window_error, "action_taken": False}
+
     try:
         from services.database import AsyncSessionLocal
         from services.rag_service import RAGService
 
         async with AsyncSessionLocal() as db:
             rag = RAGService(db)
-            results = await rag.search(query=query, top_k=top_k, user_id=user_id)
+            # The window is passed only when set: without one the call (and the
+            # SQL behind it) stays exactly what it was.
+            rag_kwargs: dict[str, Any] = {"query": query, "top_k": top_k, "user_id": user_id}
+            if window:
+                rag_kwargs["window"] = window
+            results = await rag.search(**rag_kwargs)
 
             # Schicht A document facts — precise extracted values (Steuernummer,
             # IBAN, issuer, obligation Fristen) that the chunk path can't answer
@@ -211,7 +233,20 @@ async def knowledge_search(params: dict, *, user_id: int | None = None) -> dict:
             facts: list[dict] = []
             doc_meta: dict[Any, dict] = {}
             if settings.schicht_a_extraction_enabled:
-                facts, doc_meta = await _retrieve_facts(db, query, user_id)
+                facts, doc_meta = await _retrieve_facts(db, query, user_id, window)
+
+            # With a window the model must see each hit's own date to check the
+            # window and to name it: an undated document is kept by the window
+            # and marked, never dropped (services.document_date_window).
+            hit_dates: dict[Any, str | None] = {}
+            if window:
+                hit_ids = {
+                    r["document"]["id"] for r in results
+                    if isinstance(r.get("document"), dict) and r["document"].get("id") is not None
+                }
+                if hit_ids:
+                    meta = await _visible_document_meta(db, hit_ids, user_id)
+                    hit_dates = {did: m.get("document_date") for did, m in meta.items()}
 
         context_parts: list[str] = []
         # Structured per-document provenance for the chat "source chips" UI.
@@ -230,7 +265,10 @@ async def knowledge_search(params: dict, *, user_id: int | None = None) -> dict:
             )
             source = doc.get("filename", "") or r.get("filename", "")
             if content:
-                context_parts.append(f"[{source}] {content[:chunk_cap]}")
+                label = source
+                if window:
+                    label = f"{source} · {_date_label(hit_dates.get(doc.get('id')))}"
+                context_parts.append(f"[{label}] {content[:chunk_cap]}")
 
             doc_id = doc.get("id")
             if doc_id is not None and doc_id not in seen_doc_ids:
@@ -253,6 +291,8 @@ async def knowledge_search(params: dict, *, user_id: int | None = None) -> dict:
             did = f.get("document_id")
             # MODEL-facing (the FAKTEN block of the context): German by rule.
             title = (doc_meta.get(did) or {}).get("title") or f"Dokument {did}"
+            if window:
+                title = f"{title} ({_date_label((doc_meta.get(did) or {}).get('document_date'))})"
             fact_lines.append(_format_fact_line(f, title))
             fact_struct.append({
                 "document_id": did,
@@ -292,18 +332,21 @@ async def knowledge_search(params: dict, *, user_id: int | None = None) -> dict:
 
             message = f"Knowledge base results ({len(results)} hits"
             message += f", {len(facts)} facts)" if facts else ")"
+            data: dict[str, Any] = {
+                "query": query,
+                "results_count": len(results),
+                "facts_count": len(facts),
+                "context": context,
+                "sources": sources,
+                "facts": fact_struct,
+            }
+            if window:
+                data["date_window"] = window.as_params()
             return {
                 "success": True,
                 "message": message,
                 "action_taken": True,
-                "data": {
-                    "query": query,
-                    "results_count": len(results),
-                    "facts_count": len(facts),
-                    "context": context,
-                    "sources": sources,
-                    "facts": fact_struct,
-                },
+                "data": data,
             }
         return {
             "success": True,

@@ -8,9 +8,13 @@ the rule or in the conversation block changed nothing (0/30). The same rule plac
 directly before the step directive: 16 of 16 replays called internal.knowledge_search
 AND mcp.paperless.search_documents. Position, not wording, decided.
 
+The reminder alone pushed the period rule out: "… für 2025" got both tools but "2025"
+in the query text instead of a date filter (0/5, before 5/5). So the reminder carries
+the period rule too (a period is the DOCUMENT date: date_from/date_to in both tools).
+
 Held here: in de and en the documents prompt ends with that reminder immediately before
-``{step_directive}``, and the reminder names both tools exactly like the rule in the
-REGELN, so the two cannot drift apart. A unit test proves the text is in the prompt,
+``{step_directive}``, and the reminder repeats both rules exactly as they stand in the
+REGELN, so they cannot drift apart. A unit test proves the text is in the prompt,
 not that the model follows it — that is ``bin/measure-agent-step.py``.
 """
 from __future__ import annotations
@@ -30,6 +34,10 @@ _RULE = {
     "de": "- Bei INHALTLICHEN Dokumenten-Suchen",
     "en": "- For CONTENT document searches",
 }
+_PERIOD_RULE = {
+    "de": "- ZEITRAUM = DOKUMENTDATUM:",
+    "en": "- PERIOD = DOCUMENT DATE:",
+}
 
 
 def _documents_prompt(lang: str) -> str:
@@ -46,15 +54,28 @@ def test_reminder_is_the_block_right_before_the_step_directive(lang: str) -> Non
     assert last_block.startswith(_REMINDER[lang]), last_block[:80]
     assert "internal.knowledge_search" in last_block
     assert "mcp.paperless.search_documents" in last_block
+    assert "date_from/date_to" in last_block
 
 
 @pytest.mark.unit
 @pytest.mark.parametrize("lang", ["de", "en"])
 def test_reminder_repeats_the_rule_word_for_word(lang: str) -> None:
     prompt = _documents_prompt(lang)
-    rule_line = next((line for line in prompt.splitlines() if line.startswith(_RULE[lang])), None)
+    lines = prompt.splitlines()
+    rule_line = next((line for line in lines if line.startswith(_RULE[lang])), None)
     assert rule_line, "the both-sources rule left the REGELN"
-    rule = rule_line.removeprefix("- ")
-    reminder_line = next((line for line in prompt.splitlines() if line.startswith(_REMINDER[lang])), None)
+    period_line = next((line for line in lines if line.startswith(_PERIOD_RULE[lang])), None)
+    assert period_line, "the period rule left the REGELN"
+    reminder_line = next((line for line in lines if line.startswith(_REMINDER[lang])), None)
     assert reminder_line, "the reminder left the prompt"
-    assert reminder_line == f"{_REMINDER[lang]}{rule}."
+    rule = rule_line.removeprefix("- ")
+    period = period_line.removeprefix("- ")
+    assert reminder_line == f"{_REMINDER[lang]}{rule}. {period}."
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("lang", ["de", "en"])
+def test_old_paperless_date_names_are_not_taught(lang: str) -> None:
+    """created_after/created_before read like the upload; the prompt teaches date_from/date_to."""
+    prompt = _documents_prompt(lang)
+    assert "created_after" not in prompt and "created_before" not in prompt

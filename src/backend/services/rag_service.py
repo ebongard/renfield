@@ -219,6 +219,7 @@ from utils.llm_client import get_embed_client
 from utils.log_safety import error_text_without_content, logged_content
 
 if TYPE_CHECKING:  # pragma: no cover - imports only needed for type hints
+    from services.document_date_window import DocumentDateWindow
     from services.progress import DocumentProgress
 
 
@@ -1208,6 +1209,7 @@ class RAGService(AtomOwnerResolverMixin):
         knowledge_base_id: int | None = None,
         similarity_threshold: float | None = None,
         user_id: int | None = None,
+        window: "DocumentDateWindow | None" = None,
     ) -> list[dict[str, Any]]:
         """
         Searches for the chunks relevant to a query.
@@ -1224,11 +1226,14 @@ class RAGService(AtomOwnerResolverMixin):
             similarity_threshold: Minimum similarity (default: settings.rag_similarity_threshold)
             user_id: Authenticated asker — required for circle filtering. None
                      reduces results to public-tier only.
+            window: Optional document-date / upload-day window
+                    (``services.document_date_window``); None adds no SQL.
         """
         from services.rag_retrieval import RAGRetrieval
         return await RAGRetrieval(self.db).search(
             query, top_k=top_k, knowledge_base_id=knowledge_base_id,
             similarity_threshold=similarity_threshold, user_id=user_id,
+            window=window,
         )
 
     async def get_context(

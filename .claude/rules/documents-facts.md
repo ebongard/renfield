@@ -14,7 +14,6 @@ paths:
 ---
 # Documents & Schicht-A facts — invariants and traps
 Long form + history: `docs/SECOND_BRAIN.md`; access: `circles.md` / `docs/CIRCLES.md`.
-
 ## Visibility
 - A fact can be MORE visible than its document: fact-source titles are circle-filtered SEPARATELY
   (`knowledge_tool._visible_document_meta`); a non-visible source shows `Dokument {id}`, no chip, no title/filename.
@@ -35,6 +34,8 @@ Long form + history: `docs/SECOND_BRAIN.md`; access: `circles.md` / `docs/CIRCLE
   de/en month name ("15. Dez. 2026"); numeric wins within a string; a month without a day ("Dezember 2026") is NO date.
 - NEVER count obligations or unlisted kinds (`faelligkeit*`, `gueltigkeit`, `zahlungsdatum`, bare `stichtag`, `_am`);
   kinds match via ONE key, `_canonical_kind` (kind and list entry alike): no "contains datum"; 4-digit year tail = other fact.
+- 🛑 A period in a search = `document_date` (`DocumentDateWindow`: chunks dense+BM25, facts both paths); undated stays IN,
+  marked „Datum unbekannt"; upload = `created_at` as the LOCAL day; no window = no extra SQL (other callers unchanged).
 
 ## Per-fact tier override (`document_facts.tier_overridden`)
 - Sticky in BOTH directions: the kb_document cascade re-tiers only `WHERE NOT tier_overridden`; cleared only by
@@ -45,8 +46,7 @@ Long form + history: `docs/SECOND_BRAIN.md`; access: `circles.md` / `docs/CIRCLE
   `_reindex_lock` (NS `0x5341`, own connection, bounded wait, degrades to UNLOCKED); the loser skips.
 
 ## Ingest hook and storage
-- 🛑 No DB session is held while the model runs: read doc/owner/tier, commit + close, extract, then a FRESH session
-  that re-checks the document (deleted → nothing stored, counted).
+- 🛑 No session while the model runs: read, commit + close, extract, a FRESH session re-checks (deleted → none, counted).
 - Every fact goes through `fit_fact_columns` before the INSERT (too big an amount dropped, fact kept): never fail the set.
 - Re-extracting a LIST (`fact_reextraction`): reindex write rule; refused = no access OR missing; lock across the XADD.
 

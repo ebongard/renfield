@@ -105,6 +105,11 @@ Loaded only when `agent_service.py`, `prompts/agent.yaml` or the chat handler is
   Quellen" in den REGELN stand. Mehr Wortlaut an der Regel oder im Verlaufsblock: 0/30; neutrale statt
   Werkzeugnamen im Verlauf: 0/10. Dieselbe Regel direkt vor `{step_directive}` oder vor dem Verlaufsblock: je 16/16. Darum steht sie in `agent_prompt_documents` (de + en) dort als `ERINNERUNG`/`REMINDER`,
   wortgleich mit der Regel (`test_agent_prompt_documents_reminder.py`).
+- 🛑 Eine Erinnerung VERDRÄNGT, was sie nicht nennt: mit nur „beide Quellen" schrieb das Modell bei „… für 2025"
+  die Jahreszahl in den Suchtext statt ein Datumsfilter zu setzen (0/5, vorher 5/5). Darum trägt sie auch die
+  Zeitraum-Regel (Zeitraum = Dokumentdatum, `date_from`/`date_to` in beiden Werkzeugen): danach 4/4 in jedem
+  Jahres- und Verlaufsfall (`bin/agent-step-cases-doc-search.json`, `qwen3.6`, 2026-12-22). Was eine neue
+  Erinnerung nennt, misst man gegen ALLE Regeln des Prompts, nicht nur gegen die eine.
 - 🛑 Der Prüfstand (`bin/measure-agent-step.py`) baut weder echten Verlauf noch Erinnerungen und war vorher grün
   (`qwen3.6`, 13 Dokumentfälle × 5 + 5 Verlaufsfälle × 6, 95/95) — ein grüner Prüfstand widerlegt einen Live-Fehlgriff nicht. Den echten Prompt fängt `AGENT_PROMPT_DUMP_DIR`
   mit dem Präfix GENAU der betroffenen Sitzung ein; danach abschalten.

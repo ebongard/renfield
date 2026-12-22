@@ -85,6 +85,16 @@ Source: `services/knowledge_tool.py`
   stands in the REGELN AND, word for word, as a reminder directly before the step directive of `agent_prompt_documents`
   (de + en): measured 2026-12-22, a long conversation pushed the rule out of reach and the agent searched only
   Paperless (0/62 replays of the captured prompt); the reminder there brought both tools back (16/16). Rule `agent-loop.md`.
+- **Date window** (`services/document_date_window.py`): `date_from` / `date_to` filter on the DOCUMENT date
+  (`documents.document_date`), `added_after` / `added_before` on the upload day (`created_at`, compared as the
+  household's local day). Bounds inclusive, each optional; an invalid day or a reversed window is an error, not
+  ignored. The window applies to the dense AND the BM25 chunk search and to the fact search, beside the unchanged
+  circle filter. An undated document (10–13 % of the archive, 2026-12-22) is KEPT by a document-date window: with a
+  window every passage is labelled `[file · Dokumentdatum YYYY-MM-DD]` or `[file · Datum unbekannt]`, facts carry
+  the same suffix, and `data.date_window` echoes the window. Without a window the call, the SQL and the output are
+  unchanged. Paperless uses the same names (`renfield-mcp-paperless` ≥ the date-window commit; `created_after` /
+  `created_before` remain aliases there). The documents prompt teaches: a period = document date, in BOTH tools,
+  never as words in the query; upload names only for an explicit upload question.
 
 ### `internal.list_my_memories`
 

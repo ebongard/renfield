@@ -357,29 +357,30 @@ Entscheidungen (Eigentümer, 2026-12-22):
 - Plan-Review (unabhängiger Reviewer) eingearbeitet.
 
 ### Teil A — Kern (PR #1865)
-- [ ] `internal.knowledge_search`: `date_from`, `date_to`, `added_after`, `added_before` (YYYY-MM-DD, je
+- [x] `internal.knowledge_search`: `date_from`, `date_to`, `added_after`, `added_before` (YYYY-MM-DD, je
       optional, Grenzen inklusive, einseitig erlaubt). Ungültig oder `from > to` → Fehlermeldung, nie still
       ignoriert. Beschreibung: Dokumentdatum vs. Upload.
-- [ ] `RAGService.search` → `RAGRetrieval.search`: Fenster nur in `_search_dense` und `_search_bm25` (alle
+- [x] `RAGService.search` → `RAGRetrieval.search`: Fenster nur in `_search_dense` und `_search_bm25` (alle
       späteren Stufen bleiben im selben Dokument). Dokumentfenster:
       `(d.document_date IS NULL OR d.document_date >= :from)` bzw. `<= :to`; Upload-Fenster auf
       `(d.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Europe/Berlin')::date`. Kreisfilter unverändert.
       🛑 Ohne Parameter KEIN zusätzlicher SQL-Text: die ~9 übrigen Aufrufer (chat_handler, knowledge-Route,
       action_executor, document_search, get_context, Föderation über `peer`, …) bleiben byte-gleich — ein
       Test vergleicht das SQL ohne Fenster mit dem bisherigen.
-- [ ] Treffer tragen `document_date` (oder „Datum unbekannt"); die Kontextzeile `[Datei] Inhalt` nennt es,
-      damit das Modell das Datum prüfen und nennen kann.
-- [ ] `DocumentFactRetrieval.search`: dasselbe Fenster über das Dokument des Fakts — im Postgres-Pfad UND
+- [x] Treffer tragen `document_date` (oder „Datum unbekannt"); die Kontextzeile `[Datei] Inhalt` nennt es,
+      damit das Modell das Datum prüfen und nennen kann. Umgesetzt NUR mit gesetztem Fenster: ohne Fenster
+      bleiben Aufruf, SQL und Ausgabe unverändert.
+- [x] `DocumentFactRetrieval.search`: dasselbe Fenster über das Dokument des Fakts — im Postgres-Pfad UND
       in `_search_sqlite` (dort anwenden, nie still fallen lassen).
-- [ ] Prompt `agent_prompt_documents` (de + en): Zeitraum = Dokumentdatum → `date_from/date_to` in BEIDEN
+- [x] Prompt `agent_prompt_documents` (de + en): Zeitraum = Dokumentdatum → `date_from/date_to` in BEIDEN
       Werkzeugen; nur ausdrückliche Upload-Frage → `added_after/added_before`; Fristen-Fragen meinen das
       Fälligkeitsdatum (Fakten), nicht das Dokumentdatum; das Jahr gehört NICHT in den Suchtext. Die
       Erinnerung vor `{step_directive}` nennt beide Quellen und den Zeitraum, wortgleich mit den Regeln.
-- [ ] Tests (echtes Postgres): Fenster in dense + BM25, einseitige Grenzen, inklusive Grenzen, undatiert
+- [x] Tests (echtes Postgres): Fenster in dense + BM25, einseitige Grenzen, inklusive Grenzen, undatiert
       bleibt drin und ist markiert, Upload-Fenster in MEZ (Upload kurz nach Mitternacht), Kreisfilter bleibt
       (fremdes Dokument im Fenster unsichtbar), Fakten in beiden Pfaden, SQL ohne Fenster unverändert;
       Parametervalidierung; Prompt-Test angepasst.
-- [ ] Prüfstand: `bin/measure-agent-step.py` lernt „Parameter fehlt" (`params_not`), beide Grenzen und
+- [x] Prüfstand: `bin/measure-agent-step.py` lernt „Parameter fehlt" (`params_not`), beide Grenzen und
       „Jahr nicht im Suchtext". Jahresfälle erwarten `date_from`=JJJJ-01-01 UND `date_to`=JJJJ-12-31 in
       beiden Werkzeugen; neu: Upload-Frage → `added_*`, ohne Zeitraum → keine Datumsparameter,
       Fristen-Frage, 2–3 Fälle der Rolle `rental` als Gegenprobe. Paperless-Teil von
@@ -388,8 +389,8 @@ Entscheidungen (Eigentümer, 2026-12-22):
       rohen Nachricht auf — kein Fenster, kein Paperless. Erst messen, ob der Router solche Fragen dorthin schickt.
 
 ### Teil B — renfield-mcp-paperless (eigener PR)
-- [ ] Lokalen Checkout auf origin/main ziehen (6 Commits zurück; Pin `1f0ecf0` = origin/main).
-- [ ] `search_documents`: `date_from`/`date_to` → `created__date__gte/lte`; `added_after`/`added_before` →
+- [x] Lokalen Checkout auf origin/main ziehen (6 Commits zurück; Pin `1f0ecf0` = origin/main).
+- [x] `search_documents`: `date_from`/`date_to` → `created__date__gte/lte`; `added_after`/`added_before` →
       `added__date__gte/lte`; `created_after`/`created_before` als veraltete Aliase (gleiche Wirkung; beide
       gesetzt und verschieden → Fehler). Docstring: Dokumentdatum vs. Upload. Tests. Kein Versions-Tag.
 - [ ] Nach Merge: Pin in `src/backend/requirements.txt`. Reihenfolge: das Dokumentfenster in Teil A hängt
@@ -397,8 +398,20 @@ Entscheidungen (Eigentümer, 2026-12-22):
       wenn der neue Pin im Image ist.
 
 ### Messen (vor dem Merge)
-- [ ] Prüfstand gegen `qwen3.6`: alle Dokument-, Fehler- und neuen Fälle, ~120 Aufrufe.
+- [x] Prüfstand gegen `qwen3.6`: alle Dokument-, Fehler- und neuen Fälle, ~120 Aufrufe.
 - [ ] Echter Prompt: neuer Mitschnitt der betroffenen Sitzung (2 Neustarts, eine Frage des Eigentümers).
 
 ### Ausrollen
 - [ ] Backend-Image auf beiden Instanzen (Haushalt + xidra), danach Browser-Abnahme.
+
+### Ergebnis (2026-12-22)
+- Teil B: `renfield-mcp-paperless` Branch `feat/search-document-date-and-added`, 332 Tests grün (15 neu; 14 davon
+  rot gegen main, der Alias-Test dort grün wie gewollt). Noch nicht gepusht, Pin folgt nach dem Merge.
+- Teil A: 153 Tests grün auf echtem Postgres (Fenster dense/BM25/Fakten, Grenzen, undatiert, MEZ-Upload, Kreise,
+  SQL ohne Fenster gleich). Gegenprobe: ohne `IS NULL OR` bzw. ohne `AT TIME ZONE` 6 rot.
+- Prüfstand `qwen3.6`, 27 Fälle × 4: alle 11 Jahres-/Verlaufsfälle 4/4 mit `date_from`/`date_to` in BEIDEN
+  Werkzeugen und ohne Jahr im Suchtext (vorher „für 2025" 0/5); Upload „seit 1.12." 4/4; Fehlerfälle 4/4.
+  Offen: Fristen-Frage 0/4 (setzt trotz Regel das Dokumentfenster); Upload an einem Tag 1/4 (2× fehlt die letzte
+  Klammer, Parser repariert das nicht). Vorbestehend, auf main gleich: `doc-scan-to-target` 0/4, `chat-knowledge` 0/4.
+  `doc-file-under-correspondent` 1/4 kommt von der seit dem letzten Pin ausgelieferten `update_document`-Beschreibung
+  (mit alter Beschreibung 4/4) — der Prüfstand hatte sie nur noch nicht.
