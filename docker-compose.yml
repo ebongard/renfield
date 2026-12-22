@@ -6,7 +6,9 @@ services:
     environment:
       POSTGRES_DB: renfield
       POSTGRES_USER: renfield
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
     volumes:
       - postgres_data:/var/lib/postgresql/data
     networks:
