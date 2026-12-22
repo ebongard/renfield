@@ -81,6 +81,10 @@ Source: `services/knowledge_tool.py`
   as chat **provenance chips**. With `CHAT_DOCUMENT_LINKS_ENABLED` each chip also gets a server-built open target
   (`api/websocket/document_sources.py`) and the fields of a document card (date, page count — from the
   circle-filtered lookup, not from this tool); the tool's own result is unchanged.
+- The documents agent must call it beside `mcp.paperless.search_documents` for every content search. The rule
+  stands in the REGELN AND, word for word, as a reminder directly before the step directive of `agent_prompt_documents`
+  (de + en): measured 2026-12-22, a long conversation pushed the rule out of reach and the agent searched only
+  Paperless (0/52); the reminder there brought both tools back (16/16). Rule `agent-loop.md`.
 
 ### `internal.list_my_memories`
 

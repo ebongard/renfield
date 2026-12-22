@@ -1,0 +1,270 @@
+[
+ {
+  "id": "docsearch-insurance-period",
+  "category": "parallel",
+  "role": "documents",
+  "message": "Ich suche Versicherungsrechnungen für Feuer, Wasser, Sturm für den Zeitraum 2025",
+  "expect": {
+   "parallel": [
+    "internal.knowledge_search",
+    "mcp.paperless.search_documents"
+   ],
+   "params": {
+    "internal.knowledge_search": {
+     "query": "re:versicher|feuer|sturm|wasser"
+    },
+    "mcp.paperless.search_documents": {
+     "query|created_after": "re:."
+    }
+   }
+  }
+ },
+ {
+  "id": "docsearch-building-insurance-year",
+  "category": "parallel",
+  "role": "documents",
+  "message": "Finde die Beitragsrechnung der Wohngebäudeversicherung von 2025",
+  "expect": {
+   "parallel": [
+    "internal.knowledge_search",
+    "mcp.paperless.search_documents"
+   ],
+   "params": {
+    "internal.knowledge_search": {
+     "query": "re:versicher|beitrag"
+    },
+    "mcp.paperless.search_documents": {
+     "query|created_after": "re:."
+    }
+   }
+  }
+ },
+ {
+  "id": "docsearch-contents-last-year",
+  "category": "parallel",
+  "role": "documents",
+  "message": "Wo ist die Rechnung der Hausratversicherung vom letzten Jahr?",
+  "expect": {
+   "parallel": [
+    "internal.knowledge_search",
+    "mcp.paperless.search_documents"
+   ],
+   "params": {
+    "internal.knowledge_search": {
+     "query": "re:hausrat|versicher"
+    },
+    "mcp.paperless.search_documents": {
+     "query|created_after": "re:."
+    }
+   }
+  }
+ },
+ {
+  "id": "docsearch-heating-year",
+  "category": "parallel",
+  "role": "documents",
+  "message": "Zeig mir die Heizkostenabrechnung 2023",
+  "expect": {
+   "parallel": [
+    "internal.knowledge_search",
+    "mcp.paperless.search_documents"
+   ],
+   "params": {
+    "internal.knowledge_search": {
+     "query": "re:heiz"
+    },
+    "mcp.paperless.search_documents": {
+     "query|created_after": "re:."
+    }
+   }
+  }
+ },
+ {
+  "id": "docsearch-topic-no-year",
+  "category": "parallel",
+  "role": "documents",
+  "message": "Habe ich irgendwas zur Elementarschadenversicherung?",
+  "expect": {
+   "parallel": [
+    "internal.knowledge_search",
+    "mcp.paperless.search_documents"
+   ],
+   "params": {
+    "internal.knowledge_search": {
+     "query": "re:elementar|versicher"
+    },
+    "mcp.paperless.search_documents": {
+     "query": "re:elementar|versicher"
+    }
+   }
+  }
+ },
+ {
+  "id": "docsearch-car-insurance-year",
+  "category": "parallel",
+  "role": "documents",
+  "message": "Such mir die Unterlagen zur Kfz-Versicherung für 2024 raus",
+  "expect": {
+   "parallel": [
+    "internal.knowledge_search",
+    "mcp.paperless.search_documents"
+   ],
+   "params": {
+    "internal.knowledge_search": {
+     "query": "re:kfz|versicher"
+    },
+    "mcp.paperless.search_documents": {
+     "query|created_after": "re:."
+    }
+   }
+  }
+ },
+ {
+  "id": "docsearch-hist-paperless-1",
+  "category": "parallel",
+  "role": "documents",
+  "history": [
+   {
+    "role": "user",
+    "content": "Such die Stromrechnung von 2024"
+   },
+   {
+    "role": "assistant",
+    "content": "[Aktionsergebnis — Verwende diese Daten für Folgeanfragen (IDs, Titel, etc.):\nmcp.paperless.search_documents → 3 Ergebnisse:\n  - id=4711, title=Stromrechnung Nordhaus Energie 2024, created=2025-01-14\n  - id=4712, title=Abschlagsplan Nordhaus Energie, created=2024-12-02\n  - id=4713, title=Stromrechnung Nordhaus Energie 2023, created=2024-01-09]\n\nIch habe in Paperless drei passende Dokumente gefunden: die Stromrechnung 2024 (ID 4711), den Abschlagsplan (ID 4712) und die Stromrechnung 2023 (ID 4713)."
+   }
+  ],
+  "message": "Versicherung Feuer Wasser Sturm für 2025",
+  "expect": {
+   "parallel": [
+    "internal.knowledge_search",
+    "mcp.paperless.search_documents"
+   ],
+   "params": {
+    "internal.knowledge_search": {
+     "query": "re:versicher|feuer|sturm|wasser|geb"
+    },
+    "mcp.paperless.search_documents": {
+     "query|created_after": "re:."
+    }
+   }
+  }
+ },
+ {
+  "id": "docsearch-hist-paperless-2",
+  "category": "parallel",
+  "role": "documents",
+  "history": [
+   {
+    "role": "user",
+    "content": "Such die Stromrechnung von 2024"
+   },
+   {
+    "role": "assistant",
+    "content": "[Aktionsergebnis — Verwende diese Daten für Folgeanfragen (IDs, Titel, etc.):\nmcp.paperless.search_documents → 3 Ergebnisse:\n  - id=4711, title=Stromrechnung Nordhaus Energie 2024, created=2025-01-14\n  - id=4712, title=Abschlagsplan Nordhaus Energie, created=2024-12-02\n  - id=4713, title=Stromrechnung Nordhaus Energie 2023, created=2024-01-09]\n\nIch habe in Paperless drei passende Dokumente gefunden: die Stromrechnung 2024 (ID 4711), den Abschlagsplan (ID 4712) und die Stromrechnung 2023 (ID 4713)."
+   },
+   {
+    "role": "user",
+    "content": "Und die vom Wasserversorger?"
+   },
+   {
+    "role": "assistant",
+    "content": "[Aktionsergebnis — Verwende diese Daten für Folgeanfragen (IDs, Titel, etc.):\nmcp.paperless.search_documents → 0 Ergebnisse]\n\nIch habe in Paperless keine Rechnung des Wasserversorgers gefunden."
+   }
+  ],
+  "message": "Versicherung Feuer Wasser Sturm für 2025",
+  "expect": {
+   "parallel": [
+    "internal.knowledge_search",
+    "mcp.paperless.search_documents"
+   ],
+   "params": {
+    "internal.knowledge_search": {
+     "query": "re:versicher|feuer|sturm|wasser|geb"
+    },
+    "mcp.paperless.search_documents": {
+     "query|created_after": "re:."
+    }
+   }
+  }
+ },
+ {
+  "id": "docsearch-hist-paperless-long",
+  "category": "parallel",
+  "role": "documents",
+  "history": [
+   {
+    "role": "user",
+    "content": "Such die Stromrechnung von 2024"
+   },
+   {
+    "role": "assistant",
+    "content": "[Aktionsergebnis — Verwende diese Daten für Folgeanfragen (IDs, Titel, etc.):\nmcp.paperless.search_documents → 3 Ergebnisse:\n  - id=4711, title=Stromrechnung Nordhaus Energie 2024, created=2025-01-14\n  - id=4712, title=Abschlagsplan Nordhaus Energie, created=2024-12-02\n  - id=4713, title=Stromrechnung Nordhaus Energie 2023, created=2024-01-09]\n\nIch habe in Paperless drei passende Dokumente gefunden: die Stromrechnung 2024 (ID 4711), den Abschlagsplan (ID 4712) und die Stromrechnung 2023 (ID 4713)."
+   }
+  ],
+  "message": "Ich suche Versicherungsrechnungen für Feuer, Wasser, Sturm für den Zeitraum 2025",
+  "expect": {
+   "parallel": [
+    "internal.knowledge_search",
+    "mcp.paperless.search_documents"
+   ],
+   "params": {
+    "internal.knowledge_search": {
+     "query": "re:versicher|feuer|sturm|wasser|geb"
+    },
+    "mcp.paperless.search_documents": {
+     "query|created_after": "re:."
+    }
+   }
+  }
+ },
+ {
+  "id": "docsearch-hist-kb",
+  "category": "parallel",
+  "role": "documents",
+  "history": [
+   {
+    "role": "user",
+    "content": "Was steht im Grundsteuerbescheid?"
+   },
+   {
+    "role": "assistant",
+    "content": "[Aktionsergebnis — Verwende diese Daten für Folgeanfragen (IDs, Titel, etc.):\ninternal.knowledge_search → 2 Ergebnisse:\n  - id=812, title=Grundsteuerbescheid Musterstadt 2025\n  - id=813, title=Grundsteuer Änderungsbescheid]\n\nLaut Grundsteuerbescheid 2025 beträgt die Grundsteuer 312,40 € im Jahr, fällig in vier Raten."
+   }
+  ],
+  "message": "Versicherung Feuer Wasser Sturm für 2025",
+  "expect": {
+   "parallel": [
+    "internal.knowledge_search",
+    "mcp.paperless.search_documents"
+   ],
+   "params": {
+    "internal.knowledge_search": {
+     "query": "re:versicher|feuer|sturm|wasser|geb"
+    },
+    "mcp.paperless.search_documents": {
+     "query|created_after": "re:."
+    }
+   }
+  }
+ },
+ {
+  "id": "docsearch-short-no-hist",
+  "category": "parallel",
+  "role": "documents",
+  "message": "Versicherung Feuer Wasser Sturm für 2025",
+  "expect": {
+   "parallel": [
+    "internal.knowledge_search",
+    "mcp.paperless.search_documents"
+   ],
+   "params": {
+    "internal.knowledge_search": {
+     "query": "re:versicher|feuer|sturm|wasser|geb"
+    },
+    "mcp.paperless.search_documents": {
+     "query|created_after": "re:."
+    }
+   }
+  }
+ }
+]
