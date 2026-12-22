@@ -93,3 +93,5 @@ läuft über Bitte, Auto-Index und Abgleicher zusammen. Design: `docs/design/cha
 - Children re-enter via `folder_ingest.ingest_document` (dedup / tier / Paperless / enqueue for free).
 - Filenames are deterministic and parent-hash-prefixed — they are the **resume keys**; do not change the scheme
   casually. Lineage is `split_from_document_id`.
+- 🛑 Every function that opens a PDF with pypdfium2 carries `@one_pdfium_call_at_a_time` (`utils/pdfium_lock.py`, docling's
+  own lock, not reentrant): pdfium is not thread-safe, two parallel calls can end the process.

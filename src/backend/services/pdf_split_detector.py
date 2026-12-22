@@ -42,6 +42,7 @@ from utils.llm_client import (
     get_default_client,
     parse_llm_json,
 )
+from utils.pdfium_lock import one_pdfium_call_at_a_time
 
 # Snippet shape per page: the header region (letterhead, sender, date, subject)
 # and the footer region ("Seite 1 von 3", signatures) carry the boundary
@@ -256,6 +257,7 @@ def _signals_from_page_texts(
     return signals
 
 
+@one_pdfium_call_at_a_time
 def _pdfium_page_count(file_path: str) -> int | None:
     try:
         import pypdfium2 as pdfium
@@ -269,6 +271,7 @@ def _pdfium_page_count(file_path: str) -> int | None:
         return None
 
 
+@one_pdfium_call_at_a_time
 def _pypdfium_page_texts(file_path: str) -> list[str]:
     """Fallback per-page extraction via pypdfium2 textpages."""
     import pypdfium2 as pdfium
@@ -759,6 +762,7 @@ async def detect_boundaries(
 # VLM (qwen3-vl think-buffer trap, see paperless_metadata_extractor).
 # ---------------------------------------------------------------------------
 
+@one_pdfium_call_at_a_time
 def _render_page_b64(file_path: str, page_number: int) -> str | None:
     """Render ONE page to a base64 PNG for the VLM (blocking — executor).
     Mirrors DocumentProcessor._render_page_b64 (1-based here), so the slow
@@ -806,6 +810,7 @@ def _page_is_blank(image_b64: str) -> bool:
     return _histogram_is_blank(histogram)
 
 
+@one_pdfium_call_at_a_time
 def _rendered_blank_pages(file_path: str, pages: list[int]) -> set[int]:
     """The subset of ``pages`` (1-based) whose rendered image carries no ink.
     Blocking (runs inside ``extract_page_signals``' executor). Any render

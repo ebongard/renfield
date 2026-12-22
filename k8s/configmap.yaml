@@ -750,3 +750,7 @@ data:
   # Welche Plugins das sind, steht im Secret `renfield-env-private`; ohne
   # Plugin mit Seite aendert der Schalter nichts. Eingeschaltet 2026-12-15.
   PLUGIN_UI_ENABLED: "true"
+  # Erste Seite eines Dokuments als Bild (GET /api/knowledge/documents/{id}/preview),
+  # nur fuer Nutzer, die das Dokument lesen duerfen. Die Vermietungsseite zeigt sie
+  # beim Zeigen auf einen Beleg.
+  DOCUMENT_PREVIEW_ENABLED: "true"

@@ -80,6 +80,7 @@ from services.pdf_split_errors import (
 )
 from utils.config import settings
 from utils.log_safety import error_text_without_content, logged_content
+from utils.pdfium_lock import one_pdfium_call_at_a_time
 
 # Re-export (canonical tuple lives in models.database, import-light for the
 # worker's flag-independent guard).
@@ -114,6 +115,7 @@ def child_filename(
     return f"{stem}_{token}_teil{part_index:02d}_{_slug(title)}.pdf"
 
 
+@one_pdfium_call_at_a_time
 def split_pdf_bytes(file_path: str, pieces: list[SplitPiece]) -> list[bytes]:
     """Write one PDF per piece (blocking — callers use ``run_in_executor``).
     Page ranges are 1-based inclusive; pdfium indices are 0-based.

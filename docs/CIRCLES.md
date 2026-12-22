@@ -382,7 +382,8 @@ takes `asker_id` + `enforce_circles` without defaults. Proof: `tests/backend/tes
 The per-KB `document_count` of `GET /bases` and `GET /bases/{id}` counts the same way (`RAGService._kb_document_count`; `list_knowledge_bases` and `count_kb_documents` take `asker_id` + `enforce_circles` without defaults): a public KB of another user no longer reveals how many tier-self documents its owner keeps there. Same proof file.
 ### One read rule for REST and retrieval (#1469)
 
-A REST read of a document — `GET /documents/{id}`, `GET /documents/batch`, `POST /documents/{id}/search`,
+A REST read of a document — `GET /documents/{id}`, `GET /documents/{id}/preview` (page 1 as a picture, `services/document_preview.py`;
+flag `DOCUMENT_PREVIEW_ENABLED`, `no-store`), `GET /documents/batch`, `POST /documents/{id}/search`,
 `GET /api/atoms/documents/{id}/facts`, `check_document_access(..., "read")` — is `services/document_access.py`:
 the `circle_sql` document filter retrieval applies (`document_search.reachable_document_ids`), plus `kb.all` — and nothing at all for a caller without a KB rung above `kb.none` (`Gast`,
 the `Kiosk` device role, any role without a KB rung; `holds_no_rung_above`, the gate `/search` and the list

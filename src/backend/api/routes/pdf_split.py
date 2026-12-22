@@ -10,12 +10,7 @@ queue; the split itself always executes in the WORKER via the stored plan.
 """
 from __future__ import annotations
 
-import asyncio
-import io
-from concurrent.futures import ThreadPoolExecutor
-
 from fastapi import APIRouter, Depends, HTTPException, Response
-from loguru import logger
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,6 +24,7 @@ from models.database import (
 from models.permissions import Permission, has_permission
 from services.auth_service import get_optional_user
 from services.database import get_db
+from services.document_preview import render_page_jpeg
 from services.pdf_split_proposals import (
     ProposalRangeError,
     ProposalStateError,
@@ -37,7 +33,6 @@ from services.pdf_split_proposals import (
 )
 from services.task_queue import document_worker_is_alive
 from utils.config import settings
-from utils.log_safety import error_text_without_content
 
 router = APIRouter()
 
@@ -195,34 +190,6 @@ async def get_proposal(
     return ProposalDetailResponse(**out)
 
 
-# Bounded, dedicated executor for page renders: pdfium renders are
-# multi-second on big scans — they must not saturate the loop's shared default
-# ThreadPoolExecutor and queue unrelated blocking offloads behind them.
-_RENDER_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="pdfsplit-thumb")
-
-
-def _render_page_thumb(file_path: str, page_number: int) -> bytes | None:
-    """Render ONE page of the parent PDF as a review THUMBNAIL (blocking —
-    dedicated executor). JPEG at modest scale: the UI shows it ~200px wide,
-    a lossless full-scale PNG would be 1-2 MB per page for nothing."""
-    try:
-        import pypdfium2 as pdfium
-
-        pdf = pdfium.PdfDocument(file_path)
-        try:
-            if page_number < 1 or page_number > len(pdf):
-                return None
-            pil = pdf[page_number - 1].render(scale=1.0).to_pil().convert("RGB")
-            buf = io.BytesIO()
-            pil.save(buf, format="JPEG", quality=75)
-            return buf.getvalue()
-        finally:
-            pdf.close()
-    except Exception as e:
-        logger.warning(f"pdf-split: page render failed for {file_path}: {error_text_without_content(e)}")
-        return None
-
-
 @router.get("/proposals/{proposal_id}/pages/{page_number}")
 async def get_proposal_page(
     proposal_id: int,
@@ -238,10 +205,10 @@ async def get_proposal_page(
     doc = await db.get(Document, row.document_id)
     if doc is None:
         raise HTTPException(status_code=404, detail="Dokument nicht gefunden")
-    loop = asyncio.get_running_loop()
-    data = await loop.run_in_executor(
-        _RENDER_EXECUTOR, _render_page_thumb, doc.file_path, page_number
-    )
+    file_path = doc.file_path
+    await db.commit()  # hand the connection back: a review asks for every page at once
+    # A thumbnail: the review shows it ~200px wide.
+    data = await render_page_jpeg(file_path, page_number, max_edge=850, quality=75)
     if data is None:
         raise HTTPException(status_code=404, detail="Seite nicht gefunden")
     return Response(
