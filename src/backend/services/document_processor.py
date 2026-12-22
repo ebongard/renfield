@@ -28,6 +28,7 @@ from services.docling_conversion import (
 from services.schicht_a_windowing import TEXT_LAYER_MARKER
 from utils.config import settings
 from utils.log_safety import error_text_without_content, logged_content
+from utils.pdfium_lock import one_pdfium_call_at_a_time
 
 
 def _error_for_log(e: BaseException, file_path: str | None = None) -> str:
@@ -701,6 +702,7 @@ class DocumentProcessor:
         pages = compose_pages(main_pages, layer_pages)
         return pages or None
 
+    @one_pdfium_call_at_a_time
     def _page_count(self, file_path: str) -> int | None:
         """Number of pages the VLM fallback would have to read: the PDF page count,
         1 for an image file, None when unknown (unsupported type / unreadable).
@@ -724,6 +726,7 @@ class DocumentProcessor:
             )
         return None
 
+    @one_pdfium_call_at_a_time
     def _render_page_b64(self, file_path: str, page_index: int) -> str | None:
         """Render ONE page (0-based) to a base64 PNG for the VLM fallback.
 

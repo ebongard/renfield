@@ -205,8 +205,10 @@ async def get_proposal_page(
     doc = await db.get(Document, row.document_id)
     if doc is None:
         raise HTTPException(status_code=404, detail="Dokument nicht gefunden")
+    file_path = doc.file_path
+    await db.commit()  # hand the connection back: a review asks for every page at once
     # A thumbnail: the review shows it ~200px wide.
-    data = await render_page_jpeg(doc.file_path, page_number, max_edge=850, quality=75)
+    data = await render_page_jpeg(file_path, page_number, max_edge=850, quality=75)
     if data is None:
         raise HTTPException(status_code=404, detail="Seite nicht gefunden")
     return Response(

@@ -169,3 +169,11 @@ class TestRender:
 
     def test_one_thread_because_pdfium_is_not_thread_safe(self):
         assert document_preview._EXECUTOR._max_workers == 1
+
+
+async def test_a_huge_picture_is_not_decoded(tmp_path, monkeypatch):
+    path = tmp_path / "plan.png"
+    Image.new("L", (400, 300)).save(path)
+    assert await render_page_jpeg(str(path)) is not None
+    monkeypatch.setattr(document_preview, "_MAX_IMAGE_PIXELS", 400 * 300 - 1)
+    assert await render_page_jpeg(str(path)) is None

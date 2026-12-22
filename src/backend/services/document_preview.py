@@ -3,9 +3,9 @@
 Two readers: the split review (`api/routes/pdf_split.py`, any page) and the
 document preview (`GET /api/knowledge/documents/{id}/preview`, page 1).
 
-🛑 ONE executor with ONE thread for both: pdfium is not thread-safe, so two
-renders in parallel can take the whole process down. A dedicated thread also
-keeps a slow scan off the event loop's shared default executor.
+ONE executor with ONE thread for both: renders queue anyway (pdfium takes one
+call at a time, `utils/pdfium_lock.py`), and waiting here keeps them off the
+event loop's shared default executor.
 
 Nothing here decides who may see the page. The caller does, BEFORE it asks.
 """
@@ -19,6 +19,7 @@ from pathlib import Path
 from loguru import logger
 
 from utils.log_safety import error_text_without_content
+from utils.pdfium_lock import one_pdfium_call_at_a_time
 
 _EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="doc-page")
 
@@ -28,6 +29,10 @@ IMAGE_EXTENSIONS = frozenset({"png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp"
 # posters, whose page box alone would ask for hundreds of megabytes.
 _MAX_SCALE = 2.0
 
+# A picture is decoded whole before it shrinks, at 3 bytes a pixel and twice
+# over. A4 at 600 dpi has 35 million.
+_MAX_IMAGE_PIXELS = 50_000_000
+
 
 def _encode(image, quality: int) -> bytes:
     buf = io.BytesIO()
@@ -35,6 +40,7 @@ def _encode(image, quality: int) -> bytes:
     return buf.getvalue()
 
 
+@one_pdfium_call_at_a_time
 def _render(file_path: str, page_number: int, max_edge: int, quality: int) -> bytes | None:
     """Blocking. None = no such page, no picture of this file type, unreadable."""
     ext = Path(file_path).suffix.lower().lstrip(".")
@@ -56,6 +62,8 @@ def _render(file_path: str, page_number: int, max_edge: int, quality: int) -> by
 
             with Image.open(file_path) as image:
                 image.draft("RGB", (max_edge, max_edge))  # a large JPEG decodes small
+                if image.width * image.height > _MAX_IMAGE_PIXELS:
+                    return None
                 upright = ImageOps.exif_transpose(image).convert("RGB")
             upright.thumbnail((max_edge, max_edge))
             return _encode(upright, quality)
