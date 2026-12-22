@@ -64,13 +64,14 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal, InvalidOperation
-from typing import Any
+from typing import Any, NamedTuple
 
-from services.fact_grounding import GroundingText, dates_in, normalize, number_values, squish
+from services.fact_grounding import GroundingText, dates_in, normalize, number_values, squish, words_in
 from services.meter_facts import READ_OK, read_printed
 
 BOOKING_KIND = "buchung"
@@ -101,8 +102,9 @@ PART_VALUE_DATE_YEAR_UNRESOLVED = "value_date_year_unresolved"
 # A slash date (02/04/2024) whose day/month order the text does not prove.
 PART_BOOKING_DATE_ORDER_UNRESOLVED = "booking_date_order_unresolved"
 PART_VALUE_DATE_ORDER_UNRESOLVED = "value_date_order_unresolved"
-# The excerpt is no verbatim run of lines of the text, so the booking's own line
-# is unknown: every part but the amount goes (it could come from another line).
+# The excerpt is found nowhere in the text, neither verbatim nor reordered, so
+# the booking's own line is unknown: every part but the amount goes (it could
+# come from another line).
 PART_LINE_NOT_FOUND = "line_not_found"
 
 _KEYS = ("amount", "booking_date", "counterparty", "currency", "purpose", "sign", "value_date")
@@ -112,6 +114,8 @@ _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 # the year from the statement period (ISO 8601's year-less form): --MM-DD.
 _YEARLESS_RE = re.compile(r"^--(\d{2})-(\d{2})$")
 _MODEL_FULL_DATE_RE = re.compile(r"^(\d{1,2})\.(\d{1,2})\.(\d{4})$")
+# The same with a two-digit year (``15.03.24``), as some banks print every line.
+_MODEL_SHORT_DATE_RE = re.compile(r"^(\d{1,2})\.(\d{1,2})\.(\d{2})$")
 _MODEL_DAY_MONTH_RE = re.compile(r"^(\d{1,2})\.(\d{1,2})\.?$")
 # A date the model copied with slashes (02/04/2024): held in the form as printed
 # (``dd/dd/yyyy``, zero-padded) until grounding reads it by the text's order.
@@ -125,6 +129,13 @@ _FULL_DATE = (r"(?:(?<![\d.])(?:\d{1,2}\.\s?\d{1,2}\.\s?\d{4}|\d{4}-\d{2}-\d{2})
               r"|(?<![\d/])\d{1,2}/\d{1,2}/\d{4}(?![\d/]))")
 _FULL_DATE_RE = re.compile(_FULL_DATE)
 _PERIOD_RE = re.compile(rf"({_FULL_DATE})\s*(?:bis(?:\s+zum)?|-|to|until)\s*({_FULL_DATE})")
+# A date with a two-digit year on a booking's own line: written without blanks
+# and not followed by another dot, so "30.12. 02.01." and "30.12.02.01." (two
+# year-less dates side by side) are none.
+_SHORT_DATE_RE = re.compile(r"(?<![\d.,])(\d{1,2})\.(\d{1,2})\.(\d{2})(?![\d.,])")
+# Any numeric date of a line, with or without a year (normalized text).
+_ANY_DATE_RE = re.compile(r"(?<![\d.,])\d{1,2}\.\d{1,2}\.(?:\d{4}|\d{2}(?![\d.,]))?(?!\d)"
+                          r"|(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)|(?<![\d/])\d{1,2}/\d{1,2}/\d{4}(?![\d/])")
 _CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
 
 # Sign marks in a printed amount. A sign right in front of the number (after an
@@ -280,8 +291,8 @@ def _clean_text(raw: Any) -> str | None:
 
 def read_booking_date(raw: Any) -> str | None:
     """A booking or value date as the model gave it, AS PRINTED: ``yyyy-mm-dd``
-    for a date with a year (ISO or ``dd.mm.yyyy``), ``--mm-dd`` for a day and
-    month without one (``15.03.``) -- the year is then fixed at grounding from
+    for a date with a year (ISO, ``dd.mm.yyyy`` or ``dd.mm.yy``), ``--mm-dd``
+    for a day and month without one (``15.03.``) -- the year is then fixed at grounding from
     the statement period, never here -- and ``dd/dd/yyyy`` for a slash date,
     whose day/month order only grounding fixes (:func:`slash_day_first`).
     Anything else is None."""
@@ -295,6 +306,8 @@ def read_booking_date(raw: Any) -> str | None:
         full = (int(v[:4]), int(v[5:7]), int(v[8:10]))
     elif m := _MODEL_FULL_DATE_RE.match(v):
         full = (int(m[3]), int(m[2]), int(m[1]))
+    elif m := _MODEL_SHORT_DATE_RE.match(v):
+        full = (2000 + int(m[3]), int(m[2]), int(m[1]))
     if full is not None:
         try:
             return date(*full).isoformat()
@@ -412,6 +425,14 @@ def _full_dates(text: str, day_first: bool | None = None) -> set[date]:
     return out
 
 
+def _short_dates(text: str) -> set[date]:
+    """The dates a booking's own line prints with a two-digit year
+    (``15.03.24``). Never used for the statement period."""
+    found = (_date_or_none(2000 + int(y), int(m), int(d))
+             for d, m, y in _SHORT_DATE_RE.findall(normalize(text)))
+    return {d for d in found if d is not None}
+
+
 def statement_period(grounding: GroundingText, day_first: bool | None = None) -> tuple[date, date] | None:
     """The period the statement covers: the printed period(s) (``01.03.2024
     bis 31.03.2024``, several -> from the first start to the last end); with
@@ -471,6 +492,77 @@ def _line_spans(grounding: GroundingText, excerpt: Any) -> list[tuple[int, int]]
             if not any(o != s and s[0] <= o[0] and o[1] <= s[1] for o in spans)]
 
 
+class _Place(NamedTuple):
+    """One place of a booking in the text: its lines, its own print, and (of a
+    reordered place) which of the lines are its own from end to end."""
+    first: int
+    last: int
+    text: str
+    whole: tuple[int, ...] = ()
+
+
+def _tokens(pattern: re.Pattern[str], text: str) -> Counter[str]:
+    return Counter(squish(m.group()) for m in pattern.finditer(text))
+
+
+def _reordered_places(grounding: GroundingText, excerpt: Any) -> list[_Place]:
+    """Where the text prints the words of an excerpt that is no verbatim run of
+    it: a model quotes a booking printed over several columns or lines with its
+    parts in another order, or leaves a word out. Two kinds of place:
+
+    - ONE line that holds all the words and no amount or date beyond the quoted
+      ones -- the line of one booking, so what else it prints is that booking's.
+    - a stretch, over several lines or inside a line that lists several bookings
+      (a table cell can hold the whole list), that prints EXACTLY the words: a
+      word between them the excerpt does not quote may be where the next booking
+      begins (the name of one, the date and amount of the other)."""
+    quoted = normalize(excerpt)
+    need = Counter(words_in(excerpt))
+    size = need.total()
+    words, text = grounding.words, grounding.normalized_lines
+    if not 0 < size <= len(words):
+        return []
+    amounts, dates = _tokens(_AMOUNT_TOKEN_RE, quoted), _tokens(_ANY_DATE_RE, quoted)
+
+    def one_booking(printed: str) -> bool:
+        return (_tokens(_AMOUNT_TOKEN_RE, printed) <= amounts
+                and _tokens(_ANY_DATE_RE, printed) <= dates)
+
+    lines = text.split("\n")
+    places = [_Place(i, i, grounding.lines[i], (i,)) for i, held in enumerate(grounding.line_words)
+              if need <= held and one_booking(lines[i])]
+    # The words the window of ``size`` words still lacks (> 0) or has too many
+    # of (< 0); empty = the same words.
+    open_ = Counter(need)
+
+    def count(word: str, by: int) -> None:
+        open_[word] += by
+        if not open_[word]:
+            del open_[word]
+
+    for at, (word, _, end) in enumerate(words):
+        count(word, -1)
+        if at >= size:
+            count(words[at - size][0], 1)
+        if open_ or at < size - 1:
+            continue
+        start = words[at - size + 1][1]
+        # Whole tokens only: an edge inside "1.120,50" or "15.03." would read
+        # as another amount or as no date.
+        while start > 0 and not text[start - 1].isspace():
+            start -= 1
+        while end < len(text) and not text[end].isspace():
+            end += 1
+        stretch = text[start:end]
+        # The same digits can still print other numbers ("20,50 1" / "1,20 50").
+        if Counter(words_in(stretch)) == need and one_booking(stretch):
+            first = text.count("\n", 0, start)
+            printed = stretch.split("\n")
+            whole = tuple(i for i, own in enumerate(printed, first) if own == lines[i])
+            places.append(_Place(first, first + len(printed) - 1, stretch, whole))
+    return places
+
+
 def amount_grounded(amount: Decimal, grounding: GroundingText, printed: Any = None) -> bool:
     """The text prints the amount's magnitude as a number, or the booking's
     ``printed`` value verbatim -- a column layout such as ``Ref 03      180,00 H``
@@ -503,14 +595,16 @@ def _ground_date(
     else:
         full = date.fromisoformat(stored)
         month, day = full.month, full.day
-    in_line = _full_dates(line.text, day_first)
+    in_line = _full_dates(line.text, day_first) | _short_dates(line.text)
     if full is not None and full in in_line:
         return stored, False
-    printed_full = {d for d in in_line if (d.month, d.day) == (month, day)}
-    if full is None and len(printed_full) == 1:
-        return min(printed_full).isoformat(), False
     if (day, month) not in line.day_months:
+        printed_full = {d for d in in_line if (d.month, d.day) == (month, day)}
+        if full is None and len(printed_full) == 1:
+            return min(printed_full).isoformat(), False
         return None, False
+    # The line prints the day without a year: a full date of the same day next
+    # to it may be another one (what the payment is for), so the period decides.
     resolved = resolve_year(day, month, period)
     return (resolved.isoformat(), False) if resolved else (None, True)
 
@@ -588,10 +682,11 @@ def ground_booking_parts(
     amount, the dates, the counterparty and the purpose must stand in the
     booking's own line(s) -- the lines the verbatim ``excerpt`` covers (see
     :func:`_line_spans`; of several such runs the one holding the amount and
-    most parts). An amount not in that line takes the whole form with it (a
-    booking without its amount links nothing). When the excerpt is no verbatim
-    run of the text the line is unknown: the amount is grounded against the
-    whole text and every other part goes (:data:`PART_LINE_NOT_FOUND`).
+    most parts). When the excerpt quotes them in another order, the line
+    or stretch of text that prints its words and no other booking takes the
+    place (:func:`_reordered_places`). An amount not in that place takes the whole
+    form with it (a booking without its amount links nothing). With no place the amount is
+    grounded against the whole text and every other part goes (:data:`PART_LINE_NOT_FOUND`).
 
     A year-less date (``--mm-dd``, as the model answered a ``15.03.``) gets
     its year from ``period`` (default: :func:`statement_period` of the text)
@@ -603,8 +698,14 @@ def ground_booking_parts(
     if parsed is None:
         return normalized, []
     amount = Decimal(parsed["amount"])
-    spans = _line_spans(grounding, excerpt)
-    if not spans:
+    places = [_Place(first, last, "\n".join(grounding.lines[first:last + 1]))
+              for first, last in _line_spans(grounding, excerpt)]
+    reordered = False
+    if not places and excerpt and amount_grounded(amount, GroundingText(str(excerpt)), printed):
+        places = [p for p in _reordered_places(grounding, excerpt)
+                  if amount_grounded(amount, GroundingText(p.text), printed)]
+        reordered = True
+    if not places:
         if not amount_grounded(amount, grounding, printed):
             return None, [PART_AMOUNT_UNGROUNDED]
         extra = [k for k in ("booking_date", "value_date", "counterparty", "purpose") if k in parsed]
@@ -617,14 +718,24 @@ def ground_booking_parts(
         day_first = slash_day_first(grounding)
     if period is _COMPUTE:
         period = statement_period(grounding, day_first)
+
+    def layout(lines: Iterable[int]) -> int | None:
+        signs = (column_sign(grounding, i, amount) for i in lines)
+        return next((sign for sign in signs if sign is not None), None)
+
+    # Reordered places: a column position means nothing in a line that lists
+    # several bookings, so only lines that are wholly the place's count; and
+    # places that do not all say the same may be two bookings, so none decides.
+    signs = {layout(place.whole) for place in places} if reordered else set()
+    shared = signs.pop() if len(signs) == 1 else None
+
     best: tuple[int, str | None, list[str]] | None = None
-    for first, last in spans:
-        line = GroundingText("\n".join(grounding.lines[first:last + 1]))
+    for place in places:
+        line = GroundingText(place.text)
         if not amount_grounded(amount, line, printed):
             continue
         out, dropped = dict(parsed), []
-        direction = next((d for d in (column_sign(grounding, i, amount) for i in range(first, last + 1))
-                          if d is not None), None)
+        direction = layout(range(place.first, place.last + 1)) if not reordered else shared
         if direction is not None:
             out["amount"] = format(abs(amount) if direction > 0 else -abs(amount), "f")
             out["sign"] = SIGN_COLUMN
