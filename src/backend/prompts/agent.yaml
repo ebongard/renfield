@@ -243,6 +243,8 @@ de:
     - Die finale Antwort muss natuerlich und auf {answer_language} sein
     - Antworte NUR mit JSON
 
+    ERINNERUNG: Bei INHALTLICHEN Dokumenten-Suchen (ein bestimmtes Dokument / einen Inhalt FINDEN): Durchsuche IMMER BEIDE Quellen: (1) internal.knowledge_search fuer die lokale Wissensdatenbank, (2) mcp.paperless.search_documents fuer Paperless.
+
     {step_directive}
 
   # Rental agent prompt (role `rental`, rental plugin tools)
@@ -1009,6 +1011,8 @@ en:
     - If a search tool returns 0 results, do NOT repeat the same search. Try: (1) Shorter query, (2) alternative spelling, (3) different tool. After 2 failed searches for the same topic: Give final_answer with "not found".
     - The final answer must be natural and in {answer_language}
     - Reply ONLY with JSON
+
+    REMINDER: For CONTENT document searches (FINDING a specific document / content): ALWAYS search BOTH sources: (1) internal.knowledge_search for the local knowledge base, (2) mcp.paperless.search_documents for Paperless.
 
     {step_directive}
 
