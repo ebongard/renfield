@@ -342,37 +342,63 @@ zwei Schichten schließen den letzten Fall und machen den Text justierbar.
 Auslöser: Chat-Suche „Versicherung Feuer Wasser Sturm 2025" fand nichts. Der Agent durchsuchte nur
 Paperless (0/62 am echten Prompt); die Erinnerung vor `{step_directive}` behebt das (16/16), drängt aber
 bei kurzen Jahresanfragen das Datumsfilter heraus (0/5 gegen 5/5 vorher). Entscheidung des Eigentümers:
-Ein Zeitraum meint das DOKUMENTDATUM; nur wer ausdrücklich nach dem Hochladen fragt, meint den Upload.
+ein Zeitraum meint das DOKUMENTDATUM; nur wer ausdrücklich nach dem Hochladen fragt, meint den Upload.
 
 Fakten: In Paperless ist `created` bereits das Dokumentdatum (Renfield setzt es beim Ablegen, PR #1052),
 der Upload heißt `added`. `internal.knowledge_search` hat kein Datumsfilter, ein Jahr wird dort Suchwort.
+Gemessen 2026-12-22 (nur Summen): ohne Dokumentdatum Haushalt 83/862 (9,6 %), xidra 75/579 (13 %); bei
+datierten weicht das Upload-Jahr in 373/779 bzw. 385/504 Fällen ab — der Upload taugt NICHT als Ersatz.
+
+Entscheidungen (Eigentümer, 2026-12-22):
+- Undatierte Dokumente fallen bei einer Zeitraumsuche NICHT heraus: sie bleiben im Ergebnis, markiert
+  „Datum unbekannt" (Paperless setzt `created` immer, dort gibt es den Fall nicht).
+- Gleiche Namen in beiden Werkzeugen: `date_from`/`date_to` = Dokumentdatum, `added_after`/`added_before`
+  = Upload. Im Paperless-Werkzeug bleiben `created_after`/`created_before` als veraltete Aliase.
+- Plan-Review (unabhängiger Reviewer) eingearbeitet.
 
 ### Teil A — Kern (PR #1865)
-- [ ] `internal.knowledge_search`: `date_from` / `date_to` (YYYY-MM-DD, optional). Ungültig → Fehlermeldung,
-      nie still ignoriert. Beschreibung: filtert auf das Dokumentdatum, nicht den Upload.
-- [ ] `RAGService.search` → `RAGRetrieval.search` (dense, BM25, hybrid): Fenster als zusätzliches
-      `AND COALESCE(d.document_date, d.created_at::date) BETWEEN …` neben dem Kreisfilter, der unverändert bleibt.
-      Ein Dokument ohne eigenes Datum zählt mit dem Tag der Aufnahme (wie das Vermietungs-Plugin).
-- [ ] `DocumentFactRetrieval.search`: dasselbe Fenster über das Dokument des Fakts.
-- [ ] Prompt `agent_prompt_documents` (de + en): Zeitraum-Regel neu = Dokumentdatum → `knowledge_search`
-      `date_from/date_to` UND `search_documents` `created_after/created_before`; nur bei ausdrücklicher Frage
-      nach Hochladen/Hinzufügen → `added_after/added_before`. Die Erinnerung vor `{step_directive}` nennt
-      beide Quellen UND den Zeitraum, wortgleich mit den Regeln.
-- [ ] Tests (echtes Postgres): Fenster greift in dense + BM25, Fallback auf `created_at`, Kreisfilter bleibt
-      (fremdes Dokument im Fenster bleibt unsichtbar), Fakten im Fenster; Parametervalidierung im Werkzeug;
-      Prompt-Test angepasst.
-- [ ] Prüfstand: Jahresfälle erwarten Datumsfilter in BEIDEN Werkzeugen; neu: Upload-Frage → `added_*`,
-      Anfrage ohne Zeitraum → keine Datumsparameter. `bin/agent-step-tools.json` um `added_*` ergänzen.
+- [ ] `internal.knowledge_search`: `date_from`, `date_to`, `added_after`, `added_before` (YYYY-MM-DD, je
+      optional, Grenzen inklusive, einseitig erlaubt). Ungültig oder `from > to` → Fehlermeldung, nie still
+      ignoriert. Beschreibung: Dokumentdatum vs. Upload.
+- [ ] `RAGService.search` → `RAGRetrieval.search`: Fenster nur in `_search_dense` und `_search_bm25` (alle
+      späteren Stufen bleiben im selben Dokument). Dokumentfenster:
+      `(d.document_date IS NULL OR d.document_date >= :from)` bzw. `<= :to`; Upload-Fenster auf
+      `(d.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Europe/Berlin')::date`. Kreisfilter unverändert.
+      🛑 Ohne Parameter KEIN zusätzlicher SQL-Text: die ~9 übrigen Aufrufer (chat_handler, knowledge-Route,
+      action_executor, document_search, get_context, Föderation über `peer`, …) bleiben byte-gleich — ein
+      Test vergleicht das SQL ohne Fenster mit dem bisherigen.
+- [ ] Treffer tragen `document_date` (oder „Datum unbekannt"); die Kontextzeile `[Datei] Inhalt` nennt es,
+      damit das Modell das Datum prüfen und nennen kann.
+- [ ] `DocumentFactRetrieval.search`: dasselbe Fenster über das Dokument des Fakts — im Postgres-Pfad UND
+      in `_search_sqlite` (dort anwenden, nie still fallen lassen).
+- [ ] Prompt `agent_prompt_documents` (de + en): Zeitraum = Dokumentdatum → `date_from/date_to` in BEIDEN
+      Werkzeugen; nur ausdrückliche Upload-Frage → `added_after/added_before`; Fristen-Fragen meinen das
+      Fälligkeitsdatum (Fakten), nicht das Dokumentdatum; das Jahr gehört NICHT in den Suchtext. Die
+      Erinnerung vor `{step_directive}` nennt beide Quellen und den Zeitraum, wortgleich mit den Regeln.
+- [ ] Tests (echtes Postgres): Fenster in dense + BM25, einseitige Grenzen, inklusive Grenzen, undatiert
+      bleibt drin und ist markiert, Upload-Fenster in MEZ (Upload kurz nach Mitternacht), Kreisfilter bleibt
+      (fremdes Dokument im Fenster unsichtbar), Fakten in beiden Pfaden, SQL ohne Fenster unverändert;
+      Parametervalidierung; Prompt-Test angepasst.
+- [ ] Prüfstand: `bin/measure-agent-step.py` lernt „Parameter fehlt" (`params_not`), beide Grenzen und
+      „Jahr nicht im Suchtext". Jahresfälle erwarten `date_from`=JJJJ-01-01 UND `date_to`=JJJJ-12-31 in
+      beiden Werkzeugen; neu: Upload-Frage → `added_*`, ohne Zeitraum → keine Datumsparameter,
+      Fristen-Frage, 2–3 Fälle der Rolle `rental` als Gegenprobe. Paperless-Teil von
+      `bin/agent-step-tools.json` vom neuen Server neu einfangen, nicht von Hand.
+- [ ] Außerhalb dieses PRs (benannt): die Rolle `knowledge` ruft `rag.search` ohne Agentenschleife mit der
+      rohen Nachricht auf — kein Fenster, kein Paperless. Erst messen, ob der Router solche Fragen dorthin schickt.
 
 ### Teil B — renfield-mcp-paperless (eigener PR)
-- [ ] `search_documents`: `added_after` / `added_before` → `added__date__gte/lte`; Docstring: `created` =
-      Dokumentdatum, `added` = Upload. Tests in `tests/test_server.py`. Kein Versions-Tag.
-- [ ] Nach Merge: Pin in `src/backend/requirements.txt` auf den neuen Commit (Teil A hängt daran).
+- [ ] Lokalen Checkout auf origin/main ziehen (6 Commits zurück; Pin `1f0ecf0` = origin/main).
+- [ ] `search_documents`: `date_from`/`date_to` → `created__date__gte/lte`; `added_after`/`added_before` →
+      `added__date__gte/lte`; `created_after`/`created_before` als veraltete Aliase (gleiche Wirkung; beide
+      gesetzt und verschieden → Fehler). Docstring: Dokumentdatum vs. Upload. Tests. Kein Versions-Tag.
+- [ ] Nach Merge: Pin in `src/backend/requirements.txt`. Reihenfolge: das Dokumentfenster in Teil A hängt
+      nicht an Teil B, die Upload-Hälfte und die neuen Paperless-Namen schon — der Prompt nennt sie erst,
+      wenn der neue Pin im Image ist.
 
 ### Messen (vor dem Merge)
-- [ ] Prüfstand gegen `qwen3.6`: alle Dokument- und Fehlerfälle, ~100 Aufrufe.
-- [ ] Echter Prompt: neuer Mitschnitt der betroffenen Sitzung (2 Neustarts, eine Frage des Eigentümers),
-      weil sich der gemessene Wortlaut ändert.
+- [ ] Prüfstand gegen `qwen3.6`: alle Dokument-, Fehler- und neuen Fälle, ~120 Aufrufe.
+- [ ] Echter Prompt: neuer Mitschnitt der betroffenen Sitzung (2 Neustarts, eine Frage des Eigentümers).
 
 ### Ausrollen
 - [ ] Backend-Image auf beiden Instanzen (Haushalt + xidra), danach Browser-Abnahme.
