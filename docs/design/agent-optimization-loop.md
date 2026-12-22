@@ -111,6 +111,45 @@ Der kritische Pfad. Alles andere läuft parallel oder danach.
 
 **Grundmessung auf `main`:** je Zug mit 5 Wiederholungen, Zahlen je Bereich, Fähigkeit und Ursachenklasse.
 
+### Stand Phase 0 — Grundmessung auf `main` (2026-12-22)
+
+Gebaut: `bin/measure-conversation.py` (`run`, `report`, `rescore`, `compare`), Bewertung in
+`bin/_conversation_bench.py`, Treiber `tests/backend/test_conversation_bench.py`, Katalog
+`bin/conversation-cases/phase0.json` (18 Gespräche, 36 Züge, 4 Gespräche Hold-out).
+
+**Last:** EIN Arbeiter. Jeder Zug startet nebenher Erinnerungs-Extraktion und Folgevorschläge. Mit zwei
+Arbeitern belegte der Prüfstand alle 4 Plätze des Modellservers statt der freigegebenen 2. Ein Zug hing
+dabei 36 min, weil er auf die Extraktion des Vorzugs wartete (Kandidat für B10).
+
+**Ergebnis, 5 Wiederholungen, Übungsteil:**
+- Züge: 91/145 (63 %). Erste Züge 60/70 (86 %), Folgezüge 31/75 (41 %).
+- Nach Bereich: documents 33/65, general 33/40, smart_home 25/40.
+- Hold-out: 10/35, nur als Zahl angesehen.
+- Wiederholungen: fast deterministisch, jeder Zug besteht 5/5 oder 0/5.
+
+| Klasse | Fehlzüge | Mechanismus |
+|---|---|---|
+| router | 29 | Folgezug („Öffne das zweite“, „Nein, den Gasvertrag“, „Doch nur halb“) geht an `conversation` |
+| preselect | 10 | Vorauswahl ohne Verlauf: kein `get_document` für „die von Kranich“, Mail statt Websuche für „was hat sie geschrieben“ |
+| answer | 8 | Haustür „abgeschlossen“ trotz `unlocked`; Rechnung im Folgezug |
+| tool_choice | 5 | Wissensbasis nicht gefragt (beide Quellen; Gegenstand von PR #1865) |
+| leak | 2 | interne Marke „[Aktionsergebnis — …“ in der Antwort |
+
+**Ursachen im Code, nicht im Wortlaut:**
+- **Die Fortsetzungs-Schicht des Routers feuert nie.**
+  - `_active_domain` wird nur gespeichert, wenn die Rolle weder `general` noch `conversation` ist.
+    Dokumentenfragen landen im ersten Zug aber in `general`.
+  - `_active_domain_turns` schreibt überhaupt niemand.
+  - In 7 Tagen Produktionsprotokoll gab es 0 Treffer.
+- **Der Router sieht 3 Nachrichten zu je 200 Zeichen.** Eine Assistenten-Nachricht im Verlauf beginnt mit dem
+  Datenblock „[Aktionsergebnis — Verwende diese Daten …“, der in `conversation_service` vorangestellt wird.
+  Die 200 Zeichen sind also Marke und Rohdaten, nicht die Antwort.
+- **`conversation` antwortet über einen anderen Weg.** Statt mit dem Agentenmodell (`qwen3.6`) antwortet sie
+  mit `ollama_service.chat_stream` und `qwen3:14b`, ohne Werkzeuge. Sie sieht die Datenblöcke als eigene
+  frühere Antworten, ahmt sie nach und erfindet Aktionen („Ich habe das Licht im Esszimmer ausgeschaltet“,
+  ohne Aufruf).
+- **Semantic Router:** in Produktion leer (`0 roles, 0 utterances`). Jede Rollenwahl trifft `qwen3:8b`.
+
 ### Phase 1 — Erste Durchgänge (Woche 1)
 
 Gegen die Grundmessung gemessen, parallel entwickelt:
@@ -219,3 +258,12 @@ Ein Modellwechsel erst nach der Architektur. Der Katalog macht ihn dann billig z
 6. **Zählabfragen:** Darf ich weitere Zählabfragen auf den Produktionsdatenbanken stellen, nach Rolle, Ausgang
    und Werkzeugnamen, ohne Text?
 7. **xidra:** Bekommt xidra einen eigenen Katalogteil oder zunächst denselben?
+
+## Nach der Schleife (vorgemerkt)
+
+- **OCRmyPDF verproben** (Eigentümer, 2026-12-22). Die Erkennungsmaschine ist schon gemessen: Docling mit
+  Tesseract ist seit #1033 Standard (`docs/design/ocr-engine-eval.md`, 111 besser / 8 schlechter von 148).
+  Offen ist nur, was OCRmyPDF zusätzlich tut: Vorverarbeitung (Entzerren, `--clean`) und die eingebettete
+  Textschicht. Zu messen am selben markierten Korpus mit `bin/run_ocr_engine_eval.py`: nutzbarer Text,
+  Verwurf durch die Qualitätsprüfung, Laufzeit, und die bekannten Nebenwirkungen (verlustbehaftetes JPEG bei
+  `--optimize 1`, doppeltes Entzerren; `docs/design/scanner-ingest.md`).

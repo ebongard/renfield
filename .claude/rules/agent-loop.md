@@ -8,6 +8,13 @@ paths:
 
 Loaded only when `agent_service.py`, `prompts/agent.yaml` or the chat handler is read.
 
+## 🛑 Gemessen wird am GESPRÄCH, nicht am Schritt
+- Eine Änderung an Router, Vorauswahl, Prompt, Verlauf oder Agentenschleife wird mit
+  `bin/measure-conversation.py` gemessen: echte Chat-Route, echter Router und Agent, Produktions-ConfigMap,
+  Werkzeugantworten aus dem Fall. Vergleich gepaart (`compare`), Hold-out nie zum Bauen ansehen. Die
+  Einzelschritt-Prüfstände sehen weder Verlauf noch Folgezug (95/95 grün, live 0/62). Plan und Zahlen:
+  `docs/design/agent-optimization-loop.md`.
+
 ## Eine wiederholte Bitte am GERÄT ist eine neue — alles Hinausgehende nicht
 - Der Stale-Error-Marker deckt nur GESCHEITERTE Züge. Für eine **erfolgreich** erledigte Aktion fehlte das
   Gegenstück: am 2026-10-26 antwortete der Agent auf „scanne nach haushalt" mit „ist bereits abgeschlossen,
