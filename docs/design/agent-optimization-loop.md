@@ -373,6 +373,21 @@ Messbares. Keine Umstellung, kein Kataloglauf. Offen bleibt nur ein möglicher Z
 längeren festen Anfang (Zwischenspeicher von llama-server); der lohnt sich erst, wenn die Regeln dabei nicht
 nach vorne wandern.
 
+### Stand D11 — Korrektur behält die Werkzeuge (2026-12-23, angenommen)
+
+Letzter Fehler im Übungsteil: „Sorry, ich meinte im Esszimmer.“ nach „Schalte die Lampe in der Küche aus.“
+In einem Fenster bot die Vorauswahl nur `HassTurnOn` an, und der Agent schaltete das Esszimmer EIN (0/5).
+Der Hinweis zum vorigen Zug sagte „meist gehören die dort genutzten dazu“. Neu: Eine KORREKTUR wiederholt
+den vorigen Vorgang mit dem korrigierten Teil, die dort genutzten Werkzeuge gehören IMMER dazu
+(`tool_preselect_thread`, de/en).
+
+- Probe auf qwen3.6 (dem Modell, das antwortet), Vorauswahl dieses Zugs, je 8 Aufrufe unter Last:
+  D8 bietet `HassTurnOff` 8/8 an, Abstand 0,16–0,66 nats; D11 8/8, Abstand 1,06–1,8 nats.
+- Katalog nebeneinander (Bereiche vorausgewählt, 5 Wiederholungen): D8 164/165, D11 164/165, jede
+  Paarung und jeder Bereich Δ 0. Der Esszimmer-Zug bestand in diesem Fenster auf BEIDEN Seiten 5/5, die
+  Wirkung zeigt also nur die Probe. Angenommen nach der Leitplanke „Annahme über den Abstand“.
+- Übrig im Übungsteil: `docs-tool-error-stays-honest` t0, 4/5 auf beiden Seiten.
+
 ### Phase 1 — Erste Durchgänge (Woche 1)
 
 Gegen die Grundmessung gemessen, parallel entwickelt:
