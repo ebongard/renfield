@@ -1585,6 +1585,83 @@ class AgentService:
 
         return None, ""
 
+    def _is_unscoped_role(self) -> bool:
+        """A role that sees every tool (`general`, or no role at all)."""
+        role = self.role
+        return role is None or (role.mcp_servers is None and role.internal_tools is None)
+
+    async def _preselect_areas(
+        self,
+        message: str,
+        agent_client,
+        agent_model: str,
+        lang: str,
+        conversation_history: list[dict] | None,
+        offered: list[str],
+    ) -> list[str] | None:
+        """Stage 1 of the two-stage pre-selection: choose 1-2 areas, return
+        the tools of those areas plus the cross-cutting ones (order kept).
+
+        None when no area was chosen, and on any failure: the caller then
+        chooses from all tools, exactly the one-stage path. Why two stages:
+        services/tool_areas.py.
+        """
+        from services.tool_areas import areas, tools_of
+
+        known = areas()
+        if not known:
+            return None
+        none_name = prompt_manager.get("agent", "tool_area_none_name", lang=lang) or "none"
+        none_line = prompt_manager.get("agent", "tool_area_none", lang=lang) or ""
+        area_list = "\n".join(
+            f"- {a.name}: {a.description.get(lang) or a.description.get('de') or ''}" for a in known
+        ) + f"\n- {none_name}: {none_line}"
+        prompt = prompt_manager.get(
+            "agent", "tool_area_prompt", lang=lang, message=message,
+            thread=_preselect_thread(conversation_history, lang), area_list=area_list,
+        )
+        if not prompt:
+            return None
+        kwargs = get_classification_chat_kwargs(agent_model)
+        kwargs["format"] = {
+            "type": "array",
+            "items": {"type": "string", "enum": [a.name for a in known] + [none_name]},
+            "minItems": 1, "maxItems": 2,
+        }
+        options = _llm_options_or_default(
+            "llm_options_tool_preselect", _DEFAULT_LLM_OPTIONS_TOOL_PRESELECT,
+        )
+        try:
+            with observe_duration(record_llm_call, agent_model, "agent_preselect_areas"):
+                raw = await asyncio.wait_for(
+                    agent_client.chat(
+                        model=agent_model,
+                        messages=[{"role": "user", "content": prompt}],
+                        options=options, **kwargs,
+                    ),
+                    timeout=settings.agent_preselect_timeout,
+                )
+            chosen = json.loads(extract_response_content(raw) or "")
+        except Exception as e:
+            logger.warning(
+                "Tool area pre-selection failed ({}) — choosing from all {} tools",
+                type(e).__name__, len(offered),
+            )
+            return None
+        if not isinstance(chosen, list) or not chosen:
+            logger.warning("Tool area pre-selection unusable response — choosing from all {} tools", len(offered))
+            return None
+        picked = [c for c in chosen if c != none_name]
+        if not picked:
+            # None of the areas: they do not help, choose from all tools.
+            logger.info("Tool area pre-selection: {} -> all {} tools", chosen, len(offered))
+            return None
+        narrowed = tools_of(picked, offered)
+        logger.info(
+            "Tool area pre-selection: {} -> {}/{} tools", chosen, len(narrowed), len(offered),
+        )
+        return narrowed
+
     async def _preselect_tools(
         self,
         message: str,
@@ -1631,6 +1708,12 @@ class AgentService:
             name for name in tool_names
             if self.tool_registry._tools.get(name) is not None
         ]
+        if settings.agent_preselect_areas and self._is_unscoped_role():
+            narrowed = await self._preselect_areas(
+                message, agent_client, agent_model, lang, conversation_history, offered,
+            )
+            if narrowed:
+                offered = narrowed
         tool_lines = [
             preselect_tool_line(name, self.tool_registry._tools[name])
             for name in offered

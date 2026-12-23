@@ -30,6 +30,7 @@ from loguru import logger
 # on a literal.
 from services.conversation_thread import answer_of, turn_header
 from services.peer_mcp_registry import FEDERATION_SERVER_PREFIX, paired_instance_prompt_names
+from services.tool_areas import set_tool_areas
 
 # Anti-dashboard guard: ``my_dashboard`` is the personal-overview
 # sub_intent. Messages that request a deliverable (status report,
@@ -108,6 +109,10 @@ class AgentRole:
     #: registers only while outbound calls are on, and must stay available
     #: without it. None = no requirement.
     requires_tools: list[str] | None = None
+    #: Short lang -> summary of what the role's tools are FOR, shown when an
+    #: unscoped turn chooses its area first (services/tool_areas.py). None:
+    #: the description is shown instead.
+    area: dict[str, str] | None = None
     max_steps: int = 8
     prompt_key: str = "agent_prompt"
     has_agent_loop: bool = True  # False for conversation and knowledge roles
@@ -193,6 +198,12 @@ def _parse_roles(config: dict) -> dict[str, AgentRole]:
         kb_raw = role_data.get("keyword_boost")
         keyword_boost = [str(k) for k in kb_raw if k] if isinstance(kb_raw, list) else None
 
+        area = role_data.get("area")
+        if isinstance(area, str):
+            area = {"de": area, "en": area}
+        if not isinstance(area, dict) or not area:
+            area = None
+
         rt_raw = role_data.get("requires_tools")
         requires_tools = [str(t) for t in rt_raw if t] if isinstance(rt_raw, list) else None
 
@@ -203,6 +214,7 @@ def _parse_roles(config: dict) -> dict[str, AgentRole]:
             federation=bool(role_data.get("federation", False)),
             internal_tools=role_data.get("internal_tools"),
             requires_tools=requires_tools or None,
+            area=area,
             max_steps=role_data.get("max_steps", 8),
             prompt_key=role_data.get("prompt_key", "agent_prompt"),
             has_agent_loop=has_agent_loop,
@@ -324,6 +336,7 @@ class AgentRouter:
             connected_servers = mcp_manager.get_connected_server_names()
 
         self.roles = _filter_available_roles(all_roles, connected_servers)
+        set_tool_areas(self.roles)
         # Kept for the pairings alone: they come and go while the process
         # runs, so `_peer_rule` asks on every turn instead of at start-up.
         self._mcp_manager = mcp_manager
@@ -343,6 +356,7 @@ class AgentRouter:
         kept = _filter_roles_by_registered_tools(self.roles, registered_tools)
         dropped = sorted(set(self.roles) - set(kept))
         self.roles = kept
+        set_tool_areas(self.roles)
         return dropped
 
     def set_semantic_router(self, router: "SemanticRouter") -> None:

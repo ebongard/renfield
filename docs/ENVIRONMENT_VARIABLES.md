@@ -378,7 +378,7 @@ Segmente zu `{id}` (Kardinalitätsschutz).
   (`utils/metrics.py::WebSocketGaugeMiddleware`): ab dem `accept`, bis der
   Endpunkt zurückkehrt; ein abgelehnter Handshake zählt nie (#82)
 - `renfield_llm_call_duration_seconds{model,call_type,outcome}`: Dauer der
-  LLM-Aufrufe der Agentenschleife (`agent_preselect`, `agent_step`,
+  LLM-Aufrufe der Agentenschleife (`agent_preselect`, `agent_preselect_areas`, `agent_step`,
   `agent_retry`, `agent_summary`; `outcome` = `ok`/`timeout`/`error`). Andere
   LLM-Aufrufe (Router, Intent, Erinnerungs-Extraktion, RAG-Antwort) werden
   NICHT gemessen (#82)
@@ -578,6 +578,17 @@ AGENT_PRESELECT_TYPED=false
 # (agent_trajectories, 21.10.–20.11.2026): 34 von 35 Zuegen mit allen
 # Werkzeugen nach unbrauchbarer Vorauswahl riefen gar keins.
 AGENT_PRESELECT_EMPTY_MEANS_NONE=false
+
+# Zweistufige Werkzeug-Vorauswahl fuer eine Rolle OHNE Werkzeugbereich
+# (`general`): erst 1-2 Bereiche waehlen (die Rollen mit Werkzeugbereich, je
+# mit ihrer Kurzbeschreibung `area` aus agent_roles.yaml), dann die Werkzeuge
+# dieser Bereiche plus die, die keine Rolle nennt. "keiner" oder ein Fehler:
+# Auswahl aus allen Werkzeugen wie bisher. Gemessen 2026-12-23 nebeneinander
+# gegen den Stand ohne: Uebungsteil 160 gegen 146/165, Vorauswahl-Prompt im
+# Median 4 354 -> 1 966 Token (docs/design/agent-optimization-loop.md, D8).
+# Braucht die ConfigMap renfield-mcp-config mit den `area`-Feldern; ohne sie
+# zeigt Stufe 1 die vollen Rollenbeschreibungen.
+AGENT_PRESELECT_AREAS=false
 
 # Konversations-Kontext im Agent Loop (Anzahl Nachrichten)
 AGENT_CONV_CONTEXT_MESSAGES=12

@@ -5,6 +5,10 @@
 #
 # Fields:
 #   description:     Bilingual description (de/en) shown to the router LLM
+#   area:            Optional. Short bilingual summary of what the role's tools
+#                    are FOR, shown when an unscoped turn chooses its area first
+#                    (AGENT_PRESELECT_AREAS, services/tool_areas.py). Missing:
+#                    the full description is shown instead.
 #   mcp_servers:     List of MCP server names to include (null = all servers)
 #   internal_tools:  List of internal tool names to include (null = all)
 #   requires_tools:  Optional. Tools that must be registered at runtime, else the
@@ -22,6 +26,9 @@ roles:
     description:
       de: "Smart Home: Licht, Schalter, Sensoren, Heizung, Szenen, Rolllaeden/Jalousien, Tuerschloesser steuern; den ZUSTAND eines Geraets abfragen ('ist die Haustuer abgeschlossen?', 'sind die Rolllaeden unten?', 'ist das Licht an?'); Temperatur/Luftfeuchte in Raeumen abfragen, nach BLUETOOTH-GERAETEN in den Raeumen suchen (NUR Bluetooth-Funkgeraete — NICHT Dokumente/Papier einscannen, NICHT Musik/Medien, NICHT Aussenwetter)"
       en: "Smart home: control lights, switches, sensors, heating, scenes, shutters/blinds, door locks; query the STATE of a device ('is the front door locked?', 'are the shutters down?', 'is the light on?'); query temperature/humidity in rooms, discover BLUETOOTH DEVICES in the rooms (ONLY Bluetooth radios — NOT scanning documents/paper, NOT music/media, NOT outdoor weather)"
+    area:
+      de: "Geraete im Haus steuern und ihren Zustand abfragen: Licht, Heizung, Rolllaeden, Tuerschloesser, Sensoren, Raumtemperatur, Bluetooth-Geraete"
+      en: "Control devices in the house and query their state: lights, heating, shutters, door locks, sensors, room temperature, Bluetooth devices"
     mcp_servers: [homeassistant]
     # internal.media_control is the canonical room-volume path (HA media_players
     # AND DLNA renderers). Volume commands ("lauter/leiser", "auf X% setzen")
@@ -48,6 +55,9 @@ roles:
     description:
       de: "Recherche: Websuche, Nachrichten, Aussenwetter/Wettervorhersage (NICHT Raumtemperatur)"
       en: "Research: web search, news, outdoor weather/forecast (NOT room temperature)"
+    area:
+      de: "Websuche, Nachrichten, Aussenwetter und Wettervorhersage — Wissen von ausserhalb des Haushalts"
+      en: "Web search, news, outdoor weather and forecast — knowledge from outside the household"
     mcp_servers: [search, news, weather]
     # internal.weather_widget wraps mcp.weather.get_weather + renders a weather
     # widget (prefer it over the raw MCP for weather questions). render_table/
@@ -60,6 +70,9 @@ roles:
     description:
       de: "Dokumente und E-Mail: PAPIER-DOKUMENTE EINSCANNEN am Dokumentenscanner (\"scanne das Dokument\", \"scanne die Seiten\", \"einscannen\", Scanner-Status/bereit) — das ist IMMER das Scannen von PAPIER, nie Bluetooth; SOWIE Suche in Wissensdatenbank und Paperless, Download, Versand; SOWIE Verwaltung & Status der Dokument-VERARBEITUNG selbst: Verarbeitungsstatus/Rückstau der Indexierung, wie viele Dokumente KEINE Chunks haben / leer oder unvollständig indexiert sind, Dokumente ohne Chunks NEU INDEXIEREN / neu einlesen / reparieren; SOWIE Paperless-Ablage-STATUS & -Pflege: ob ALLE Dokumente in Paperless (vollständig) abgelegt sind, ob Dokumente in Paperless FEHLEN, wie viele (noch nicht) in Paperless sind; SOWIE DUBLETTEN / doppelte Dokumente finden — sowohl in der WISSENSBASIS (gleiches Dokument doppelt eingelesen) als auch in Paperless aufräumen/löschen"
       en: "Documents and email: SCAN PAPER DOCUMENTS on the document scanner (\"scan the document\", \"scan these pages\", scanner status/ready) — this is ALWAYS scanning PAPER, never Bluetooth; AND search knowledge base and Paperless, download, send; AND administration & status of the document PROCESSING itself: indexing status/backlog, how many documents have NO chunks / are empty or incompletely indexed, RE-INDEX documents without chunks; AND Paperless filing STATUS & upkeep: whether ALL documents are (fully) filed in Paperless, whether documents are MISSING from Paperless, how many are (not yet) in Paperless; AND find DUPLICATE documents — both in the KNOWLEDGE BASE (same document ingested twice) and cleaning up/deleting duplicates in Paperless"
+    area:
+      de: "Die EIGENEN Unterlagen des Haushalts: Rechnungen, Vertraege, Abrechnungen, Bescheide, Briefe, Bedienungsanleitungen suchen und lesen (Wissensdatenbank, Paperless), E-Mail, Papier einscannen, Ablage pflegen"
+      en: "The household's OWN papers: find and read invoices, contracts, statements, notices, letters, device manuals (knowledge base, Paperless), email, scanning paper, filing"
     # scanner: "scanne das Dokument" — the USB scanner pushes into the same
     # folder-ingest seam, so a scan is a document action, not a device action.
     mcp_servers: [paperless, email, scanner]
@@ -77,6 +90,9 @@ roles:
     description:
       de: "Medien: Musik, Filme, Serien, Radio suchen und abspielen (auch in bestimmten Raeumen)"
       en: "Media: search and play music, movies, series, radio (also in specific rooms)"
+    area:
+      de: "Musik, Filme, Serien und Radio suchen und abspielen, auch in bestimmten Raeumen"
+      en: "Find and play music, films, series and radio, also in specific rooms"
     mcp_servers: [jellyfin, dlna, radio, samsung]
     internal_tools: [internal.resolve_room_player, internal.play_in_room, internal.play_album_on_dlna, internal.play_video_on_dlna, internal.media_control, internal.play_radio, internal.save_radio_favorite, internal.list_radio_favorites, internal.remove_radio_favorite]
     max_steps: 6
@@ -87,6 +103,9 @@ roles:
     description:
       de: "n8n-Automatisierung NUR: n8n-Workflows / Automations-Pipelines erstellen, bearbeiten, verwalten, ausfuehren. NICHT fuer das Verfassen/Erstellen von Texten, Dokumenten, Fragebögen, Checklisten, Konzepten oder Plänen (das ist 'conversation'/'general') — nicht hierher nur weil 'erstelle' oder 'Programm' vorkommt"
       en: "n8n automation ONLY: create, edit, manage, execute n8n workflows / automation pipelines. NOT for writing/creating text, documents, questionnaires, checklists, concepts or plans (that is 'conversation'/'general') — not here just because the words 'create' or 'program' appear"
+    area:
+      de: "n8n-Automatisierungen erstellen, bearbeiten, ausfuehren"
+      en: "Create, edit and run n8n automations"
     mcp_servers: [n8n]
     max_steps: 10
     prompt_key: agent_prompt_workflow
@@ -95,6 +114,9 @@ roles:
     description:
       de: "Anwesenheit & Nachrichten ausrichten: Wo ist eine Person, wer ist zuhause, in welchem Raum ist jemand; einer Person etwas ausrichten/Bescheid sagen/ansagen ('sag ihm/ihr ...', 'richte X aus'); ODER eine Rundansage an ALLE im Haus ('Ansage an alle', 'sag allen Bescheid', 'ruf alle zum Essen', 'Durchsage'). NICHT, wenn der Nutzer SELBST angerufen werden will ('ruf mich an' ist 'reminders')"
       en: "Presence & relaying messages: where is a person, who is home, which room is someone in; relay/announce a message to a person ('tell him/her ...', 'let X know ...'); OR a house-wide announcement to EVERYONE ('announce to all', 'tell everyone', 'call everyone for dinner'). NOT when the user wants to be called THEMSELVES ('call me' is 'reminders')"
+    area:
+      de: "Wo ist wer im Haus; einer Person etwas ausrichten oder eine Ansage an alle"
+      en: "Who is where in the house; pass a message to a person or announce to everyone"
     mcp_servers: []
     internal_tools: [internal.get_user_location, internal.get_all_presence, internal.announce_in_room, internal.broadcast_announcement, internal.presence_history, internal.presence_map]
     max_steps: 5
@@ -104,6 +126,9 @@ roles:
     description:
       de: "Erinnerungen & Anrufe an MICH: eine zeitbasierte ERINNERUNG oder einen TIMER anlegen, auflisten oder abbrechen ('erinnere mich in X Minuten an ...', 'erinnere mich um HH:MM an ...', 'stell einen Timer auf ...', 'sag mir in einer Stunde Bescheid', 'welche Erinnerungen laufen?', 'brich die Erinnerung ab'); ODER MICH SELBST auf dem Handy anrufen, jetzt oder zu einer Uhrzeit, mit oder ohne Nachricht ('ruf mich an', 'kannst du mich anrufen?', 'ruf mich an und sag mir ...', 'ruf mich um 7 an und erinnere mich an ...'). NICHT fuer andere Personen oder alle im Haus (das ist 'presence'), NICHT fuer Routinen wie Gute Nacht (das ist 'routine'), NICHT fuer KALENDER-TERMINE eintragen/anzeigen/verschieben (das ist 'general')"
       en: "Reminders & calls to ME: set, list or cancel a time-based REMINDER or TIMER ('remind me in X minutes to ...', 'remind me at HH:MM to ...', 'set a timer for ...', 'let me know in an hour', 'which reminders are running?', 'cancel the reminder'); OR phone ME on my mobile, now or at a set time, with or without a message ('call me', 'can you call me?', 'call me and tell me ...', 'call me at 7 and remind me ...'). NOT for other people or everyone in the house (that is 'presence'), NOT for routines like good night (that is 'routine'), NOT for adding/showing/moving CALENDAR EVENTS (that is 'general')"
+    area:
+      de: "Erinnerungen und Timer fuer MICH anlegen, auflisten, abbrechen; mich selbst anrufen"
+      en: "Create, list and cancel reminders and timers for ME; call me"
     # Own role (#1683): phone_call rings a real phone, so it sits in a small role
     # next to the reminder tools instead of in presence ("ruf mich an" vs "ruf alle
     # zum Essen"). No utterances: they would switch on the semantic fast path for
@@ -119,6 +144,9 @@ roles:
     description:
       de: "Vermietung, NUR als VERMIETER mit eigenen vermieteten Wohnungen: eine Nebenkostenabrechnung fuer MEINE Mieter ERSTELLEN oder den ENTWURF zusammenstellen, Abrechnungszeitraeume und Abrechnungsfrist, Nachzahlung oder Guthaben MEINES Mieters, fehlende Rechnungen der Abrechnung, Vorauszahlungen, Mietbeginn, Zaehlerstaende einer VERMIETETEN Wohnung, Ueberblick ueber meine vermieteten Wohnungen. NIEMALS fuer: ein Dokument einscannen, suchen, ablegen, herunterladen oder per E-Mail schicken -- auch nicht einen Mietvertrag oder eine Nebenkostenabrechnung (das ist IMMER 'documents'); allgemeine Begriffsfragen oder Erklaerungen ('general'); eine Abrechnung, die ICH als Mieter von MEINEM Vermieter bekommen habe; was in MEINEN eigenen Vertraegen oder Rechnungen steht (Strom, Gas, Versicherung, Telefon -- das ist 'documents'); Smart-Home-Zaehler oder Raumwerte ('smart_home')"
       en: "Rentals, ONLY as the LANDLORD of one's own rented flats: CREATE a utility cost statement for MY tenants or ASSEMBLE ITS DRAFT, billing periods and statement deadline, MY tenant's back payment or credit, invoices missing from the statement, prepayments, lease start, meter readings of a RENTED flat, overview of my rented flats. NEVER for: scanning, searching, filing, downloading or emailing a document -- not even a lease or a utility statement (that is ALWAYS 'documents'); general definitions or explanations ('general'); a statement I received as a TENANT from MY landlord; what MY own contracts or bills say (power, gas, insurance, phone -- that is 'documents'); smart-home meters or room values ('smart_home')"
+    area:
+      de: "Vermietung, nur als VERMIETER eigener Wohnungen: Nebenkostenabrechnungen fuer MEINE Mieter erstellen, Fristen, Nachzahlungen meiner Mieter"
+      en: "Letting, only as the LANDLORD of my own flats: draw up service-charge statements for MY tenants, deadlines, my tenants' balances"
     # The rental plugin (renfield-plugin-rental, PLUGIN_MODULES) registers these
     # tools through the register_tools hook — they are no core InternalToolService
     # tools. The four reading tools exist whenever the plugin is loaded; the six
@@ -144,6 +172,9 @@ roles:
     description:
       de: "Routinen: Gute-Nacht-Routine, Guten-Morgen-Routine, Schlafenszeit, Aufstehen — mehrstufige Smart-Home-Ablaeufe mit Statusbericht"
       en: "Routines: good-night routine, good-morning routine, bedtime, waking up — multi-step smart home sequences with status briefing"
+    area:
+      de: "Gute-Nacht- und Guten-Morgen-Routinen: mehrstufige Ablaeufe im Haus"
+      en: "Good-night and good-morning routines: multi-step sequences in the house"
     mcp_servers: [homeassistant, calendar, weather, jellyfin, dlna, radio, samsung]
     internal_tools: [internal.get_all_presence, internal.get_user_location, internal.resolve_room_player, internal.media_control, internal.play_in_room, internal.play_radio, internal.weather_widget]
     max_steps: 15

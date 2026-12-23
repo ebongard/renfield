@@ -329,6 +329,31 @@ Wortliste; beide ließen richtige, ehrliche Antworten durchfallen („Am Sonntag
 nicht möglich“). Geweitet, Hold-out unberührt. Übrig im Übungsteil (13): nur noch die Vorauswahl von
 `general` — Rechnungen t0/t1 und Doppelgänger.
 
+### Stand D8 — Vorauswahl in zwei Stufen, mit Kurzbeschreibung je Bereich (2026-12-23, angenommen)
+
+Auf D5b aufgebaut, zwei Änderungen (Branch `loop/d8-preselect-areas`):
+
+- **„keiner“ heißt: die Bereiche helfen nicht** — dann Auswahl aus allen Werkzeugen wie bisher. Mit einem
+  Bereich: dessen Werkzeuge plus die, die keine Rolle nennt. Die abgeleitete Menge „interne Werkzeuge, die
+  mehrere Rollen nennen“ (rund zehn Fremdwerkzeuge: Medien, Anwesenheit, `render_*`) fällt weg; sie zog den
+  Rechnungs-Folgezug zu `render_list`. Erster Lauf (D8) nebeneinander gegen D7: Rechnungen 0/10 → 10/10,
+  Doppelgänger 0/5 → 5/5, aber die Kaffeemaschinen-Anleitung 0/5 — Stufe 1 wählte `research`.
+- **Kurzbeschreibung `area` je Rolle** in `agent_roles.yaml` (de/en), geschrieben für diese Wahl: wofür die
+  Werkzeuge der Rolle da sind. Die auf 160 Zeichen gekürzte Rollenbeschreibung zeigte bei `documents` nur
+  den Scanner-Teil (855 Zeichen, „Suche in Wissensdatenbank und Paperless“ abgeschnitten). Probe an den neun
+  `general`-Zügen (6 Aufrufe je Zug unter Störung): gekürzt 6 von 9 richtig, Doppelgänger 0,04 nats Patt;
+  volle Beschreibungen 7 von 9; Kurzbeschreibungen 9 von 9, der knappste Abstand rund 1 nat, Doppelgänger
+  2,8–3,4, Rechnungen 5–7. Fehlt `area` (etwa in einer Instanz mit eigener Rollen-Datei), zeigt Stufe 1 die
+  volle Beschreibung.
+
+Nebeneinander gegen D7 (D8b, Schalter an): Übungsteil **160 gegen 146/165**, +0,085 [0,0; 0,219],
+documents +0,129, rental +0,333, kein Bereich schlechter; Hold-out 25 gegen 25. Vorauswahl-Prompt im
+Median 4 354 → 1 966 Token. Hinter `AGENT_PRESELECT_AREAS` (aus); beim Einschalten gehört die ConfigMap
+`renfield-mcp-config` mit den `area`-Feldern dazu.
+
+Übrig im Übungsteil (5): „Sorry, ich meinte im Esszimmer.“ 0/5 in beiden Ständen, Vorauswahl der Rolle
+`smart_home`.
+
 ### Phase 1 — Erste Durchgänge (Woche 1)
 
 Gegen die Grundmessung gemessen, parallel entwickelt:

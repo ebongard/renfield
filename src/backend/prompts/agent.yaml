@@ -659,6 +659,20 @@ de:
   #
   # 🛑 Der Absatz ist EINE Zeile. Gemessen wurde er ohne innere Umbrueche; ein
   # Umbruch hier aenderte den Prompt und damit das Gemessene.
+  tool_area_prompt: |
+    Zu welchen Bereichen gehoert diese Aufgabe? Waehle einen, hoechstens zwei.
+    Aufgabe: "{message}"{thread}
+
+    Bereiche:
+    {area_list}
+
+    Antworte NUR mit einem JSON-Array von Bereichsnamen: ["name", ...]
+  # The name of the empty choice is in the prompt language: measured 2026-12-23,
+  # the English "none" in the German prompt drew the invoices turn away from
+  # `documents` (-0.39 vs -1.24); "keiner" left documents ahead (-0.20 vs -2.24).
+  tool_area_none_name: "keiner"
+  tool_area_none: "Keiner dieser Bereiche: allgemeines Gespraech, Wissen ueber mich (Gedaechtnis), Kontakte, Dateien, Paketverfolgung"
+
   tool_preselect_prompt: |
     Welche 3-5 Tools sind fuer diese Aufgabe relevant?
     Aufgabe: "{message}"{thread}
@@ -1434,6 +1448,17 @@ en:
   tool_preselect_thread: "\n\nPrevious exchange (for references like \"it\", \"she\", \"them\", \"only half\", \"I meant …\"):\nUser: \"{previous_message}\"\nAssistant: \"{previous_answer}\"\nTools used: {previous_tools}\nIf the task continues or corrects the previous exchange, pick the tools this continuation needs — usually including the ones used there."
 
   # Tool pre-selection prompt
+  tool_area_prompt: |
+    Which areas does this task belong to? Choose one, at most two.
+    Task: "{message}"{thread}
+
+    Areas:
+    {area_list}
+
+    Reply ONLY with a JSON array of area names: ["name", ...]
+  tool_area_none_name: "none"
+  tool_area_none: "None of these areas: general conversation, knowledge about me (memory), contacts, files, parcel tracking"
+
   tool_preselect_prompt: |
     Which 3-5 tools are relevant for this task?
     Task: "{message}"{thread}

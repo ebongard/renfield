@@ -30,9 +30,13 @@ from utils.log_safety import error_text_without_content
 # rules stay valid without a coordinated rename.
 KNOWLEDGE_TOOL: dict = {
     "internal.knowledge_search": {
+        # "device manuals": the knowledge base holds them, and without the
+        # word the agent answered "Wie entkalke ich unsere Kaffeemaschine?"
+        # from model knowledge with this tool on offer (6 of 6 direct answers
+        # in the probe, 2026-12-23); with it, 6 of 6 searched first.
         "description": (
             "Search the user's local knowledge base (uploaded documents, "
-            "invoices, contracts) by semantic similarity. Returns matching "
+            "invoices, contracts, device manuals) by semantic similarity. Returns matching "
             "text passages AND precise extracted facts (Steuernummer, IBAN, "
             "issuer, obligations/Fristen) with source document info."
         ),

@@ -426,7 +426,7 @@ CALL_OUTCOMES = ("ok", "timeout", "error")
 #: The call types renfield_llm_call_duration_seconds is recorded for: the
 #: agent loop's LLM calls in services/agent_service.py. Other LLM consumers
 #: (router, intent, memory extraction, RAG answers) are not timed here.
-LLM_CALL_TYPES = ("agent_preselect", "agent_step", "agent_retry", "agent_summary")
+LLM_CALL_TYPES = ("agent_preselect", "agent_preselect_areas", "agent_step", "agent_retry", "agent_summary")
 
 
 def record_llm_call(model: str, call_type: str, duration: float, outcome: str = "ok"):

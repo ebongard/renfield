@@ -23,6 +23,10 @@ Loaded only when `agent_service.py`, `prompts/agent.yaml` or the chat handler is
 - Annahme über den Abstand: ein Durchgang, der einen knappen Abstand am entscheidenden Token unter Störung
   nachweislich vergrößert, wird angenommen, wenn der Katalog nebeneinander nicht schlechter wird (Design-Dok,
   Leitplanken). Fünf Wiederholungen allein sehen einen Zug, der im Fenster günstig steht, nicht.
+- Zweistufige Vorauswahl (`AGENT_PRESELECT_AREAS`, `services/tool_areas.py`): Bereiche = Rollen mit
+  Werkzeugbereich, gezeigt mit ihrem `area`-Text aus `agent_roles.yaml`. Neue Rolle mit Werkzeugen → `area`
+  (de/en) mitschreiben; ohne ihn sieht Stufe 1 die lange Router-Beschreibung. Der Name der leeren Wahl steht
+  je Sprache in `agent.yaml` (`tool_area_none_name`) — ein englisches „none“ im deutschen Prompt zog Züge an.
 - 🛑 Ein Zug, der nie endet, ist ein Befund, kein Warten: nach `RENFIELD_CONV_BENCH_TURN_TIMEOUT` (300 s)
   schreibt der Prüfstand den Await-Pfad jedes App-Tasks in `hang_stacks` und bricht das Gespräch ab.
   Vorher wartete `receive_json` ohne Frist, ein Lauf hing stundenlang (2026-12-23).

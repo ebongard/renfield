@@ -441,6 +441,11 @@ class Settings(BaseSettings):
     """Timeout for tool pre-selection LLM call in agent_service.py:_preselect_tools.
     Short JSON-only response, deterministic — keep low to fail fast."""
     agent_preselect_prompt_dump: bool = False
+    # Two-stage pre-selection for a role without a tool scope (`general`):
+    # choose 1-2 areas first, then the tools of those areas plus the
+    # cross-cutting ones (services/tool_areas.py). Dark: off, the one-stage
+    # path is unchanged.
+    agent_preselect_areas: bool = False
     # Binds the tool preselect's answer to a JSON schema (root array, `enum`
     # over the offered names). Dark: the `false` path is byte-identical to the
     # old one, and the prompt is the same either way.
