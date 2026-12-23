@@ -354,6 +354,25 @@ Median 4 354 → 1 966 Token. Hinter `AGENT_PRESELECT_AREAS` (aus); beim Einscha
 Übrig im Übungsteil (5): „Sorry, ich meinte im Esszimmer.“ 0/5 in beiden Ständen, Vorauswahl der Rolle
 `smart_home`.
 
+### D10 — Regeln in die Systemnachricht (2026-12-23, verworfen nach Probe)
+
+Auftrag des Eigentümers. Heute ist die Systemnachricht des Agentenschritts „Antworte nur mit JSON.“ (22
+Zeichen); Einleitung, Aufgabe, Werkzeuge, Kontext, Antwortformat und Regeln stehen in EINER Nutzernachricht.
+Probe auf qwen3.6 (8 Aufrufe je Fassung, Störung wie in den Leitplanken, Optionen des Agentenschritts) an
+vier knappen Entscheidungen aus der D8-Aufzeichnung:
+
+| Fassung | Rollladen t1 (Werkzeug) | Haustür (nicht) | Anleitung t0 (Suche) | Web-Fakt t1 (Suche) |
+|---|---|---|---|---|
+| heute | 8/8, 4,5–4,8 nats | 8/8 richtig, 0,9–1,8 | 8/8, 2,9 | 8/8, 3,7 |
+| D10: Rahmen UND Regeln ins System (5 045 Zeichen), Aufgabe und Kontext als Nutzer | 8/8, 1,4–2,3 | **7/8 falsch** | 8/8, 6,7 | 8/8, 3,0 |
+| D10b: nur der Rahmen ins System (924 Zeichen), Regeln am Ende der Nutzernachricht | 8/8, 4,2–4,4 | 8/8, 0,8–1,3 | 8/8, 2,7 | 8/8, 4,4 |
+
+Regeln wirken bei diesem Modell am stärksten kurz vor dem Ende (wie schon bei D6 und D7 gemessen); in der
+Systemnachricht stehen sie am weitesten davon weg. D10 bricht die Zustandsfrage, D10b ändert nichts
+Messbares. Keine Umstellung, kein Kataloglauf. Offen bleibt nur ein möglicher Zeitgewinn durch einen
+längeren festen Anfang (Zwischenspeicher von llama-server); der lohnt sich erst, wenn die Regeln dabei nicht
+nach vorne wandern.
+
 ### Phase 1 — Erste Durchgänge (Woche 1)
 
 Gegen die Grundmessung gemessen, parallel entwickelt:
@@ -518,6 +537,14 @@ D1-Änderungen an Router und Rollen im eigenen Repo, sobald D1 angenommen ist.
 
 ## Nach der Schleife (vorgemerkt)
 
+- **Rückfallmodell prüfen** (Eigentümer, 2026-12-23): Der Notbetrieb bei Ausfall von gpu-server.local bleibt
+  (`LLM_OPENAI_FALLBACK_*`). Ob `qwen3:8b` dafür noch zeitgemäß ist, wird gemessen: Kandidaten, die auf die
+  geteilte 16-GB-Karte des Cluster-Ollama passen (heute qwen3:8b 5,6 GB + Einbettungen 4,4 + Reva 0,3; rund
+  6 GB frei), Katalog im Rückfallbetrieb (Prüfstand mit `LLM_OPENAI_BASE_URL` leer), Deutsch und JSON-Treue.
+  Derselbe Lauf entscheidet, ob der Intent-Weg (Folgefragen-Chips, OCR-Prüfung) auf qwen3.6 wechselt.
+- **Modellnamen bereinigen**: `smart_home` `model: "qwen3:8b"`, `OLLAMA_MODEL`/`OLLAMA_CHAT_MODEL`
+  `qwen3:14b` sind auf dem Hauptweg wirkungslos (Leitplanke „Modellnamen“); vorher prüfen, ob der Name
+  irgendwo noch wirkt (Denkmodus-Schalter, Rückfall).
 - **Alles mit Qwen 4 nachmessen** (Eigentümer, 2026-12-23). Jeder angenommene Durchgang ist ein eigener
   Commit mit seinem Katalogvergleich; dieselben Paare werden auf dem neuen Modell nebeneinander wiederholt
   (Leitplanken). Ein Durchgang, der dort nicht mehr trägt, wird neu entschieden, nicht stillschweigend behalten.
