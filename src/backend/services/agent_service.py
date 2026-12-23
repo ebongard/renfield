@@ -530,6 +530,73 @@ _DEFAULT_LLM_OPTIONS_TOOL_PRESELECT = {
 # prunes them. STRUCTURAL dependencies, not preferences: internal.play_radio
 # plays a TuneIn station_id that ONLY mcp.radio.search_stations can resolve —
 # drop the search tool and the agent guesses an id and loops.
+def _build_agent_step_schema(tool_names: list[str], max_parallel: int) -> dict:
+    """The agent step's answer as a JSON schema: exactly the three shapes the
+    agent prompts teach, nothing else.
+
+    🛑 Why: without it the step is free text that must parse as JSON. On
+    qwen3.6 that failed in 205 of 11 211 bench turns (2026-12-23), 26 of them
+    gave up after the retry -- e.g. a two-action answer one closing brace
+    short, twice, so the documents agent answered "konnte die Anfrage nicht
+    bearbeiten" without searching. llama-server enforces `json_schema`
+    (`json_object` is NOT enforced; see `_build_preselect_schema`).
+
+    The prompt stays byte-identical: the shapes ARE the ones it already
+    shows. Measured on six recorded decision points before building (single
+    tool, parallel tools, final answer, a state answer): same decision with
+    and without the schema.
+
+    `enum` holds the names the prompt shows this step, so a name the model
+    was never offered cannot come back. With no tool on offer only the
+    final-answer shape remains. `maxItems` bounds the parallel list at the
+    limit the loop enforces anyway (`agent_max_parallel_calls`); see
+    `_build_preselect_schema` for why an unbounded array only moves the
+    failure.
+    """
+    final = {
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": ["final_answer"]},
+            "answer": {"type": "string"},
+            "reason": {"type": "string"},
+        },
+        "required": ["action", "answer"],
+    }
+    if not tool_names:
+        return final
+    names = list(tool_names)
+    single = {
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": names},
+            "parameters": {"type": "object"},
+            "reason": {"type": "string"},
+        },
+        "required": ["action", "parameters"],
+    }
+    parallel = {
+        "type": "object",
+        "properties": {
+            "actions": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": max_parallel,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "action": {"type": "string", "enum": names},
+                        "parameters": {"type": "object"},
+                    },
+                    "required": ["action", "parameters"],
+                },
+            },
+            "reason": {"type": "string"},
+        },
+        "required": ["actions"],
+    }
+    return {"anyOf": [single, parallel, final]}
+
+
 def _build_preselect_schema(tool_names: list[str]) -> dict:
     """A root-level JSON array of tool names, constrained to the names on offer.
 
@@ -2734,6 +2801,17 @@ class AgentService:
                 chat_kwargs: dict = dict(classification_kwargs)
                 if use_native_fc and native_fc_tools:
                     chat_kwargs["tools"] = native_fc_tools
+                elif settings.agent_step_typed:
+                    # The names the prompt shows THIS step (#1599: an empty
+                    # selection is 0 tools, not all).
+                    offered = (
+                        self._preselected_tools
+                        if self._preselected_tools is not None
+                        else self.tool_registry.get_tool_names()
+                    )
+                    chat_kwargs["format"] = _build_agent_step_schema(
+                        list(offered), settings.agent_max_parallel_calls,
+                    )
                 # One dict for the dump AND the call (#1793).
                 step_call: dict = dict(
                     model=agent_model,

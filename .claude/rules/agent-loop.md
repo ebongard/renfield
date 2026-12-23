@@ -27,6 +27,9 @@ Loaded only when `agent_service.py`, `prompts/agent.yaml` or the chat handler is
   Werkzeugbereich, gezeigt mit ihrem `area`-Text aus `agent_roles.yaml`. Neue Rolle mit Werkzeugen → `area`
   (de/en) mitschreiben; ohne ihn sieht Stufe 1 die lange Router-Beschreibung. Der Name der leeren Wahl steht
   je Sprache in `agent.yaml` (`tool_area_none_name`) — ein englisches „none“ im deutschen Prompt zog Züge an.
+- Gebundener Agentenschritt (`AGENT_STEP_TYPED`, `_build_agent_step_schema`): das Schema IST die Formenliste
+  des Prompts. Eine neue Antwortform im Prompt (neuer Schlüssel, neue Aktion) braucht dieselbe Form im Schema,
+  sonst verbietet die Grammatik, was der Prompt verlangt.
 - 🛑 Ein Zug, der nie endet, ist ein Befund, kein Warten: nach `RENFIELD_CONV_BENCH_TURN_TIMEOUT` (300 s)
   schreibt der Prüfstand den Await-Pfad jedes App-Tasks in `hang_stacks` und bricht das Gespräch ab.
   Vorher wartete `receive_json` ohne Frist, ein Lauf hing stundenlang (2026-12-23).

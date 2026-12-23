@@ -569,6 +569,15 @@ AGENT_PRESELECT_PROMPT_DUMP=false
 # zurueck, ohne sie zwei von drei nicht.
 AGENT_PRESELECT_TYPED=false
 
+# Agentenschritt an ein JSON-Schema gebunden (D14, dunkel): genau die drei
+# Formen, die der Prompt zeigt (ein Werkzeug, mehrere parallel, finale
+# Antwort), Werkzeugnamen als `enum` ueber die Werkzeuge dieses Schritts,
+# `maxItems` = AGENT_MAX_PARALLEL_CALLS. llama-server erzwingt das Schema; der
+# Prompt bleibt byte-gleich, `false` schickt kein `format`. Anlass: 205 von
+# 11 211 Pruefstandszuegen hatten einen unlesbaren Schritt, 26 endeten im
+# Abbruch ("konnte die Anfrage nicht bearbeiten", ohne zu suchen).
+AGENT_STEP_TYPED=false
+
 # Leere Vorauswahl = kein Werkzeug (#1599, dunkel). Antwortet die Vorauswahl
 # mit `[]` (die Aufgabe braucht kein Werkzeug — Rechnen, Smalltalk), bekommt
 # der Agent mit `true` KEINE Werkzeuge statt aller; eine Nutzerkorrektur

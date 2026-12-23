@@ -450,6 +450,13 @@ class Settings(BaseSettings):
     # over the offered names). Dark: the `false` path is byte-identical to the
     # old one, and the prompt is the same either way.
     agent_preselect_typed: bool = False
+    # Binds every agent step's answer to a JSON schema: the three shapes the
+    # prompt teaches (one tool, parallel tools, final answer), tool names as an
+    # `enum` over the tools this step offers. llama-server enforces it, so an
+    # unparsable step (1.8 % of 11 211 bench turns, 2026-12-23) cannot happen.
+    # Dark: the `false` path sends no `format`, byte-identical; the prompt is
+    # the same either way.
+    agent_step_typed: bool = False
     """Logs the COMPLETE preselect prompt at INFO. Dark.
 
     🛑 The prompt contains the user's message UNTRUNCATED -- the regular line
