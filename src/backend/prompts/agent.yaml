@@ -638,6 +638,10 @@ de:
   # Thinking step message
   thinking_message: "Analysiere Anfrage und plane Schritte..."
 
+  # The previous exchange, inserted after the task line (pass D2). Starts with
+  # the blank line: without a previous exchange the prompt stays byte-identical.
+  tool_preselect_thread: "\n\nVorheriger Zug (fuer Bezuege wie „die“, „sie“, „es“, „doch nur …“, „ich meinte …“):\nNutzer: \"{previous_message}\"\nAssistent: \"{previous_answer}\"\nDabei genutzte Tools: {previous_tools}\nSetzt die Aufgabe den vorherigen Zug fort oder korrigiert sie ihn, waehle die Tools, die fuer diese Fortsetzung noetig sind — meist gehoeren die dort genutzten dazu."
+
   # Tool pre-selection prompt
   #
   # 🛑 Die Grundregel unten steht hier und NICHT im Werkzeughinweis, und das ist
@@ -653,7 +657,7 @@ de:
   # Umbruch hier aenderte den Prompt und damit das Gemessene.
   tool_preselect_prompt: |
     Welche 3-5 Tools sind fuer diese Aufgabe relevant?
-    Aufgabe: "{message}"
+    Aufgabe: "{message}"{thread}
 
     Grundregel zur deutschen Satzstellung bei „scannen": Steht zwischen dem Verb und „nach" KEIN Objekt („scanne nach X"), bezeichnet X das ZIEL — wohin eingelesen wird. Steht dort ein Objekt, das bereits lesbaren Text hat („scanne das Dokument nach X"), bezeichnet X einen SUCHBEGRIFF — wonach gesucht wird. Wie X geschrieben ist, spielt dabei keine Rolle; ein dir unbekanntes X aendert die Satzstellung nicht.
 
@@ -1417,10 +1421,14 @@ en:
   # Thinking step message
   thinking_message: "Analyzing request and planning steps..."
 
+  # The previous exchange, inserted after the task line (pass D2). Starts with
+  # the blank line: without a previous exchange the prompt stays byte-identical.
+  tool_preselect_thread: "\n\nPrevious exchange (for references like \"it\", \"she\", \"them\", \"only half\", \"I meant …\"):\nUser: \"{previous_message}\"\nAssistant: \"{previous_answer}\"\nTools used: {previous_tools}\nIf the task continues or corrects the previous exchange, pick the tools this continuation needs — usually including the ones used there."
+
   # Tool pre-selection prompt
   tool_preselect_prompt: |
     Which 3-5 tools are relevant for this task?
-    Task: "{message}"
+    Task: "{message}"{thread}
 
     Available tools:
     {tool_list}

@@ -201,6 +201,33 @@ Gemessen gegen die neue Grundmessung (Plugin + Rollenfilter), Chat, je 5 Wiederh
   gestufte Absichtserkennung (`extract_ranked_intents`, qwen3:14b). Eigener Durchgang vorgeschlagen:
   ein gemeinsamer Ablauf Router + Agent für Chat und Sprache.
 
+### Stand D2 — Vorauswahl sieht den vorherigen Zug (2026-12-23, angenommen)
+
+Ab hier unter gleichzeitiger Last gemessen (`--workers 2`); alle drei Stände neu, damit nur Gleiches
+verglichen wird. Chat, je 5 Wiederholungen, kein Lauf mit Zeitüberschreitung.
+
+| | Grundmessung | D1 | D2 |
+|---|---|---|---|
+| Übungsteil | 83/165 | 129/165 | **153/165** |
+| Hold-out | 19/45 | 20/45 | 26/45 |
+| Median / p90 je Zug | 8,7 / 33,7 s | 6,8 / 19,8 s | 5,6 / 12,1 s |
+
+Gepaart, Übungsteil: D1 → D2 +0,145 [0,034; 0,284], documents +0,171 [0,013; 0,431], smart_home
++0,275 [0,05; 0,50], general und rental ohne Verlust; Hold-out +0,133 [0,00; 0,33]. Grundmessung → D2
++0,424 [0,279; 0,582].
+
+- Bestandteil: Die Vorauswahl bekommt den letzten Austausch (Nutzer, Antwort auf 300 Zeichen gekürzt,
+  genutzte Werkzeuge) direkt hinter die Aufgabe. Ohne vorherigen Zug byte-gleich.
+- Rest im Übungsteil (12 Züge): Web-Fakt „Was hat sie geschrieben?“ 0/5 — Werkzeug angeboten, der Agent
+  antwortet aus Modellwissen statt zu suchen; Doppelgänger 1/5 — die Vorauswahl der Rolle `general` wählt
+  aus 114 Kandidaten (11 135 Tokens) nur `internal.rental_*`; Wetter Wochenende 3/5 (Antwort); Licht 4/5
+  (eine Wiederholung über der Zeitgrenze).
+- **Router unter Last geprüft, nicht vermutet:** derselbe Router-Prompt des Doppelgängers 83/83 gleich
+  beantwortet (allein, mit einer Parallelanfrage, Zwischenspeicher an/aus). Das Rollen-Token: `general`
+  50 %, `documents` 27 %, `rental…` 20 % — eine echte Vorliebe des Modells, keine Störung durch Last. Belegt
+  ist dagegen ein Lastweg: läuft die Vorauswahl in ihre Frist, bekommt der Agent ALLE Werkzeuge (der frühere
+  Rollladen-Erfolg kam genau daher).
+
 ### Phase 1 — Erste Durchgänge (Woche 1)
 
 Gegen die Grundmessung gemessen, parallel entwickelt:
@@ -321,6 +348,12 @@ D1-Änderungen an Router und Rollen im eigenen Repo, sobald D1 angenommen ist.
 - Getestet wird auf echtem Postgres. Richter und Agent sind lokale Modelle.
 - **Modelllast:** Der Modellserver teilt seine Plätze mit dem Betrieb und anderen Diensten. Messläufe zeichnen
   die gleichzeitige Last auf. Große Läufe gehen nachts.
+- **Gemessen wird unter gleichzeitiger Last** (`--workers 2`, beide erlaubten Plätze), Vorgabe des Eigentümers
+  2026-12-23: „Renfield muss mehrbenutzerfähig sein, auch gleichzeitig." Gleichzeitige Anfragen ändern die
+  Bündelung auf llama-server und kippen Züge, die auf der Kippe stehen (4/5 → 0/5 beobachtet) — das ist eine
+  echte Schwäche, kein Messrauschen. Ein Zug gilt erst bei 5/5 unter Last als gelöst; verglichen werden nur
+  Läufe unter derselben Bedingung. Die Arbeiter haben getrennte Datenbanken: das misst Last, nicht geteilte
+  Gespräche — deren Korrektheit (Schranke #1568) halten die Tests `test_shared_thread_*`.
 
 ## Fragen an den Eigentümer
 

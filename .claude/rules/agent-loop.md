@@ -58,6 +58,10 @@ Loaded only when `agent_service.py`, `prompts/agent.yaml` or the chat handler is
   Ein Einheitentest kann nur zeigen, dass der Text im Prompt steht — nicht, dass das Modell folgt.
 
 ## Der Steuertext muss die VORAUSWAHL erreichen
+- Die Vorauswahl sieht den VORHERIGEN Zug (`_preselect_thread`: Frage, Antwort gekürzt, genutzte Werkzeuge mit
+  vollem Namen) direkt hinter der Aufgabe (D2). Ohne ihn kam „Doch nur halb" als Satz ohne Objekt an und das
+  nötige Werkzeug fehlte. Ohne vorherigen Zug ist der Prompt byte-gleich wie vorher — wer
+  `tool_preselect_prompt` abruft, übergibt `thread` (sonst bleibt `{thread}` wörtlich stehen).
 - `_preselect_tools` ist eine eigene LLM-Schicht VOR dem Agenten. Fällt ein Werkzeug dort heraus, kann der Agent
   es nicht rufen, egal wie gut seine Beschreibung ist. Am 2026-10-26 fiel `scan_document` auf „scanne nach xidra"
   heraus (3 von 33) und der Agent griff `mcp.paperless.search_documents` — er suchte statt zu scannen.

@@ -49,7 +49,7 @@ def _prompt(lang: str, tool_list: str, message: str = "scanne nach xidra") -> st
 
     rendered = prompt_manager.get(
         "agent", "tool_preselect_prompt", lang=lang,
-        message=message, tool_list=tool_list,
+        message=message, tool_list=tool_list, thread="",
     )
     assert rendered, f"no `tool_preselect_prompt` template for lang={lang!r}"
     return rendered

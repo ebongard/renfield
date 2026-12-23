@@ -95,3 +95,24 @@ def turn_header(entry: dict) -> str:
     if tools:
         parts.append(", ".join(tools[:4]))
     return "; ".join(parts)
+
+
+def last_exchange(history: list[dict] | None) -> tuple[str, dict] | None:
+    """The previous user message and the assistant entry that answered it --
+    what a follow-up ("Doch nur halb", "Was hat sie geschrieben?") refers to.
+    None when the history holds no answered exchange."""
+    if not history:
+        return None
+    # The current message may or may not already stand at the end (callers
+    # differ); the last answered exchange is the reference either way.
+    for i in range(len(history) - 1, 0, -1):
+        entry, before = history[i], history[i - 1]
+        if entry.get("role") == "assistant" and before.get("role") == "user":
+            return (before.get("content") or ""), entry
+    return None
+
+
+def tools_of(entry: dict) -> list[str]:
+    """The full names of the tools an assistant turn called (as offered to
+    the agent, e.g. ``mcp.homeassistant.HassTurnOff``)."""
+    return [t for t in _metadata(entry).get(TOOLS_USED_KEY) or [] if isinstance(t, str)]

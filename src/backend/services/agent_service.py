@@ -22,7 +22,7 @@ from loguru import logger
 
 from services.agent_prompt_dump import maybe_dump as _maybe_dump_prompt
 from services.agent_tools import AgentToolRegistry, unsanitize_tool_name
-from services.conversation_thread import with_tool_data
+from services.conversation_thread import answer_of, last_exchange, tools_of, with_tool_data
 from services.prompt_manager import prompt_manager
 from services.scanner_jobs import SCAN_START_TOOL
 from utils.circuit_breaker import agent_circuit_breaker
@@ -1166,6 +1166,30 @@ def _response_keys(raw: str) -> list[str]:
 _FAILURE_LINE_CAP = 300
 
 
+#: How much of the previous answer the preselect sees: enough to know what
+#: "die", "sie" or "doch nur halb" points at, not the whole reply.
+_PRESELECT_THREAD_ANSWER_CHARS = 300
+
+
+def _preselect_thread(conversation_history: list[dict] | None, lang: str) -> str:
+    """The previous exchange for the tool preselect (pass D2): the user's
+    message, the answer, and the tools that answer used. Without it a
+    follow-up ("Sorry, ich meinte im Esszimmer", "Doch nur halb") reached the
+    preselect as a sentence without an object, and the tool it needed was not
+    offered (conversation bench 2026-12-22). Empty without a previous
+    exchange -- the prompt is then the one it always was."""
+    exchange = last_exchange(conversation_history)
+    if exchange is None:
+        return ""
+    user_text, answer_entry = exchange
+    return prompt_manager.get(
+        "agent", "tool_preselect_thread", lang=lang,
+        previous_message=user_text[:_PRESELECT_THREAD_ANSWER_CHARS],
+        previous_answer=answer_of(answer_entry)[:_PRESELECT_THREAD_ANSWER_CHARS],
+        previous_tools=", ".join(tools_of(answer_entry)) or "-",
+    )
+
+
 def _looks_like_json(text: str) -> bool:
     """Whether an unparsable reply was MEANT as the JSON protocol (a missing
     brace, trailing prose after an object) rather than a plain-prose answer."""
@@ -1569,6 +1593,7 @@ class AgentService:
         lang: str = "de",
         corrected_intent: str | None = None,
         session_id: str | None = None,
+        conversation_history: list[dict] | None = None,
     ) -> dict | None:
         """Pre-select relevant tools via LLM when there are many available.
 
@@ -1614,7 +1639,8 @@ class AgentService:
         tool_list = "\n".join(tool_lines)
         preselect_prompt = prompt_manager.get(
             "agent", "tool_preselect_prompt", lang=lang,
-            message=message, tool_list=tool_list
+            message=message, tool_list=tool_list,
+            thread=_preselect_thread(conversation_history, lang),
         )
         if not preselect_prompt:
             # 🛑 This too is a silent fallback to ALL tools: a missing or
@@ -2545,6 +2571,7 @@ class AgentService:
                 message, agent_client, agent_model, lang,
                 corrected_intent=corrected_intent,
                 session_id=context.session_id,
+                conversation_history=conversation_history,
             )
             # `is not None`: an empty selection (#1599) is 0 tools, not all.
             if self._preselected_tools is not None:
