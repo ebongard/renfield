@@ -401,6 +401,32 @@ ein zweites Mal direkt vor „Was ist der nächste Schritt?“, wo Regeln bei di
 - Der eine D13-Fehlschlag („nichts gefunden“) war ein unlesbarer Agentenschritt (JSON eine Klammer zu kurz,
   auch nach dem Wiederholungsversuch): Anlass für D14.
 
+### Stand D14 — gebundener Agentenschritt (2026-12-23, angenommen, `AGENT_STEP_TYPED`)
+
+Der Agentenschritt war freier Text, der als JSON gelesen werden muss: in 205 von 11 211 aufgezeichneten
+Zügen unlesbar, 26 davon brachen ab („konnte die Anfrage nicht bearbeiten“, ohne Suche). D14 schickt ein
+`json_schema` mit genau den drei Formen des Prompts und den angebotenen Werkzeugnamen als `enum`
+(`_build_agent_step_schema`); llama-server erzwingt es, der Prompt bleibt byte-gleich.
+
+- Vor dem Bau an sechs aufgezeichneten Entscheidungen geprüft: gleiche Entscheidung mit und ohne Schema.
+- Katalog nebeneinander (D13 gegen D14): 152 gegen 153; unlesbare Schritte 17 → 2, Abbrüche 7 → 0;
+  Antwortzeit gleich (Agentenschritt Median 0,73 / 0,72 s). Danach in jedem Lauf mit Schema 0–1 unlesbare
+  Schritte (Rest: Schemaverletzung, die die Grammatik nicht fängt, z. B. am `num_predict`-Ende).
+- Derselbe Lauf zeigte auf BEIDEN Seiten „Öffne das zweite.“ 10/10 falsch: Anlass für D15.
+
+### Stand D15 — der Folgezug sieht jedes Suchergebnis (2026-12-23, angenommen)
+
+`_build_agent_action_result` behielt von allen Werkzeugergebnissen eines Zugs nur das letzte
+„search/list/get_“ (Tabelle oben). Seit D13 sucht der Dokumenten-Agent regelmäßig beide Quellen in einem
+Schritt; die leere `knowledge_search` überschrieb die Paperless-Treffer, und „Öffne das zweite.“ öffnete
+`document_id=2`. Jetzt bleiben alle solchen Ergebnisse in Aufrufreihenfolge erhalten (`_agent_results`,
+gemeinsames Budget 2 000 Zeichen); ein Zug mit einem Ergebnis liest sich byte-gleich.
+
+- Katalog nebeneinander (D14 gegen D15, beide mit Schema): **162 gegen 165/165**, Δ +0,018 [0,0; 0,044],
+  documents +0,043, kein Bereich schlechter. Zurückgelegter Teil im selben Lauf 31 → 29 (documents
+  −0,133, Intervall bis 0); nachgemessen nur der zurückgelegte Teil, 10 Wiederholungen je Seite: 63 gegen
+  64 von 90, documents +0,067 — der Rückgang war Rauschen.
+
 ### Phase 1 — Erste Durchgänge (Woche 1)
 
 Gegen die Grundmessung gemessen, parallel entwickelt:
