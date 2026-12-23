@@ -40,7 +40,7 @@ vorher, in Renfield selbst (Produktionswerte aus `k8s/configmap.yaml`):
 
 | Stelle | Grenze | verliert, was ein Folgezug braucht? |
 |---|---|---|
-| `chat_handler._build_agent_action_result` | EIN Werkzeugergebnis je Zug, das letzte „search/list/get_“ gewinnt | **ja**: ein abschließendes `get_document` verdrängt die Trefferliste |
+| `chat_handler._build_agent_action_result` | ~~EIN Werkzeugergebnis je Zug, das letzte „search/list/get_“ gewinnt~~ seit D15 alle „search/list/get_“-Ergebnisse in Aufrufreihenfolge, gemeinsames Budget 2 000 Zeichen | war **ja**: ein abschließendes `get_document` oder eine leere `knowledge_search` verdrängte die Trefferliste |
 | `chat_handler._build_action_summary` | 10 Einträge, 2 000 Zeichen, nur `id, title, name, subject, created, date` | **ja**: kein Korrespondent, „die von <Person>“ ist nicht auflösbar |
 | `agent_service._compress_history_message` | fest 3 Einträge je Ergebnisblock, ohne Schalter | **ja** |
 | `agent_router` (Verlauf für die Rollenwahl) | letzte 3 Nachrichten × 200 Zeichen, `num_ctx` 4096 | vermutlich: Kandidat für die Rollenwechsel bei Folgezügen |

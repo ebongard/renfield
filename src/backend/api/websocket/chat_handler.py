@@ -643,31 +643,51 @@ def _build_agent_action_result(tool_results: list, failed_actions: list | None =
 
     Returns None only when the turn neither produced usable data nor failed.
     """
-    # Prefer search/list results over download/send results for the summary
-    # (search results contain IDs and titles needed for follow-ups)
-    best_data = None
-    best_intent = None
-    for tool_name, data in tool_results:
-        if not data:
-            continue
-        # Prioritize search/list tools (contain IDs the user might reference)
-        if any(kw in (tool_name or "") for kw in ("search", "list", "get_")) or best_data is None:
-            best_data = data
-            best_intent = tool_name
+    # Search/list/get results carry the IDs and titles a follow-up names
+    # ("das zweite", "schick das per mail"); download/send results do not.
+    # EVERY such result is kept, in call order (`_agent_results`): keeping only
+    # the last one dropped the Paperless hits whenever an empty knowledge-base
+    # search ran after them in the same step, and "Öffne das zweite" then
+    # guessed document_id=2 (conversation bench, 2026-12-23, 10/10 on both
+    # sides once the documents agent searched both sources every time).
+    with_data = [(name, data) for name, data in tool_results if data]
+    picked = [
+        (name, data) for name, data in with_data
+        if any(kw in (name or "") for kw in ("search", "list", "get_"))
+    ] or with_data[-1:]
 
-    if best_data is None and not failed_actions:
+    if not picked and not failed_actions:
         return None
 
+    best_intent, best_data = picked[-1] if picked else (None, None)
     result = {
         "success": not failed_actions,
         "data": best_data,
         "_agent_intent": best_intent,
+        "_agent_results": picked,
     }
     if failed_actions:
         # Tool NAMES only — the reason stays out of the metadata. The operator
         # needs to know WHICH action failed without reading someone's chat.
         result["failed_actions"] = list(failed_actions)
     return result
+
+
+def _build_agent_results_summary(results: list, max_chars: int = 2000) -> str:
+    """One summary line block per tool result of an agent turn, in call order.
+
+    The budget is shared, so two results together never exceed what one
+    result could use before (`max_chars`), and each keeps its own head
+    (`<tool> → …`) so a follow-up can tell which source an ID came from.
+    """
+    if not results:
+        return ""
+    share = max(200, max_chars // len(results))
+    parts = [
+        _build_action_summary({"intent": name}, {"success": True, "data": data}, share)
+        for name, data in results
+    ]
+    return "\n".join(p for p in parts if p)[:max_chars]
 
 
 def _build_action_summary(intent: dict, action_result: dict, max_chars: int = 2000) -> str:
@@ -2841,7 +2861,10 @@ WICHTIG: Nutze die ECHTEN Daten aus dem Ergebnis! Gib NUR die Antwort, KEIN JSON
                 summary_intent = intent
                 if action_result.get("_agent_intent"):
                     summary_intent = {"intent": action_result["_agent_intent"]}
-                action_summary = _build_action_summary(summary_intent, action_result)
+                if action_result.get("_agent_results"):
+                    action_summary = _build_agent_results_summary(action_result["_agent_results"])
+                else:
+                    action_summary = _build_action_summary(summary_intent, action_result)
 
             # Output guard: check for system prompt leakage and role confusion
             if full_response:
