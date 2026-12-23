@@ -17,6 +17,9 @@ Loaded only when `agent_service.py`, `prompts/agent.yaml` or the chat handler is
 - 🛑 Der Prüfstand bildet die PRODUKTION ab, nicht den Code allein: Plugins der Instanz laden (`--plugin`,
   Flags per `--set`), Rollen wie beim Start filtern (`requires_tools`). Ohne beides sah der Router eine
   Rollenliste, die es live nicht gibt. Sprachweg: `--mode satellite`.
+- 🛑 Zwei Stände NEBENEINANDER messen (beide Bäume gleichzeitig, je `--workers 1`), nie zu verschiedenen
+  Zeiten: llama-server ist nicht bitgleich (Zwischenspeicher, gleichzeitige Prompts), knappe Entscheidungen
+  kippen mit dem Serverzustand. Abhilfe ist Abstand in der Entscheidung, nicht ein deterministischer Server.
 - 🛑 Ein Zug, der nie endet, ist ein Befund, kein Warten: nach `RENFIELD_CONV_BENCH_TURN_TIMEOUT` (300 s)
   schreibt der Prüfstand den Await-Pfad jedes App-Tasks in `hang_stacks` und bricht das Gespräch ab.
   Vorher wartete `receive_json` ohne Frist, ein Lauf hing stundenlang (2026-12-23).

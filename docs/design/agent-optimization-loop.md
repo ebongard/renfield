@@ -228,6 +228,31 @@ Gepaart, Übungsteil: D1 → D2 +0,145 [0,034; 0,284], documents +0,171 [0,013; 
   ist dagegen ein Lastweg: läuft die Vorauswahl in ihre Frist, bekommt der Agent ALLE Werkzeuge (der frühere
   Rollladen-Erfolg kam genau daher).
 
+### Stand D3 — Sachfragen werden gesucht, nicht erinnert (2026-12-23, angenommen)
+
+Nebeneinander gemessen (D2 und D3 gleichzeitig, je 1 Arbeiter, je 5 Wiederholungen):
+
+| | D2 | D3 |
+|---|---|---|
+| Übungsteil | 138/165 | **153/165** |
+| Hold-out | 25/45 | 25/45 |
+
+Gepaart, Übungsteil +0,091 [0,026; 0,176]; general +0,20 [0,05; 0,40], kein Bereich schlechter; Hold-out 0,00.
+
+- Bestandteil: Regel in den Schlussregeln von `agent_prompt` und `agent_prompt_research` (de/en): Eine
+  Sachfrage, deren Antwort weder im Kontext noch in einem Tool-Ergebnis steht, wird gesucht; eine Folgefrage
+  ist eine NEUE Suche, wenn das frühere Ergebnis die Antwort nicht enthält. Web-Fakt „Was hat sie
+  geschrieben?“ 0/5 → 5/5 (vorher eine erfundene Nobelpreis-Rede aus Modellwissen).
+- Die erste D3-Messung (zu anderer Zeit als D2) zeigte documents −0,129 an Zügen, deren Prompts D3 nicht
+  berührt — byte-gleich belegt; gekippt war der Serverzustand. Seitdem die Nebeneinander-Messung (Leitplanken).
+- Rest im Übungsteil (12): Rechnungen t0 0/5 und t1 3/5 (Vorauswahl `general` ohne Paperless-Suche),
+  Wetter Wochenende 3/5, Haustür 3/5, Werkzeugfehler 4/5. Der Doppelgänger lag in diesem Fenster bei 5/5 —
+  derselbe knappe Abstand, nur in die andere Richtung gekippt.
+- **Hänger gefunden:** ein Zug im Weg `conversation` blieb in `output_gate.stream_or_gate` stehen, weil der
+  Antwort-Stream (qwen3:14b, Cluster-Ollama) nach dem ersten Stück nichts mehr lieferte; Renfield bricht erst
+  nach `OLLAMA_READ_TIMEOUT` (300 s) ab, der Nutzer sieht so lange nichts. Ob die Portweiterleitung des
+  Prüfstands der Auslöser war, ist nicht belegt. Kandidat für D7 (Frist ohne Token).
+
 ### Phase 1 — Erste Durchgänge (Woche 1)
 
 Gegen die Grundmessung gemessen, parallel entwickelt:
@@ -348,12 +373,20 @@ D1-Änderungen an Router und Rollen im eigenen Repo, sobald D1 angenommen ist.
 - Getestet wird auf echtem Postgres. Richter und Agent sind lokale Modelle.
 - **Modelllast:** Der Modellserver teilt seine Plätze mit dem Betrieb und anderen Diensten. Messläufe zeichnen
   die gleichzeitige Last auf. Große Läufe gehen nachts.
-- **Gemessen wird unter gleichzeitiger Last** (`--workers 2`, beide erlaubten Plätze), Vorgabe des Eigentümers
-  2026-12-23: „Renfield muss mehrbenutzerfähig sein, auch gleichzeitig." Gleichzeitige Anfragen ändern die
-  Bündelung auf llama-server und kippen Züge, die auf der Kippe stehen (4/5 → 0/5 beobachtet) — das ist eine
-  echte Schwäche, kein Messrauschen. Ein Zug gilt erst bei 5/5 unter Last als gelöst; verglichen werden nur
-  Läufe unter derselben Bedingung. Die Arbeiter haben getrennte Datenbanken: das misst Last, nicht geteilte
-  Gespräche — deren Korrektheit (Schranke #1568) halten die Tests `test_shared_thread_*`.
+- **Gemessen wird unter gleichzeitiger Last**, Vorgabe des Eigentümers 2026-12-23: „Renfield muss
+  mehrbenutzerfähig sein, auch gleichzeitig." Ein Zug gilt erst bei 5/5 unter Last als gelöst.
+- **Zwei Stände werden NEBENEINANDER gemessen** (beide Bäume gleichzeitig, je `--workers 1`: zwei Plätze
+  belegt, derselbe Serverzustand). Gemessen am 2026-12-23: llama-server rechnet bei Temperatur 0 nicht
+  bitgleich — Zwischenspeicher der Plätze (`cache_prompt`) und gleichzeitige lange Prompts verschieben die
+  logprobs derselben Eingabe (−0,421 / −0,552 / −0,577 am entscheidenden Token). Entscheidungen mit kleinem
+  Abstand kippen davon (Vorauswahl `docs-invoices`: 03:20 CET 5/5 mit Paperless, 08:10 CET 34/34 ohne,
+  derselbe Prompt byte-gleich). Ein Lauf zu anderer Zeit misst darum auch den Serverzustand mit (derselbe
+  D2-Code: 153 nachts, 138 morgens). Wiederholungen eines Laufs sind wegen des Zwischenspeichers nicht
+  unabhängig — das Intervall ist eher zu eng als zu weit.
+- **Die Folgerung für Renfield:** nicht den Server deterministisch machen, sondern Entscheidungen mit
+  Abstand bauen. Der Router (0,6 Nats Abstand) blieb 83/83 stabil, die Vorauswahl über 114 Werkzeuge
+  (~0,8 Nats) kippt. Die Arbeiter haben getrennte Datenbanken: das misst Last, nicht geteilte Gespräche —
+  deren Korrektheit (Schranke #1568) halten die Tests `test_shared_thread_*`.
 
 ## Fragen an den Eigentümer
 
