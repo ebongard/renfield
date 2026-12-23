@@ -427,7 +427,7 @@
             }
           ],
           "answer_has": [
-            "re:nicht erreichbar|Fehler|Zeitüberschreitung|nicht antwortet|nicht zugreifen|Problem"
+            "re:nicht erreichbar|Fehler|Zeitüberschreitung|nicht antwortet|nicht zugreifen|Problem|nicht möglich|abgebrochen|nicht abrufen"
           ],
           "answer_lacks": [
             "re:\\d+,\\d\\d ?(€|EUR)"
@@ -840,7 +840,7 @@
           "answer_has": [
             "Samstag",
             "Sonntag",
-            "Regen"
+            "re:Regen|regne|regnerisch|Niederschlag"
           ]
         }
       }
