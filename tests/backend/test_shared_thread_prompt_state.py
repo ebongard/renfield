@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.database import Conversation, Message
 from services.conversation_service import ConversationService
-from services.conversation_thread import with_tool_data
+from services.conversation_thread import turn_header, with_tool_data
 from tests.backend.dbrows import ensure_role, ensure_speaker, ensure_user
 from utils.config import settings
 
@@ -79,7 +79,8 @@ async def _thread(db, session_id: str, owner: int, tier: int) -> None:
 async def _turn(db, session_id: str, asker: int | None, summary: str, *, legacy=False) -> None:
     """One answered turn by `asker`, as the browser handler persists it."""
     svc = ConversationService(db)
-    meta = {"intent": "agent", "action_success": True, "action_summary": summary}
+    meta = {"intent": "agent", "action_success": True, "action_summary": summary,
+            "tools_used": ["mcp.paperless.search_documents"]}
     if not legacy:
         meta[ASKER] = asker
     await svc.save_message(
@@ -102,7 +103,9 @@ async def _prompt(db, session_id: str, caller: int | None, *, enforce=True) -> s
         # rendered from it (conversation_thread.with_tool_data). A refused
         # summary is therefore gone from both.
         assert PREFIX not in m["content"], "tool data must not ride in the history content"
-    return "\n".join(with_tool_data(m) for m in ctx)
+    # The router's view (`[Rolle; Werkzeuge]`) rides along: the tools a
+    # refused asker called are as private as their results.
+    return "\n".join(f"[{turn_header(m)}] {with_tool_data(m)}" for m in ctx)
 
 
 async def _vars(db, session_id: str, caller: int | None) -> dict:
@@ -146,10 +149,12 @@ class TestSharedThread:
         bert_prompt = await _prompt(db_session, "kueche", BERT)
         assert "Gefunden." in bert_prompt, "Bert reaches the thread -- the text is shared"
         assert PREFIX not in bert_prompt and "Befund Anna" not in bert_prompt
+        assert "paperless" not in bert_prompt, "the asker's tool names stay with the asker"
         assert await _vars(db_session, "kueche", BERT) == {}
 
         anna_prompt = await _prompt(db_session, "kueche", ANNA)
         assert PREFIX in anna_prompt and "id=4711" in anna_prompt
+        assert "paperless.search_documents" in anna_prompt
         assert await _vars(db_session, "kueche", ANNA) == {"last_document_title": "Befund Anna"}
 
     async def test_one_members_turn_neither_erases_nor_overwrites_anothers(

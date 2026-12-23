@@ -1162,6 +1162,17 @@ def _response_keys(raw: str) -> list[str]:
     return [k for k in _AGENT_SCHEMA_KEYS if re.search(rf'"{k}"\s*:', raw)]
 
 
+#: How much of one tool error the honest-failure answer is worded from.
+_FAILURE_LINE_CAP = 300
+
+
+def _looks_like_json(text: str) -> bool:
+    """Whether an unparsable reply was MEANT as the JSON protocol (a missing
+    brace, trailing prose after an object) rather than a plain-prose answer."""
+    head = text.lstrip()
+    return head.startswith(("{", "[", "```")) or '"action"' in text
+
+
 def _describe_unparsable(raw: str) -> str:
     """Fingerprint an unparsable agent response WITHOUT its content (#1381).
 
@@ -2708,12 +2719,19 @@ class AgentService:
                     parsed = None
                     response_text = ""
 
-            # Retry once, with a nudge, on an empty response AND on one that
-            # does not parse: without the second case a single missing brace
-            # on step 1 ended the turn in "konnte die Anfrage nicht vollständig
-            # bearbeiten" without a tool call (conversation bench, 2026-12-22,
-            # 5 of 5 repetitions). The nudge says which of the two happened.
-            if not parsed:
+            # A truncated send_email call is recovered from THIS reply, before
+            # a retry could replace it.
+            if not parsed and "send_email" in response_text and context.blob_store:
+                parsed = _recover_send_email(response_text, context)
+
+            # Retry once, with a nudge, on an empty response AND on BROKEN JSON:
+            # without the second case a single missing brace on step 1 ended
+            # the turn in "konnte die Anfrage nicht vollständig bearbeiten"
+            # without a tool call (conversation bench, 2026-12-22, 5 of 5
+            # repetitions). Plain prose is no broken JSON -- it stays the answer,
+            # as before, without a second call. The nudge says which case it is.
+            first_text = response_text
+            if not parsed and (not response_text.strip() or _looks_like_json(response_text)):
                 unparsable = bool(response_text.strip())
                 logger.info(
                     f"🔄 Agent step {step_num}: "
@@ -2764,6 +2782,11 @@ class AgentService:
                     logger.debug(f"🔄 Agent step {step_num} retry text: {logged_content(response_text, 200)}")
                 except Exception as e:
                     logger.warning(f"🔄 Agent step {step_num} retry failed: {e}")
+                if not parsed and not response_text.strip():
+                    # A retry that brought nothing does not erase what the
+                    # first attempt said (its broken JSON still meets the
+                    # leak guard below).
+                    response_text = first_text
 
             # Try to recover truncated send_email calls (LLM pasted base64 content)
             if not parsed and "send_email" in response_text and context.blob_store:
@@ -3390,8 +3413,10 @@ class AgentService:
             # (the tool's own error message), not a bare apology that reads
             # like the assistant gave up. Still incomplete -- no content came
             # back, and the orchestrator must keep treating the domain as failed.
+            # Capped: an exception's text can carry hosts or long traces, and
+            # the answer may be spoken by a satellite.
             failures = list(dict.fromkeys(
-                step.content for step in context.steps
+                step.content[:_FAILURE_LINE_CAP] for step in context.steps
                 if step.step_type == "tool_result" and not step.success and step.content
             ))
             if failures:

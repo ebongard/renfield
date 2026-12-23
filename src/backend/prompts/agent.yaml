@@ -610,7 +610,7 @@ de:
     {results}
 
     Sage dem Nutzer auf {answer_language} ehrlich und kurz, dass die Anfrage gerade nicht beantwortet werden konnte, welche Quelle nicht funktioniert hat und warum (aus den Fehlermeldungen).
-    Erfinde KEINE Ergebnisse. Schlage vor, es später noch einmal zu versuchen.
+    Erfinde KEINE Ergebnisse. Nenne keine Adressen, Ports oder technischen Einzelheiten. Schlage vor, es später noch einmal zu versuchen.
 
   # Summary system message
   summary_system_message: "Du bist ein hilfreicher Assistent. Antworte natürlich auf {answer_language}."
@@ -1389,7 +1389,7 @@ en:
     {results}
 
     Tell the user in {answer_language}, honestly and briefly, that the request could not be answered right now, which source failed and why (from the error messages).
-    Do NOT invent results. Suggest trying again later.
+    Do NOT invent results. Do not mention addresses, ports or technical details. Suggest trying again later.
 
   # Summary system message
   summary_system_message: "You are a helpful assistant. Answer naturally in {answer_language}."

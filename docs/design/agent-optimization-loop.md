@@ -183,7 +183,7 @@ Gemessen gegen die neue Grundmessung (Plugin + Rollenfilter), Chat, je 5 Wiederh
   Modellserver belegt); Median aller Züge 3,4 s statt 5,8 s (Router auf qwen3.6).
 - Bestandteile: Werkzeugdaten aus dem Verlaufstext in die Metadaten; Router sieht `[Rolle; Werkzeuge]` und die
   Regel FOLGEFRAGEN; Router auf qwen3.6 am Hauptserver; Rolle `knowledge` im Haushalt entfernt; `smart_home`
-  und `rental` geschärft; zweiter Versuch bei unlesbarem JSON (Stück aus D6).
+  und `rental` geschärft; zweiter Versuch bei leerer Antwort oder kaputtem JSON, Klartext bleibt die Antwort (Stück aus D6, nach dem Review eingeengt).
 - **Hold-out verbraucht und ersetzt.** Die erste D1-Messung senkte documents im Hold-out um 0,33: Der Router
   wählte bei einem Werkzeugfehler jetzt richtig `documents`, der Agent brach nach drei gleichen Aufrufen ab
   und antwortete mit der nackten Entschuldigung. Korrektur (Klasse, nicht Fall): Ein Abbruch, bei dem alle

@@ -21,18 +21,21 @@ Loaded only when `agent_service.py`, `prompts/agent.yaml` or the chat handler is
 ## 🛑 Werkzeugdaten stehen NICHT im Text des Verlaufs
 - Eine Assistenten-Nachricht im Verlauf trägt als `content` nur die Antwort; die Werkzeugdaten liegen in
   `metadata.action_summary`, die gerufenen Werkzeuge in `metadata.tools_used`. EINE Stelle:
-  `services/conversation_thread.py`. Nur der Agentenprompt stellt den Block dar (`with_tool_data`, Form
-  byte-gleich wie früher); der Router bekommt Antwort + `[Rolle; Werkzeuge]` (`turn_header`).
+  `services/conversation_thread.py`. Den Block stellen nur die Leser dar, die Bezüge auflösen: Agentenprompt
+  und Absichtserkennung (`with_tool_data`, Form byte-gleich wie früher); der Router bekommt Antwort +
+  `[Rolle; Werkzeuge]` (`turn_header`), eine reine Gesprächsantwort nur die Antwort.
 - 🛑 Stand der Block im Text, sah der Router Marke statt Antwort, und die werkzeuglose Rolle `conversation`
   ahmte ihn nach und behauptete Aktionen, die nie liefen. Die Schranke #1568 wirkt weiter, weil sie
-  `action_summary` aus den Metadaten entfernt — ein neuer Verbraucher des Verlaufs liest `content`, nie den Block.
+  `action_summary` UND `tools_used` aus den Metadaten entfernt — ein neuer Verbraucher des Verlaufs liest
+  `content`, nie den Block.
 
 ## Ein Abbruch ohne Ergebnis nennt den Fehler; unlesbares JSON bekommt EINEN zweiten Versuch
 - `_build_summary_answer` ohne erfolgreiches Ergebnis, aber mit Werkzeugfehlern: die Antwort wird aus den
   Fehlermeldungen formuliert (`summary_prompt_failed`), nicht die nackte Entschuldigung. `data["incomplete"]`
   bleibt gesetzt — der Orchestrator behandelt den Bereich weiter als gescheitert.
-- Ist die Agentenantwort kein lesbares JSON (nicht nur leer), folgt ein zweiter Versuch mit
-  `retry_nudge_invalid_json`. Beides gemessen im Gesprächsprüfstand (D1, `docs/design/agent-optimization-loop.md`).
+- Ist die Agentenantwort leer oder KAPUTTES JSON (`_looks_like_json`), folgt ein zweiter Versuch
+  (`retry_nudge` bzw. `retry_nudge_invalid_json`). Klartext bleibt die Antwort, ohne zweiten Aufruf; ein
+  leerer zweiter Versuch überschreibt die erste Antwort nicht. Beides gemessen im Gesprächsprüfstand (D1, `docs/design/agent-optimization-loop.md`).
 
 ## Eine wiederholte Bitte am GERÄT ist eine neue — alles Hinausgehende nicht
 - Der Stale-Error-Marker deckt nur GESCHEITERTE Züge. Für eine **erfolgreich** erledigte Aktion fehlte das

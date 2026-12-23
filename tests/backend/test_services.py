@@ -265,6 +265,37 @@ class TestOllamaServiceRankedIntents:
         assert result["confidence"] == 0.8
 
     @pytest.mark.unit
+    async def test_extract_intent_history_shows_the_tool_data_from_the_metadata(self, mock_ollama_client):
+        """The ids that resolve "öffne das zweite" live in the metadata since D1;
+        the intent prompt still shows them (and a user turn stays plain)."""
+        mock_response = MagicMock()
+        mock_response.message = MagicMock()
+        mock_response.message.content = '{"intent": "general.conversation", "confidence": 0.9, "parameters": {}}'
+        mock_ollama_client.chat = AsyncMock(return_value=mock_response)
+        service = self._make_service(mock_ollama_client)
+        seen = {}
+
+        def fake_get(_cat, key, lang=None, **kwargs):
+            seen[key] = kwargs
+            return "prompt"
+
+        history = [
+            {"role": "user", "content": "Welche Schreiben habe ich?"},
+            {"role": "assistant", "content": "Zwei Schreiben gefunden.",
+             "metadata": {"action_summary": "1. Beitrag (id=17)\n2. Mahnung (id=42)"}},
+        ]
+        with patch.object(service, '_build_entity_context', return_value=""), \
+             patch('services.ollama_service.prompt_manager') as mock_pm:
+            mock_pm.get.side_effect = fake_get
+            mock_pm.get_config.return_value = {"temperature": 0.0, "num_predict": 500}
+            await service.extract_intent("Öffne das zweite", conversation_history=history)
+
+        lines = seen["history_context_template"]["history_lines"]
+        assert "id=42" in lines
+        assert "Zwei Schreiben gefunden." in lines
+        assert "Nutzer: Welche Schreiben habe ich?" in lines
+
+    @pytest.mark.unit
     async def test_extract_intent_empty_response_returns_unresolved(self, mock_ollama_client):
         """Test: an empty LLM answer returns general.unresolved, not general.conversation"""
         from services.ollama_service import OllamaService

@@ -2836,7 +2836,6 @@ WICHTIG: Nutze die ECHTEN Daten aus dem Ergebnis! Gib NUR die Antwort, KEIN JSON
             # the metadata, NOT in the history content: only the agent prompt
             # renders it (services/conversation_thread.py says why).
             action_summary = None
-            history_content = full_response
             if action_result and action_result.get("success") and action_result.get("data"):
                 # Use agent's tool name if available (from _build_agent_action_result)
                 summary_intent = intent
@@ -2912,7 +2911,7 @@ WICHTIG: Nutze die ECHTEN Daten aus dem Ergebnis! Gib NUR die Antwort, KEIN JSON
             session_state.add_to_history("user", content)
             if full_response:
                 session_state.add_to_history(
-                    "assistant", history_content, metadata=assistant_metadata
+                    "assistant", full_response, metadata=assistant_metadata
                 )
 
             # Persist messages to DB if session_id is provided

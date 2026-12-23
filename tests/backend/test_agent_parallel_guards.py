@@ -575,6 +575,19 @@ class TestAnUnparsableReplyGetsOneRetry:
         assert steps[-1].content == prompt_manager.get("agent", "error_incomplete", lang="de")
         assert "{" not in steps[-1].content
 
+    async def test_NEGATIVE_a_prose_reply_is_the_answer_without_a_retry(self, run):
+        steps, executed, llm = await run(["Das Licht ist an."], [SEARCH])
+        assert executed == []
+        assert llm.calls == 1
+        assert steps[-1].content == "Das Licht ist an."
+
+    async def test_an_empty_retry_does_not_erase_the_first_reply(self, run):
+        # Broken JSON, then nothing: the first reply still reaches the leak
+        # guard (suppressed), it is not replaced by the empty retry.
+        steps, _executed, llm = await run([self.BROKEN, ""], [SEARCH])
+        assert llm.calls == 2
+        assert steps[-1].reason == "Malformed JSON suppressed"
+
     def test_both_languages_carry_the_nudge(self):
         for lang in ("de", "en"):
             assert prompt_manager.get("agent", "retry_nudge_invalid_json", lang=lang).strip()

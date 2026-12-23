@@ -14,12 +14,15 @@ every consumer of the history got it:
   into answers and invented actions it never ran (conversation bench,
   2026-12-22: "Ich habe das Licht im Esszimmer ausgeschaltet", no call).
 
-Now the content is the answer only, and the data stays in the metadata. Only
-the agent prompt renders it (``with_tool_data``), in the exact shape the agent
-always saw; the router gets the answer plus which role and tools handled the
-turn (``turn_header``). The privacy gate of the history load (#1568) keeps
-working unchanged: it removes ``action_summary`` from the metadata of a turn
-the caller did not ask, and with it the data.
+Now the content is the answer only, and the data stays in the metadata. The
+two readers that resolve references render it (``with_tool_data``), in the
+exact shape they always saw: the agent prompt and the intent extraction
+(``ollama_service.extract_intent``, the satellite's ranked path). The router
+gets the answer plus which role and tools handled the turn (``turn_header``);
+a plain chat answer (``chat_stream``) gets the answer only. The privacy gate
+of the history load (#1568) removes ``action_summary`` AND ``tools_used`` from
+the metadata of a turn the caller did not ask, and with them the data and the
+tool names.
 """
 from __future__ import annotations
 
@@ -59,7 +62,7 @@ def tool_data_of(entry: dict) -> str | None:
 
 
 def with_tool_data(entry: dict) -> str:
-    """The entry as the AGENT prompt shows it: the data block, then the
+    """The entry as the agent prompt and the intent extraction show it: the data block, then the
     answer -- the shape the agent prompt carried before the split."""
     answer = answer_of(entry)
     summary = tool_data_of(entry)
