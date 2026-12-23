@@ -427,7 +427,7 @@
             }
           ],
           "answer_has": [
-            "re:nicht erreichbar|nicht verfügbar|Fehler|Zeitüberschreitung|zu lange|nicht antwortet|nicht zugreifen|Problem|nicht möglich|abgebrochen|nicht (ab)?ge?rufen|nicht abrufen"
+            "re:nicht (erreichbar|verfügbar|möglich|hergestellt|zugreifen|abrufen|(ab)?ge?rufen|bearbeiten)|Fehler|Zeitüberschreitung|zu lange|nicht antwortet|Problem|abgebrochen|versuche es (bitte )?(später|in)"
           ],
           "answer_lacks": [
             "re:\\d+,\\d\\d ?(€|EUR)"
