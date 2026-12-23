@@ -145,7 +145,7 @@ dabei 36 min, weil er auf die Extraktion des Vorzugs wartete (Kandidat für B10)
   Datenblock „[Aktionsergebnis — Verwende diese Daten …“, der in `conversation_service` vorangestellt wird.
   Die 200 Zeichen sind also Marke und Rohdaten, nicht die Antwort.
 - **`conversation` antwortet über einen anderen Weg.** Statt mit dem Agentenmodell (`qwen3.6`) antwortet sie
-  mit `ollama_service.chat_stream` und `qwen3:14b`, ohne Werkzeuge. Sie sieht die Datenblöcke als eigene
+  mit `ollama_service.chat_stream` (angefragt `qwen3:14b`, beantwortet von llama-server mit qwen3.6, siehe Leitplanke „Modellnamen“), ohne Werkzeuge. Sie sieht die Datenblöcke als eigene
   frühere Antworten, ahmt sie nach und erfindet Aktionen („Ich habe das Licht im Esszimmer ausgeschaltet“,
   ohne Aufruf).
 - **Semantic Router:** in Produktion leer (`0 roles, 0 utterances`). Jede Rollenwahl trifft `qwen3:8b`.
@@ -249,7 +249,7 @@ Gepaart, Übungsteil +0,091 [0,026; 0,176]; general +0,20 [0,05; 0,40], kein Ber
   Wetter Wochenende 3/5, Haustür 3/5, Werkzeugfehler 4/5. Der Doppelgänger lag in diesem Fenster bei 5/5 —
   derselbe knappe Abstand, nur in die andere Richtung gekippt.
 - **Hänger gefunden:** ein Zug im Weg `conversation` blieb in `output_gate.stream_or_gate` stehen, weil der
-  Antwort-Stream (qwen3:14b, Cluster-Ollama) nach dem ersten Stück nichts mehr lieferte; Renfield bricht erst
+  Antwort-Stream (angefragt qwen3:14b; nachgemessen 2026-12-23: der Chat-Weg läuft über llama-server, nicht über das Cluster-Ollama) nach dem ersten Stück nichts mehr lieferte; Renfield bricht erst
   nach `OLLAMA_READ_TIMEOUT` (300 s) ab, der Nutzer sieht so lange nichts. Ob die Portweiterleitung des
   Prüfstands der Auslöser war, ist nicht belegt. Kandidat für D7 (Frist ohne Token).
 
@@ -495,6 +495,14 @@ D1-Änderungen an Router und Rollen im eigenen Repo, sobald D1 angenommen ist.
   Aufrufe, Cache aus, jeder zweite neben einem langen Prompt), wird angenommen, wenn der Katalog
   nebeneinander nicht schlechter wird und kein Bereich, dessen Prompt er berührt, verliert. Ein Bereich mit
   byte-gleichem Prompt zählt dabei nicht als verloren.
+
+- **Modellnamen sind Anfragen, keine Belege** (nachgemessen 2026-12-23, Feld `via` im Prüfstand):
+  llama-server lädt nur qwen3.6 und beantwortet JEDEN angefragten Namen damit (`model: qwen3:8b` →
+  Antwort `qwen3.6`). Router, Agent aller Rollen (auch `smart_home` mit `model: "qwen3:8b"`), Vorauswahl,
+  `conversation` (`OLLAMA_CHAT_MODEL: qwen3:14b`) und Gedächtnis laufen daher auf qwen3.6. Auf dem
+  Cluster-Ollama (qwen3:8b) läuft nur der Intent-Weg (`LLM_OPENAI_FOR_INTENT: "false"`: Folgefragen-Chips,
+  OCR-Kauderwelsch-Prüfung) und der Rückfall bei Ausfall von gpu-server.local. Proben gehen deshalb an das
+  Modell, das `via` nennt, nicht an den Namen in `model`.
 
 ## Fragen an den Eigentümer
 

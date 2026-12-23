@@ -217,7 +217,11 @@ def _instrument(monkeypatch, rec: TurnRecorder) -> None:
         response = await real_create(self, *args, **kwargs)
         usage = getattr(response, "usage", None)
         rec.llm.append({
-            "caller": caller, "model": kwargs.get("model"),
+            # `model` is the name REQUESTED; llama-server answers every name
+            # with the one model it serves (qwen3.6 here, 2026-12-23), so a
+            # role's `model: qwen3:8b` reaches qwen3.6 on this path. `via`
+            # says which server answered.
+            "caller": caller, "model": kwargs.get("model"), "via": "openai",
             "prompt_chars": _messages_chars(kwargs.get("messages")),
             "prompt_tokens": getattr(usage, "prompt_tokens", None),
             "completion_tokens": getattr(usage, "completion_tokens", None),
@@ -235,7 +239,7 @@ def _instrument(monkeypatch, rec: TurnRecorder) -> None:
         started = time.monotonic()
         response = await real_ollama_chat(self, *args, **kwargs)
         rec.llm.append({
-            "caller": caller, "model": kwargs.get("model"),
+            "caller": caller, "model": kwargs.get("model"), "via": "ollama",
             "prompt_chars": _messages_chars(kwargs.get("messages")),
             "prompt_tokens": getattr(response, "prompt_eval_count", None),
             "completion_tokens": getattr(response, "eval_count", None),
