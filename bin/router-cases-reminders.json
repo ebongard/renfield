@@ -30,7 +30,7 @@
   {"task": "Verschiebe den Zahnarzttermin auf Freitag", "expect": "general"},
   {"task": "Add a dentist appointment on Friday at 10 to my calendar", "expect": "general", "lang": "en"},
   {"task": "Erinnere mich morgen um 14 Uhr an den Friseurtermin", "expect": "reminders"},
-  {"task": "Zeig mir eine Tabelle der Stromrechnungen", "expect": ["general", "documents", "knowledge"]},
+  {"task": "Zeig mir eine Tabelle der Stromrechnungen", "expect": ["general", "documents"]},
   {"task": "Erinner mich, wenn ich nach Hause komme", "expect": ["general", "conversation", "reminders"]},
   {"task": "Erzähl mir einen Witz", "expect": "conversation"},
   {"task": "Wie ist die Handynummer von Hans?", "expect": "general"}

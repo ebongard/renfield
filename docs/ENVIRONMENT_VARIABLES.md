@@ -795,8 +795,15 @@ Ohne gesetzte URL landet sie damit auf dem Hauptmodell. `LLM_OPENAI_FOR_INTENT` 
 sie **nicht** — der Hebel ist:
 
 ```bash
-AGENT_ROUTER_URL=http://ollama:11434   # klassifiziert mit OLLAMA_INTENT_MODEL
+AGENT_ROUTER_URL=http://gpu-server.local:8081/v1   # Haushalt seit 2026-12 (D1): der Hauptserver
+AGENT_ROUTER_MODEL=qwen3.6
 ```
+
+Bis 2026-12 stand hier `http://ollama:11434` (qwen3:8b), um dem Hauptserver einen Platz zu sparen.
+Der Gesprächsprüfstand (`docs/design/agent-optimization-loop.md`, Durchgang D1) zeigte: bei 12 Rollen
+schickte qwen3:8b Folgezüge („Sorry, ich meinte im Esszimmer") an die werkzeuglose Rolle
+`conversation`, auch mit Rolle und Werkzeugen des Vorzugs vor Augen. qwen3.6 entschied richtig und
+schneller (Median Router 0,59 s gegen 1,46 s).
 
 Das Protokoll folgt der URL, wie bei `OLLAMA_VISION_URL` (eine Stelle:
 `llm_client.client_for_endpoint`): eine URL mit `/v1` (llama-server) bekommt den

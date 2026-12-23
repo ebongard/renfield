@@ -274,14 +274,22 @@ data:
   LLM_OPENAI_FALLBACK_MODEL: "qwen3:8b"
   WAIT_CUDA_MAX_SECONDS: "30"
 
-  # Agent-role classification runs on EVERY turn and is short, deterministic
-  # classification — it does not need the 35B main model, and running it there
-  # burns a slot on the primary GPU and pollutes that server's prefix cache
-  # (measured 36.7% hit rate, 9.1:1 prompt-to-generation) with one-off prompts.
-  # agent_router deliberately bypasses get_agent_client (see the comment at
-  # services/agent_router.py::classify), so this URL — not LLM_OPENAI_FOR_INTENT
-  # — is the lever that moves it. Serves OLLAMA_INTENT_MODEL.
-  AGENT_ROUTER_URL: "http://ollama:11434"
+  # Agent-role classification runs on EVERY turn. agent_router deliberately
+  # bypasses get_agent_client (see services/agent_router.py::classify), so
+  # these two keys -- not LLM_OPENAI_FOR_INTENT -- are the lever that moves it.
+  #
+  # 2026-09-04 to 2026-12: qwen3:8b on the in-cluster Ollama, to keep a slot and
+  # the prefix cache of the main server free (measured then: 36.7 % hit rate,
+  # 9.1:1 prompt-to-generation). Reversed after the conversation bench
+  # (docs/design/agent-optimization-loop.md, pass D1): with 12 roles qwen3:8b
+  # sent follow-ups ("Sorry, ich meinte im Esszimmer", "Doch nur halb") to the
+  # tool-less `conversation` role even with the previous turn's role and tools
+  # in front of it, and that role then claimed actions it never ran. qwen3.6
+  # routed them right AND faster (router median 0.59 s vs 1.46 s, turn median
+  # 2.5 s vs 4.9 s -- the 8b answers on Ollama were the slow leg). The cost
+  # is one short call per turn on the main server.
+  AGENT_ROUTER_URL: "http://cuda.local:8081/v1"
+  AGENT_ROUTER_MODEL: "qwen3.6"
 
   # Routes the remaining intent-tier consumers (is_ocr_gibberish, follow-up
   # chips) to OLLAMA_URL / OLLAMA_INTENT_MODEL instead of the main model.

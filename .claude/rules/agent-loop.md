@@ -8,6 +8,35 @@ paths:
 
 Loaded only when `agent_service.py`, `prompts/agent.yaml` or the chat handler is read.
 
+## 🛑 Gemessen wird am GESPRÄCH, nicht am Schritt
+- Eine Änderung an Router, Vorauswahl, Prompt, Verlauf oder Agentenschleife wird mit
+  `bin/measure-conversation.py` gemessen: echte Chat-Route, echter Router und Agent, Produktions-ConfigMap,
+  Werkzeugantworten aus dem Fall. Vergleich gepaart (`compare`), Hold-out nie zum Bauen ansehen. Die
+  Einzelschritt-Prüfstände sehen weder Verlauf noch Folgezug (95/95 grün, live 0/62). Plan und Zahlen:
+  `docs/design/agent-optimization-loop.md`.
+- 🛑 Der Prüfstand bildet die PRODUKTION ab, nicht den Code allein: Plugins der Instanz laden (`--plugin`,
+  Flags per `--set`), Rollen wie beim Start filtern (`requires_tools`). Ohne beides sah der Router eine
+  Rollenliste, die es live nicht gibt. Sprachweg: `--mode satellite`.
+
+## 🛑 Werkzeugdaten stehen NICHT im Text des Verlaufs
+- Eine Assistenten-Nachricht im Verlauf trägt als `content` nur die Antwort; die Werkzeugdaten liegen in
+  `metadata.action_summary`, die gerufenen Werkzeuge in `metadata.tools_used`. EINE Stelle:
+  `services/conversation_thread.py`. Den Block stellen nur die Leser dar, die Bezüge auflösen: Agentenprompt
+  und Absichtserkennung (`with_tool_data`, Form byte-gleich wie früher); der Router bekommt Antwort +
+  `[Rolle; Werkzeuge]` (`turn_header`), eine reine Gesprächsantwort nur die Antwort.
+- 🛑 Stand der Block im Text, sah der Router Marke statt Antwort, und die werkzeuglose Rolle `conversation`
+  ahmte ihn nach und behauptete Aktionen, die nie liefen. Die Schranke #1568 wirkt weiter, weil sie
+  `action_summary` UND `tools_used` aus den Metadaten entfernt — ein neuer Verbraucher des Verlaufs liest
+  `content`, nie den Block.
+
+## Ein Abbruch ohne Ergebnis nennt den Fehler; unlesbares JSON bekommt EINEN zweiten Versuch
+- `_build_summary_answer` ohne erfolgreiches Ergebnis, aber mit Werkzeugfehlern: die Antwort wird aus den
+  Fehlermeldungen formuliert (`summary_prompt_failed`), nicht die nackte Entschuldigung. `data["incomplete"]`
+  bleibt gesetzt — der Orchestrator behandelt den Bereich weiter als gescheitert.
+- Ist die Agentenantwort leer oder KAPUTTES JSON (`_looks_like_json`), folgt ein zweiter Versuch
+  (`retry_nudge` bzw. `retry_nudge_invalid_json`). Klartext bleibt die Antwort, ohne zweiten Aufruf; ein
+  leerer zweiter Versuch überschreibt die erste Antwort nicht. Beides gemessen im Gesprächsprüfstand (D1, `docs/design/agent-optimization-loop.md`).
+
 ## Eine wiederholte Bitte am GERÄT ist eine neue — alles Hinausgehende nicht
 - Der Stale-Error-Marker deckt nur GESCHEITERTE Züge. Für eine **erfolgreich** erledigte Aktion fehlte das
   Gegenstück: am 2026-10-26 antwortete der Agent auf „scanne nach haushalt" mit „ist bereits abgeschlossen,

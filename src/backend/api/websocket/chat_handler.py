@@ -20,6 +20,7 @@ from pydantic import ValidationError
 
 from models.websocket_messages import WSChatMessage, WSErrorCode
 from services.conversation_service import ConversationNotOwnedError, record_asker
+from services.conversation_thread import ACTION_SUMMARY_KEY, TOOLS_USED_KEY, tools_used
 from services.database import AsyncSessionLocal
 from services.input_guard import detect_injection
 from services.intent_registry import intent_registry
@@ -2831,18 +2832,16 @@ WICHTIG: Nutze die ECHTEN Daten aus dem Ergebnis! Gib NUR die Antwort, KEIN JSON
                             )
 
             # Update conversation history with this exchange (in-memory)
-            # Enrich assistant message with action result context for follow-up resolution.
-            # Action summary goes FIRST so it survives truncation in conv_context (500-2000 chars).
+            # The tool data of this turn, for follow-up resolution. It stays in
+            # the metadata, NOT in the history content: only the agent prompt
+            # renders it (services/conversation_thread.py says why).
             action_summary = None
-            history_content = full_response
             if action_result and action_result.get("success") and action_result.get("data"):
                 # Use agent's tool name if available (from _build_agent_action_result)
                 summary_intent = intent
                 if action_result.get("_agent_intent"):
                     summary_intent = {"intent": action_result["_agent_intent"]}
                 action_summary = _build_action_summary(summary_intent, action_result)
-                if action_summary:
-                    history_content = f"[Aktionsergebnis — Verwende diese Daten für Folgeanfragen (IDs, Titel, etc.):\n{action_summary}]\n\n{full_response}"
 
             # Output guard: check for system prompt leakage and role confusion
             if full_response:
@@ -2865,7 +2864,12 @@ WICHTIG: Nutze die ECHTEN Daten aus dem Ergebnis! Gib NUR die Antwort, KEIN JSON
                 "agent_role": role.name if role else None,
             }
             if action_summary:
-                assistant_metadata["action_summary"] = action_summary
+                assistant_metadata[ACTION_SUMMARY_KEY] = action_summary
+            # Which tools the turn called: the router reads it on the next turn
+            # (conversation_thread.turn_header).
+            _tools_used = tools_used(agent_tool_outcomes)
+            if _tools_used:
+                assistant_metadata[TOOLS_USED_KEY] = _tools_used
             # Every answer names its asker; the prompt gate reads it (#1568).
             record_asker(assistant_metadata, asker_user_id)
             # Provenance: which documents this answer drew on (circle-filtered at
@@ -2907,7 +2911,7 @@ WICHTIG: Nutze die ECHTEN Daten aus dem Ergebnis! Gib NUR die Antwort, KEIN JSON
             session_state.add_to_history("user", content)
             if full_response:
                 session_state.add_to_history(
-                    "assistant", history_content, metadata=assistant_metadata
+                    "assistant", full_response, metadata=assistant_metadata
                 )
 
             # Persist messages to DB if session_id is provided

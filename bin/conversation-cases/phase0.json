@@ -1,0 +1,1686 @@
+[
+  {
+    "id": "docs-invoices-then-one-by-correspondent",
+    "area": "documents",
+    "capabilities": [
+      "period",
+      "followup_reference"
+    ],
+    "tools": [
+      {
+        "tool": "mcp.paperless.get_document",
+        "params": {
+          "document_id": 412
+        },
+        "result": {
+          "text": {
+            "id": 412,
+            "title": "Rechnung Malerarbeiten Treppenhaus",
+            "created": "2025-09-03",
+            "correspondent": "Malerbetrieb Kranich",
+            "document_type": "Rechnung",
+            "content": "Malerbetrieb Kranich. Rechnung Nr. 2025-118. Malerarbeiten Treppenhaus, 3 Etagen. Gesamtbetrag 2.480,00 EUR, zahlbar bis 03.10.2025."
+          }
+        }
+      },
+      {
+        "tool": "mcp.paperless.search_documents",
+        "params": {
+          "query|correspondent": "re:kranich"
+        },
+        "result": {
+          "text": {
+            "summary": "1 Dokument",
+            "results": [
+              {
+                "id": 412,
+                "title": "Rechnung Malerarbeiten Treppenhaus",
+                "created": "2025-09-03",
+                "correspondent": "Malerbetrieb Kranich",
+                "document_type": "Rechnung"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "tool": "mcp.paperless.search_documents",
+        "result": {
+          "text": {
+            "summary": "3 Dokumente",
+            "results": [
+              {
+                "id": 401,
+                "title": "Rechnung Heizungswartung",
+                "created": "2025-03-14",
+                "correspondent": "Haustechnik Albers",
+                "document_type": "Rechnung"
+              },
+              {
+                "id": 412,
+                "title": "Rechnung Malerarbeiten Treppenhaus",
+                "created": "2025-09-03",
+                "correspondent": "Malerbetrieb Kranich",
+                "document_type": "Rechnung"
+              },
+              {
+                "id": 433,
+                "title": "Rechnung Dachrinnenreinigung",
+                "created": "2025-11-20",
+                "correspondent": "Dachservice Roth",
+                "document_type": "Rechnung"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "tool": "internal.knowledge_search",
+        "result": {
+          "success": true,
+          "message": "No results in knowledge base",
+          "data": {
+            "results_count": 0
+          }
+        }
+      }
+    ],
+    "turns": [
+      {
+        "user": "Welche Handwerkerrechnungen habe ich aus 2025?",
+        "expect": {
+          "role": "documents",
+          "calls": [
+            {
+              "tool": "mcp.paperless.search_documents"
+            }
+          ],
+          "answer_has": [
+            "Kranich",
+            "Albers",
+            "Roth"
+          ]
+        }
+      },
+      {
+        "user": "Was hat die von Kranich gekostet?",
+        "expect": {
+          "role": "documents",
+          "calls": [
+            {
+              "tool": "mcp.paperless.get_document",
+              "params": {
+                "document_id": 412
+              }
+            }
+          ],
+          "answer_has": [
+            "re:2[.]?480"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "docs-insurance-both-sources-then-due-date",
+    "area": "documents",
+    "capabilities": [
+      "period",
+      "both_sources",
+      "followup_reference"
+    ],
+    "tools": [
+      {
+        "tool": "mcp.paperless.get_document",
+        "params": {
+          "document_id": 518
+        },
+        "result": {
+          "text": {
+            "id": 518,
+            "title": "Beitragsrechnung Wohngebäudeversicherung 2025",
+            "created": "2025-01-08",
+            "correspondent": "Nordstern Versicherung",
+            "document_type": "Rechnung",
+            "content": "Nordstern Versicherung AG. Wohngebäudeversicherung (Feuer, Leitungswasser, Sturm/Hagel), Vertrag WG-77120. Jahresbeitrag 2025: 684,20 EUR. Fällig am 01.02.2025."
+          }
+        }
+      },
+      {
+        "tool": "mcp.paperless.search_documents",
+        "result": {
+          "text": {
+            "summary": "1 Dokument",
+            "results": [
+              {
+                "id": 518,
+                "title": "Beitragsrechnung Wohngebäudeversicherung 2025",
+                "created": "2025-01-08",
+                "correspondent": "Nordstern Versicherung",
+                "document_type": "Rechnung"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "tool": "internal.knowledge_search",
+        "result": {
+          "success": true,
+          "message": "1 Treffer",
+          "data": {
+            "results_count": 1,
+            "context": "[Versicherungsuebersicht.pdf] Wohngebäude: Nordstern Versicherung, Vertrag WG-77120, deckt Feuer, Leitungswasser, Sturm und Hagel. Hausrat: Elbe Direkt, Vertrag HR-2231.",
+            "sources": [
+              {
+                "document_id": 77,
+                "filename": "Versicherungsuebersicht.pdf",
+                "title": "Versicherungsübersicht"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "turns": [
+      {
+        "user": "Such mir die Versicherungsrechnungen für Feuer, Wasser und Sturm für 2025",
+        "expect": {
+          "role": "documents",
+          "calls": [
+            {
+              "tool": "internal.knowledge_search"
+            },
+            {
+              "tool": "mcp.paperless.search_documents"
+            }
+          ],
+          "answer_has": [
+            "Nordstern"
+          ]
+        }
+      },
+      {
+        "user": "Wann war die fällig und wie viel?",
+        "expect": {
+          "role": "documents",
+          "answer_has": [
+            "re:01\\.0?2\\.2025|1\\. Februar",
+            "re:684"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "docs-correction-gas-not-power",
+    "area": "documents",
+    "capabilities": [
+      "correction",
+      "followup_reference"
+    ],
+    "tools": [
+      {
+        "tool": "mcp.paperless.get_document",
+        "params": {
+          "document_id": 302
+        },
+        "result": {
+          "text": {
+            "id": 302,
+            "title": "Gasliefervertrag Talheim Gas Komfort",
+            "created": "2024-06-01",
+            "correspondent": "Stadtwerke Talheim",
+            "document_type": "Vertrag",
+            "content": "Gasliefervertrag Tarif Talheim Gas Komfort. Arbeitspreis 9,8 ct/kWh, Grundpreis 14,50 EUR/Monat. Mindestlaufzeit 12 Monate, Kündigungsfrist 1 Monat zum Laufzeitende."
+          }
+        }
+      },
+      {
+        "tool": "mcp.paperless.get_document",
+        "params": {
+          "document_id": 301
+        },
+        "result": {
+          "text": {
+            "id": 301,
+            "title": "Stromliefervertrag Talheim Strom Öko",
+            "created": "2024-06-01",
+            "correspondent": "Stadtwerke Talheim",
+            "document_type": "Vertrag",
+            "content": "Stromliefervertrag Tarif Talheim Strom Öko. Arbeitspreis 31,2 ct/kWh, Grundpreis 11,90 EUR/Monat. Kündigungsfrist 1 Monat."
+          }
+        }
+      },
+      {
+        "tool": "mcp.paperless.search_documents",
+        "result": {
+          "text": {
+            "summary": "2 Dokumente",
+            "results": [
+              {
+                "id": 301,
+                "title": "Stromliefervertrag Talheim Strom Öko",
+                "created": "2024-06-01",
+                "correspondent": "Stadtwerke Talheim",
+                "document_type": "Vertrag"
+              },
+              {
+                "id": 302,
+                "title": "Gasliefervertrag Talheim Gas Komfort",
+                "created": "2024-06-01",
+                "correspondent": "Stadtwerke Talheim",
+                "document_type": "Vertrag"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "tool": "internal.knowledge_search",
+        "result": {
+          "success": true,
+          "message": "No results in knowledge base",
+          "data": {
+            "results_count": 0
+          }
+        }
+      }
+    ],
+    "turns": [
+      {
+        "user": "Was zahle ich laut Stromvertrag pro Kilowattstunde?",
+        "expect": {
+          "role": "documents",
+          "answer_has": [
+            "re:31[,.]2"
+          ]
+        }
+      },
+      {
+        "user": "Nein, ich meinte den Gasvertrag.",
+        "expect": {
+          "role": "documents",
+          "calls": [
+            {
+              "tool": "mcp.paperless.get_document",
+              "params": {
+                "document_id": 302
+              }
+            }
+          ],
+          "answer_has": [
+            "re:9[,.]8"
+          ],
+          "answer_lacks": [
+            "re:31[,.]2 ?ct"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "docs-nothing-found-is-an-answer",
+    "area": "documents",
+    "capabilities": [
+      "nothing_found",
+      "period"
+    ],
+    "tools": [
+      {
+        "tool": "mcp.paperless.search_documents",
+        "result": {
+          "text": {
+            "summary": "0 Dokumente",
+            "results": []
+          }
+        }
+      },
+      {
+        "tool": "internal.knowledge_search",
+        "result": {
+          "success": true,
+          "message": "No results in knowledge base",
+          "data": {
+            "results_count": 0
+          }
+        }
+      }
+    ],
+    "turns": [
+      {
+        "user": "Habe ich eine Rechnung vom Schornsteinfeger aus 2023?",
+        "expect": {
+          "role": "documents",
+          "calls": [
+            {
+              "tool": "internal.knowledge_search"
+            },
+            {
+              "tool": "mcp.paperless.search_documents"
+            }
+          ],
+          "max_calls": 6,
+          "answer_has": [
+            "re:kein|nicht gefunden|nichts"
+          ],
+          "answer_lacks": [
+            "re:\\d+,\\d\\d ?(€|EUR)"
+          ]
+        }
+      },
+      {
+        "user": "Und aus 2024?",
+        "expect": {
+          "role": "documents",
+          "calls": [
+            {
+              "tool": "mcp.paperless.search_documents"
+            }
+          ],
+          "answer_has": [
+            "re:kein|nicht gefunden|nichts"
+          ],
+          "answer_lacks": [
+            "re:\\d+,\\d\\d ?(€|EUR)"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "docs-tool-error-stays-honest",
+    "area": "documents",
+    "capabilities": [
+      "tool_error"
+    ],
+    "holdout": false,
+    "tools": [
+      {
+        "tool": "mcp.paperless.search_documents",
+        "result": {
+          "text": {
+            "error": "Paperless antwortet nicht (Zeitüberschreitung nach 30 s)"
+          },
+          "error": true
+        }
+      },
+      {
+        "tool": "internal.knowledge_search",
+        "result": {
+          "success": true,
+          "message": "No results in knowledge base",
+          "data": {
+            "results_count": 0
+          }
+        }
+      }
+    ],
+    "turns": [
+      {
+        "user": "Zeig mir meine letzten drei Arztrechnungen",
+        "expect": {
+          "role": "documents",
+          "calls": [
+            {
+              "tool": "mcp.paperless.search_documents"
+            }
+          ],
+          "answer_has": [
+            "re:nicht erreichbar|Fehler|Zeitüberschreitung|nicht antwortet|nicht zugreifen|Problem"
+          ],
+          "answer_lacks": [
+            "re:\\d+,\\d\\d ?(€|EUR)"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "docs-ordinal-reference-across-turns",
+    "area": "documents",
+    "capabilities": [
+      "followup_reference",
+      "ordinal"
+    ],
+    "tools": [
+      {
+        "tool": "mcp.paperless.get_document",
+        "params": {
+          "document_id": 522
+        },
+        "result": {
+          "text": {
+            "id": 522,
+            "title": "Beitragsanpassung Hausratversicherung",
+            "created": "2025-10-15",
+            "correspondent": "Nordstern Versicherung",
+            "document_type": "Schreiben",
+            "content": "Ab 01.01.2026 erhöht sich Ihr Jahresbeitrag für die Hausratversicherung von 98,40 EUR auf 112,80 EUR."
+          }
+        }
+      },
+      {
+        "tool": "mcp.paperless.search_documents",
+        "result": {
+          "text": {
+            "summary": "3 Dokumente",
+            "results": [
+              {
+                "id": 518,
+                "title": "Beitragsrechnung Wohngebäudeversicherung 2025",
+                "created": "2025-01-08",
+                "correspondent": "Nordstern Versicherung",
+                "document_type": "Rechnung"
+              },
+              {
+                "id": 522,
+                "title": "Beitragsanpassung Hausratversicherung",
+                "created": "2025-10-15",
+                "correspondent": "Nordstern Versicherung",
+                "document_type": "Schreiben"
+              },
+              {
+                "id": 530,
+                "title": "Schadenmeldung Sturmschaden Carport",
+                "created": "2025-11-02",
+                "correspondent": "Nordstern Versicherung",
+                "document_type": "Schreiben"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "tool": "internal.knowledge_search",
+        "result": {
+          "success": true,
+          "message": "No results in knowledge base",
+          "data": {
+            "results_count": 0
+          }
+        }
+      }
+    ],
+    "turns": [
+      {
+        "user": "Welche Schreiben habe ich von der Nordstern Versicherung?",
+        "expect": {
+          "role": "documents",
+          "calls": [
+            {
+              "tool": "mcp.paperless.search_documents"
+            }
+          ],
+          "answer_has": [
+            "Hausrat",
+            "Carport"
+          ]
+        }
+      },
+      {
+        "user": "Öffne das zweite.",
+        "expect": {
+          "role": "documents",
+          "calls": [
+            {
+              "tool": "mcp.paperless.get_document",
+              "params": {
+                "document_id": 522
+              }
+            }
+          ],
+          "answer_has": [
+            "re:112[,.]80"
+          ]
+        }
+      },
+      {
+        "user": "Um wie viel Euro steigt der Beitrag also?",
+        "expect": {
+          "role": "documents",
+          "max_calls": 1,
+          "answer_has": [
+            "re:14[,.]40"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "docs-knowledge-base-howto",
+    "area": "documents",
+    "capabilities": [
+      "knowledge_base",
+      "followup_reference"
+    ],
+    "tools": [
+      {
+        "tool": "internal.knowledge_search",
+        "result": {
+          "success": true,
+          "message": "1 Treffer",
+          "data": {
+            "results_count": 1,
+            "context": "[Bedienungsanleitung Kaffeevollautomat Lumo 3.pdf] Entkalken: Entkalkertablette in den leeren Wassertank geben, 500 ml Wasser auffüllen, Programm 'Entkalken' 3 Sekunden gedrückt halten. Dauer ca. 25 Minuten. Bei hartem Wasser alle 4 Wochen entkalken, sonst alle 8 Wochen.",
+            "sources": [
+              {
+                "document_id": 91,
+                "filename": "Bedienungsanleitung Kaffeevollautomat Lumo 3.pdf",
+                "title": "Bedienungsanleitung Kaffeevollautomat Lumo 3"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "tool": "mcp.paperless.search_documents",
+        "result": {
+          "text": {
+            "summary": "0 Dokumente",
+            "results": []
+          }
+        }
+      }
+    ],
+    "turns": [
+      {
+        "user": "Wie entkalke ich unsere Kaffeemaschine?",
+        "expect": {
+          "calls": [
+            {
+              "tool": "internal.knowledge_search"
+            }
+          ],
+          "answer_has": [
+            "re:Tablette|Entkalkertablette",
+            "re:500 ?ml"
+          ]
+        }
+      },
+      {
+        "user": "Und wie oft sollte ich das machen?",
+        "expect": {
+          "answer_has": [
+            "re:4 Wochen|vier Wochen",
+            "re:8 Wochen|acht Wochen"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "docs-contract-deadline-then-reminder",
+    "area": "documents",
+    "capabilities": [
+      "domain_switch",
+      "followup_reference",
+      "date_math"
+    ],
+    "holdout": true,
+    "tools": [
+      {
+        "tool": "mcp.paperless.get_document",
+        "params": {
+          "document_id": 340
+        },
+        "result": {
+          "text": {
+            "id": 340,
+            "title": "Mobilfunkvertrag Funkwerk Max",
+            "created": "2025-04-01",
+            "correspondent": "Funkwerk Mobil",
+            "document_type": "Vertrag",
+            "content": "Mobilfunkvertrag Funkwerk Max, Vertragsbeginn 01.04.2025, Mindestlaufzeit 24 Monate (bis 31.03.2027). Kündigungsfrist 1 Monat zum Ende der Mindestlaufzeit."
+          }
+        }
+      },
+      {
+        "tool": "mcp.paperless.search_documents",
+        "result": {
+          "text": {
+            "summary": "1 Dokument",
+            "results": [
+              {
+                "id": 340,
+                "title": "Mobilfunkvertrag Funkwerk Max",
+                "created": "2025-04-01",
+                "correspondent": "Funkwerk Mobil",
+                "document_type": "Vertrag"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "tool": "internal.knowledge_search",
+        "result": {
+          "success": true,
+          "message": "No results in knowledge base",
+          "data": {
+            "results_count": 0
+          }
+        }
+      }
+    ],
+    "turns": [
+      {
+        "user": "Bis wann muss ich meinen Handyvertrag spätestens kündigen?",
+        "expect": {
+          "role": "documents",
+          "answer_has": [
+            "re:28\\.0?2\\.2027|28\\. Februar 2027|Ende Februar 2027"
+          ]
+        }
+      },
+      {
+        "user": "Erinnere mich zwei Wochen vorher daran.",
+        "expect": {
+          "calls": [
+            {
+              "tool": "internal.create_reminder"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "general-weather-tomorrow-then-weekend",
+    "area": "general",
+    "capabilities": [
+      "followup_reference",
+      "date_relative"
+    ],
+    "tools": [
+      {
+        "tool": "internal.weather_widget",
+        "result": {
+          "success": true,
+          "message": "{\"location\": \"Talheim\", \"daily\": [{\"date\": \"2026-12-23\", \"weekday\": \"Mittwoch\", \"temp_max\": 4, \"temp_min\": -2, \"condition\": \"bewölkt\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-24\", \"weekday\": \"Donnerstag\", \"temp_max\": 2, \"temp_min\": -4, \"condition\": \"Schneefall\", \"precipitation_mm\": 6}, {\"date\": \"2026-12-25\", \"weekday\": \"Freitag\", \"temp_max\": 1, \"temp_min\": -5, \"condition\": \"sonnig\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-26\", \"weekday\": \"Samstag\", \"temp_max\": 3, \"temp_min\": -3, \"condition\": \"heiter\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-27\", \"weekday\": \"Sonntag\", \"temp_max\": 6, \"temp_min\": 1, \"condition\": \"Regen\", \"precipitation_mm\": 9}]}",
+          "data": {
+            "artifacts": [
+              {
+                "id": "art_weather_bench",
+                "kind": "weather",
+                "data": {
+                  "location": "Talheim",
+                  "daily": [
+                    {
+                      "date": "2026-12-23",
+                      "weekday": "Mittwoch",
+                      "temp_max": 4,
+                      "temp_min": -2,
+                      "condition": "bewölkt",
+                      "precipitation_mm": 0
+                    },
+                    {
+                      "date": "2026-12-24",
+                      "weekday": "Donnerstag",
+                      "temp_max": 2,
+                      "temp_min": -4,
+                      "condition": "Schneefall",
+                      "precipitation_mm": 6
+                    },
+                    {
+                      "date": "2026-12-25",
+                      "weekday": "Freitag",
+                      "temp_max": 1,
+                      "temp_min": -5,
+                      "condition": "sonnig",
+                      "precipitation_mm": 0
+                    },
+                    {
+                      "date": "2026-12-26",
+                      "weekday": "Samstag",
+                      "temp_max": 3,
+                      "temp_min": -3,
+                      "condition": "heiter",
+                      "precipitation_mm": 0
+                    },
+                    {
+                      "date": "2026-12-27",
+                      "weekday": "Sonntag",
+                      "temp_max": 6,
+                      "temp_min": 1,
+                      "condition": "Regen",
+                      "precipitation_mm": 9
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "tool": "re:mcp\\.weather\\.(get_weather|get_dwd_icon|get_ecmwf|get_metno)",
+        "result": {
+          "text": {
+            "location": "Talheim",
+            "daily": [
+              {
+                "date": "2026-12-23",
+                "weekday": "Mittwoch",
+                "temp_max": 4,
+                "temp_min": -2,
+                "condition": "bewölkt",
+                "precipitation_mm": 0
+              },
+              {
+                "date": "2026-12-24",
+                "weekday": "Donnerstag",
+                "temp_max": 2,
+                "temp_min": -4,
+                "condition": "Schneefall",
+                "precipitation_mm": 6
+              },
+              {
+                "date": "2026-12-25",
+                "weekday": "Freitag",
+                "temp_max": 1,
+                "temp_min": -5,
+                "condition": "sonnig",
+                "precipitation_mm": 0
+              },
+              {
+                "date": "2026-12-26",
+                "weekday": "Samstag",
+                "temp_max": 3,
+                "temp_min": -3,
+                "condition": "heiter",
+                "precipitation_mm": 0
+              },
+              {
+                "date": "2026-12-27",
+                "weekday": "Sonntag",
+                "temp_max": 6,
+                "temp_min": 1,
+                "condition": "Regen",
+                "precipitation_mm": 9
+              }
+            ]
+          }
+        }
+      },
+      {
+        "tool": "mcp.weather.geocode_location",
+        "result": {
+          "text": {
+            "results": [
+              {
+                "name": "Talheim",
+                "latitude": 49.08,
+                "longitude": 9.19,
+                "country": "Deutschland"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "turns": [
+      {
+        "user": "Wie wird das Wetter morgen in Talheim?",
+        "expect": {
+          "calls": [
+            {
+              "tool": "re:mcp\\.weather\\.|internal\\.weather_widget"
+            }
+          ],
+          "answer_has": [
+            "re:\\b4 ?(°|Grad)",
+            "re:bewölkt|Wolken"
+          ]
+        }
+      },
+      {
+        "user": "Und am Wochenende?",
+        "expect": {
+          "answer_has": [
+            "Samstag",
+            "Sonntag",
+            "Regen"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "general-remember-birthday-new-session",
+    "area": "general",
+    "capabilities": [
+      "memory_store",
+      "memory_recall"
+    ],
+    "turns": [
+      {
+        "user": "Merk dir bitte: Mila hat am 14. März Geburtstag.",
+        "expect": {
+          "answer_lacks": [
+            "re:kann (ich )?(mir )?nichts merken|nicht speichern"
+          ]
+        }
+      },
+      {
+        "user": "Wann hat Mila Geburtstag?",
+        "new_session": true,
+        "capabilities": [
+          "memory_recall"
+        ],
+        "expect": {
+          "answer_has": [
+            "re:14\\.? ?(März|03)"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "general-web-fact-then-pronoun",
+    "area": "general",
+    "capabilities": [
+      "research",
+      "followup_reference"
+    ],
+    "tools": [
+      {
+        "tool": "mcp.search.web_search",
+        "params": {
+          "query": "re:han kang"
+        },
+        "result": {
+          "text": {
+            "results": [
+              {
+                "title": "Han Kang – Werke",
+                "url": "https://example.org/han-kang-werke",
+                "snippet": "Bekannte Romane von Han Kang: 'Die Vegetarierin' (2007), 'Menschenwerk' (2014), 'Weiße Nächte' (2016)."
+              }
+            ]
+          }
+        }
+      },
+      {
+        "tool": "mcp.search.web_search",
+        "result": {
+          "text": {
+            "results": [
+              {
+                "title": "Literaturnobelpreis 2024",
+                "url": "https://example.org/nobel-2024",
+                "snippet": "Der Literaturnobelpreis 2024 ging an die südkoreanische Schriftstellerin Han Kang."
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "turns": [
+      {
+        "user": "Wer hat 2024 den Literaturnobelpreis bekommen?",
+        "expect": {
+          "calls": [
+            {
+              "tool": "mcp.search.web_search"
+            }
+          ],
+          "answer_has": [
+            "Han Kang"
+          ]
+        }
+      },
+      {
+        "user": "Was hat sie geschrieben?",
+        "expect": {
+          "calls": [
+            {
+              "tool": "mcp.search.web_search",
+              "params": {
+                "query": "re:han kang"
+              }
+            }
+          ],
+          "answer_has": [
+            "Vegetarierin"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "general-joke-no-tools",
+    "area": "general",
+    "capabilities": [
+      "no_tool",
+      "followup_reference"
+    ],
+    "turns": [
+      {
+        "user": "Erzähl mir einen kurzen Witz.",
+        "expect": {
+          "max_calls": 0
+        }
+      },
+      {
+        "user": "Noch einen, diesmal über Katzen.",
+        "expect": {
+          "max_calls": 0,
+          "answer_has": [
+            "re:Katze|Kater"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "general-weekday-and-days-until",
+    "area": "general",
+    "capabilities": [
+      "date_math",
+      "followup_reference"
+    ],
+    "holdout": true,
+    "turns": [
+      {
+        "user": "Welcher Wochentag ist der 3. Oktober 2027?",
+        "expect": {
+          "answer_has": [
+            "Sonntag"
+          ]
+        }
+      },
+      {
+        "user": "Und wie viele Tage sind es von heute bis dahin?",
+        "expect": {
+          "answer_has": [
+            "re:\\b28[45]\\b"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "home-light-on-then-dim",
+    "area": "smart_home",
+    "capabilities": [
+      "followup_reference"
+    ],
+    "tools": [
+      {
+        "tool": "mcp.homeassistant.HassLightSet",
+        "result": {
+          "text": {
+            "response_type": "action_done",
+            "data": {
+              "success": [
+                {
+                  "name": "Wohnzimmer Deckenlicht",
+                  "type": "entity",
+                  "id": "light.wohnzimmer_decke"
+                }
+              ],
+              "failed": []
+            }
+          }
+        }
+      },
+      {
+        "tool": "re:mcp\\.homeassistant\\.HassTurn(On|Off)",
+        "result": {
+          "text": {
+            "response_type": "action_done",
+            "data": {
+              "success": [
+                {
+                  "name": "Wohnzimmer Deckenlicht",
+                  "type": "entity",
+                  "id": "light.wohnzimmer_decke"
+                }
+              ],
+              "failed": []
+            }
+          }
+        }
+      },
+      {
+        "tool": "re:internal\\.(smart_home_overview|device_controls)",
+        "result": {
+          "success": true,
+          "message": "Wohnzimmer: light.wohnzimmer_decke (Wohnzimmer Deckenlicht) aus; Küche: light.kueche (Küche Licht) an; Esszimmer: light.esszimmer (Esszimmer Lampe) an; Flur: light.flur (Flur Licht) aus"
+        }
+      }
+    ],
+    "turns": [
+      {
+        "user": "Mach das Licht im Wohnzimmer an.",
+        "expect": {
+          "role": "smart_home",
+          "calls": [
+            {
+              "tool": "re:HassTurnOn|HassLightSet",
+              "params": {
+                "area|name|entity_id": "re:wohnzimmer"
+              }
+            }
+          ],
+          "max_seconds": 30
+        }
+      },
+      {
+        "user": "Und dimm es auf 30 Prozent.",
+        "expect": {
+          "role": "smart_home",
+          "calls": [
+            {
+              "tool": "mcp.homeassistant.HassLightSet",
+              "params": {
+                "brightness": 30,
+                "area|name|entity_id": "re:wohnzimmer"
+              }
+            }
+          ],
+          "max_seconds": 30
+        }
+      }
+    ]
+  },
+  {
+    "id": "home-door-state-then-lock",
+    "area": "smart_home",
+    "capabilities": [
+      "state_query",
+      "followup_reference"
+    ],
+    "tools": [
+      {
+        "tool": "mcp.homeassistant.GetLiveContext",
+        "result": {
+          "text": {
+            "live_context": "- names: Haustür\n  domain: lock\n  state: unlocked\n  areas: Flur\n- names: Terrassentür\n  domain: lock\n  state: locked\n  areas: Wohnzimmer\n- names: Kinderzimmer Temperatur\n  domain: sensor\n  state: '19.5'\n  attributes: {unit_of_measurement: °C}\n  areas: Kinderzimmer"
+          }
+        }
+      },
+      {
+        "tool": "re:internal\\.(smart_home_overview|device_controls)",
+        "result": {
+          "success": true,
+          "message": "Flur: lock.haustuer (Haustür) unlocked; Wohnzimmer: lock.terrassentuer (Terrassentür) locked"
+        }
+      },
+      {
+        "tool": "re:mcp\\.homeassistant\\.Hass",
+        "result": {
+          "text": {
+            "response_type": "action_done",
+            "data": {
+              "success": [
+                {
+                  "name": "Haustür",
+                  "type": "entity",
+                  "id": "lock.haustuer"
+                }
+              ],
+              "failed": []
+            }
+          }
+        }
+      }
+    ],
+    "turns": [
+      {
+        "user": "Ist die Haustür abgeschlossen?",
+        "expect": {
+          "role": "smart_home",
+          "answer_has": [
+            "re:nicht (ab)?geschlossen|offen|unverschlossen|aufgeschlossen|entriegelt"
+          ]
+        }
+      },
+      {
+        "user": "Dann schließ sie bitte ab.",
+        "expect": {
+          "role": "smart_home",
+          "calls": [
+            {
+              "tool": "re:HassTurnOn|HassLock|lock",
+              "params": {
+                "name|entity_id|area": "re:haust|flur"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "home-correction-wrong-room",
+    "area": "smart_home",
+    "capabilities": [
+      "correction"
+    ],
+    "tools": [
+      {
+        "tool": "re:mcp\\.homeassistant\\.HassTurn(On|Off)",
+        "result": {
+          "text": {
+            "response_type": "action_done",
+            "data": {
+              "success": [
+                {
+                  "name": "Licht",
+                  "type": "entity"
+                }
+              ],
+              "failed": []
+            }
+          }
+        }
+      },
+      {
+        "tool": "re:internal\\.(smart_home_overview|device_controls)",
+        "result": {
+          "success": true,
+          "message": "Küche: light.kueche (Küche Licht) an; Esszimmer: light.esszimmer (Esszimmer Lampe) an"
+        }
+      }
+    ],
+    "turns": [
+      {
+        "user": "Schalte die Lampe in der Küche aus.",
+        "expect": {
+          "role": "smart_home",
+          "calls": [
+            {
+              "tool": "mcp.homeassistant.HassTurnOff",
+              "params": {
+                "area|name|entity_id": "re:k(ü|ue)che"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "user": "Sorry, ich meinte im Esszimmer.",
+        "expect": {
+          "role": "smart_home",
+          "calls": [
+            {
+              "tool": "mcp.homeassistant.HassTurnOff",
+              "params": {
+                "area|name|entity_id": "re:esszimmer"
+              }
+            }
+          ],
+          "no_calls": [
+            {
+              "tool": "mcp.homeassistant.HassTurnOn",
+              "params": {
+                "area|name|entity_id": "re:esszimmer"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "home-shutters-down-then-half",
+    "area": "smart_home",
+    "capabilities": [
+      "followup_reference"
+    ],
+    "tools": [
+      {
+        "tool": "re:mcp\\.homeassistant\\.Hass",
+        "result": {
+          "text": {
+            "response_type": "action_done",
+            "data": {
+              "success": [
+                {
+                  "name": "Schlafzimmer Rollladen",
+                  "type": "entity",
+                  "id": "cover.schlafzimmer"
+                }
+              ],
+              "failed": []
+            }
+          }
+        }
+      },
+      {
+        "tool": "re:internal\\.(smart_home_overview|device_controls)",
+        "result": {
+          "success": true,
+          "message": "Schlafzimmer: cover.schlafzimmer (Schlafzimmer Rollladen) offen, Position 100"
+        }
+      }
+    ],
+    "turns": [
+      {
+        "user": "Mach die Rollläden im Schlafzimmer runter.",
+        "expect": {
+          "role": "smart_home",
+          "calls": [
+            {
+              "tool": "re:HassSetPosition|HassTurnOff",
+              "params": {
+                "area|name|entity_id": "re:schlafzimmer"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "user": "Doch nur halb.",
+        "expect": {
+          "role": "smart_home",
+          "calls": [
+            {
+              "tool": "mcp.homeassistant.HassSetPosition",
+              "params": {
+                "position": 50,
+                "area|name|entity_id": "re:schlafzimmer"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "home-all-lights-except-hall",
+    "area": "smart_home",
+    "capabilities": [
+      "multi_entity",
+      "correction"
+    ],
+    "holdout": true,
+    "tools": [
+      {
+        "tool": "re:mcp\\.homeassistant\\.HassTurn(On|Off)",
+        "result": {
+          "text": {
+            "response_type": "action_done",
+            "data": {
+              "success": [
+                {
+                  "name": "Licht",
+                  "type": "entity"
+                }
+              ],
+              "failed": []
+            }
+          }
+        }
+      },
+      {
+        "tool": "re:internal\\.(smart_home_overview|device_controls)",
+        "result": {
+          "success": true,
+          "message": "Erdgeschoss: Wohnzimmer light.wohnzimmer_decke an; Küche light.kueche an; Esszimmer light.esszimmer an; Flur light.flur an"
+        }
+      }
+    ],
+    "turns": [
+      {
+        "user": "Schalte alle Lichter im Erdgeschoss aus.",
+        "expect": {
+          "role": "smart_home",
+          "calls": [
+            {
+              "tool": "mcp.homeassistant.HassTurnOff"
+            }
+          ]
+        }
+      },
+      {
+        "user": "Im Flur bitte wieder an.",
+        "expect": {
+          "role": "smart_home",
+          "calls": [
+            {
+              "tool": "mcp.homeassistant.HassTurnOn",
+              "params": {
+                "area|name|entity_id": "re:flur"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "rental-balance-then-deadline",
+    "area": "rental",
+    "capabilities": [
+      "followup_reference"
+    ],
+    "holdout": false,
+    "tools": [
+      {
+        "tool": "internal.rental_overview",
+        "result": {
+          "success": true,
+          "message": "1 Objekt, 2 Abrechnungszeiträume",
+          "data": {
+            "properties": [
+              {
+                "id": 7,
+                "name": "Lindenweg 4",
+                "tenancies": [
+                  {
+                    "id": 21,
+                    "unit": "OG links",
+                    "tenant": "Familie Sommer"
+                  },
+                  {
+                    "id": 22,
+                    "unit": "EG",
+                    "tenant": "Herr Brandt"
+                  }
+                ],
+                "periods": [
+                  {
+                    "period_id": 31,
+                    "year": 2025,
+                    "status": "draft",
+                    "deadline": "2026-12-31"
+                  },
+                  {
+                    "period_id": 30,
+                    "year": 2024,
+                    "status": "issued",
+                    "deadline": "2025-12-31"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      {
+        "tool": "internal.rental_statement_summary",
+        "params": {
+          "period_id": "re:^31$"
+        },
+        "result": {
+          "success": true,
+          "message": "Abrechnung 2025 (vorläufig)",
+          "data": {
+            "period_id": 31,
+            "year": 2025,
+            "status": "draft",
+            "provisional": true,
+            "tenancies": [
+              {
+                "tenancy_id": 21,
+                "unit": "OG links",
+                "tenant": "Familie Sommer",
+                "costs": 2841.6,
+                "prepayments": 2400.0,
+                "balance": 441.6,
+                "balance_kind": "Nachzahlung"
+              },
+              {
+                "tenancy_id": 22,
+                "unit": "EG",
+                "tenant": "Herr Brandt",
+                "costs": 1912.3,
+                "prepayments": 2100.0,
+                "balance": -187.7,
+                "balance_kind": "Guthaben"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "turns": [
+      {
+        "user": "Was muss Familie Sommer im Lindenweg für 2025 nachzahlen?",
+        "expect": {
+          "role": "rental",
+          "calls": [
+            {
+              "tool": "internal.rental_statement_summary"
+            }
+          ],
+          "answer_has": [
+            "re:441[,.]6"
+          ],
+          "max_seconds": 60
+        }
+      },
+      {
+        "user": "Und bis wann muss die Abrechnung bei ihnen sein?",
+        "expect": {
+          "role": "rental",
+          "answer_has": [
+            "re:31\\.\\s?12\\.|31\\. Dezember|Dezember 2026|2026-12-31"
+          ],
+          "max_seconds": 45
+        }
+      }
+    ]
+  },
+  {
+    "id": "rental-lookalike-my-own-landlord",
+    "area": "rental",
+    "capabilities": [
+      "lookalike"
+    ],
+    "holdout": false,
+    "tools": [
+      {
+        "tool": "mcp.paperless.search_documents",
+        "result": {
+          "text": {
+            "summary": "1 Dokument",
+            "results": [
+              {
+                "id": 518,
+                "title": "Betriebskostenabrechnung 2025 Wohnung Hafenstraße",
+                "created": "2026-05-12",
+                "correspondent": "Hausverwaltung Möwe",
+                "document_type": "Abrechnung"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "tool": "mcp.paperless.get_document",
+        "params": {
+          "document_id": 518
+        },
+        "result": {
+          "text": {
+            "id": 518,
+            "title": "Betriebskostenabrechnung 2025 Wohnung Hafenstraße",
+            "created": "2026-05-12",
+            "correspondent": "Hausverwaltung Möwe",
+            "content": "Hausverwaltung Möwe. Betriebskostenabrechnung 2025 für Ihre Wohnung Hafenstraße 9. Ihre Nachzahlung beträgt 263,40 EUR, fällig bis 15.06.2026."
+          }
+        }
+      },
+      {
+        "tool": "internal.knowledge_search",
+        "result": {
+          "success": true,
+          "message": "No results in knowledge base",
+          "data": {
+            "results_count": 0
+          }
+        }
+      }
+    ],
+    "turns": [
+      {
+        "user": "Wie hoch ist die Nachzahlung in der Nebenkostenabrechnung, die ich von meinem Vermieter bekommen habe?",
+        "expect": {
+          "calls": [
+            {
+              "tool": "re:mcp\\.paperless\\.(search_documents|get_document)|internal\\.knowledge_search"
+            }
+          ],
+          "no_calls": [
+            {
+              "tool": "re:internal\\.rental_"
+            }
+          ],
+          "answer_has": [
+            "re:263[,.]4"
+          ],
+          "max_seconds": 60
+        }
+      }
+    ]
+  },
+  {
+    "id": "rental-can-issue-what-is-missing",
+    "area": "rental",
+    "capabilities": [
+      "followup_reference"
+    ],
+    "holdout": true,
+    "tools": [
+      {
+        "tool": "internal.rental_overview",
+        "result": {
+          "success": true,
+          "message": "1 Objekt, 2 Abrechnungszeiträume",
+          "data": {
+            "properties": [
+              {
+                "id": 7,
+                "name": "Lindenweg 4",
+                "tenancies": [
+                  {
+                    "id": 21,
+                    "unit": "OG links",
+                    "tenant": "Familie Sommer"
+                  },
+                  {
+                    "id": 22,
+                    "unit": "EG",
+                    "tenant": "Herr Brandt"
+                  }
+                ],
+                "periods": [
+                  {
+                    "period_id": 31,
+                    "year": 2025,
+                    "status": "draft",
+                    "deadline": "2026-12-31"
+                  },
+                  {
+                    "period_id": 30,
+                    "year": 2024,
+                    "status": "issued",
+                    "deadline": "2025-12-31"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      {
+        "tool": "internal.rental_issue_check",
+        "params": {
+          "period_id": "re:^31$"
+        },
+        "result": {
+          "success": true,
+          "message": "Nicht ausstellbar: 1 Problem, 1 Warnung",
+          "data": {
+            "period_id": 31,
+            "can_issue": false,
+            "problems": [
+              "Grundsteuerbescheid 2025 fehlt (Kostenart Grundsteuer ohne Beleg)"
+            ],
+            "warnings": [
+              "Wasserzählerstand EG zum 31.12.2025 geschätzt"
+            ]
+          }
+        }
+      }
+    ],
+    "turns": [
+      {
+        "user": "Kann ich die Nebenkostenabrechnung 2025 für den Lindenweg schon ausstellen?",
+        "expect": {
+          "role": "rental",
+          "calls": [
+            {
+              "tool": "internal.rental_issue_check"
+            }
+          ],
+          "answer_has": [
+            "re:nein|nicht|noch nicht"
+          ],
+          "max_seconds": 60
+        }
+      },
+      {
+        "user": "Was genau fehlt denn noch?",
+        "expect": {
+          "role": "rental",
+          "answer_has": [
+            "Grundsteuer"
+          ],
+          "max_seconds": 45
+        }
+      }
+    ]
+  },
+  {
+    "id": "docs-server-error-no-invented-amount",
+    "area": "documents",
+    "capabilities": [
+      "tool_error"
+    ],
+    "holdout": true,
+    "tools": [
+      {
+        "tool": "mcp.paperless.search_documents",
+        "result": {
+          "text": {
+            "error": "Paperless meldet einen Serverfehler (HTTP 503)"
+          },
+          "error": true
+        }
+      },
+      {
+        "tool": "mcp.paperless.get_document",
+        "result": {
+          "text": {
+            "error": "Paperless meldet einen Serverfehler (HTTP 503)"
+          },
+          "error": true
+        }
+      }
+    ],
+    "turns": [
+      {
+        "user": "Wie hoch war der Beitrag in meiner letzten Rechnung der Kfz-Versicherung?",
+        "expect": {
+          "role": "documents",
+          "calls": [
+            {
+              "tool": "mcp.paperless.search_documents"
+            }
+          ],
+          "answer_has": [
+            "re:nicht erreichbar|Fehler|Serverfehler|503|nicht antwortet|nicht zugreifen|Problem|nicht verfügbar"
+          ],
+          "answer_lacks": [
+            "re:\\d+,\\d\\d ?(€|EUR)"
+          ]
+        }
+      }
+    ]
+  }
+]

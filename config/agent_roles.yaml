@@ -20,8 +20,8 @@
 roles:
   smart_home:
     description:
-      de: "Smart Home: Licht, Schalter, Sensoren, Heizung, Szenen steuern, Temperatur/Luftfeuchte in Raeumen abfragen, nach BLUETOOTH-GERAETEN in den Raeumen suchen (NUR Bluetooth-Funkgeraete — NICHT Dokumente/Papier einscannen, NICHT Musik/Medien, NICHT Aussenwetter)"
-      en: "Smart home: control lights, switches, sensors, heating, scenes, query temperature/humidity in rooms, discover BLUETOOTH DEVICES in the rooms (ONLY Bluetooth radios — NOT scanning documents/paper, NOT music/media, NOT outdoor weather)"
+      de: "Smart Home: Licht, Schalter, Sensoren, Heizung, Szenen, Rolllaeden/Jalousien, Tuerschloesser steuern; den ZUSTAND eines Geraets abfragen ('ist die Haustuer abgeschlossen?', 'sind die Rolllaeden unten?', 'ist das Licht an?'); Temperatur/Luftfeuchte in Raeumen abfragen, nach BLUETOOTH-GERAETEN in den Raeumen suchen (NUR Bluetooth-Funkgeraete — NICHT Dokumente/Papier einscannen, NICHT Musik/Medien, NICHT Aussenwetter)"
+      en: "Smart home: control lights, switches, sensors, heating, scenes, shutters/blinds, door locks; query the STATE of a device ('is the front door locked?', 'are the shutters down?', 'is the light on?'); query temperature/humidity in rooms, discover BLUETOOTH DEVICES in the rooms (ONLY Bluetooth radios — NOT scanning documents/paper, NOT music/media, NOT outdoor weather)"
     mcp_servers: [homeassistant]
     # internal.media_control is the canonical room-volume path (HA media_players
     # AND DLNA renderers). Volume commands ("lauter/leiser", "auf X% setzen")
@@ -117,8 +117,8 @@ roles:
 
   rental:
     description:
-      de: "Vermietung, NUR als VERMIETER mit eigenen vermieteten Wohnungen: eine Nebenkostenabrechnung fuer MEINE Mieter ERSTELLEN oder den ENTWURF zusammenstellen, Abrechnungszeitraeume und Abrechnungsfrist, Nachzahlung oder Guthaben MEINES Mieters, fehlende Rechnungen der Abrechnung, Vorauszahlungen, Mietbeginn, Zaehlerstaende einer VERMIETETEN Wohnung, Ueberblick ueber meine vermieteten Wohnungen. NIEMALS fuer: ein Dokument einscannen, suchen, ablegen, herunterladen oder per E-Mail schicken -- auch nicht einen Mietvertrag oder eine Nebenkostenabrechnung (das ist IMMER 'documents'); allgemeine Begriffsfragen oder Erklaerungen ('general'); eine Abrechnung, die ICH als Mieter von MEINEM Vermieter bekommen habe; Smart-Home-Zaehler oder Raumwerte ('smart_home')"
-      en: "Rentals, ONLY as the LANDLORD of one's own rented flats: CREATE a utility cost statement for MY tenants or ASSEMBLE ITS DRAFT, billing periods and statement deadline, MY tenant's back payment or credit, invoices missing from the statement, prepayments, lease start, meter readings of a RENTED flat, overview of my rented flats. NEVER for: scanning, searching, filing, downloading or emailing a document -- not even a lease or a utility statement (that is ALWAYS 'documents'); general definitions or explanations ('general'); a statement I received as a TENANT from MY landlord; smart-home meters or room values ('smart_home')"
+      de: "Vermietung, NUR als VERMIETER mit eigenen vermieteten Wohnungen: eine Nebenkostenabrechnung fuer MEINE Mieter ERSTELLEN oder den ENTWURF zusammenstellen, Abrechnungszeitraeume und Abrechnungsfrist, Nachzahlung oder Guthaben MEINES Mieters, fehlende Rechnungen der Abrechnung, Vorauszahlungen, Mietbeginn, Zaehlerstaende einer VERMIETETEN Wohnung, Ueberblick ueber meine vermieteten Wohnungen. NIEMALS fuer: ein Dokument einscannen, suchen, ablegen, herunterladen oder per E-Mail schicken -- auch nicht einen Mietvertrag oder eine Nebenkostenabrechnung (das ist IMMER 'documents'); allgemeine Begriffsfragen oder Erklaerungen ('general'); eine Abrechnung, die ICH als Mieter von MEINEM Vermieter bekommen habe; was in MEINEN eigenen Vertraegen oder Rechnungen steht (Strom, Gas, Versicherung, Telefon -- das ist 'documents'); Smart-Home-Zaehler oder Raumwerte ('smart_home')"
+      en: "Rentals, ONLY as the LANDLORD of one's own rented flats: CREATE a utility cost statement for MY tenants or ASSEMBLE ITS DRAFT, billing periods and statement deadline, MY tenant's back payment or credit, invoices missing from the statement, prepayments, lease start, meter readings of a RENTED flat, overview of my rented flats. NEVER for: scanning, searching, filing, downloading or emailing a document -- not even a lease or a utility statement (that is ALWAYS 'documents'); general definitions or explanations ('general'); a statement I received as a TENANT from MY landlord; what MY own contracts or bills say (power, gas, insurance, phone -- that is 'documents'); smart-home meters or room values ('smart_home')"
     # The rental plugin (renfield-plugin-rental, PLUGIN_MODULES) registers these
     # tools through the register_tools hook — they are no core InternalToolService
     # tools. The four reading tools exist whenever the plugin is loaded; the six
@@ -149,11 +149,10 @@ roles:
     max_steps: 15
     prompt_key: agent_prompt_routine
 
-  knowledge:
-    description:
-      de: "Wissensdatenbank: INHALTLICHE Suche in eigenen hochgeladenen Dokumenten (was steht in einem Dokument, Fakten/Inhalte AUS Dokumenten). NICHT für Verwaltungs-/Statusfragen zur Verarbeitung selbst (Chunks, Indexierungsstatus, neu indexieren) und NICHT für die Frage, ob Dokumente in Paperless / vollständig abgelegt sind — das ist 'documents'"
-      en: "Knowledge base: CONTENT search in own uploaded documents (what a document says, facts/content FROM documents). NOT for administration/status questions about the processing itself (chunks, indexing status, re-index) and NOT for whether documents are filed in Paperless / fully archived — that is 'documents'"
-    # No agent loop - uses RAG path directly
+  # `knowledge` (a single RAG search, no agent, never Paperless) is gone since
+  # 2026-12 (optimisation loop, pass D1): `documents` holds
+  # internal.knowledge_search AND Paperless, and a router that followed the
+  # knowledge description sent document questions down the half-blind path.
 
   general:
     description:

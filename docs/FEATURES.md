@@ -269,7 +269,7 @@ Jede Nachricht wird vom Router in genau eine Rolle klassifiziert:
 | `reminders` | *(nur `internal.*`)* | 4 | Erinnerungen, Timer, „ruf mich an" |
 | `rental` | *(nur `internal.*` des Vermietungs-Plugins)* | 20 | Nebenkostenabrechnung, Fristen, Nachzahlung/Guthaben; Entwurf der Abrechnung aus Dokumenten (Werkzeuge des Plugins `renfield-plugin-rental`, nur auf einer Instanz, die es lädt; die sechs Entwurfs-Werkzeuge nur mit dessen `RENTAL_AUTODRAFT_ENABLED` — fehlen sie, bietet der Router die Rolle gar nicht an (`requires_tools`); max. 20 Schritte ungemessen; sie merken nur vor — verbindlich wird erst die Sammelbestätigung des Eigentümers) |
 | `routine` | homeassistant, calendar, weather, jellyfin, dlna, radio, samsung | 15 | Gute-Nacht-/Guten-Morgen-Routinen |
-| `knowledge` | *(RAG-Pfad)* | — | Wissensbasis-Suche (kein Agent Loop) |
+| `knowledge` | *(RAG-Pfad)* | — | Wissensbasis-Suche ohne Agent und ohne Paperless — im Haushalt seit 2026-12 entfernt (Durchgang D1, `documents` deckt beides), auf xidra noch da |
 | `general` | alle Server | 12 | Komplexe domänenübergreifende Anfragen, Kalender, Listen/Tabellen |
 | `conversation` | *(kein Agent)* | — | Smalltalk, allgemeines Wissen, Texte verfassen |
 

@@ -22,6 +22,12 @@ de:
     "Good morning", "Ich bin wach", "Aufgestanden" → routine (mehrstufige Ablauefe).
     ACHTUNG: Ein beilaeufiges "Morgen!" oder "Moin!" ohne weiteren Kontext ist Smalltalk (conversation), NICHT routine.
 
+    FOLGEFRAGEN: Unter "Letzte Nachrichten" steht in eckigen Klammern, welche Kategorie den letzten Zug beantwortet
+    und welche Werkzeuge sie benutzt hat. Bezieht sich die Nachricht auf diesen Zug -- auf ein Ergebnis darin
+    (Ordnungszahl, Name, Pronomen), als Korrektur ("nein, ich meinte ...") oder als Ergaenzung zu derselben Aufgabe --,
+    dann gehoert sie in DIESELBE Kategorie wie der letzte Zug.
+    conversation ist NUR Smalltalk ohne Bezug auf Daten, Dokumente oder Geraete; conversation kann nichts nachschlagen und nichts schalten.
+
     Sub-Intents (mit > markiert) sind spezifische Aktionen. Nur angeben wenn eindeutig passend.
     Antworte NUR mit JSON: {{"role": "<kategorie>", "sub_intent": "<sub_intent oder null>", "reason": "..."}}
 
@@ -79,6 +85,11 @@ en:
     ROUTINES: "Gute Nacht", "Guten Morgen", "Ich gehe schlafen", "Schlaf gut", "Good night",
     "Good morning", "Ich bin wach", "Aufgestanden" → routine (multi-step sequences).
     NOTE: A casual "Morgen!" or "Moin!" without further context is smalltalk (conversation), NOT routine.
+
+    FOLLOW-UPS: Under "Recent messages", square brackets name the category that answered the last turn and the
+    tools it used. When the message refers to that turn -- to a result in it (ordinal, name, pronoun), as a
+    correction ("no, I meant ...") or as an addition to the same task --, it belongs to the SAME category as the last turn.
+    conversation is ONLY smalltalk without reference to data, documents or devices; conversation cannot look anything up or switch anything.
 
     Sub-intents (marked with >) are specific actions. Only include when clearly matching.
     Reply ONLY with JSON: {{"role": "<category>", "sub_intent": "<sub_intent or null>", "reason": "..."}}
