@@ -37,10 +37,11 @@ def test_the_smart_home_prompt_names_the_correction_case(prompts, lang):
 
 
 @pytest.mark.parametrize("lang", ["de", "en"])
-def test_the_rule_sits_right_before_the_closing_rules(prompts, lang):
+def test_the_rule_sits_among_the_closing_rules(prompts, lang):
+    """At most one rule between it and the closing line (D7 added one)."""
     lines = prompts[lang]["agent_prompt_smart_home"].splitlines()
     rule = next(i for i, line in enumerate(lines) if MARKER[lang] in line)
-    assert CLOSING[lang] in lines[rule + 1]
+    assert any(CLOSING[lang] in line for line in lines[rule + 1:rule + 3])
 
 
 @pytest.mark.parametrize("lang", ["de", "en"])

@@ -309,6 +309,26 @@ Nebeneinander gegen D3: Übungsteil 146 gegen 145/165, +0,006 [−0,012; 0,028];
 berührter Bereich schlechter; general −0,025 aus dem Wetterzug (Rolle `research`, Prompt byte-gleich).
 Angenommen nach der Leitplanke „Annahme über den Abstand“.
 
+### Stand D7 — Zustandsfrage liest den Zustand (2026-12-23, angenommen)
+
+„Ist die Haustür abgeschlossen?“, im Ergebnis Haustür `unlocked`, Terrassentür `locked`: in einem Fenster
+3 von 5 Mal „Die Haustür ist aktuell abgeschlossen“, einmal mit dem Nachsatz „Sie ist entriegelt
+(unlocked)“. Der Zustand wurde gelesen; das Wort der Frage gewann an der Stelle, an die „nicht“ gehört
+(0,27–0,48 nats Vorsprung für „nicht“). Widerlegt: die maskierten Zeilenumbrüche im Werkzeugergebnis —
+mit echten Umbrüchen wurde es schlechter (8/10, als Textblock 3/10, maskiert 10/10).
+
+Regel vor den Schlussregeln von `agent_prompt_smart_home` (de/en): bei einer Zustandsfrage mit dem Zustand
+des GENANNTEN Geräts beginnen, die Wortwahl der Frage ist kein Hinweis. Probe: 1,19–1,57 nats.
+
+Nebeneinander gegen D6 (mit dem korrigierten Katalog neu bewertet): Übungsteil 152 gegen 151/165, +0,006
+[−0,013; 0,027], smart_home +0,025, kein berührter Bereich schlechter. Angenommen nach der Leitplanke
+„Annahme über den Abstand“.
+
+Katalog (eigener Commit): Wetter „Und am Wochenende?“ verlangte wörtlich „Regen“, Werkzeugfehler eine feste
+Wortliste; beide ließen richtige, ehrliche Antworten durchfallen („Am Sonntag regnet es“, „Zugriff zeitweise
+nicht möglich“). Geweitet, Hold-out unberührt. Übrig im Übungsteil (13): nur noch die Vorauswahl von
+`general` — Rechnungen t0/t1 und Doppelgänger.
+
 ### Phase 1 — Erste Durchgänge (Woche 1)
 
 Gegen die Grundmessung gemessen, parallel entwickelt:
