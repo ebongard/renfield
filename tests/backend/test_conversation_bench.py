@@ -27,7 +27,9 @@ Environment:
   RENFIELD_CONV_BENCH_SPLIT    all | train | holdout (default all)
   RENFIELD_CONV_BENCH_MODE     socket (one connection per conversation,
                                default) | reconnect (a new connection per
-                               turn: history comes from the database)
+                               turn: history comes from the database) |
+                               satellite (the voice path of a satellite, only
+                               STT and TTS replaced; #1726 step 0)
   RENFIELD_CONV_BENCH_EXTRACT  wait (default: the next turn starts after the
                                memory extraction of the last one finished) |
                                nowait
@@ -37,9 +39,14 @@ Environment:
                                (default k8s/configmap.yaml)
   RENFIELD_CONV_BENCH_PROMPTS  1: keep every LLM prompt of a turn, not only
                                the last agent prompt
+  RENFIELD_CONV_BENCH_PLUGINS  `<dir>=<spec>;...` plugins to load like
+                               PLUGIN_MODULES (e.g. the rental plugin)
+  RENFIELD_CONV_BENCH_SET      `K=V;K=V` settings applied over the ConfigMap
+                               (an ablation: another router model, a cap)
 """
 from __future__ import annotations
 
+import asyncio
 import contextvars
 import json
 import os
@@ -61,6 +68,11 @@ pytestmark = [
 ]
 
 BENCH_USER_ID = 1
+BENCH_SPEAKER_ID = 9101
+BENCH_SPEAKER = "bench-voice"
+BENCH_DEVICE_ID = 9102
+BENCH_SATELLITE = "bench-sat"
+
 DEFAULT_NOW = "2026-12-22T10:00:00"
 # ConfigMap keys that describe the cluster, not the behaviour under test.
 _INFRA_SUFFIXES = ("_URI", "_HOST", "_PATH", "_DIR", "_FILE", "_PORT", "_SECRET", "_TOKEN")
@@ -118,6 +130,11 @@ def _apply_configmap(monkeypatch) -> dict:
             value = value.replace("http://ollama:11434", ollama.rstrip("/"))
         monkeypatch.setenv(key, value)
         applied[key] = value
+    # Overrides for an ablation run (`measure-conversation.py run --set K=V`).
+    for pair in filter(None, os.environ.get("RENFIELD_CONV_BENCH_SET", "").split(";")):
+        key, _, value = pair.partition("=")
+        monkeypatch.setenv(key.strip(), value)
+        applied[key.strip()] = value
     fresh = type(settings)()
     for key in applied:
         field = key.lower()
@@ -335,8 +352,18 @@ async def bench_user(db_session):
     from models.permissions import Permission
     from tests.backend.dbrows import ensure_user
 
-    await ensure_user(db_session, BENCH_USER_ID, username="bench",
-                      role_name="bench-admin", permissions=[p.value for p in Permission])
+    user = await ensure_user(db_session, BENCH_USER_ID, username="bench",
+                             role_name="bench-admin", permissions=[p.value for p in Permission])
+    if os.environ.get("RENFIELD_CONV_BENCH_MODE") == "satellite":
+        # The voice of the bench user is recognised; the room thread belongs to
+        # the device account of the ConfigMap, as in production.
+        from tests.backend.dbrows import ensure_speaker
+        from utils.config import settings
+
+        user.speaker_id = (await ensure_speaker(db_session, BENCH_SPEAKER_ID, BENCH_SPEAKER)).id
+        device = await ensure_user(db_session, BENCH_DEVICE_ID,
+                                   username=settings.satellite_device_account or "bench-device")
+        device.is_device_account = True
     await db_session.commit()
 
 
@@ -379,6 +406,21 @@ def bench(monkeypatch, bench_user, own_session_to_test_db):
 
     ha_glue_register()
 
+    # Plugins the instance loads in production (`PLUGIN_MODULES`), so the
+    # router offers the same roles and the agent the same tools. Each entry is
+    # `<source dir>=<spec>`; the dir goes on sys.path. Their tools are answered
+    # by the case scripts like any other; an unscripted one hits the empty test
+    # schema, which has no plugin tables.
+    from utils import plugin_registry
+
+    plugin_entries = [e for e in os.environ.get("RENFIELD_CONV_BENCH_PLUGINS", "").split(";") if e]
+    for entry in plugin_entries:
+        source, _, spec = entry.partition("=")
+        if source not in sys.path:
+            monkeypatch.syspath_prepend(source)
+        asyncio.run(plugin_registry.load_plugin_spec(spec))
+        applied[f"plugin:{spec}"] = source
+
     manager = standin_manager()
 
     @asynccontextmanager
@@ -389,22 +431,121 @@ def bench(monkeypatch, bench_user, own_session_to_test_db):
         app.state.ollama = OllamaService()
         app.state.mcp_manager = manager
         await _init_agent_router(app)
+        # As production after its plugins load: a role whose `requires_tools`
+        # are not registered is not offered (without this the bench offered
+        # `rental` with none of its tools).
+        from api.lifecycle import _restrict_roles_to_registered_tools
+
+        await _restrict_roles_to_registered_tools(app)
         yield
 
     app = FastAPI(lifespan=lifespan)
     app.include_router(ch.router)
+    satellite = None
+    if os.environ.get("RENFIELD_CONV_BENCH_MODE") == "satellite":
+        satellite = _satellite_edges(monkeypatch, rec)
+        app.add_api_websocket_route("/ws/satellite", satellite["handler"].satellite_websocket)
     try:
         with TestClient(app) as client:
             router = app.state.agent_router
             semantic = getattr(router, "_semantic_router", None)
             roles = {"offered": sorted(getattr(router, "roles", {}) or {}),
                      "semantic_roles_embedded": len(getattr(semantic, "_role_embeddings", {}) or {})}
-            yield {"client": client, "rec": rec, "now": now, "config": applied, "roles": roles}
+            yield {"client": client, "rec": rec, "now": now, "config": applied, "roles": roles,
+                   "satellite": satellite}
     finally:
         logger.remove(rec.sink_id)
         hooks._hooks.clear()
         hooks._hooks.update(saved_hooks)
+        if plugin_entries:
+            plugin_registry.clear_registry()
         llm_client.clear_client_cache()
+
+
+# --------------------------------------------------------------------------
+# The satellite transport (`--mode satellite`, #1726 step 0)
+# --------------------------------------------------------------------------
+
+def _satellite_edges(monkeypatch, rec) -> dict:
+    """The real `satellite_websocket` with only its edges replaced: the
+    transcript is the turn's text spoken by the bench user's recognised voice,
+    TTS records the answer text instead of synthesising it. Everything between
+    -- intent ranking, execution, answer wording, room history, identity --
+    runs as on a real satellite. Background memory extraction is off: it does
+    not shape the turn and would compete for model slots."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from ha_glue.api.websocket import satellite_handler as handler
+    from ha_glue.services import satellite_manager as manager_mod
+    from ha_glue.utils.config import ha_glue_settings
+    from utils.config import settings
+
+    monkeypatch.setattr(settings, "satellite_enrollment_enabled", False)
+    monkeypatch.setattr(ha_glue_settings, "rooms_auto_create_from_satellite", False)
+    mgr = manager_mod.SatelliteManager()
+    monkeypatch.setattr(manager_mod, "get_satellite_manager", lambda: mgr)
+    allow = MagicMock()
+    allow.can_connect.return_value = (True, "")
+    allow.check.return_value = (True, "")
+    monkeypatch.setattr(handler, "get_connection_limiter", lambda: allow)
+    monkeypatch.setattr(handler, "get_rate_limiter", lambda: allow)
+    monkeypatch.setattr(handler, "authenticate_websocket", AsyncMock(return_value={"sub": "bench"}))
+    wakeword = MagicMock()
+    wakeword.get_config = AsyncMock(return_value=MagicMock(to_satellite_config=lambda: {}))
+    monkeypatch.setattr(handler, "get_wakeword_config_manager", lambda: wakeword)
+    monkeypatch.setattr(handler, "_spawn_satellite_extraction", lambda **_kw: None)
+    builder = MagicMock()
+    builder.build = AsyncMock(return_value="")
+    monkeypatch.setattr("services.whisper_prompt_builder.get_whisper_prompt_builder", lambda: builder)
+    monkeypatch.setattr("services.whisper_prompt_builder.resolve_first_speaker_from_room",
+                        AsyncMock(return_value=None))
+
+    spoken: dict = {"text": None, "answers": []}
+
+    async def _transcribe(*_a, **_kw):
+        return {"text": spoken["text"], "speaker_name": BENCH_SPEAKER,
+                "speaker_alias": None, "speaker_confidence": 0.9}
+
+    whisper = MagicMock()
+    whisper.load_model = lambda: None
+    whisper.transcribe_bytes_with_speaker = AsyncMock(side_effect=_transcribe)
+    monkeypatch.setattr(handler, "get_whisper_service", lambda: whisper)
+
+    async def _synthesize(text, **_kw):
+        spoken["answers"].append(text)
+        return b""
+
+    piper = MagicMock()
+    piper.synthesize_to_bytes = AsyncMock(side_effect=_synthesize)
+    monkeypatch.setattr("services.piper_service.get_piper_service", lambda: piper)
+    return {"handler": handler, "spoken": spoken}
+
+
+def _run_satellite_turn(ws, text: str, n: int, spoken: dict) -> dict:
+    """One spoken turn: wake word, a second of audio, end of speech; the turn
+    is over when the satellite is sent back to idle after processing."""
+    import base64
+
+    spoken["text"], spoken["answers"] = text, []
+    sid = f"bench-turn-{n}"
+    pcm = base64.b64encode(b"\0" * 32000).decode("ascii")
+    ws.send_json({"type": "wakeword_detected", "keyword": "hey_renfield", "confidence": 0.9,
+                  "session_id": sid})
+    ws.send_json({"type": "audio", "session_id": sid, "chunk": pcm, "sequence": 1})
+    ws.send_json({"type": "audio_end", "session_id": sid, "reason": "silence"})
+    frames: list[str] = []
+    processing = False
+    while True:
+        frame = ws.receive_json()
+        kind = frame.get("type")
+        frames.append(f"{kind}:{frame.get('state')}" if kind == "state" else kind)
+        if kind == "state" and frame.get("state") == "processing":
+            processing = True
+        elif kind == "state" and frame.get("state") == "idle" and processing:
+            break
+    answer = " ".join(a for a in spoken["answers"] if a)
+    return {"answer": answer, "error": None if answer else "no spoken answer",
+            "frames": frames, "sources": 0}
 
 
 # --------------------------------------------------------------------------
@@ -456,8 +597,17 @@ def test_conversation(bench, conversation, rep):
     out = os.environ.get("RENFIELD_CONV_BENCH_OUT")
     session_id = f"bench-{conversation['id']}-{rep}"
 
-    ws_cm = client.websocket_connect("/ws") if mode == "socket" else None
-    ws = ws_cm.__enter__() if ws_cm else None
+    satellite = bench.get("satellite")
+    if mode == "satellite":
+        # One satellite connection per conversation: the room thread lives in
+        # it, like a real device between two wake words.
+        ws_cm = client.websocket_connect("/ws/satellite")
+        ws = ws_cm.__enter__()
+        ws.send_json({"type": "register", "satellite_id": f"{BENCH_SATELLITE}-{conversation['id']}-{rep}",
+                      "room": "Wohnzimmer", "capabilities": {}})
+    else:
+        ws_cm = client.websocket_connect("/ws") if mode == "socket" else None
+        ws = ws_cm.__enter__() if ws_cm else None
     lines = []
     try:
         session_no = 0
@@ -466,14 +616,23 @@ def test_conversation(bench, conversation, rep):
                 # A new conversation of the same user: only memory carries over.
                 session_no += 1
                 session_id = f"bench-{conversation['id']}-{rep}-s{session_no}"
-                if ws_cm:
+                if ws_cm and mode == "satellite":
+                    ws_cm.__exit__(None, None, None)
+                    ws_cm = client.websocket_connect("/ws/satellite")
+                    ws = ws_cm.__enter__()
+                    ws.send_json({"type": "register",
+                                  "satellite_id": f"{BENCH_SATELLITE}-{conversation['id']}-{rep}-s{session_no}",
+                                  "room": "Wohnzimmer", "capabilities": {}})
+                elif ws_cm:
                     ws_cm.__exit__(None, None, None)
                     ws_cm = client.websocket_connect("/ws")
                     ws = ws_cm.__enter__()
             rec.reset()
             rec.scripts = list(turn.get("tools", [])) + list(conversation.get("tools", []))
             started = time.monotonic()
-            if mode == "reconnect":
+            if mode == "satellite":
+                result = _run_satellite_turn(ws, turn["user"], index, satellite["spoken"])
+            elif mode == "reconnect":
                 with client.websocket_connect("/ws") as fresh:
                     result = _run_turn(fresh, turn["user"], session_id)
             else:

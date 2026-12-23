@@ -22,6 +22,7 @@ from loguru import logger
 
 from services.agent_prompt_dump import maybe_dump as _maybe_dump_prompt
 from services.agent_tools import AgentToolRegistry, unsanitize_tool_name
+from services.conversation_thread import with_tool_data
 from services.prompt_manager import prompt_manager
 from services.scanner_jobs import SCAN_START_TOOL
 from utils.circuit_breaker import agent_circuit_breaker
@@ -2120,7 +2121,7 @@ class AgentService:
                 # (the exact structural-breakout the fix targets) and re-enters
                 # the prompt here via the multi-turn history — neutralize it.
                 content = neutralize_delimiters(
-                    _compress_history_message(msg.get("content", ""))
+                    _compress_history_message(with_tool_data(msg))
                 )
                 # Mark assistant turns where the tool action failed. Without
                 # this marker the LLM has no way to tell a transient past
@@ -2707,10 +2708,19 @@ class AgentService:
                     parsed = None
                     response_text = ""
 
-            # Retry once on empty response with a nudge prompt
-            if not parsed and not response_text.strip():
-                logger.info(f"🔄 Agent step {step_num}: Empty LLM response, retrying with nudge...")
-                retry_nudge = prompt_manager.get("agent", "retry_nudge", lang=lang)
+            # Retry once, with a nudge, on an empty response AND on one that
+            # does not parse: without the second case a single missing brace
+            # on step 1 ended the turn in "konnte die Anfrage nicht vollständig
+            # bearbeiten" without a tool call (conversation bench, 2026-12-22,
+            # 5 of 5 repetitions). The nudge says which of the two happened.
+            if not parsed:
+                unparsable = bool(response_text.strip())
+                logger.info(
+                    f"🔄 Agent step {step_num}: "
+                    f"{'Unparsable' if unparsable else 'Empty'} LLM response, retrying with nudge..."
+                )
+                retry_nudge = prompt_manager.get(
+                    "agent", "retry_nudge_invalid_json" if unparsable else "retry_nudge", lang=lang)
                 nudge = prompt + retry_nudge
                 try:
                     retry_kwargs: dict = dict(classification_kwargs)
@@ -3376,6 +3386,26 @@ class AgentService:
                 collected.append(step.content)
 
         if not collected:
+            # Every call failed: the user hears WHICH source failed and why
+            # (the tool's own error message), not a bare apology that reads
+            # like the assistant gave up. Still incomplete -- no content came
+            # back, and the orchestrator must keep treating the domain as failed.
+            failures = list(dict.fromkeys(
+                step.content for step in context.steps
+                if step.step_type == "tool_result" and not step.success and step.content
+            ))
+            if failures:
+                honest = await self._summarize_results(
+                    failures, context, original_message, ollama, agent_model, lang,
+                    agent_client, step_num=step_num, prompt_key="summary_prompt_failed")
+                if honest:
+                    return AgentStep(
+                        step_number=step_num,
+                        step_type="final_answer",
+                        content=honest,
+                        reason="Tool errors reported" if lang == "en" else "Werkzeugfehler gemeldet",
+                        data={"incomplete": True},
+                    )
             reason_text = "No results collected" if lang == "en" else "Keine Ergebnisse gesammelt"
             # Structural incomplete marker: the agent was force-summarized (max_steps
             # / loop abort) with NO usable tool results, so this "answer" is the
@@ -3422,13 +3452,15 @@ class AgentService:
         agent_client=None,
         *,
         step_num: int = 0,
+        prompt_key: str = "summary_prompt",
     ) -> str | None:
         """One LLM call that words ``results`` as an answer to the user's
         message. None when the call fails or returns nothing -- what stands
         in for it is the caller's decision. ``step_num`` names the step in
-        the payload dump's file name only (#1793)."""
+        the payload dump's file name only (#1793). ``prompt_key`` picks the
+        instruction: ``summary_prompt_failed`` words tool ERRORS honestly."""
         summary_prompt_text = prompt_manager.get(
-            "agent", "summary_prompt", lang=lang,
+            "agent", prompt_key, lang=lang,
             message=original_message,
             results="\n".join(f"- {r}" for r in results),
         )

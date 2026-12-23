@@ -10,7 +10,7 @@ nichts schaltet von selbst. Host D wird regelmäßig ausgeschaltet; umgeschaltet
 | Teil | Ausfall von | Schlüssel in `renfield-env` | Ziel auf Host D (`gpu-ct`, 192.0.2.137) |
 |---|---|---|---|
 | `llm` | 5090 (`gpu-server.local:8081`): Chat, Agent, Gedächtnis, Vision | `LLM_OPENAI_BASE_URL`, `OLLAMA_VISION_URL` | `llama-server` auf der V100, `:8081/v1` |
-| `ollama` | 5070 Ti (Cluster-Ollama): Intent, Router, Embeddings, Chat-Fallback | `OLLAMA_URL`, `OLLAMA_EMBED_URL`, `AGENT_ROUTER_URL`, `LLM_OPENAI_EMBED_BASE_URL` | Ollama 0.30.8 auf der 4060 Ti, `:11434` |
+| `ollama` | 5070 Ti (Cluster-Ollama): Intent, Embeddings, Chat-Fallback (der Router seit 2026-12 auf dem Hauptserver, `AGENT_ROUTER_URL`) | `OLLAMA_URL`, `OLLAMA_EMBED_URL`, `LLM_OPENAI_EMBED_BASE_URL` | Ollama 0.30.8 auf der 4060 Ti, `:11434` |
 | `voice` | 5060 Ti (voice-server): STT, TTS, Sprecher, Meetings | `VOICE_SERVER_URL` | voice-server auf der 4060 Ti, `:8091` (anonym) — **nur Haushalt** |
 
 Nur diese Schlüssel ändert das Skript, sonst nichts. Ein Schlüssel, der in git leer ist, bleibt

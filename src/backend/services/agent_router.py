@@ -28,6 +28,7 @@ from loguru import logger
 # list of strings and an intent is `mcp.peer_<id>.<tool>`. So match on the
 # prefix -- but on the ONE definition `peer_mcp_registry` keeps for it, never
 # on a literal.
+from services.conversation_thread import answer_of, turn_header
 from services.peer_mcp_registry import FEDERATION_SERVER_PREFIX, paired_instance_prompt_names
 
 # Anti-dashboard guard: ``my_dashboard`` is the personal-overview
@@ -750,7 +751,12 @@ class AgentRouter:
             history_lines = []
             for msg in recent:
                 role_label = "User" if msg.get("role") == "user" else "Assistant"
-                content = msg.get("content", "")[:200]
+                # The answer the user read, not the tool data in front of it,
+                # and which role/tools handled the turn (conversation_thread).
+                header = turn_header(msg)
+                if header:
+                    role_label = f"{role_label} [{header}]"
+                content = answer_of(msg)[:200]
                 history_lines.append(f"  {role_label}: {content}")
             history_context = prompt_manager.get(
                 "router", "history_context_template", lang=lang,

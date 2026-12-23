@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.database import Conversation, Message
 from services.conversation_service import ConversationService
+from services.conversation_thread import with_tool_data
 from tests.backend.dbrows import ensure_role, ensure_speaker, ensure_user
 from utils.config import settings
 
@@ -97,9 +98,11 @@ async def _prompt(db, session_id: str, caller: int | None, *, enforce=True) -> s
         session_id, user_id=caller, enforce_ownership=enforce and settings.auth_enabled,
     )
     for m in ctx:
-        assert "action_summary" not in (m.get("metadata") or {}) or PREFIX in m["content"], (
-            "a refused summary must not ride along in the metadata")
-    return "\n".join(m["content"] for m in ctx)
+        # The data lives in the metadata only; what the agent prompt shows is
+        # rendered from it (conversation_thread.with_tool_data). A refused
+        # summary is therefore gone from both.
+        assert PREFIX not in m["content"], "tool data must not ride in the history content"
+    return "\n".join(with_tool_data(m) for m in ctx)
 
 
 async def _vars(db, session_id: str, caller: int | None) -> dict:

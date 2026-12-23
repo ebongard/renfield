@@ -57,6 +57,10 @@ def cmd_run(args) -> int:
         env["RENFIELD_CONV_BENCH_CONFIGMAP"] = str(Path(args.configmap).resolve())
     if args.prompts:
         env["RENFIELD_CONV_BENCH_PROMPTS"] = "1"
+    if args.set:
+        env["RENFIELD_CONV_BENCH_SET"] = ";".join(args.set)
+    if args.plugin:
+        env["RENFIELD_CONV_BENCH_PLUGINS"] = ";".join(args.plugin)
     if args.workers > 1:
         env["RENFIELD_TEST_WORKERS"] = str(args.workers)
     env["RENFIELD_TEST_DB_SUFFIX"] = args.db_suffix
@@ -116,11 +120,16 @@ def main() -> int:
     run.add_argument("--reps", type=int, default=1)
     run.add_argument("--only")
     run.add_argument("--split", choices=("all", "train", "holdout"), default="all")
-    run.add_argument("--mode", choices=("socket", "reconnect"), default="socket")
+    run.add_argument("--mode", choices=("socket", "reconnect", "satellite"), default="socket")
     run.add_argument("--extract", choices=("wait", "nowait"), default="wait")
     run.add_argument("--ollama", help="stands in for http://ollama:11434 (router, embeddings)")
     run.add_argument("--configmap", help="default: k8s/configmap.yaml")
     run.add_argument("--prompts", action="store_true", help="keep every LLM prompt")
+    run.add_argument("--set", action="append", metavar="KEY=VALUE",
+                     help="setting over the ConfigMap, repeatable (ablation)")
+    run.add_argument("--plugin", action="append", metavar="DIR=SPEC",
+                     help="load a plugin like PLUGIN_MODULES, repeatable "
+                          "(e.g. /plugins/rental=renfield_rental.plugin:register)")
     run.add_argument("--workers", type=int, default=1,
                      help="pytest-xdist workers; each one occupies a model slot")
     run.add_argument("--db-suffix", default="convbench")

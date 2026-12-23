@@ -150,6 +150,50 @@ dabei 36 min, weil er auf die Extraktion des Vorzugs wartete (Kandidat für B10)
   ohne Aufruf).
 - **Semantic Router:** in Produktion leer (`0 roles, 0 utterances`). Jede Rollenwahl trifft `qwen3:8b`.
 
+### Prüfstand näher an Produktion (2026-12-22, mit D1)
+
+Drei Abweichungen vom Betrieb, beim Schließen der Katalog-Lücken gefunden:
+- **Plugins.** Der Prüfstand lud keine. `--plugin DIR=SPEC` lädt sie wie `PLUGIN_MODULES`; im Haushalt
+  das Vermietungs-Plugin mit `--set RENTAL_AUTODRAFT_ENABLED=true` (live `true`, als einzelner Wert gelesen).
+- **Rollenfilter.** Produktion bietet eine Rolle mit `requires_tools` nur an, wenn deren Werkzeuge
+  registriert sind (`_restrict_roles_to_registered_tools`). Der Prüfstand ließ den Schritt aus und bot
+  `rental` ohne ein einziges seiner Werkzeuge an — der Router konnte dorthin greifen, ohne dass ein
+  Werkzeug folgte. Die erste Grundmessung und D1 vor diesem Fix sind darum mit einer Rollenliste
+  gemessen, die es in Produktion nicht gibt; verglichen wird ab hier nur gegen die neue Grundmessung.
+- **Sprachweg.** `--mode satellite` fährt dieselben Gespräche über `satellite_websocket`, nur STT und TTS
+  ersetzt (Schritt 0 aus #1726). Die Hintergrund-Extraktion ist dort aus.
+
+Katalog: 21 Gespräche, 41 Züge; neu drei Gespräche `rental` (eines davon Hold-out), darunter der
+Doppelgänger „Abrechnung von MEINEM Vermieter“, der zu `documents` gehört.
+
+### Stand D1 — Gesprächsfaden (2026-12-22, angenommen)
+
+Gemessen gegen die neue Grundmessung (Plugin + Rollenfilter), Chat, je 5 Wiederholungen, 1 Arbeiter.
+
+| | Grundmessung | D1 | Delta (95 %) |
+|---|---|---|---|
+| Übungsteil gesamt | 89/165 | 138/165 | +0,30 [0,14; 0,47] |
+| documents | | | +0,46 [0,20; 0,69] |
+| general | | | +0,10 [0,00; 0,23] |
+| rental | | | +0,27 [0,00; 0,80] |
+| smart_home | | | +0,23 [−0,05; 0,68] |
+| Hold-out gesamt | | | 0,00 [−0,06; 0,09] |
+
+- Kein Zug des Übungsteils schlechter außer einer Wiederholung mit 30 s Stillstand (Lauf 54 statt 13 min,
+  Modellserver belegt); Median aller Züge 3,4 s statt 5,8 s (Router auf qwen3.6).
+- Bestandteile: Werkzeugdaten aus dem Verlaufstext in die Metadaten; Router sieht `[Rolle; Werkzeuge]` und die
+  Regel FOLGEFRAGEN; Router auf qwen3.6 am Hauptserver; Rolle `knowledge` im Haushalt entfernt; `smart_home`
+  und `rental` geschärft; zweiter Versuch bei unlesbarem JSON (Stück aus D6).
+- **Hold-out verbraucht und ersetzt.** Die erste D1-Messung senkte documents im Hold-out um 0,33: Der Router
+  wählte bei einem Werkzeugfehler jetzt richtig `documents`, der Agent brach nach drei gleichen Aufrufen ab
+  und antwortete mit der nackten Entschuldigung. Korrektur (Klasse, nicht Fall): Ein Abbruch, bei dem alle
+  Aufrufe scheiterten, formuliert die Antwort aus den Fehlermeldungen (`summary_prompt_failed`). Der
+  gesehene Fall ging in den Übungsteil, ein neuer Hold-out-Fall (Serverfehler, kein erfundener Betrag) kam
+  dazu. Katalog jetzt 22 Gespräche, 42 Züge.
+- **Sprachweg:** 36 bzw. 34 von 160 — unverändert, weil der Satellit den Agenten nicht nutzt, sondern die
+  gestufte Absichtserkennung (`extract_ranked_intents`, qwen3:14b). Eigener Durchgang vorgeschlagen:
+  ein gemeinsamer Ablauf Router + Agent für Chat und Sprache.
+
 ### Phase 1 — Erste Durchgänge (Woche 1)
 
 Gegen die Grundmessung gemessen, parallel entwickelt:
@@ -232,6 +276,30 @@ Ein Modellwechsel erst nach der Architektur. Der Katalog macht ihn dann billig z
 - Nach dem Ausrollen auf beiden Instanzen: Browser-Abnahme (`smoke-tester`) und 5 Katalog-Gespräche, die der
   Eigentümer live nachspielt.
 - Der nächtliche Volllauf kommt erst, wenn der Katalog stabil misst.
+
+## Offene Issues in der Schleife (Stand 2026-12-22)
+
+Geplante, noch nicht umgesetzte Arbeiten aus dem Tracker. Keine davon wird außerhalb der Schleife
+ausgerollt: jede ist ein Kandidat, der gepaart gemessen wird.
+
+| Wann | Issue | Rolle in der Schleife |
+|---|---|---|
+| jetzt, neben D1 | #1777 gemeldete statt geschätzter Prompt-Tokens | Messgröße für K; seit D1 auch für den Router am Hauptserver (OpenAI-`usage`, nicht nur Ollama) |
+| jetzt, neben D1 | #1771 Schritt 0: jede Kürzung sagt, was fehlt | B1/K; Grenzen im Issue (8000) gegen Produktion (32000) prüfen, Stand nach D1 |
+| D2 / K | #1771 Schritt 1: den Rest nachlesen | Kandidat im Lauf über die Grenzen |
+| nach D1, vor D3 | #1776 Replay aus Rohausgaben | deterministisches Netz für B7/D6; erst NACH D1 aufzeichnen, Router ergänzen |
+| nach D1, vor D3 | #1781 eingespielte Erinnerungen (Ids), #1774 Bewertung je Antwort | Quelle für Richterurteile und Fehldialoge; Ids neben `tools_used` in die Metadaten; Fälle nur über den Eigentümer |
+| D3 | #1819 Erinnerungen verblassen nicht, `user_stated` | Fehlerbehebung vor D3 |
+| D3 | #1815 Regeln aus Korrekturen | nur als gemessene Variante; ersetzt `retrieve_essential`, läuft nicht daneben |
+| D4 | #1769 Bestätigung vor Nebenwirkung, serverseitig | strukturelle Lösung für B11 |
+| D7 | #1770 Frist je `internal.*`-Aufruf; #1821 Durchgang über mehrere Züge | Latenz/B10; #1821 ist zusätzliche Hintergrundlast |
+| Phase 2 | #1773, #1784, #1772, #1820, #1823, #1775 | neue Werkzeuge/Bereiche, je gegen den Katalog; Druck auf die Vorauswahl (B6) |
+| Dauerbetrieb | #1822 Wiederholungsfehler-Rate, #1817 inhaltliche Fehlererkennung | Kennzahlen nach dem Tor |
+| zurückgestellt | #1768 simulierte Werkzeugwelt | Phase 0 entschied: gescriptete Antworten |
+
+Lücken im Katalog, die daraus folgten, sind geschlossen (Abschnitt „Prüfstand näher an Produktion“):
+Sprachweg (#1726) als `--mode satellite`, Fälle für `rental` (#1853) samt Plugin; xidra bekommt die
+D1-Änderungen an Router und Rollen im eigenen Repo, sobald D1 angenommen ist.
 
 ## Leitplanken
 

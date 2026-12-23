@@ -14,6 +14,25 @@ Loaded only when `agent_service.py`, `prompts/agent.yaml` or the chat handler is
   Werkzeugantworten aus dem Fall. Vergleich gepaart (`compare`), Hold-out nie zum Bauen ansehen. Die
   Einzelschritt-Prüfstände sehen weder Verlauf noch Folgezug (95/95 grün, live 0/62). Plan und Zahlen:
   `docs/design/agent-optimization-loop.md`.
+- 🛑 Der Prüfstand bildet die PRODUKTION ab, nicht den Code allein: Plugins der Instanz laden (`--plugin`,
+  Flags per `--set`), Rollen wie beim Start filtern (`requires_tools`). Ohne beides sah der Router eine
+  Rollenliste, die es live nicht gibt. Sprachweg: `--mode satellite`.
+
+## 🛑 Werkzeugdaten stehen NICHT im Text des Verlaufs
+- Eine Assistenten-Nachricht im Verlauf trägt als `content` nur die Antwort; die Werkzeugdaten liegen in
+  `metadata.action_summary`, die gerufenen Werkzeuge in `metadata.tools_used`. EINE Stelle:
+  `services/conversation_thread.py`. Nur der Agentenprompt stellt den Block dar (`with_tool_data`, Form
+  byte-gleich wie früher); der Router bekommt Antwort + `[Rolle; Werkzeuge]` (`turn_header`).
+- 🛑 Stand der Block im Text, sah der Router Marke statt Antwort, und die werkzeuglose Rolle `conversation`
+  ahmte ihn nach und behauptete Aktionen, die nie liefen. Die Schranke #1568 wirkt weiter, weil sie
+  `action_summary` aus den Metadaten entfernt — ein neuer Verbraucher des Verlaufs liest `content`, nie den Block.
+
+## Ein Abbruch ohne Ergebnis nennt den Fehler; unlesbares JSON bekommt EINEN zweiten Versuch
+- `_build_summary_answer` ohne erfolgreiches Ergebnis, aber mit Werkzeugfehlern: die Antwort wird aus den
+  Fehlermeldungen formuliert (`summary_prompt_failed`), nicht die nackte Entschuldigung. `data["incomplete"]`
+  bleibt gesetzt — der Orchestrator behandelt den Bereich weiter als gescheitert.
+- Ist die Agentenantwort kein lesbares JSON (nicht nur leer), folgt ein zweiter Versuch mit
+  `retry_nudge_invalid_json`. Beides gemessen im Gesprächsprüfstand (D1, `docs/design/agent-optimization-loop.md`).
 
 ## Eine wiederholte Bitte am GERÄT ist eine neue — alles Hinausgehende nicht
 - Der Stale-Error-Marker deckt nur GESCHEITERTE Züge. Für eine **erfolgreich** erledigte Aktion fehlte das

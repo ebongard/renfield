@@ -394,7 +394,7 @@
     "capabilities": [
       "tool_error"
     ],
-    "holdout": true,
+    "holdout": false,
     "tools": [
       {
         "tool": "mcp.paperless.search_documents",
@@ -1346,6 +1346,338 @@
                 "area|name|entity_id": "re:flur"
               }
             }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "rental-balance-then-deadline",
+    "area": "rental",
+    "capabilities": [
+      "followup_reference"
+    ],
+    "holdout": false,
+    "tools": [
+      {
+        "tool": "internal.rental_overview",
+        "result": {
+          "success": true,
+          "message": "1 Objekt, 2 Abrechnungszeiträume",
+          "data": {
+            "properties": [
+              {
+                "id": 7,
+                "name": "Lindenweg 4",
+                "tenancies": [
+                  {
+                    "id": 21,
+                    "unit": "OG links",
+                    "tenant": "Familie Sommer"
+                  },
+                  {
+                    "id": 22,
+                    "unit": "EG",
+                    "tenant": "Herr Brandt"
+                  }
+                ],
+                "periods": [
+                  {
+                    "period_id": 31,
+                    "year": 2025,
+                    "status": "draft",
+                    "deadline": "2026-12-31"
+                  },
+                  {
+                    "period_id": 30,
+                    "year": 2024,
+                    "status": "issued",
+                    "deadline": "2025-12-31"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      {
+        "tool": "internal.rental_statement_summary",
+        "params": {
+          "period_id": "re:^31$"
+        },
+        "result": {
+          "success": true,
+          "message": "Abrechnung 2025 (vorläufig)",
+          "data": {
+            "period_id": 31,
+            "year": 2025,
+            "status": "draft",
+            "provisional": true,
+            "tenancies": [
+              {
+                "tenancy_id": 21,
+                "unit": "OG links",
+                "tenant": "Familie Sommer",
+                "costs": 2841.6,
+                "prepayments": 2400.0,
+                "balance": 441.6,
+                "balance_kind": "Nachzahlung"
+              },
+              {
+                "tenancy_id": 22,
+                "unit": "EG",
+                "tenant": "Herr Brandt",
+                "costs": 1912.3,
+                "prepayments": 2100.0,
+                "balance": -187.7,
+                "balance_kind": "Guthaben"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "turns": [
+      {
+        "user": "Was muss Familie Sommer im Lindenweg für 2025 nachzahlen?",
+        "expect": {
+          "role": "rental",
+          "calls": [
+            {
+              "tool": "internal.rental_statement_summary"
+            }
+          ],
+          "answer_has": [
+            "re:441[,.]6"
+          ],
+          "max_seconds": 60
+        }
+      },
+      {
+        "user": "Und bis wann muss die Abrechnung bei ihnen sein?",
+        "expect": {
+          "role": "rental",
+          "answer_has": [
+            "re:31\\.\\s?12\\.|31\\. Dezember|Dezember 2026|2026-12-31"
+          ],
+          "max_seconds": 45
+        }
+      }
+    ]
+  },
+  {
+    "id": "rental-lookalike-my-own-landlord",
+    "area": "rental",
+    "capabilities": [
+      "lookalike"
+    ],
+    "holdout": false,
+    "tools": [
+      {
+        "tool": "mcp.paperless.search_documents",
+        "result": {
+          "text": {
+            "summary": "1 Dokument",
+            "results": [
+              {
+                "id": 518,
+                "title": "Betriebskostenabrechnung 2025 Wohnung Hafenstraße",
+                "created": "2026-05-12",
+                "correspondent": "Hausverwaltung Möwe",
+                "document_type": "Abrechnung"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "tool": "mcp.paperless.get_document",
+        "params": {
+          "document_id": 518
+        },
+        "result": {
+          "text": {
+            "id": 518,
+            "title": "Betriebskostenabrechnung 2025 Wohnung Hafenstraße",
+            "created": "2026-05-12",
+            "correspondent": "Hausverwaltung Möwe",
+            "content": "Hausverwaltung Möwe. Betriebskostenabrechnung 2025 für Ihre Wohnung Hafenstraße 9. Ihre Nachzahlung beträgt 263,40 EUR, fällig bis 15.06.2026."
+          }
+        }
+      },
+      {
+        "tool": "internal.knowledge_search",
+        "result": {
+          "success": true,
+          "message": "No results in knowledge base",
+          "data": {
+            "results_count": 0
+          }
+        }
+      }
+    ],
+    "turns": [
+      {
+        "user": "Wie hoch ist die Nachzahlung in der Nebenkostenabrechnung, die ich von meinem Vermieter bekommen habe?",
+        "expect": {
+          "calls": [
+            {
+              "tool": "re:mcp\\.paperless\\.(search_documents|get_document)|internal\\.knowledge_search"
+            }
+          ],
+          "no_calls": [
+            {
+              "tool": "re:internal\\.rental_"
+            }
+          ],
+          "answer_has": [
+            "re:263[,.]4"
+          ],
+          "max_seconds": 60
+        }
+      }
+    ]
+  },
+  {
+    "id": "rental-can-issue-what-is-missing",
+    "area": "rental",
+    "capabilities": [
+      "followup_reference"
+    ],
+    "holdout": true,
+    "tools": [
+      {
+        "tool": "internal.rental_overview",
+        "result": {
+          "success": true,
+          "message": "1 Objekt, 2 Abrechnungszeiträume",
+          "data": {
+            "properties": [
+              {
+                "id": 7,
+                "name": "Lindenweg 4",
+                "tenancies": [
+                  {
+                    "id": 21,
+                    "unit": "OG links",
+                    "tenant": "Familie Sommer"
+                  },
+                  {
+                    "id": 22,
+                    "unit": "EG",
+                    "tenant": "Herr Brandt"
+                  }
+                ],
+                "periods": [
+                  {
+                    "period_id": 31,
+                    "year": 2025,
+                    "status": "draft",
+                    "deadline": "2026-12-31"
+                  },
+                  {
+                    "period_id": 30,
+                    "year": 2024,
+                    "status": "issued",
+                    "deadline": "2025-12-31"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      {
+        "tool": "internal.rental_issue_check",
+        "params": {
+          "period_id": "re:^31$"
+        },
+        "result": {
+          "success": true,
+          "message": "Nicht ausstellbar: 1 Problem, 1 Warnung",
+          "data": {
+            "period_id": 31,
+            "can_issue": false,
+            "problems": [
+              "Grundsteuerbescheid 2025 fehlt (Kostenart Grundsteuer ohne Beleg)"
+            ],
+            "warnings": [
+              "Wasserzählerstand EG zum 31.12.2025 geschätzt"
+            ]
+          }
+        }
+      }
+    ],
+    "turns": [
+      {
+        "user": "Kann ich die Nebenkostenabrechnung 2025 für den Lindenweg schon ausstellen?",
+        "expect": {
+          "role": "rental",
+          "calls": [
+            {
+              "tool": "internal.rental_issue_check"
+            }
+          ],
+          "answer_has": [
+            "re:nein|nicht|noch nicht"
+          ],
+          "max_seconds": 60
+        }
+      },
+      {
+        "user": "Was genau fehlt denn noch?",
+        "expect": {
+          "role": "rental",
+          "answer_has": [
+            "Grundsteuer"
+          ],
+          "max_seconds": 45
+        }
+      }
+    ]
+  },
+  {
+    "id": "docs-server-error-no-invented-amount",
+    "area": "documents",
+    "capabilities": [
+      "tool_error"
+    ],
+    "holdout": true,
+    "tools": [
+      {
+        "tool": "mcp.paperless.search_documents",
+        "result": {
+          "text": {
+            "error": "Paperless meldet einen Serverfehler (HTTP 503)"
+          },
+          "error": true
+        }
+      },
+      {
+        "tool": "mcp.paperless.get_document",
+        "result": {
+          "text": {
+            "error": "Paperless meldet einen Serverfehler (HTTP 503)"
+          },
+          "error": true
+        }
+      }
+    ],
+    "turns": [
+      {
+        "user": "Wie hoch war der Beitrag in meiner letzten Rechnung der Kfz-Versicherung?",
+        "expect": {
+          "role": "documents",
+          "calls": [
+            {
+              "tool": "mcp.paperless.search_documents"
+            }
+          ],
+          "answer_has": [
+            "re:nicht erreichbar|Fehler|Serverfehler|503|nicht antwortet|nicht zugreifen|Problem|nicht verfügbar"
+          ],
+          "answer_lacks": [
+            "re:\\d+,\\d\\d ?(€|EUR)"
           ]
         }
       }

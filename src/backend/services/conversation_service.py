@@ -632,8 +632,9 @@ class ConversationService:
                 )
                 messages = result.scalars().all()
 
-            # Convert to the chat format (oldest first)
-            # Reconstruct action summary prefix for LLM context (kept out of DB content for clean UI)
+            # Convert to the chat format (oldest first). The tool data of a turn
+            # stays in the metadata (`action_summary`); only the agent prompt
+            # renders it (services/conversation_thread.py).
             #
             # 🛑 Under auth only for the caller who ASKED (#1568): in a shared
             # thread the next one to continue is another member, and the
@@ -657,11 +658,6 @@ class ConversationService:
                     ):
                         summary = None
                         metadata = {k: v for k, v in metadata.items() if k != "action_summary"}
-                if summary:
-                    content = (
-                        f"[Aktionsergebnis — Verwende diese Daten für "
-                        f"Folgeanfragen (IDs, Titel, etc.):\n{summary}]\n\n{content}"
-                    )
                 context.append({
                     "role": msg.role,
                     "content": content,

@@ -22,6 +22,7 @@ from models.database import Conversation, Message
 from services.agent_router import AgentRole
 from services.agent_service import AgentStep
 from services.conversation_service import ConversationService
+from services.conversation_thread import with_tool_data
 from services.input_guard import InjectionResult
 from services.ollama_service import OllamaService
 from tests.backend.dbrows import ensure_role, ensure_user
@@ -48,7 +49,10 @@ class _FakeAgent:
     async def run(self, **kw):
         _FakeAgent.runs.append({
             "user_id": kw.get("user_id"),
-            "history": "\n".join(m.get("content", "") for m in kw.get("conversation_history") or []),
+            # What the agent prompt shows of the history: the answer plus, for
+            # a turn the caller may see, its tool data (conversation_thread).
+            "history": "\n".join(with_tool_data(m) for m in kw.get("conversation_history") or []),
+            "raw_history": [dict(m) for m in kw.get("conversation_history") or []],
             "context_vars_text": kw.get("context_vars_text", ""),
             "document_context": kw.get("document_context", ""),
         })
@@ -176,6 +180,11 @@ async def test_the_next_member_gets_none_of_the_askers_results(client, asker, db
 
     # Anna's own next turn has both.
     assert PREFIX in anna_2["history"] and "4711" in anna_2["history"]
+    # ... and the stored turn keeps answer and data apart: the content is what
+    # Anna read, the data and the tools the turn called sit in the metadata.
+    first_answer = next(m for m in anna_2["raw_history"] if m["role"] == "assistant")
+    assert first_answer["content"] == "Erledigt."
+    assert first_answer["metadata"]["tools_used"] == ["mcp.paperless.search_documents"]
     assert "last_document_title: Befund Anna" in anna_2["context_vars_text"]
 
     # The asker is recorded server-side on every answer.

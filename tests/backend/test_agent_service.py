@@ -1292,6 +1292,67 @@ class TestAgentServiceSafety:
         assert "nicht vollständig" in answer.content or "Entschuldigung" in answer.content
 
     @pytest.mark.unit
+    async def test_build_summary_answer_all_tools_failed_names_the_error(self):
+        """Every call failed: the answer is worded from the tool errors with the
+        failure prompt, and stays marked incomplete for the orchestrator."""
+        registry = AgentToolRegistry(mcp_manager=_make_mock_mcp_manager(), _init_only=True)
+        agent = AgentService(registry)
+
+        ctx = AgentContext(original_message="Zeig mir meine Rechnungen")
+        for n in (1, 2):
+            ctx.steps.append(AgentStep(
+                step_number=n, step_type="tool_result",
+                content="Archiv antwortet nicht (Zeitüberschreitung)", success=False,
+                tool="mcp.archive.search",
+            ))
+        prompts = []
+
+        async def mock_chat(**kwargs):
+            prompts.append(kwargs["messages"][-1]["content"])
+            resp = MagicMock()
+            resp.message = MagicMock()
+            resp.message.content = "Das Archiv antwortet gerade nicht. Versuch es bitte später noch einmal."
+            return resp
+
+        ollama = MagicMock()
+        ollama.client = MagicMock()
+        ollama.client.chat = mock_chat
+        _shared_agent_client.chat = mock_chat
+
+        answer = await agent._build_summary_answer(
+            ctx, 3, "Zeig mir meine Rechnungen", ollama, "test-model", trigger="loop_detected")
+        assert answer.content.startswith("Das Archiv antwortet gerade nicht")
+        assert answer.data == {"incomplete": True}
+        assert len(prompts) == 1
+        assert "fehlgeschlagen" in prompts[0]
+        # The same error twice is handed over once.
+        assert prompts[0].count("Zeitüberschreitung") == 1
+
+    @pytest.mark.unit
+    async def test_build_summary_answer_all_failed_and_llm_down_apologises(self):
+        """The wording call fails too: the static apology, still incomplete."""
+        registry = AgentToolRegistry(mcp_manager=_make_mock_mcp_manager(), _init_only=True)
+        agent = AgentService(registry)
+
+        ctx = AgentContext(original_message="test")
+        ctx.steps.append(AgentStep(
+            step_number=1, step_type="tool_result",
+            content="Fehler", success=False, tool="search",
+        ))
+
+        async def failing_chat(**kwargs):
+            raise RuntimeError("Model crashed")
+
+        ollama = MagicMock()
+        ollama.client = MagicMock()
+        ollama.client.chat = failing_chat
+        _shared_agent_client.chat = failing_chat
+
+        answer = await agent._build_summary_answer(ctx, 2, "test", ollama, "test-model", trigger="max_steps")
+        assert "nicht vollständig" in answer.content
+        assert answer.data == {"incomplete": True}
+
+    @pytest.mark.unit
     async def test_build_summary_answer_llm_failure_fallback(self):
         """When LLM summary fails, should return a fallback message."""
         registry = AgentToolRegistry(mcp_manager=_make_mock_mcp_manager(), _init_only=True)
