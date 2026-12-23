@@ -557,9 +557,16 @@ D1-Änderungen an Router und Rollen im eigenen Repo, sobald D1 angenommen ist.
   geteilte 16-GB-Karte des Cluster-Ollama passen (heute qwen3:8b 5,6 GB + Einbettungen 4,4 + Reva 0,3; rund
   6 GB frei), Katalog im Rückfallbetrieb (Prüfstand mit `LLM_OPENAI_BASE_URL` leer), Deutsch und JSON-Treue.
   Derselbe Lauf entscheidet, ob der Intent-Weg (Folgefragen-Chips, OCR-Prüfung) auf qwen3.6 wechselt.
-- **Modellnamen bereinigen**: `smart_home` `model: "qwen3:8b"`, `OLLAMA_MODEL`/`OLLAMA_CHAT_MODEL`
-  `qwen3:14b` sind auf dem Hauptweg wirkungslos (Leitplanke „Modellnamen“); vorher prüfen, ob der Name
-  irgendwo noch wirkt (Denkmodus-Schalter, Rückfall).
+- **Modellnamen bereinigen** — Teil 1 erledigt (D12, 2026-12-23): die wirkungslosen Rollen-Overrides
+  `smart_home` `model: "qwen3:8b"` und `media` `model: "qwen3:14b"` sind aus `config/agent_roles.yaml`
+  entfernt (Laufzeit unverändert: llama-server antwortet ohnehin mit qwen3.6; der Rückfall nimmt
+  `LLM_OPENAI_FALLBACK_MODEL`, nicht den Rollennamen; der Denkmodus-Schalter greift für jedes `qwen3*`).
+  Nur die Metrik-Bezeichnung `model` wechselt auf den Namen, der wirklich antwortet. Die veralteten
+  nomic-Angaben in `k8s/configmap.yaml` und `k8s/ollama.yaml` sind berichtigt.
+  Teil 2 offen, eigener Durchgang: rund 25 Aufrufstellen nehmen `settings.ollama_*_model` direkt statt
+  `default_chat_model()` (u. a. `ollama_service.chat_model`, KG-, Gedächtnis-, Schicht-A-Extraktion). Je
+  Stelle muss feststehen, an welchen Server ihr Client geht, bevor der Name wechselt — sonst fragt ein
+  Ollama-Weg nach einem Modell, das es dort nicht gibt.
 - **Alles mit Qwen 4 nachmessen** (Eigentümer, 2026-12-23). Jeder angenommene Durchgang ist ein eigener
   Commit mit seinem Katalogvergleich; dieselben Paare werden auf dem neuen Modell nebeneinander wiederholt
   (Leitplanken). Ein Durchgang, der dort nicht mehr trägt, wird neu entschieden, nicht stillschweigend behalten.

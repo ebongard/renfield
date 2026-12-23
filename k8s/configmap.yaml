@@ -259,6 +259,11 @@ data:
   # makes it the SAME model the intent tier already keeps resident: the fallback
   # then costs zero additional VRAM.
   #
+  # 2026-12-23: `ollama ps` shows only qwen3:8b (5.58 GB) + qwen3-embedding:4b
+  # (4.37 GB); reva embeds with qwen3-embedding:4b too (reva 11865f1, 2026-05-13)
+  # and no live config in the cluster names nomic-embed-text. Its 0.3 GB below
+  # was resident on 2026-11-23 for an unknown caller; the prepull job still
+  # fetches it because reva's in-code default is nomic.
   # Shared budget since reva moved its router to qwen3:8b too (reva 625cab1,
   # 2026-09-04; llama3.2:3b is no longer loaded), measured with `ollama ps`
   # 2026-11-23:

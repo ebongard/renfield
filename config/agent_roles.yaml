@@ -18,7 +18,12 @@
 #                    `peer_<id>`, created when the pairing is made.
 #   max_steps:       Maximum agent loop steps for this role
 #   prompt_key:      Key in agent.yaml for the role-specific prompt
-#   model:           Optional per-role model override (default: AGENT_MODEL or OLLAMA_MODEL)
+#   model:           Optional per-role model override (default: AGENT_MODEL or OLLAMA_MODEL).
+#                    Only a name the serving endpoint knows has an effect: llama-server
+#                    serves ONE model and answers every requested name with it, so on
+#                    that path an Ollama name (qwen3:8b) is a label, not a choice
+#                    (measured 2026-12-23). Pair it with `ollama_url` to really route
+#                    a role to another model.
 #   ollama_url:      Optional per-role Ollama URL override (default: AGENT_OLLAMA_URL or OLLAMA_URL)
 
 roles:
@@ -49,7 +54,6 @@ roles:
     internal_tools: [internal.resolve_room_player, internal.play_in_room, internal.media_control, internal.bluetooth_scan, internal.device_controls, internal.smart_home_overview]
     max_steps: 4
     prompt_key: agent_prompt_smart_home
-    model: "qwen3:8b"
 
   research:
     description:
@@ -97,7 +101,6 @@ roles:
     internal_tools: [internal.resolve_room_player, internal.play_in_room, internal.play_album_on_dlna, internal.play_video_on_dlna, internal.media_control, internal.play_radio, internal.save_radio_favorite, internal.list_radio_favorites, internal.remove_radio_favorite]
     max_steps: 6
     prompt_key: agent_prompt_media
-    model: "qwen3:14b"
 
   workflow:
     description:
