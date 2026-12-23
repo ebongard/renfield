@@ -163,6 +163,13 @@ Drei Abweichungen vom Betrieb, beim Schließen der Katalog-Lücken gefunden:
 - **Sprachweg.** `--mode satellite` fährt dieselben Gespräche über `satellite_websocket`, nur STT und TTS
   ersetzt (Schritt 0 aus #1726). Die Hintergrund-Extraktion ist dort aus.
 
+**Frist je Zug (2026-12-23).** Der D2-Lauf hing ab 01:55 CET in einem Zug, der nie `done` sandte; der
+Prüfstand wartete in `receive_json` ohne Frist, bis er von Hand beendet wurde. Jetzt bricht er nach
+`RENFIELD_CONV_BENCH_TURN_TIMEOUT` (300 s) ab und schreibt den Await-Pfad jedes Tasks der App in die
+Zeile (`hang_stacks`, `Task.get_stack()` allein liefert bei einer wartenden Coroutine nur einen Frame).
+Für den Nutzer heißt ein solcher Zug: keine Antwort, kein Fehler. Wo er hängt, steht offen, bis ein Lauf
+ihn wieder trifft.
+
 Katalog: 21 Gespräche, 41 Züge; neu drei Gespräche `rental` (eines davon Hold-out), darunter der
 Doppelgänger „Abrechnung von MEINEM Vermieter“, der zu `documents` gehört.
 

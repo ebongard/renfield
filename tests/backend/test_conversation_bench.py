@@ -41,6 +41,11 @@ Environment:
                                the last agent prompt
   RENFIELD_CONV_BENCH_PLUGINS  `<dir>=<spec>;...` plugins to load like
                                PLUGIN_MODULES (e.g. the rental plugin)
+  RENFIELD_CONV_BENCH_TURN_TIMEOUT  seconds one turn may take before the
+                               bench dumps the stack of every task of the app
+                               into the turn's line (`hang_stacks`) and ends
+                               the conversation (default 300; a turn that never
+                               finishes otherwise blocks the run for good)
   RENFIELD_CONV_BENCH_SET      `K=V;K=V` settings applied over the ConfigMap
                                (an ablation: another router model, a cap)
 """
@@ -535,8 +540,9 @@ def _run_satellite_turn(ws, text: str, n: int, spoken: dict) -> dict:
     ws.send_json({"type": "audio_end", "session_id": sid, "reason": "silence"})
     frames: list[str] = []
     processing = False
+    deadline = _turn_deadline()
     while True:
-        frame = ws.receive_json()
+        frame = _receive_json(ws, deadline)
         kind = frame.get("type")
         frames.append(f"{kind}:{frame.get('state')}" if kind == "state" else kind)
         if kind == "state" and frame.get("state") == "processing":
@@ -552,14 +558,81 @@ def _run_satellite_turn(ws, text: str, n: int, spoken: dict) -> dict:
 # One conversation
 # --------------------------------------------------------------------------
 
+class TurnTimeout(Exception):
+    """The app sent nothing that ends the turn within the turn timeout."""
+
+
+def _turn_deadline() -> float:
+    return time.monotonic() + float(os.environ.get("RENFIELD_CONV_BENCH_TURN_TIMEOUT", "300"))
+
+
+async def _receive_within(ws, seconds: float):
+    import anyio
+    with anyio.fail_after(seconds):
+        return await ws._send_rx.receive()
+
+
+def _receive_json(ws, deadline: float):
+    """ws.receive_json() with a deadline (starlette's own call waits forever)."""
+    try:
+        message = ws.portal.call(_receive_within, ws, max(deadline - time.monotonic(), 0.01))
+    except TimeoutError as exc:
+        raise TurnTimeout from exc
+    ws._raise_on_close(message)
+    return json.loads(message["text"])
+
+
+_LIBRARY_ROOTS = tuple({sys.base_prefix, sys.prefix} | {p for p in sys.path if "site-packages" in p})
+
+
+def _own_frame(filename: str) -> bool:
+    return not filename.startswith(_LIBRARY_ROOTS) and "site-packages" not in filename
+
+
+def _await_chain(task) -> list[tuple[str, int, str]]:
+    """The frames a task awaits through, outermost first. Task.get_stack()
+    returns only ONE frame for a suspended coroutine, so walk cr_await."""
+    frames = []
+    obj = task.get_coro()
+    while obj is not None:
+        frame = getattr(obj, "cr_frame", None) or getattr(obj, "gi_frame", None) or getattr(obj, "ag_frame", None)
+        if frame is not None:
+            frames.append((frame.f_code.co_filename, frame.f_lineno, frame.f_code.co_name))
+        obj = (getattr(obj, "cr_await", None) or getattr(obj, "gi_yieldfrom", None)
+               or getattr(obj, "ag_await", None))
+    return frames
+
+
+async def _task_stacks() -> list[str]:
+    """Where every task of the app's event loop stands: the tasks that await
+    through our own code (library-only tasks, the loop's plumbing, are left out)."""
+    stacks = []
+    for task in asyncio.all_tasks():
+        if task is asyncio.current_task():
+            continue
+        chain = _await_chain(task)
+        if not any(_own_frame(f) for f, _, _ in chain):
+            continue
+        stacks.append(f"{task.get_name()}\n" + "\n".join(f"  {f}:{n} {fn}" for f, n, fn in chain))
+    return stacks
+
+
+def hang_stacks(ws) -> list[str]:
+    try:
+        return ws.portal.call(_task_stacks)
+    except Exception as exc:  # the dump must never hide the timeout itself
+        return [f"stack dump failed: {exc!r}"]
+
+
 def _run_turn(ws, text: str, session_id: str) -> dict:
     ws.send_json({"type": "text", "content": text, "session_id": session_id})
+    deadline = _turn_deadline()
     answer: list[str] = []
     frames: list[str] = []
     error = None
     done: dict = {}
     while True:
-        frame = ws.receive_json()
+        frame = _receive_json(ws, deadline)
         kind = frame.get("type")
         frames.append(kind)
         if kind == "stream":
@@ -630,15 +703,20 @@ def test_conversation(bench, conversation, rep):
             rec.reset()
             rec.scripts = list(turn.get("tools", [])) + list(conversation.get("tools", []))
             started = time.monotonic()
-            if mode == "satellite":
-                result = _run_satellite_turn(ws, turn["user"], index, satellite["spoken"])
-            elif mode == "reconnect":
-                with client.websocket_connect("/ws") as fresh:
-                    result = _run_turn(fresh, turn["user"], session_id)
-            else:
-                result = _run_turn(ws, turn["user"], session_id)
+            stacks = None
+            try:
+                if mode == "satellite":
+                    result = _run_satellite_turn(ws, turn["user"], index, satellite["spoken"])
+                elif mode == "reconnect":
+                    with client.websocket_connect("/ws") as fresh:
+                        result = _run_turn(fresh, turn["user"], session_id)
+                else:
+                    result = _run_turn(ws, turn["user"], session_id)
+            except TurnTimeout:
+                stacks = hang_stacks(ws)
+                result = {"answer": "", "error": "turn timeout", "frames": [], "sources": 0}
             seconds = round(time.monotonic() - started, 2)
-            waited = _wait_for_extraction(rec) if wait else None
+            waited = _wait_for_extraction(rec) if wait and stacks is None else None
             observed = {
                 "role": rec.role,
                 "offered_tools": rec.offered,
@@ -665,6 +743,7 @@ def test_conversation(bench, conversation, rep):
                 "router_roles": bench["roles"] if index == 0 else None,
                 "max_prompt_tokens": max((c.get("prompt_tokens") or 0 for c in rec.llm), default=0),
                 "extraction_wait": waited,
+                "hang_stacks": stacks,
                 "verdict": verdict,
                 "prompts": [c["messages"] for c in rec.llm] if keep_prompts else
                            ([agent_prompts[-1]["messages"]] if agent_prompts else []),
@@ -673,8 +752,13 @@ def test_conversation(bench, conversation, rep):
             if out:
                 with open(out, "a", encoding="utf-8") as fh:
                     fh.write(json.dumps(line, ensure_ascii=False, default=str) + "\n")
+            if stacks is not None:
+                # The connection still waits on the hung turn: the rest of
+                # this conversation would measure that, not itself.
+                break
     finally:
         if ws_cm:
+            # Cancels the app's scope of this connection, a hung turn included.
             ws_cm.__exit__(None, None, None)
     # A measurement records misses; it fails only when the turn never finished.
     unfinished = [line["turn"] for line in lines if line["verdict"]["failure"] == "infrastructure"]
