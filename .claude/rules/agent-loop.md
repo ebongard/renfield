@@ -20,6 +20,9 @@ Loaded only when `agent_service.py`, `prompts/agent.yaml` or the chat handler is
 - 🛑 Zwei Stände NEBENEINANDER messen (beide Bäume gleichzeitig, je `--workers 1`), nie zu verschiedenen
   Zeiten: llama-server ist nicht bitgleich (Zwischenspeicher, gleichzeitige Prompts), knappe Entscheidungen
   kippen mit dem Serverzustand. Abhilfe ist Abstand in der Entscheidung, nicht ein deterministischer Server.
+- Annahme über den Abstand: ein Durchgang, der einen knappen Abstand am entscheidenden Token unter Störung
+  nachweislich vergrößert, wird angenommen, wenn der Katalog nebeneinander nicht schlechter wird (Design-Dok,
+  Leitplanken). Fünf Wiederholungen allein sehen einen Zug, der im Fenster günstig steht, nicht.
 - 🛑 Ein Zug, der nie endet, ist ein Befund, kein Warten: nach `RENFIELD_CONV_BENCH_TURN_TIMEOUT` (300 s)
   schreibt der Prüfstand den Await-Pfad jedes App-Tasks in `hang_stacks` und bricht das Gespräch ab.
   Vorher wartete `receive_json` ohne Frist, ein Lauf hing stundenlang (2026-12-23).

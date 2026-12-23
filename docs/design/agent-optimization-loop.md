@@ -253,6 +253,62 @@ Gepaart, Übungsteil +0,091 [0,026; 0,176]; general +0,20 [0,05; 0,40], kein Ber
   nach `OLLAMA_READ_TIMEOUT` (300 s) ab, der Nutzer sieht so lange nichts. Ob die Portweiterleitung des
   Prüfstands der Auslöser war, ist nicht belegt. Kandidat für D7 (Frist ohne Token).
 
+### D4 und D4b — Werkzeugliste nach Bereichen gruppiert (2026-12-23, abgelehnt)
+
+Die Vorauswahl von `general` wählt aus allen 114 Werkzeugen (11 135 Token). Die Probe unter Störung (Cache
+aus, jeder zweite Aufruf neben einem langen Prompt) zeigte am Rechnungszug einen Abstand von 0,08 nats am
+entscheidenden Token: so knapp, dass Serverzustände die Wahl kippen (Leitplanken).
+
+- **D4**: Werkzeuge unter den Bereichsnamen der Rollen gruppiert, jede Beschreibung auf ihren ersten Absatz
+  gekürzt (Prompt-Median 4 357 → 3 185 Token). Nebeneinander gegen D3: Übungsteil −0,006 [−0,088; 0,100].
+  Rechnungen 5/5 statt 1/5, dafür Web-Fakt t1 2/5 statt 5/5: „Was hat sie geschrieben?“ landete bei
+  Paperless und der Wissensdatenbank.
+- **D4b**: Überschrift = Rollenbeschreibung (bis 160 Zeichen). In der Probe 16/18 an den drei kritischen
+  Zügen, Doppelgänger erstmals richtig. Nebeneinander gegen D3: Übungsteil −0,036 [−0,2; 0,123]; neu
+  gebrochen: Kaffeemaschinen-Anleitung 0/5 (vorher 5/5), Ordnungszahl-Bezug 3/5.
+- **Befund**: Jede Umgestaltung der flachen Liste verschiebt die knappen Entscheidungen nur von einem Zug
+  zum nächsten. Daraus folgt D5: erst den Bereich wählen (eine Entscheidung mit 2 bis 4 nats Abstand an
+  denselben Zügen), dann die Werkzeuge dieses Bereichs, so wie es für die Rollen mit Werkzeugbereich
+  schon läuft.
+
+### D5 und D5b — Vorauswahl in zwei Stufen: erst der Bereich (2026-12-23, abgelehnt, aufbewahrt)
+
+Für eine Rolle ohne Werkzeugbereich (`general`) wählt Stufe 1 einen bis zwei Bereiche (die Rollen mit
+Werkzeugbereich, `services/tool_areas.py`), Stufe 2 die Werkzeuge daraus. Bereichsübergreifend immer dabei:
+Werkzeuge, die keine Rolle nennt, und interne Werkzeuge, die mehrere Rollen nennen. Hinter
+`AGENT_PRESELECT_AREAS` (aus). Branch `loop/d5-preselect-areas`, nicht zum Mergen.
+
+- Name der leeren Wahl: Das englische „none“ im deutschen Prompt zog den Rechnungszug weg von `documents`
+  (−0,39 gegen −1,24), „keiner“ ließ `documents` vorn (−0,20 gegen −2,24). Der Name steht deshalb je
+  Sprache in `agent.yaml`.
+- D5 nebeneinander gegen D3: −0,018. Die Kaffeemaschinen-Anleitung brach (5/5 → 0/5): `knowledge_search`
+  war angeboten, der Agent antwortete trotzdem aus Modellwissen. Die Beschreibung nannte nur „invoices,
+  contracts“; mit „device manuals“ suchte er in der Probe 6 von 6 Mal zuerst (D5b).
+- D5b nebeneinander gegen D3: −0,006 [−0,077; 0,081], documents −0,071. Doppelgänger 0/5 → 5/5,
+  Vorauswahl-Prompt im Median 4 357 → 2 106 Token; dafür Rechnung t1 2/5: Stufe 2 ließ
+  `search_documents` weg und bot das bereichsübergreifende `render_list` an, der Agent erfand eine ID.
+- Offen für die Nachmessung auf Qwen 4: ob Stufe 2 mit weniger bereichsübergreifenden Ausgabe-Werkzeugen
+  (`render_*` nur, wenn der Bereich sie nennt) trägt.
+
+### Befund — Aktion behauptet, nicht ausgeführt (2026-12-23)
+
+„Mach die Rollläden im Schlafzimmer runter.“ → „Doch nur halb.“: In einem Messfenster antwortete der Agent
+in BEIDEN Ständen 5 von 5 Mal „ich habe sie nur zur Hälfte heruntergefahren“, ohne ein Werkzeug aufzurufen;
+im Fenster davor 5 von 5 richtig. Am entscheidenden Token unter Störung 0,05 bis 1,2 nats zwischen Werkzeug
+und `final_answer`. Die vorhandene Regel „Du MUSST IMMER zuerst ein Tool aufrufen“ hält das nicht. Daraus D6.
+
+### Stand D6 — Korrektur ist ein neuer Befehl (2026-12-23, angenommen)
+
+Regel vor den Schlussregeln von `agent_prompt_smart_home` (de/en): Eine Korrektur oder Nachbesserung eines
+vorigen Befehls ist ein NEUER Befehl, mit einem Tool auszuführen; nie eine Änderung melden, die in diesem
+Zug nicht per Tool ausgeführt wurde. Probe unter Störung (8 Aufrufe): Rollladen „Doch nur halb.“ 4/8 →
+8/8, Abstand 0,05–1,2 → 4,7–5,5 nats; „Sorry, ich meinte im Esszimmer.“ 0,35–0,8 → 1,8–3,0 nats. Dieselbe
+Regel oben bei den Regeln wirkte schwächer (Esszimmer 1,4–2,0).
+
+Nebeneinander gegen D3: Übungsteil 146 gegen 145/165, +0,006 [−0,012; 0,028]; smart_home +0,025, kein
+berührter Bereich schlechter; general −0,025 aus dem Wetterzug (Rolle `research`, Prompt byte-gleich).
+Angenommen nach der Leitplanke „Annahme über den Abstand“.
+
 ### Phase 1 — Erste Durchgänge (Woche 1)
 
 Gegen die Grundmessung gemessen, parallel entwickelt:
@@ -388,6 +444,13 @@ D1-Änderungen an Router und Rollen im eigenen Repo, sobald D1 angenommen ist.
   (~0,8 Nats) kippt. Die Arbeiter haben getrennte Datenbanken: das misst Last, nicht geteilte Gespräche —
   deren Korrektheit (Schranke #1568) halten die Tests `test_shared_thread_*`.
 
+- **Annahme über den Abstand** (2026-12-23, mit D6): Ein Zug, der in einem Fenster zufällig günstig steht,
+  besteht auch ohne Änderung 5/5; fünf Wiederholungen zeigen dann keinen Unterschied. Ein Durchgang, der
+  einen knappen Abstand am entscheidenden Token unter Störung nachweislich vergrößert (Probe, mindestens 8
+  Aufrufe, Cache aus, jeder zweite neben einem langen Prompt), wird angenommen, wenn der Katalog
+  nebeneinander nicht schlechter wird und kein Bereich, dessen Prompt er berührt, verliert. Ein Bereich mit
+  byte-gleichem Prompt zählt dabei nicht als verloren.
+
 ## Fragen an den Eigentümer
 
 1. **Reihenfolge der Bereiche:** Ist documents, general und smart_home als Start richtig?
@@ -402,6 +465,9 @@ D1-Änderungen an Router und Rollen im eigenen Repo, sobald D1 angenommen ist.
 
 ## Nach der Schleife (vorgemerkt)
 
+- **Alles mit Qwen 4 nachmessen** (Eigentümer, 2026-12-23). Jeder angenommene Durchgang ist ein eigener
+  Commit mit seinem Katalogvergleich; dieselben Paare werden auf dem neuen Modell nebeneinander wiederholt
+  (Leitplanken). Ein Durchgang, der dort nicht mehr trägt, wird neu entschieden, nicht stillschweigend behalten.
 - **OCRmyPDF verproben** (Eigentümer, 2026-12-22). Die Erkennungsmaschine ist schon gemessen: Docling mit
   Tesseract ist seit #1033 Standard (`docs/design/ocr-engine-eval.md`, 111 besser / 8 schlechter von 148).
   Offen ist nur, was OCRmyPDF zusätzlich tut: Vorverarbeitung (Entzerren, `--clean`) und die eingebettete
