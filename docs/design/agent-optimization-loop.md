@@ -388,6 +388,19 @@ den vorigen Vorgang mit dem korrigierten Teil, die dort genutzten Werkzeuge geh�
   Wirkung zeigt also nur die Probe. Angenommen nach der Leitplanke „Annahme über den Abstand“.
 - Übrig im Übungsteil: `docs-tool-error-stays-honest` t0, 4/5 auf beiden Seiten.
 
+### Stand D13 — „beide Quellen“ direkt vor dem Schrittauftrag (2026-12-23, angenommen)
+
+Übernommen aus #1865 (`36b12031`, `55eb0c95`). Anlass im zweiten D11-Fenster: Bei der Versicherungsfrage
+setzte der Dokumenten-Agent nur die Paperless-Suche ab, auf beiden Seiten in derselben Wiederholung und bei
+Zeichen für Zeichen gleichem Prompt (7 403 Zeichen); die Ausgabe wich schon früh ab. Die Regel steht jetzt
+ein zweites Mal direkt vor „Was ist der nächste Schritt?“, wo Regeln bei diesem Modell am stärksten wirken
+(siehe D6, D7, D10).
+
+- Katalog nebeneinander: D12 161/165, D13 164/165 (Δ +0,018 [−0,012; 0,061]; documents +0,029,
+  kein Bereich schlechter). Versicherung t0: D12 2/5, D13 5/5. Zurückgelegter Teil 25 → 26 von 45.
+- Der eine D13-Fehlschlag („nichts gefunden“) war ein unlesbarer Agentenschritt (JSON eine Klammer zu kurz,
+  auch nach dem Wiederholungsversuch): Anlass für D14.
+
 ### Phase 1 — Erste Durchgänge (Woche 1)
 
 Gegen die Grundmessung gemessen, parallel entwickelt:
