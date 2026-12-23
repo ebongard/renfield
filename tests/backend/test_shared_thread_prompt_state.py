@@ -157,6 +157,28 @@ class TestSharedThread:
         assert "paperless.search_documents" in anna_prompt
         assert await _vars(db_session, "kueche", ANNA) == {"last_document_title": "Befund Anna"}
 
+    async def test_a_failed_turns_tool_names_stay_with_the_asker(
+        self, db_session, household,
+    ):
+        """A failed call leaves `tools_used` WITHOUT an `action_summary` -- the
+        gate decides on the asker, not on the presence of the summary."""
+        await _thread(db_session, "kueche", DEVICE, 2)
+        svc = ConversationService(db_session)
+        await svc.save_message(
+            "kueche", "user", "Such meinen Befund", user_id=ANNA,
+            enforce_ownership=settings.auth_enabled,
+        )
+        await svc.save_message(
+            "kueche", "assistant", "Das Archiv antwortet nicht.", user_id=ANNA,
+            metadata={"intent": "agent", "action_success": False, ASKER: ANNA,
+                      "tools_used": ["mcp.paperless.search_documents"]},
+            enforce_ownership=settings.auth_enabled,
+        )
+        await db_session.commit()
+
+        assert "paperless" not in await _prompt(db_session, "kueche", BERT)
+        assert "paperless.search_documents" in await _prompt(db_session, "kueche", ANNA)
+
     async def test_one_members_turn_neither_erases_nor_overwrites_anothers(
         self, db_session, household,
     ):

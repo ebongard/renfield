@@ -653,16 +653,15 @@ class ConversationService:
             for msg in reversed(messages):
                 content = msg.content
                 metadata = msg.message_metadata
-                summary = (
-                    metadata.get("action_summary")
-                    if msg.role == "assistant" and isinstance(metadata, dict) else None
-                )
-                if summary and gate:
-                    if not tool_result_reaches_caller(
-                        metadata.get(ASKER_METADATA_KEY), user_id,
-                    ):
-                        summary = None
-                        metadata = {k: v for k, v in metadata.items() if k not in _ASKER_PRIVATE_KEYS}
+                # Decided on the asker, for EVERY private key: a failed call
+                # leaves `tools_used` without an `action_summary`, and those
+                # tool names are the asker's too.
+                if (
+                    gate and msg.role == "assistant" and isinstance(metadata, dict)
+                    and _ASKER_PRIVATE_KEYS & metadata.keys()
+                    and not tool_result_reaches_caller(metadata.get(ASKER_METADATA_KEY), user_id)
+                ):
+                    metadata = {k: v for k, v in metadata.items() if k not in _ASKER_PRIVATE_KEYS}
                 context.append({
                     "role": msg.role,
                     "content": content,
