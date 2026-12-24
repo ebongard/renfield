@@ -3663,18 +3663,18 @@ class AgentService:
         for step in context.steps:
             if step.step_type == "tool_result" and step.success:
                 collected.append(step.content)
+        # Capped: an exception's text can carry hosts or long traces, and the
+        # answer may be spoken by a satellite.
+        failures = list(dict.fromkeys(
+            step.content[:_FAILURE_LINE_CAP] for step in context.steps
+            if step.step_type == "tool_result" and not step.success and step.content
+        ))
 
         if not collected:
             # Every call failed: the user hears WHICH source failed and why
             # (the tool's own error message), not a bare apology that reads
             # like the assistant gave up. Still incomplete -- no content came
             # back, and the orchestrator must keep treating the domain as failed.
-            # Capped: an exception's text can carry hosts or long traces, and
-            # the answer may be spoken by a satellite.
-            failures = list(dict.fromkeys(
-                step.content[:_FAILURE_LINE_CAP] for step in context.steps
-                if step.step_type == "tool_result" and not step.success and step.content
-            ))
             if failures:
                 honest = await self._summarize_results(
                     failures, context, original_message, ollama, agent_model, lang,
@@ -3701,9 +3701,15 @@ class AgentService:
                 data={"incomplete": True},
             )
 
+        # Some calls failed, others answered (D23, 2026-12-24): Paperless timed
+        # out, the knowledge base answered "0 results", and the summary -- shown
+        # only the successes -- told the user "keine Arztrechnungen gefunden",
+        # 5 of 5. An empty result from one source says nothing about the one
+        # that failed, so the failures go into the prompt too.
         summary = await self._summarize_results(
             collected, context, original_message, ollama, agent_model, lang, agent_client,
-            step_num=step_num)
+            step_num=step_num,
+            **({"prompt_key": "summary_prompt_partial", "failures": failures} if failures else {}))
         if summary:
             reason_text = "LLM summary of collected results" if lang == "en" else "LLM-Zusammenfassung der gesammelten Ergebnisse"
             return AgentStep(
@@ -3734,16 +3740,19 @@ class AgentService:
         *,
         step_num: int = 0,
         prompt_key: str = "summary_prompt",
+        failures: list[str] | None = None,
     ) -> str | None:
         """One LLM call that words ``results`` as an answer to the user's
         message. None when the call fails or returns nothing -- what stands
         in for it is the caller's decision. ``step_num`` names the step in
         the payload dump's file name only (#1793). ``prompt_key`` picks the
-        instruction: ``summary_prompt_failed`` words tool ERRORS honestly."""
+        instruction: ``summary_prompt_failed`` words tool ERRORS honestly,
+        ``summary_prompt_partial`` results AND the ``failures`` beside them."""
         summary_prompt_text = prompt_manager.get(
             "agent", prompt_key, lang=lang,
             message=original_message,
             results="\n".join(f"- {r}" for r in results),
+            failures="\n".join(f"- {f}" for f in failures or ()),
         )
         # YAML wins; the module-level constant is the fallback.
         llm_options_summary = _llm_options_or_default(

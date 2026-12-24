@@ -27,6 +27,7 @@ ANSWER_LANGUAGE_KEYS = (
     *(("agent", k) for k in AGENT_VARIANTS),
     ("agent", "summary_prompt"),
     ("agent", "summary_prompt_failed"),
+    ("agent", "summary_prompt_partial"),
     ("agent", "summary_system_message"),
     ("chat", "system_prompt"),
     ("chat", "rag_system_prompt"),
