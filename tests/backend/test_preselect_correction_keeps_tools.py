@@ -39,3 +39,19 @@ def test_the_hint_still_renders(prompts, lang):
     hint = prompts[lang]["tool_preselect_thread"]
     text = hint.format(previous_message="a", previous_answer="b", previous_tools="mcp.x.y")
     assert "mcp.x.y" in text
+
+
+# D19 (2026-12-24): "Mach die Rollläden runter" -> "Doch nur halb.". When the
+# first turn had closed the shutters with HassTurnOff, the pre-selection kept
+# ONLY that tool for the follow-up (the D11 sentence above, read as "the
+# previous tools and nothing else"), and the agent could not set a position:
+# 5 of 5 in the bench. Measured on the real prompt (measure-preselect, typed,
+# 8 calls each): HassSetPosition offered 0/8 before, 8/8 with this sentence.
+@pytest.mark.parametrize(("lang", "words"), [
+    ("de", ["nicht nur das vorher genutzte Tool", "geaenderte Vorgang"]),
+    ("en", ["not pick only the previously used tool", "changed action"]),
+])
+def test_a_continuation_is_not_narrowed_to_the_previous_tool(prompts, lang, words):
+    hint = prompts[lang]["tool_preselect_thread"]
+    for word in words:
+        assert word in hint

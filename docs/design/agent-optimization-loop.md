@@ -446,6 +446,24 @@ Offener Fall: „Doch nur halb.“ (Vorauswahl ließ `HassSetPosition` weg, 3/5 
 - **Gefunden dabei, in D14 behoben:** `reason` war unbegrenzt; das Modell dachte NACH der festgelegten Aktion
   darin weiter und lief in `num_predict` (3 von 6 abgeschnitten, 8,6 s). Jetzt `maxLength` 300.
 
+### D18 — Denkbudget im ersten Agentenschritt (2026-12-24, verworfen)
+
+`AGENT_STEP_THINKING_BUDGET=300`, nur Schritt 1, nur mit Schema. Katalog nebeneinander, beide mit dem
+`reason`-Riegel: **156 gegen 163/165** (D15), zurückgelegter Teil gleich (29/45), p90 12,8 gegen 11,0 s,
+längster Zug 52 gegen 29 s. Mit Denken schließt der Agent „Rollläden runter“ mit `HassTurnOff` statt
+`HassSetPosition`; der Folgezug „Doch nur halb.“ fiel dann 5/5 aus (siehe D19). Dazu
+„Geburtstag in neuer Sitzung“ 4/5 ohne Datum. Der Branch bleibt ungemergt.
+
+### D19 — Fortsetzung nicht auf das vorige Werkzeug einengen (2026-12-24)
+
+Der D18-Fehlschlag legte eine Lücke der Vorauswahl offen: Hatte der Vorzug `HassTurnOff` benutzt, bot sie
+für „Doch nur halb.“ NUR `HassTurnOff` an, obwohl der Prompt 3–5 Tools verlangt. Der D11-Satz („die dort
+genutzten Tools gehören IMMER dazu“) wurde als „nur diese“ gelesen. Am echten Prompt (Mitschnitt mit
+`AGENT_PRESELECT_PROMPT_DUMP`, `bin/measure-preselect.py --typed`, je 8 Aufrufe): `HassSetPosition`
+angeboten 0/8 vorher, 8/8 mit dem Zusatz „… nicht nur das vorher genutzte Tool, sondern jedes Tool, mit dem
+sich der geänderte Vorgang ausführen lässt“. Eine zweite Fassung mit Aufzählung (Wert, Stufe, Teil) maß
+ebenso 8/8; genommen wurde die ohne Beispielwörter (Vorauswahl folgt Beispielen).
+
 ### Phase 1 — Erste Durchgänge (Woche 1)
 
 Gegen die Grundmessung gemessen, parallel entwickelt:
