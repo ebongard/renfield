@@ -464,6 +464,39 @@ angeboten 0/8 vorher, 8/8 mit dem Zusatz „… nicht nur das vorher genutzte To
 sich der geänderte Vorgang ausführen lässt“. Eine zweite Fassung mit Aufzählung (Wert, Stufe, Teil) maß
 ebenso 8/8; genommen wurde die ohne Beispielwörter (Vorauswahl folgt Beispielen).
 
+### Qwen4 auf der V100 — Gegenprobe der Übungszüge (2026-12-24)
+
+D15 unverändert gegen den Firma-Server auf der V100 (Qwen4-35B-A3B UD-Q4_K_XL, llama.cpp b13043, 1 Platz;
+der Router lief noch auf qwen3.6, weil `AGENT_ROUTER_URL` nicht umgelenkt war): Übungszüge **140/165**,
+zurückgelegter Teil **40/45** (qwen3.6 im selben Stand 165/165 und 28/45). Die Übungszüge sind auf qwen3.6
+zugeschnitten; was angenommen wird, muss deshalb auch den zurückgelegten Teil halten. Die Fehler sind feste
+Muster (je 5/5): Antworten am deutschen Anführungszeichen abgeschnitten (D20), Entkalken über die Websuche,
+Versicherung ohne Wissensbasis, „Im Flur bitte wieder an.“ zum Anwesenheits-Agenten.
+
+### Stand D20 — erst entscheiden, dann schreiben (2026-12-24, angenommen, `AGENT_ANSWER_FREE_TEXT`)
+
+Die Antwort stand in einem JSON-String; ein ungeschütztes ASCII-`"` beendet ihn. Qwen4 schließt „…" so:
+30 von 42 Antworten mit „ endeten dort („Laut deinem Stromliefervertrag … (Tarif „Talheim Strom Öko“).
+Jetzt trägt die finale Form nur `{"action": "final_answer"}`; ein zweiter, ungebundener Aufruf mit
+demselben Prompt schreibt die Antwort („genau so, wie du sie in "answer" geschrieben hättest“ — ohne
+diesen Halbsatz wechselte qwen3.6 zum „Sie“). Probe am echten Abschlussschritt: Entscheidung 0,1–0,2 s.
+
+- qwen3.6, nebeneinander gegen D19: Übungszüge **163 gegen 160/165**, zurückgelegt **30 gegen 26/45**,
+  p50 3,6 gegen 3,8 s.
+- Qwen4 (V100): Übungszüge 140 → **150/165**, zurückgelegt 40 → **44/45**, abgeschnittene Antworten 30 → 0.
+
+### Stand D21 — Router: `documents` sagt zuerst, was es ist (2026-12-24)
+
+Die Router-Beschreibung von `documents` war fast nur Verwaltung (Scannen, Indexieren, Ablage-Status); „die
+eigenen Unterlagen des Haushalts … Bedienungsanleitungen“ stand nur im Bereichstext der Vorauswahl. Jetzt
+steht es vorn. `bin/measure-router.py --baseline-roles`, 25 Fälle (Katalog + Gegenproben), 3 Wiederholungen:
+**69 → 72/75 auf qwen3.6 und auf Qwen4**, kein Fall in einen falschen Bereich verschoben.
+
+Verworfen nach Probe (Bereichswahl, je 4 Aufrufe beider Modelle): eine „unser/mein“-Regel im Bereichsprompt
+(Qwen4 wählte danach „keiner“, qwen3.6 zog Smart Home in allgemeine Fragen) und eine Abgrenzung im
+`research`-Text (Entkalken bei qwen3.6 dann Smart Home). Dieselbe Gegenprobe („TÜV“) kippte schon ohne
+Änderung zwischen zwei Läufen — Stellschrauben an der Bereichswahl sind wackelig.
+
 ### Phase 1 — Erste Durchgänge (Woche 1)
 
 Gegen die Grundmessung gemessen, parallel entwickelt:
