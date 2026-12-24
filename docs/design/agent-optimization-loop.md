@@ -497,6 +497,14 @@ Verworfen nach Probe (Bereichswahl, je 4 Aufrufe beider Modelle): eine „unser/
 `research`-Text (Entkalken bei qwen3.6 dann Smart Home). Dieselbe Gegenprobe („TÜV“) kippte schon ohne
 Änderung zwischen zwei Läufen — Stellschrauben an der Bereichswahl sind wackelig.
 
+### D22 — Vorauswahl: jede Quelle der eigenen Unterlagen (2026-12-24)
+
+Qwen4 bot für „Such mir die Versicherungsrechnungen … für 2025“ nur Paperless an (0/3); die D13-Regel
+„beide Quellen“ steht erst im Schritt-Prompt. Neu vor der Werkzeugliste der Vorauswahl, ohne ein Werkzeug
+zu nennen (eine neue Quelle braucht keine Änderung): „Liegen sie an mehreren Orten, wähle für eine
+INHALTLICHE Suche JEDES Werkzeug, das eigene Unterlagen durchsucht“. Am echten Prompt, gebunden, je 3
+Aufrufe, 7 Fälle (4 Suchen, Scannen, Indexstatus, Dubletten): Qwen4 18 → 21/21, qwen3.6 21 → 21/21.
+
 ### Phase 1 — Erste Durchgänge (Woche 1)
 
 Gegen die Grundmessung gemessen, parallel entwickelt:

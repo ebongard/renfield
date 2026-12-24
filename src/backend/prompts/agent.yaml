@@ -676,11 +676,17 @@ de:
   tool_area_none_name: "keiner"
   tool_area_none: "Keiner dieser Bereiche: allgemeines Gespraech, Wissen ueber mich (Gedaechtnis), Kontakte, Dateien, Paketverfolgung"
 
+  # D22 (2026-12-24): the own-papers rule names no tool, so a new source is
+  # covered without an edit. Measured on the real prompt (measure-preselect,
+  # typed, 3 calls each, 7 cases): Qwen4 18/21 -> 21/21 (insurance 0/3 -> 3/3),
+  # qwen3.6 21/21 -> 21/21; scan / index status / dedupe stay without the search.
   tool_preselect_prompt: |
     Welche 3-5 Tools sind fuer diese Aufgabe relevant?
     Aufgabe: "{message}"{thread}
 
     Grundregel zur deutschen Satzstellung bei „scannen": Steht zwischen dem Verb und „nach" KEIN Objekt („scanne nach X"), bezeichnet X das ZIEL — wohin eingelesen wird. Steht dort ein Objekt, das bereits lesbaren Text hat („scanne das Dokument nach X"), bezeichnet X einen SUCHBEGRIFF — wonach gesucht wird. Wie X geschrieben ist, spielt dabei keine Rolle; ein dir unbekanntes X aendert die Satzstellung nicht.
+
+    Grundregel zur Suche in den eigenen Unterlagen: Liegen sie an mehreren Orten, waehle fuer eine INHALTLICHE Suche (ein Dokument oder einen Inhalt finden) JEDES Werkzeug, das eigene Unterlagen durchsucht — nicht nur eines.
 
     Verfuegbare Tools:
     {tool_list}
@@ -1468,6 +1474,8 @@ en:
   tool_preselect_prompt: |
     Which 3-5 tools are relevant for this task?
     Task: "{message}"{thread}
+
+    Basic rule for searching the household's own papers: if they are kept in several places, pick EVERY tool that searches the own papers for a CONTENT search (finding a document or a content) — not just one.
 
     Available tools:
     {tool_list}
