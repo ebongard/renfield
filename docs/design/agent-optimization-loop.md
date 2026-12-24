@@ -505,6 +505,29 @@ zu nennen (eine neue Quelle braucht keine Änderung): „Liegen sie an mehreren 
 INHALTLICHE Suche JEDES Werkzeug, das eigene Unterlagen durchsucht“. Am echten Prompt, gebunden, je 3
 Aufrufe, 7 Fälle (4 Suchen, Scannen, Indexstatus, Dubletten): Qwen4 18 → 21/21, qwen3.6 21 → 21/21.
 
+### D22 im Katalog — und was es freilegte (2026-12-24)
+
+qwen3.6 nebeneinander D21 gegen D22: **163 gegen 160/165**, zurückgelegt 26 gegen 26. Neu verloren:
+„Zeig mir meine letzten drei Arztrechnungen“ (Paperless liefert absichtlich eine Zeitüberschreitung). Mit D22
+sucht der Agent beide Quellen, die Wissensbasis meldet 0 Treffer, der Wiederholungsriegel endet in der
+Zusammenfassung — und die sah nur die ERFOLGREICHEN Ergebnisse: „Ich konnte keine Arztrechnungen finden“,
+5/5. Der Fehler lag in `_build_summary_answer`, nicht in D22; D13 verlangt beide Quellen ohnehin.
+
+### Stand D23 — die Zusammenfassung behält die Fehlschläge (2026-12-24)
+
+Gibt es Treffer UND Fehlschläge, bekommt die Zusammenfassung beide (`summary_prompt_partial`): „sage
+ehrlich, welche Quelle nicht funktioniert hat. Ein leeres Ergebnis einer anderen Quelle heißt NICHT, dass es
+nichts gibt.“ Nur Treffer: Prompt wie bisher; nur Fehlschläge: `summary_prompt_failed` wie bisher.
+
+### Stand D24 — die Antwort beantwortet das Gefragte (2026-12-24)
+
+Eigentümer: „Wenn ich nach dem Preis frage, sollte auch ein Preis genannt werden, kein Vergleich. Wenn ich
+nach einem Vergleich frage, sollte ein Vergleich genannt werden.“ Die Katalog-Erwartung bleibt also. Qwen4
+schrieb im Gas-Folgezug „… deutlich günstiger als dein Stromtarif (31,2 ct/kWh)“. Der Schreibauftrag aus D20
+endet jetzt mit „Beantworte genau das Gefragte: keinen Vergleich, nach dem nicht gefragt wurde.“ Am echten
+Abschlussschritt, je 3: Qwen4 3/3 ohne Strompreis (vorher 0/3), qwen3.6 unverändert; der Strom-Zug nennt
+31,2 weiterhin auf beiden.
+
 ### Phase 1 — Erste Durchgänge (Woche 1)
 
 Gegen die Grundmessung gemessen, parallel entwickelt:

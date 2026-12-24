@@ -169,3 +169,18 @@ async def test_without_the_typed_step_the_flag_does_nothing(monkeypatch):
                                         lang="de", session_id="s")]
     assert [s.content for s in steps if s.step_type == "final_answer"] == ["Fertig."]
     assert len([c for c in out if c["messages"][0]["role"] == "system"]) == 1
+
+
+@pytest.mark.parametrize(("lang", "words"), [
+    ("de", ["genau das Gefragte", "keinen Vergleich"]),
+    ("en", ["exactly what was asked", "no comparison"]),
+])
+def test_the_write_instruction_answers_what_was_asked(lang, words):
+    """D24: a price question gets the price, not a comparison (owner,
+    2026-12-24). Qwen4 named the electricity price beside the gas price 3/3
+    before, 0/3 with this sentence; qwen3.6 unchanged."""
+    from services.prompt_manager import prompt_manager
+
+    text = prompt_manager.get("agent", "final_answer_write", lang=lang)
+    for word in words:
+        assert word in text
