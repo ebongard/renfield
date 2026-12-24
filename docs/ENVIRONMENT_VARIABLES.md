@@ -379,7 +379,8 @@ Segmente zu `{id}` (Kardinalitätsschutz).
   Endpunkt zurückkehrt; ein abgelehnter Handshake zählt nie (#82)
 - `renfield_llm_call_duration_seconds{model,call_type,outcome}`: Dauer der
   LLM-Aufrufe der Agentenschleife (`agent_preselect`, `agent_preselect_areas`, `agent_step`,
-  `agent_retry`, `agent_summary`; `outcome` = `ok`/`timeout`/`error`). Andere
+  `agent_retry`, `agent_summary`, `agent_answer` (der Schreibaufruf von
+  AGENT_ANSWER_FREE_TEXT); `outcome` = `ok`/`timeout`/`error`). Andere
   LLM-Aufrufe (Router, Intent, Erinnerungs-Extraktion, RAG-Antwort) werden
   NICHT gemessen (#82)
 - `renfield_mcp_tool_duration_seconds{server,outcome}`: Dauer der an einen
@@ -401,7 +402,8 @@ Segmente zu `{id}` (Kardinalitätsschutz).
   `AgentService.run()` (ein orchestrierter Zug zählt je Teil-Agent). Werte in
   `utils/metrics.py::AGENT_OUTCOMES`: `final_answer`, `aborted`, `cancelled`,
   `error`, `llm_error`, `empty_response`, `parse_failed_no_results` und
-  `summary_<auslöser>` (`max_steps`, `loop_detected`, `timeout_total`, …; #1381)
+  `summary_<auslöser>` (`max_steps`, `loop_detected`, `timeout_total`,
+  `answer_write_failed`, …; #1381)
 - `renfield_agent_schema_repairs_total{kind}`: Agent-Antworten, die erst nach
   einer Formreparatur angenommen wurden (`answer_without_action`: `{"answer": …}`
   ohne `action`, #1381); der Lauf selbst zählt als `final_answer`
@@ -577,6 +579,16 @@ AGENT_PRESELECT_TYPED=false
 # 11 211 Pruefstandszuegen hatten einen unlesbaren Schritt, 26 endeten im
 # Abbruch ("konnte die Anfrage nicht bearbeiten", ohne zu suchen).
 AGENT_STEP_TYPED=false
+
+# Erst entscheiden, dann schreiben (D20, dunkel, wirkt nur mit
+# AGENT_STEP_TYPED): die finale Form des gebundenen Schritts traegt nur noch
+# `{"action": "final_answer"}`; die Antwort schreibt ein zweiter, ungebundener
+# Aufruf mit demselben Prompt als freien Text. Anlass: In einem JSON-String
+# beendet ein ungeschuetztes ASCII-`"` die Antwort; Qwen4 schliesst deutsche
+# Anfuehrungszeichen („…") so und verlor in 30 von 42 solchen Antworten den
+# Rest. Schlaegt das Schreiben fehl, antwortet die Zusammenfassung
+# (`summary_answer_write_failed`).
+AGENT_ANSWER_FREE_TEXT=false
 
 # Leere Vorauswahl = kein Werkzeug (#1599, dunkel). Antwortet die Vorauswahl
 # mit `[]` (die Aufgabe braucht kein Werkzeug — Rechnen, Smalltalk), bekommt

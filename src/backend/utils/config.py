@@ -457,6 +457,13 @@ class Settings(BaseSettings):
     # Dark: the `false` path sends no `format`, byte-identical; the prompt is
     # the same either way.
     agent_step_typed: bool = False
+    # With `agent_step_typed`: the final-answer shape carries only the
+    # decision (`{"action": "final_answer"}`), and the answer is written in a
+    # second, unbound call as plain text. Inside a JSON string an unescaped
+    # ASCII `"` ends the answer: Qwen4 closes German quotes („…") that way and
+    # lost the rest of 30 of 42 such answers (bench 2026-12-24). The second
+    # call reuses the step's prompt prefix. Dark: off, the step is unchanged.
+    agent_answer_free_text: bool = False
     """Logs the COMPLETE preselect prompt at INFO. Dark.
 
     🛑 The prompt contains the user's message UNTRUNCATED -- the regular line

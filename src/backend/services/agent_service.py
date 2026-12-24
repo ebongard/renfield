@@ -533,7 +533,9 @@ _DEFAULT_LLM_OPTIONS_TOOL_PRESELECT = {
 _AGENT_STEP_REASON_MAX_CHARS = 300
 
 
-def _build_agent_step_schema(tool_names: list[str], max_parallel: int) -> dict:
+def _build_agent_step_schema(
+    tool_names: list[str], max_parallel: int, *, answer_in_json: bool = True,
+) -> dict:
     """The agent step's answer as a JSON schema: exactly the three shapes the
     agent prompts teach, nothing else.
 
@@ -570,6 +572,17 @@ def _build_agent_step_schema(tool_names: list[str], max_parallel: int) -> dict:
         },
         "required": ["action", "answer"],
     }
+    if not answer_in_json:
+        # `agent_answer_free_text`: the step only DECIDES that it is done; the
+        # answer is written afterwards as plain text (`_write_final_answer`).
+        # No `reason` either: it cost Qwen4 a second per final step and
+        # nothing reads it on this path (probe 2026-12-24: 1.2 s -> 0.2 s).
+        final = {
+            "type": "object",
+            "properties": {"action": {"type": "string", "enum": ["final_answer"]}},
+            "required": ["action"],
+            "additionalProperties": False,
+        }
     if not tool_names:
         return final
     names = list(tool_names)
@@ -2819,6 +2832,7 @@ class AgentService:
                     )
                     chat_kwargs["format"] = _build_agent_step_schema(
                         list(offered), settings.agent_max_parallel_calls,
+                        answer_in_json=not settings.agent_answer_free_text,
                     )
                 # One dict for the dump AND the call (#1793).
                 step_call: dict = dict(
@@ -3328,6 +3342,26 @@ class AgentService:
             # Handle final_answer
             if action == "final_answer":
                 answer = parsed.get("answer", "")
+                if (
+                    settings.agent_answer_free_text
+                    and settings.agent_step_typed
+                    and not use_native_fc
+                    and not answer
+                ):
+                    try:
+                        answer = await self._write_final_answer(
+                            agent_client, step_call, response_text, lang,
+                        )
+                    except Exception as e:  # timeout or LLM error: summary below
+                        await agent_circuit_breaker.record_failure()
+                        logger.warning(
+                            f"⚠️ Agent step {step_num}: writing the answer failed ({type(e).__name__})"
+                        )
+                        yield await self._build_summary_answer(
+                            context, step_num, message, ollama, agent_model, lang=lang,
+                            agent_client=agent_client, trigger="answer_write_failed",
+                        )
+                        return
 
                 # Output guard: check for leakage and role confusion
                 from services.output_guard import check_output
@@ -3575,6 +3609,32 @@ class AgentService:
         logger.warning(f"⚠️ Agent reached max steps ({self.max_steps})")
         summary_step = await self._build_summary_answer(context, self.max_steps, message, ollama, agent_model, lang=lang, agent_client=agent_client, trigger="max_steps")
         yield summary_step
+
+    async def _write_final_answer(
+        self, agent_client, step_call: dict, decision: str, lang: str,
+    ) -> str:
+        """Write the final answer as plain text after the step decided it is
+        done (`agent_answer_free_text`).
+
+        The same messages as the deciding step, its decision as the assistant
+        turn, then one instruction: the prompt prefix is the step's, so
+        llama-server serves it from the slot cache. No `format`: the answer is
+        free text, and a quote character is just a character in it.
+        """
+        call = {
+            key: value for key, value in step_call.items()
+            if key not in ("format", "tools", "messages")
+        }
+        call["messages"] = [
+            *step_call["messages"],
+            {"role": "assistant", "content": decision},
+            {"role": "user", "content": prompt_manager.get("agent", "final_answer_write", lang=lang)},
+        ]
+        agent_model = step_call.get("model", "")
+        with observe_duration(record_llm_call, agent_model, "agent_answer"):
+            raw = await asyncio.wait_for(agent_client.chat(**call), timeout=self.step_timeout)
+        _warn_if_truncated(raw, agent_model, "agent_answer")
+        return (extract_response_content(raw) or "").strip()
 
     async def _build_summary_answer(
         self,

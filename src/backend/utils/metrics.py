@@ -426,7 +426,7 @@ CALL_OUTCOMES = ("ok", "timeout", "error")
 #: The call types renfield_llm_call_duration_seconds is recorded for: the
 #: agent loop's LLM calls in services/agent_service.py. Other LLM consumers
 #: (router, intent, memory extraction, RAG answers) are not timed here.
-LLM_CALL_TYPES = ("agent_preselect", "agent_preselect_areas", "agent_step", "agent_retry", "agent_summary")
+LLM_CALL_TYPES = ("agent_preselect", "agent_preselect_areas", "agent_step", "agent_retry", "agent_summary", "agent_answer")
 
 
 def record_llm_call(model: str, call_type: str, duration: float, outcome: str = "ok"):
@@ -615,6 +615,7 @@ AGENT_SUMMARY_TRIGGERS = (
     "loop_detected",
     "same_tool",
     "max_steps",
+    "answer_write_failed",
 )
 AGENT_OUTCOMES = (
     "final_answer",
@@ -778,7 +779,7 @@ def record_output_guard_violation(violation: str):
 
 # The call types the agent loop records truncation for (see
 # agent_service._warn_if_truncated call sites). Primed at startup below.
-LLM_TRUNCATION_CALL_TYPES = ("agent_step", "agent_retry", "agent_summary")
+LLM_TRUNCATION_CALL_TYPES = ("agent_step", "agent_retry", "agent_summary", "agent_answer")
 
 
 def _prime_llm_response_truncated() -> None:
