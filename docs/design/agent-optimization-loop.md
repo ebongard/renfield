@@ -524,9 +524,14 @@ nichts gibt.“ Nur Treffer: Prompt wie bisher; nur Fehlschläge: `summary_promp
 Eigentümer: „Wenn ich nach dem Preis frage, sollte auch ein Preis genannt werden, kein Vergleich. Wenn ich
 nach einem Vergleich frage, sollte ein Vergleich genannt werden.“ Die Katalog-Erwartung bleibt also. Qwen4
 schrieb im Gas-Folgezug „… deutlich günstiger als dein Stromtarif (31,2 ct/kWh)“. Der Schreibauftrag aus D20
-endet jetzt mit „Beantworte genau das Gefragte: keinen Vergleich, nach dem nicht gefragt wurde.“ Am echten
-Abschlussschritt, je 3: Qwen4 3/3 ohne Strompreis (vorher 0/3), qwen3.6 unverändert; der Strom-Zug nennt
-31,2 weiterhin auf beiden.
+endet jetzt mit „Bleib bei der gestellten Frage: keine ungefragten Zusatzangaben zu anderen Dingen.“
+
+Die Formulierung ist gemessen, nicht gewählt. Erste Fassung („… keinen Vergleich, nach dem nicht gefragt
+wurde“): Gas bei Qwen4 gelöst, aber im Katalog (D21 gegen D24: qwen3.6 165 gegen 164/165 und 24 gegen 26/45;
+Qwen4 153 → 151/165) verlor Qwen4 „Wie wird das Wetter morgen?“ 5/5 — es nannte den ÜBERNÄCHSTEN Tag. An drei
+mitgeschnittenen Abschlussschritten, je 3 Aufrufe, vier Fassungen: drei davon kippten den Wettertag bei Qwen4
+(0/3), nur die jetzige hält ihn (3/3) und lässt den Vergleich weg (3/3). qwen3.6 ändert sie nicht (Gas 3/3,
+Wetter richtig, weiter mit den Folgetagen). Die Arztrechnungen (D23) im selben Lauf: 5/5 → 1/5 Fehler.
 
 ### Phase 1 — Erste Durchgänge (Woche 1)
 

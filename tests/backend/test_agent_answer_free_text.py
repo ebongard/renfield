@@ -172,15 +172,24 @@ async def test_without_the_typed_step_the_flag_does_nothing(monkeypatch):
 
 
 @pytest.mark.parametrize(("lang", "words"), [
-    ("de", ["genau das Gefragte", "keinen Vergleich"]),
-    ("en", ["exactly what was asked", "no comparison"]),
+    ("de", ["Bleib bei der gestellten Frage", "keine ungefragten Zusatzangaben"]),
+    ("en", ["Stay with the question asked", "no unrequested additions"]),
 ])
 def test_the_write_instruction_answers_what_was_asked(lang, words):
     """D24: a price question gets the price, not a comparison (owner,
-    2026-12-24). Qwen4 named the electricity price beside the gas price 3/3
-    before, 0/3 with this sentence; qwen3.6 unchanged."""
+    2026-12-24). The WORDING is measured, on three recorded final steps and
+    both models, 3 calls each: with "keinen Vergleich, nach dem nicht gefragt
+    wurde" Qwen4 dropped the comparison but answered "tomorrow's weather" with
+    the day after (0/3 right); this sentence keeps the right day (3/3) and
+    drops the comparison (3/3). qwen3.6 is unchanged by it."""
     from services.prompt_manager import prompt_manager
 
     text = prompt_manager.get("agent", "final_answer_write", lang=lang)
     for word in words:
         assert word in text
+
+
+def test_the_wording_that_measured_worse_is_not_back():
+    from services.prompt_manager import prompt_manager
+
+    assert "keinen Vergleich" not in prompt_manager.get("agent", "final_answer_write", lang="de")
