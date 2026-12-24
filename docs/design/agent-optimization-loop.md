@@ -427,6 +427,25 @@ gemeinsames Budget 2 000 Zeichen); ein Zug mit einem Ergebnis liest sich byte-gl
   −0,133, Intervall bis 0); nachgemessen nur der zurückgelegte Teil, 10 Wiederholungen je Seite: 63 gegen
   64 von 90, documents +0,067 — der Rückgang war Rauschen.
 
+### D16, D17 und der Denkmodus (2026-12-24)
+
+Offener Fall: „Doch nur halb.“ (Vorauswahl ließ `HassSetPosition` weg, 3/5 im zweiten D15-Fenster) und
+„Sorry, ich meinte im Esszimmer.“.
+
+- **D16 verworfen** (`AGENT_PRESELECT_MIN_TOOLS=16`, `smart_home` ohne Vorauswahl): 158 gegen 164. Mit allen
+  Werkzeugen schaltete der Agent das Esszimmer EIN (0/5) — die Vorauswahl hatte das verdeckt.
+- **D17 verworfen vom Eigentümer** (Folgezug vorab zu einem eigenständigen Auftrag umschreiben, vorab 42/42):
+  „Das Umschreiben ist ein Shortcut.“ Der Agent muss den Folgezug selbst verstehen.
+- Regeln im Prompt und der vorige AUFRUF mit Parametern im Kontext verschieben die Entscheidung, kippen sie
+  aber nicht (bestenfalls 5:3).
+- **Denkmodus** (Agentenschritt heute `think=False`): voll 6/6 richtig, aber 5–9 s je Schritt. Mit Budget
+  (`thinking_budget_tokens`, dieser Build nimmt es an): 100/200 Tokens lösen den Esszimmer-Fall (0,9–1,4 s),
+  brechen aber die Versicherungsfrage (6/6 nur eine Quelle); erst 300 trägt beides (bis 4,9 s).
+- **Begründung vor der Aktion** im Schema (kurzes Überlegen ohne Denkmodus): Esszimmer 6/6, aber
+  Versicherung 3/6 und Anleitung 3/6. Kein freier Gewinn.
+- **Gefunden dabei, in D14 behoben:** `reason` war unbegrenzt; das Modell dachte NACH der festgelegten Aktion
+  darin weiter und lief in `num_predict` (3 von 6 abgeschnitten, 8,6 s). Jetzt `maxLength` 300.
+
 ### Phase 1 — Erste Durchgänge (Woche 1)
 
 Gegen die Grundmessung gemessen, parallel entwickelt:

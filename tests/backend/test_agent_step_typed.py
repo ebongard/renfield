@@ -62,6 +62,15 @@ class TestSchema:
         assert not _valid(s, {"action": "anything", "parameters": {}})
 
 
+def test_the_reason_is_bounded_so_the_step_cannot_run_into_num_predict():
+    """Unbounded, the model reasoned on inside `reason` after it had chosen the
+    action and ran out of tokens: 3 of 6 answers truncated (2026-12-24)."""
+    s = _build_agent_step_schema(NAMES, 5)
+    for shape in s["anyOf"]:
+        assert shape["properties"]["reason"]["maxLength"] <= 400
+    assert not _valid(s, {"action": "final_answer", "answer": "ok", "reason": "x" * 1000})
+
+
 def test_the_flag_is_dark_by_default():
     assert Settings.model_fields["agent_step_typed"].default is False
 

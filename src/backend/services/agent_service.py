@@ -530,6 +530,9 @@ _DEFAULT_LLM_OPTIONS_TOOL_PRESELECT = {
 # prunes them. STRUCTURAL dependencies, not preferences: internal.play_radio
 # plays a TuneIn station_id that ONLY mcp.radio.search_stations can resolve —
 # drop the search tool and the agent guesses an id and loops.
+_AGENT_STEP_REASON_MAX_CHARS = 300
+
+
 def _build_agent_step_schema(tool_names: list[str], max_parallel: int) -> dict:
     """The agent step's answer as a JSON schema: exactly the three shapes the
     agent prompts teach, nothing else.
@@ -553,12 +556,17 @@ def _build_agent_step_schema(tool_names: list[str], max_parallel: int) -> dict:
     `_build_preselect_schema` for why an unbounded array only moves the
     failure.
     """
+    # `reason` comes AFTER the action and is bounded: unbounded, the model kept
+    # reasoning inside it after it had committed to the action and ran into
+    # `num_predict` -- 3 of 6 answers truncated, 8.6 s median, on a correction
+    # prompt (2026-12-24). 300 characters: same decisions, none truncated.
+    reason = {"type": "string", "maxLength": _AGENT_STEP_REASON_MAX_CHARS}
     final = {
         "type": "object",
         "properties": {
             "action": {"type": "string", "enum": ["final_answer"]},
             "answer": {"type": "string"},
-            "reason": {"type": "string"},
+            "reason": reason,
         },
         "required": ["action", "answer"],
     }
@@ -570,7 +578,7 @@ def _build_agent_step_schema(tool_names: list[str], max_parallel: int) -> dict:
         "properties": {
             "action": {"type": "string", "enum": names},
             "parameters": {"type": "object"},
-            "reason": {"type": "string"},
+            "reason": reason,
         },
         "required": ["action", "parameters"],
     }
@@ -590,7 +598,7 @@ def _build_agent_step_schema(tool_names: list[str], max_parallel: int) -> dict:
                     "required": ["action", "parameters"],
                 },
             },
-            "reason": {"type": "string"},
+            "reason": reason,
         },
         "required": ["actions"],
     }
