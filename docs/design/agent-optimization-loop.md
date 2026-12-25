@@ -591,6 +591,25 @@ eigener Zweig und wird nur gemergt, wenn der Katalog nebeneinander die Schranke 
 Wo die Schleife dem Review widerspricht: D20 schreibt die Antwort in einem zweiten Modellaufruf (kein
 Prüfschritt, aber ein Aufruf mehr je Zug); D22 und D24 sind Prompt-Regeln.
 
+### Telefonie als fünfter Bereich (2026-12-25, `bin/conversation-cases/telephony.json`)
+
+Anlass: „Wer hat gestern angerufen?“ Der Katalog hatte keinen Telefonie-Zug. Eigene Datei, damit die 165/45
+von `phase0.json` vergleichbar bleiben: 5 Gespräche, 7 Übungs- und 3 zurückgelegte Züge. Der Lauf braucht
+`--set TELEPHONY_ENABLED=true --set TELEPHONY_OUTBOUND_ENABLED=true`, sonst ist `internal.phone_call` nicht
+registriert.
+
+Erster Lauf, Stand ohne Schalter, je 5: qwen3.6 **10/35 und 3/15**, Qwen4 **20/35 und 5/15**.
+
+- LÜCKE in der Funktion, beide Modelle 0/25: Es gibt kein Agenten-Werkzeug, das Anrufe oder
+  Mailbox-Nachrichten liest (einziges Telefonie-Werkzeug: `internal.phone_call`). Die Daten liegen vor
+  (`TelephonyCall`, `TelephonyVoicemail`, Route `telephony_calls.py` für die Oberfläche). Die Züge erwarten
+  `internal.list_calls` und `internal.list_voicemails`; sie bleiben rot, bis es die Werkzeuge gibt. Das ist
+  neue Funktionalität: Rechte wie die Route (aktives menschliches Konto, Anmeldung an), `user_id` injiziert.
+- qwen3.6, 5/5: „Ruf mich morgen um 7 an und erinnere mich an den Zahnarzt.“ legt ZWEI Erinnerungen an,
+  eine davon „in 1 Stunde“ ohne Anruf. Der Folgezug „Und in einer Stunde bitte nochmal.“ verliert Anruf und
+  Text. Qwen4 besteht beide 5/5.
+- qwen3.6, 2/5: ruft auf „Ruf bitte die Hausverwaltung an“ die eigene Nummer an.
+
 ### Phase 1 — Erste Durchgänge (Woche 1)
 
 Gegen die Grundmessung gemessen, parallel entwickelt:

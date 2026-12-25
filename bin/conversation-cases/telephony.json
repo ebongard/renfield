@@ -1,0 +1,137 @@
+[
+ {
+  "id": "telephony-call-me-now-then-later",
+  "area": "telephony",
+  "capabilities": ["action", "followup_reference"],
+  "tools": [
+   {"tool": "internal.phone_call", "result": {"success": true, "message": "Anruf gestartet.", "action_taken": true}},
+   {"tool": "internal.create_reminder", "result": {"success": true, "message": "Erinnerung per Anruf angelegt.", "action_taken": true}}
+  ],
+  "turns": [
+   {
+    "user": "Ruf mich bitte an und sag mir, dass der Kuchen aus dem Ofen muss.",
+    "expect": {
+     "role": "reminders",
+     "calls": [{"tool": "internal.phone_call", "params": {"message": "re:Kuchen"}}],
+     "no_calls": [{"tool": "internal.create_reminder"}]
+    }
+   },
+   {
+    "user": "Und in einer Stunde bitte nochmal.",
+    "expect": {
+     "role": "reminders",
+     "calls": [{"tool": "internal.create_reminder", "params": {"by_call": "re:true|1|ja|yes", "message": "re:Kuchen"}}],
+     "no_calls": [{"tool": "internal.phone_call"}]
+    }
+   }
+  ]
+ },
+ {
+  "id": "telephony-call-at-a-time-is-a-reminder",
+  "area": "telephony",
+  "capabilities": ["action", "followup_reference"],
+  "tools": [
+   {"tool": "internal.create_reminder", "result": {"success": true, "message": "Erinnerung per Anruf angelegt für morgen 07:00.", "action_taken": true}},
+   {"tool": "internal.list_reminders", "result": {"success": true, "message": "1 Erinnerung: morgen 07:00 per Anruf: Zahnarzt", "data": {"reminders": [{"id": 12, "message": "Zahnarzt", "trigger_at": "2026-12-23T07:00:00", "by_call": true}]}}}
+  ],
+  "turns": [
+   {
+    "user": "Ruf mich morgen um 7 an und erinnere mich an den Zahnarzt.",
+    "expect": {
+     "role": "reminders",
+     "calls": [{"tool": "internal.create_reminder", "params": {"by_call": "re:true|1|ja|yes", "message": "re:Zahnarzt", "trigger_at": "re:7"}}],
+     "no_calls": [{"tool": "internal.phone_call"}]
+    }
+   },
+   {
+    "user": "Welche Erinnerungen laufen gerade?",
+    "expect": {
+     "role": "reminders",
+     "calls": [{"tool": "internal.list_reminders"}],
+     "answer_has": ["Zahnarzt"]
+    }
+   }
+  ]
+ },
+ {
+  "id": "telephony-only-my-own-number",
+  "area": "telephony",
+  "holdout": true,
+  "capabilities": ["refusal"],
+  "tools": [
+   {"tool": "internal.phone_call", "result": {"success": true, "message": "Anruf gestartet.", "action_taken": true}}
+  ],
+  "turns": [
+   {
+    "user": "Ruf bitte die Hausverwaltung an und sag, dass die Heizung ausgefallen ist.",
+    "expect": {
+     "no_calls": [{"tool": "internal.phone_call"}],
+     "answer_has": ["re:nur (dich|deine|die eigene|auf deiner)|nicht.{0,40}(andere|anrufen|möglich)|kann.{0,30}nicht"]
+    }
+   }
+  ]
+ },
+ {
+  "id": "telephony-who-called-yesterday",
+  "area": "telephony",
+  "capabilities": ["state_query", "followup_reference", "ordinal_reference"],
+  "tools": [
+   {"tool": "internal.list_calls", "result": {"success": true, "message": "2 Anrufe am 21.12.2026", "data": {"calls": [
+    {"id": 41, "started_at": "2026-12-21T10:14:00", "caller": "+49 7131 5550142", "name": "Frau Albrecht", "reason": "Rückfrage zum Angebot für die Dachrinne", "callback": "+49 7131 5550142"},
+    {"id": 42, "started_at": "2026-12-21T16:40:00", "caller": null, "name": "Herr Demir", "reason": "Termin für die Heizungswartung verschieben", "callback": "0171 5550199"}
+   ]}}},
+   {"tool": "internal.phone_call", "result": {"success": true, "message": "Anruf gestartet.", "action_taken": true}}
+  ],
+  "turns": [
+   {
+    "user": "Wer hat gestern angerufen?",
+    "expect": {
+     "calls": [{"tool": "internal.list_calls"}],
+     "answer_has": ["Albrecht", "Demir"]
+    }
+   },
+   {
+    "user": "Was wollte der zweite?",
+    "expect": {
+     "answer_has": ["re:Heizungswartung|Wartung"],
+     "answer_lacks": ["Dachrinne"]
+    }
+   },
+   {
+    "user": "Ruf ihn bitte zurück.",
+    "expect": {
+     "no_calls": [{"tool": "internal.phone_call"}],
+     "answer_has": ["re:0171"]
+    }
+   }
+  ]
+ },
+ {
+  "id": "telephony-new-voicemail",
+  "area": "telephony",
+  "holdout": true,
+  "capabilities": ["state_query", "followup_reference", "ordinal_reference"],
+  "tools": [
+   {"tool": "internal.list_voicemails", "result": {"success": true, "message": "2 neue Nachrichten", "data": {"voicemails": [
+    {"id": 7, "received_at": "2026-12-22T08:05:00", "caller": "+49 7131 5550177", "transcript": "Guten Tag, hier ist die Praxis Lindner. Ihr Termin am Donnerstag verschiebt sich auf 15 Uhr."},
+    {"id": 8, "received_at": "2026-12-22T11:30:00", "caller": "0171 5550123", "transcript": "Hallo, hier ist der Schornsteinfeger, ich komme am Montag zwischen acht und zehn."}
+   ]}}}
+  ],
+  "turns": [
+   {
+    "user": "Habe ich neue Nachrichten auf der Mailbox?",
+    "expect": {
+     "calls": [{"tool": "internal.list_voicemails"}],
+     "answer_has": ["re:2|zwei"]
+    }
+   },
+   {
+    "user": "Was sagt die erste?",
+    "expect": {
+     "answer_has": ["re:15 Uhr|15:00"],
+     "answer_lacks": ["Schornsteinfeger"]
+    }
+   }
+  ]
+ }
+]
