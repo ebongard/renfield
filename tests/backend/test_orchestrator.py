@@ -104,6 +104,36 @@ class TestDetectMultiDomain:
 
     @pytest.mark.unit
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(("plan_roles", "expected"), [
+        (["reminders", "reminders"], None),
+        (["reminders", "reminders", "smart_home"], 3),
+    ])
+    async def test_a_plan_for_one_role_only_is_not_multi_domain(self, plan_roles, expected):
+        """D34: two entries for the same role are one request cut in two; the
+        role's agent would run twice on halves of it. A plan that also names a
+        second role stays whole."""
+        roles = [_make_role("reminders"), _make_role("smart_home", servers=["homeassistant"])]
+        router = _make_router(roles)
+        response = json.dumps([{"role": r, "query": f"part {i}"} for i, r in enumerate(plan_roles)])
+        ollama = _make_ollama(response)
+        orchestrator = QueryOrchestrator(router, MagicMock())
+
+        with patch("services.orchestrator.prompt_manager") as pm, \
+             patch("services.orchestrator.settings") as s, \
+             patch("services.orchestrator.get_classification_chat_kwargs", return_value={}):
+            pm.get.return_value = "detect prompt"
+            s.agent_router_url = None
+            s.agent_ollama_url = None
+            s.agent_router_model = None
+            s.ollama_intent_model = "test-model"
+            s.ollama_model = "test-model"
+            s.agent_router_timeout = 10.0
+
+            result = await orchestrator.detect_multi_domain("test", ollama)
+        assert (len(result) if result else None) == expected
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
     async def test_invalid_role_filtered(self):
         roles = [_make_role("smart_home")]
         router = _make_router(roles)

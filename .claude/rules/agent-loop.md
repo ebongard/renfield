@@ -282,3 +282,6 @@ nicht mehr aus: Ergebnis `success=True` mit `background_job_already_started` aus
   Liste ist kein Eintrag Mittel für einen anderen, und der Zug endet hier. Die Vorschau selbst geht nie durchs Modell.
 - 🛑 `abort_reason` steht am `error`-Schritt des Abbruchs. `chat_handler._note_agent_step` liest ihn von JEDEM
   Schritt; nur an `tool_result` gelesen, griff die Ausnahme aus #1426 nie.
+- **Ein Plan braucht zwei verschiedene Rollen (D34).** `detect_multi_domain` gibt `None` zurück, wenn alle Teile
+  dieselbe Rolle nennen: sonst läuft der Agent dieser Rolle zweimal auf Hälften einer Anfrage (zwei Erinnerungen
+  statt einer). Die Prüfung nicht lockern; ein Plan mit einer zweiten Rolle bleibt unberührt.

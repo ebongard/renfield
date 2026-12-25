@@ -420,6 +420,18 @@ class QueryOrchestrator:
                 )
                 return None
 
+            # D34: the plan's contract is two or more DIFFERENT domains. A plan
+            # whose entries all name the same role is one domain cut in two:
+            # the role's agent then runs twice on halves of one request ("Ruf
+            # mich morgen um 7 an und erinnere mich an den Zahnarzt" made two
+            # reminders, one at the wrong time; bench 2026-12-25, 5 of 5).
+            if len({sq["role"] for sq in valid}) < 2:
+                logger.info(
+                    f"Orchestrator: {len(valid)} entries, all for role "
+                    f"'{valid[0]['role']}', single-role"
+                )
+                return None
+
             logger.info(
                 f"Orchestrator detected {len(valid)} domains: "
                 f"{[sq['role'] for sq in valid]}"

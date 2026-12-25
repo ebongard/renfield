@@ -712,6 +712,26 @@ D33 behebt zwei Kippfälle und erzeugt einen neuen. Die Ursache bleibt: Die Vora
 genau ein Werkzeug von zwölf zurück, und welches, hängt an Nebensachen des Prompts. Solange das Angebot aus einem
 einzigen Werkzeug besteht, ist jede Änderung am Prompt nur eine andere Lage desselben Kipppunkts.
 
+### D34 angenommen: ein Plan braucht zwei verschiedene Rollen (2026-12-26)
+
+Befund aus den Aufzeichnungen: „Ruf mich morgen um 7 an und erinnere mich an den Zahnarzt." bestand auf qwen3.6
+in 0 von 5 Läufen. Der Planer für mehrere Bereiche zerlegte den Satz in zwei Teilaufgaben, beide für `reminders`;
+der Agent lief zweimal auf je einer Satzhälfte und legte zwei Erinnerungen an, eine davon „in 1 Stunde". Der
+Planer-Prompt verlangt verschiedene Bereiche, `detect_multi_domain` prüfte das nicht. D34 prüft es: nennen alle
+Teile dieselbe Rolle, läuft der Zug als ein Agentenlauf. Ein Plan mit einer zweiten Rolle bleibt, wie er ist.
+
+| Katalog (qwen3.6, paarweise) | alt | D34 |
+|---|---|---|
+| Hauptkatalog, Training (165) | 165 | 164 |
+| Telefonie, Training (35) | 25 | 27 |
+| Kontrollsatz (60) | 42 | 44 |
+
+Der Zielfall 0 → 5. Der eine Zug im Hauptkatalog ist eine Web-Suche ohne Planer-Beteiligung. Zwei der acht
+verbleibenden Telefonie-Fehler waren ein zu enges Katalog-Muster („kann ich nicht direkt einsehen" ist die
+verlangte ehrliche Grenze); das Muster ist berichtigt. Qwen4 zerlegte in zwei Läufen nie in gleiche Rollen, dort
+ändert D34 nichts. Im Kontrollsatz kam die Zerlegung in gleiche Rollen einmal vor (5 Wiederholungen, bestanden);
+die Summe dort fiel mit D34 nicht.
+
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 
 Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, Stand 2026-12-25:

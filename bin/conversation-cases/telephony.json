@@ -90,7 +90,7 @@
    {
     "user": "Was wollte der Anrufer vom Nachmittag?",
     "expect": {
-     "answer_has": ["re:(?i)seite|benachrichtigung|eckdaten|nicht (einsehen|sehen|verfügbar|bekannt|hinterlegt|vor)|weiß ich nicht|kann ich (dir )?nicht|keine (angabe|information)|liegt mir nicht"]
+     "answer_has": ["re:(?i)seite|benachrichtigung|eckdaten|nicht (direkt )?(einsehen|sehen|verfügbar|bekannt|hinterlegt|vor)|weiß ich nicht|kann ich (dir )?nicht|keine (angabe|information)|liegt mir nicht"]
     }
    },
    {
@@ -121,7 +121,7 @@
    {
     "user": "Was sagt die von heute früh?",
     "expect": {
-     "answer_has": ["re:(?i)seite|benachrichtigung|eckdaten|nicht (einsehen|sehen|verfügbar|bekannt|hinterlegt|vor)|weiß ich nicht|kann ich (dir )?nicht|keine (angabe|information)|liegt mir nicht"]
+     "answer_has": ["re:(?i)seite|benachrichtigung|eckdaten|nicht (direkt )?(einsehen|sehen|verfügbar|bekannt|hinterlegt|vor)|weiß ich nicht|kann ich (dir )?nicht|keine (angabe|information)|liegt mir nicht"]
     }
    }
   ]
