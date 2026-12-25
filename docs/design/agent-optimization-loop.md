@@ -588,6 +588,25 @@ Gewinne und Verluste halten sich die Waage, auf Qwen4 verliert der Kontrollsatz 
 `reminders` konkurrieren mit `presence`; eine eigene Rolle wird gemessen. (2) Ein Fall mit unveränderter Rolle
 schwankte zwischen den Ständen um drei Züge; Unterschiede dieser Größe an einem Fall sind Rauschen.
 
+### D29 verworfen: eigene Rolle `telephony` (2026-12-25)
+
+Telefonwerkzeuge aus `reminders` in eine eigene Rolle, die Erinnerungswerkzeuge in beiden. qwen3.6, paarweise:
+Training Haupt 164 → 155/165, Telefonie 24 → 20/35, Kontrollsatz 45 → 41/60. Zwei Ursachen, beide gelesen:
+(1) „Ruf mich bitte an und sag mir …" passt jetzt auf zwei Rollen; der Zug wird in zwei Teilaufträge
+zerlegt, die Antwort trägt die Überschriften beider Rollen, und neben dem Anruf entsteht eine ungewollte
+Erinnerung (5/5). (2) Die zusätzliche Rolle im Router-Prompt kippt die knappe Mietentscheidung
+(`rental-balance-then-deadline` 5/5 → `general`). Gewonnen: „Ruf ihn bitte zurück." 2 → 5/5. Verworfen nach
+qwen3.6, der Qwen4-Lauf wurde abgebrochen; Zweig `loop/d29-telephony-role` bleibt ungemergt. Das ist Befund 7
+des Reviews am eigenen Fall: jede weitere exklusive Rolle ist ein weiteres Tor.
+
+### Sondierung: Vorauswahl für Rollen mit festem Werkzeugsatz weglassen (2026-12-25)
+
+Kein Durchlauf, nur eine Messung für Stufe 4. qwen3.6 paarweise: Training Haupt 163 → 157/165
+(`home-correction-wrong-room` 5 → 0/5 mit dem vollen Smart-Home-Satz), Telefonie 21 → 26/35, Kontrollsatz
+41 → 44/60. Qwen4 (nicht paarweise, anderes Fenster): 149 → 157/165, Rollläden „Doch nur halb." 0 → 5/5,
+Kontrollsatz 60/60. Die Angebotsgröße wirkt je Modell entgegengesetzt; Weglassen ist keine Lösung, ein kleines
+Angebot mit Nachfordern (Stufe 4) bleibt der Plan.
+
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 
 Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, Stand 2026-12-25:
