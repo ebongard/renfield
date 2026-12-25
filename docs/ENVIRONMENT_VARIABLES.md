@@ -379,8 +379,8 @@ Segmente zu `{id}` (Kardinalitätsschutz).
   Endpunkt zurückkehrt; ein abgelehnter Handshake zählt nie (#82)
 - `renfield_llm_call_duration_seconds{model,call_type,outcome}`: Dauer der
   LLM-Aufrufe der Agentenschleife (`agent_preselect`, `agent_preselect_areas`, `agent_step`,
-  `agent_retry`, `agent_summary`, `agent_answer` (der Schreibaufruf von
-  AGENT_ANSWER_FREE_TEXT); `outcome` = `ok`/`timeout`/`error`). Andere
+  `agent_retry`, `agent_summary`, `agent_answer` (der Schreibaufruf der
+  Schlussantwort); `outcome` = `ok`/`timeout`/`error`). Andere
   LLM-Aufrufe (Router, Intent, Erinnerungs-Extraktion, RAG-Antwort) werden
   NICHT gemessen (#82)
 - `renfield_mcp_tool_duration_seconds{server,outcome}`: Dauer der an einen
@@ -571,34 +571,6 @@ AGENT_PRESELECT_PROMPT_DUMP=false
 # zurueck, ohne sie zwei von drei nicht.
 AGENT_PRESELECT_TYPED=false
 
-# Agentenschritt an ein JSON-Schema gebunden (D14, dunkel): genau die drei
-# Formen, die der Prompt zeigt (ein Werkzeug, mehrere parallel, finale
-# Antwort), Werkzeugnamen als `enum` ueber die Werkzeuge dieses Schritts,
-# `maxItems` = AGENT_MAX_PARALLEL_CALLS. llama-server erzwingt das Schema; der
-# Prompt bleibt byte-gleich, `false` schickt kein `format`. Anlass: 205 von
-# 11 211 Pruefstandszuegen hatten einen unlesbaren Schritt, 26 endeten im
-# Abbruch ("konnte die Anfrage nicht bearbeiten", ohne zu suchen).
-AGENT_STEP_TYPED=false
-
-# Erst entscheiden, dann schreiben (D20, dunkel, wirkt nur mit
-# AGENT_STEP_TYPED): die finale Form des gebundenen Schritts traegt nur noch
-# `{"action": "final_answer"}`; die Antwort schreibt ein zweiter, ungebundener
-# Aufruf mit demselben Prompt als freien Text. Anlass: In einem JSON-String
-# beendet ein ungeschuetztes ASCII-`"` die Antwort; Qwen4 schliesst deutsche
-# Anfuehrungszeichen („…") so und verlor in 30 von 42 solchen Antworten den
-# Rest. Schlaegt das Schreiben fehl, antwortet die Zusammenfassung
-# (`summary_answer_write_failed`).
-AGENT_ANSWER_FREE_TEXT=false
-
-# Die Schritte dieses Zugs (Aufrufe und Ergebnisse) direkt vor dem
-# Schrittauftrag am ENDE des Prompts statt in seiner Mitte (D25, dunkel).
-# Anlass: qwen3.6 oeffnete ein gerade gelesenes Dokument erneut, bis der
-# Wiederholungsriegel den Zug in die Zusammenfassung schnitt (ein Werkzeug
-# 3-mal oder oefter in 26 von 210 Pruefstandszuegen). An zwei mitgeschnittenen
-# Entscheidungspunkten: 4 von 4 Wiederholungen in der Mitte, 4 von 4 "fertig"
-# am Ende. `false` laesst den Prompt byte-gleich.
-AGENT_STEPS_LAST=false
-
 # Leere Vorauswahl = kein Werkzeug (#1599, dunkel). Antwortet die Vorauswahl
 # mit `[]` (die Aufgabe braucht kein Werkzeug — Rechnen, Smalltalk), bekommt
 # der Agent mit `true` KEINE Werkzeuge statt aller; eine Nutzerkorrektur
@@ -608,17 +580,6 @@ AGENT_STEPS_LAST=false
 # (agent_trajectories, 21.10.–20.11.2026): 34 von 35 Zuegen mit allen
 # Werkzeugen nach unbrauchbarer Vorauswahl riefen gar keins.
 AGENT_PRESELECT_EMPTY_MEANS_NONE=false
-
-# Zweistufige Werkzeug-Vorauswahl fuer eine Rolle OHNE Werkzeugbereich
-# (`general`): erst 1-2 Bereiche waehlen (die Rollen mit Werkzeugbereich, je
-# mit ihrer Kurzbeschreibung `area` aus agent_roles.yaml), dann die Werkzeuge
-# dieser Bereiche plus die, die keine Rolle nennt. "keiner" oder ein Fehler:
-# Auswahl aus allen Werkzeugen wie bisher. Gemessen 2026-12-23 nebeneinander
-# gegen den Stand ohne: Uebungsteil 160 gegen 146/165, Vorauswahl-Prompt im
-# Median 4 354 -> 1 966 Token (docs/design/agent-optimization-loop.md, D8).
-# Braucht die ConfigMap renfield-mcp-config mit den `area`-Feldern; ohne sie
-# zeigt Stufe 1 die vollen Rollenbeschreibungen.
-AGENT_PRESELECT_AREAS=false
 
 # Konversations-Kontext im Agent Loop (Anzahl Nachrichten)
 AGENT_CONV_CONTEXT_MESSAGES=12

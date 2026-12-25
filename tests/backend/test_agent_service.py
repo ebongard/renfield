@@ -1437,6 +1437,11 @@ class TestAgentServiceRetry:
 
         async def mock_chat(**kwargs):
             nonlocal call_count
+            # The pre-selection (tools, and for a role without a tool scope
+            # the area before them) is not a step: counted here, its empty
+            # answer stood in for the empty STEP and the retry never ran.
+            if _is_preselect_call(kwargs):
+                return _preselect_response()
             call_count += 1
             resp = MagicMock()
             resp.message = MagicMock()
@@ -1501,6 +1506,11 @@ class TestAgentServiceRetry:
 
         async def mock_chat(**kwargs):
             nonlocal call_count
+            # The pre-selection (tools, and for a role without a tool scope
+            # the area before them) is not a step: counted here, its empty
+            # answer stood in for the empty STEP and the retry never ran.
+            if _is_preselect_call(kwargs):
+                return _preselect_response()
             call_count += 1
             resp = MagicMock()
             resp.message = MagicMock()
@@ -3473,7 +3483,8 @@ class TestLlmCallDurationMetric:
             observed = self._observed(registry)
             assert observed[("agent_step", "ok")] == 1
             assert label_values(registry, self._FAMILY, "model") == {"test-agent-model"}
-            assert {call_type for call_type, _ in observed} <= {"agent_step", "agent_preselect"}
+            assert {call_type for call_type, _ in observed} <= {
+                "agent_step", "agent_preselect", "agent_preselect_areas"}
 
     @pytest.mark.unit
     async def test_step_timeout_is_observed_as_timeout(self):

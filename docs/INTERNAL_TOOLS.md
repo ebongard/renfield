@@ -470,6 +470,6 @@ calls are on, and must stay available without it.
   `general` turn carries the ten rental tool descriptions in the pre-selection prompt — a known cost (prompt length,
   latency, mis-picks), unmeasured. `measure-preselect.py` has no offline mode (its `--url` defaults to the live model).
   Measured since (2026-12-23, `docs/design/agent-optimization-loop.md`): the flat list of all 114 tools left the
-  tenant's own statement with the landlord's tools (0/5). With `AGENT_PRESELECT_AREAS` on, a `general` turn first
+  tenant's own statement with the landlord's tools (0/5). Since the two-stage pre-selection (D8), a `general` turn first
   chooses an area by its `area` summary and sees the rental tools only when it chose `rental` (5/5).
 - `max_steps: 20` for `rental` is a guess, not a measurement.

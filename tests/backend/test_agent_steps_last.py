@@ -1,4 +1,4 @@
-"""D25: this turn's steps stand next to the question (`AGENT_STEPS_LAST`).
+"""This turn's steps stand next to the question (D25).
 
 The occasion (2026-12-24): "Öffne das zweite." -- the agent opened document
 522, read it, and opened it again, and again, until the loop guard cut the
@@ -16,7 +16,6 @@ import pytest
 
 from services.agent_service import AgentContext, AgentService, AgentStep
 from services.agent_tools import AgentToolRegistry
-from utils.config import Settings, settings
 
 pytestmark = pytest.mark.unit
 
@@ -43,12 +42,7 @@ async def _prompt(with_steps: bool = True) -> str:
     return await _agent()._build_agent_prompt("Öffne das zweite.", _context(with_steps), lang="de")
 
 
-def test_dark_by_default():
-    assert Settings.model_fields["agent_steps_last"].default is False
-
-
-async def test_flag_on_puts_the_steps_directly_before_the_directive(monkeypatch):
-    monkeypatch.setattr(settings, "agent_steps_last", True)
+async def test_the_steps_stand_directly_before_the_directive():
     prompt = await _prompt()
     assert prompt.count("BISHERIGE SCHRITTE:") == 1
     steps_at, rules_at, directive_at = (
@@ -59,22 +53,7 @@ async def test_flag_on_puts_the_steps_directly_before_the_directive(monkeypatch)
     assert "BEITRAG-112-80" in prompt[steps_at:directive_at]
 
 
-async def test_flag_off_keeps_the_steps_in_the_middle(monkeypatch):
-    monkeypatch.setattr(settings, "agent_steps_last", False)
-    prompt = await _prompt()
-    assert prompt.index("BISHERIGE SCHRITTE:") < prompt.index("REGELN:")
-
-
-async def test_same_content_either_way(monkeypatch):
-    monkeypatch.setattr(settings, "agent_steps_last", False)
-    off = await _prompt()
-    monkeypatch.setattr(settings, "agent_steps_last", True)
-    on = await _prompt()
-    assert sorted(off.split()) == sorted(on.split())
-
-
-async def test_the_first_step_is_untouched(monkeypatch):
-    monkeypatch.setattr(settings, "agent_steps_last", False)
-    off = await _prompt(with_steps=False)
-    monkeypatch.setattr(settings, "agent_steps_last", True)
-    assert await _prompt(with_steps=False) == off
+async def test_the_first_step_ends_with_its_own_directive():
+    prompt = await _prompt(with_steps=False)
+    assert "BISHERIGE SCHRITTE:" not in prompt
+    assert prompt.rstrip().endswith("Beginne mit dem ERSTEN Schritt:")

@@ -533,9 +533,7 @@ _DEFAULT_LLM_OPTIONS_TOOL_PRESELECT = {
 _AGENT_STEP_REASON_MAX_CHARS = 300
 
 
-def _build_agent_step_schema(
-    tool_names: list[str], max_parallel: int, *, answer_in_json: bool = True,
-) -> dict:
+def _build_agent_step_schema(tool_names: list[str], max_parallel: int) -> dict:
     """The agent step's answer as a JSON schema: exactly the three shapes the
     agent prompts teach, nothing else.
 
@@ -563,26 +561,18 @@ def _build_agent_step_schema(
     # `num_predict` -- 3 of 6 answers truncated, 8.6 s median, on a correction
     # prompt (2026-12-24). 300 characters: same decisions, none truncated.
     reason = {"type": "string", "maxLength": _AGENT_STEP_REASON_MAX_CHARS}
+    # The step only DECIDES that it is done; the answer is written afterwards
+    # as plain text (`_write_final_answer`). Inside a JSON string an unescaped
+    # ASCII `"` ends the answer: Qwen4 closes German quotes that way and lost
+    # the rest of 30 of 42 such answers (bench 2026-12-24). No `reason`
+    # either: it cost Qwen4 a second per final step and nothing reads it
+    # (probe 2026-12-24: 1.2 s -> 0.2 s).
     final = {
         "type": "object",
-        "properties": {
-            "action": {"type": "string", "enum": ["final_answer"]},
-            "answer": {"type": "string"},
-            "reason": reason,
-        },
-        "required": ["action", "answer"],
+        "properties": {"action": {"type": "string", "enum": ["final_answer"]}},
+        "required": ["action"],
+        "additionalProperties": False,
     }
-    if not answer_in_json:
-        # `agent_answer_free_text`: the step only DECIDES that it is done; the
-        # answer is written afterwards as plain text (`_write_final_answer`).
-        # No `reason` either: it cost Qwen4 a second per final step and
-        # nothing reads it on this path (probe 2026-12-24: 1.2 s -> 0.2 s).
-        final = {
-            "type": "object",
-            "properties": {"action": {"type": "string", "enum": ["final_answer"]}},
-            "required": ["action"],
-            "additionalProperties": False,
-        }
     if not tool_names:
         return final
     names = list(tool_names)
@@ -1796,7 +1786,7 @@ class AgentService:
             name for name in tool_names
             if self.tool_registry._tools.get(name) is not None
         ]
-        if settings.agent_preselect_areas and self._is_unscoped_role():
+        if self._is_unscoped_role():
             narrowed = await self._preselect_areas(
                 message, agent_client, agent_model, lang, conversation_history, offered,
             )
@@ -2479,10 +2469,14 @@ class AgentService:
         # <tool_result> the model would treat as prior tool output (a real
         # escalation vector when a low-privilege household voice is the author).
         safe_message = neutralize_delimiters(message)
-        if settings.agent_steps_last and history_prompt.strip():
-            # D25: what the tools just returned stands next to the question
-            # it answers ("Was ist der nächste Schritt?"), not 6 000 characters
-            # before it.
+        if history_prompt.strip():
+            # What the tools just returned stands next to the question it
+            # answers ("Was ist der nächste Schritt?"), not in the middle of
+            # the prompt, 6 000 characters before it. There, qwen3.6 opened a
+            # document it had just read again (4 of 4 on two recorded decision
+            # points; at the end 4 of 4 "final"; a tool called 3+ times in 33
+            # -> 10 of 210 bench turns, 2026-12-25). The templates keep the
+            # `{history_prompt}` slot; it is filled with nothing.
             step_directive = f"{history_prompt.strip()}\n\n{step_directive}"
             history_prompt = ""
         prompt = prompt_manager.get(
@@ -2828,7 +2822,7 @@ class AgentService:
                 chat_kwargs: dict = dict(classification_kwargs)
                 if use_native_fc and native_fc_tools:
                     chat_kwargs["tools"] = native_fc_tools
-                elif settings.agent_step_typed:
+                else:
                     # The names the prompt shows THIS step (#1599: an empty
                     # selection is 0 tools, not all).
                     offered = (
@@ -2838,7 +2832,6 @@ class AgentService:
                     )
                     chat_kwargs["format"] = _build_agent_step_schema(
                         list(offered), settings.agent_max_parallel_calls,
-                        answer_in_json=not settings.agent_answer_free_text,
                     )
                 # One dict for the dump AND the call (#1793).
                 step_call: dict = dict(
@@ -3348,12 +3341,7 @@ class AgentService:
             # Handle final_answer
             if action == "final_answer":
                 answer = parsed.get("answer", "")
-                if (
-                    settings.agent_answer_free_text
-                    and settings.agent_step_typed
-                    and not use_native_fc
-                    and not answer
-                ):
+                if not use_native_fc and not answer:
                     try:
                         answer = await self._write_final_answer(
                             agent_client, step_call, response_text, lang,
@@ -3620,7 +3608,7 @@ class AgentService:
         self, agent_client, step_call: dict, decision: str, lang: str,
     ) -> str:
         """Write the final answer as plain text after the step decided it is
-        done (`agent_answer_free_text`).
+        done.
 
         The same messages as the deciding step, its decision as the assistant
         turn, then one instruction: the prompt prefix is the step's, so

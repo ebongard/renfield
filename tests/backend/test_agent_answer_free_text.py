@@ -1,4 +1,4 @@
-"""Decide, then write: the final answer as plain text (`AGENT_ANSWER_FREE_TEXT`, D20).
+"""Decide, then write: the final answer as plain text (D20).
 
 The occasion (2026-12-24, conversation bench on Qwen4): the answer lived in a
 JSON string, and Qwen4 closes German quotes („…") with an ASCII `"`. For JSON
@@ -16,7 +16,6 @@ import pytest
 
 from services.agent_service import AgentService, _build_agent_step_schema
 from services.agent_tools import AgentToolRegistry
-from utils.config import Settings, settings
 
 pytestmark = pytest.mark.unit
 
@@ -32,30 +31,18 @@ def _valid(schema: dict, answer: dict) -> bool:
         return False
 
 
-def test_dark_by_default():
-    assert Settings.model_fields["agent_answer_free_text"].default is False
-
-
 class TestSchema:
     def test_the_decision_shape_carries_no_answer(self):
-        s = _build_agent_step_schema(NAMES, 5, answer_in_json=False)
+        s = _build_agent_step_schema(NAMES, 5)
         assert _valid(s, {"action": "final_answer"})
         assert not _valid(s, {"action": "final_answer", "answer": "x"})
         assert not _valid(s, {"action": "final_answer", "reason": "x"})
 
-    def test_the_tool_shapes_are_unchanged(self):
-        a = _build_agent_step_schema(NAMES, 5, answer_in_json=False)
-        b = _build_agent_step_schema(NAMES, 5)
-        assert a["anyOf"][:2] == b["anyOf"][:2]
-
     def test_without_tools_only_the_decision_remains(self):
-        s = _build_agent_step_schema([], 5, answer_in_json=False)
+        s = _build_agent_step_schema([], 5)
         assert _valid(s, {"action": "final_answer"})
         assert not _valid(s, {"action": "mcp.x", "parameters": {}})
 
-    def test_default_keeps_the_answer_in_json(self):
-        s = _build_agent_step_schema([], 5)
-        assert s["required"] == ["action", "answer"]
 
 
 # --- the loop: one deciding step, one writing call ---
@@ -117,9 +104,7 @@ async def _run(script, fail_write: bool = False):
     return steps, calls
 
 
-async def test_flag_on_writes_the_answer_in_a_second_unbound_call(monkeypatch):
-    monkeypatch.setattr(settings, "agent_step_typed", True)
-    monkeypatch.setattr(settings, "agent_answer_free_text", True)
+async def test_the_answer_is_written_in_a_second_unbound_call():
     steps, calls = await _run(['{"action": "final_answer"}'])
     final = [s for s in steps if s.step_type == "final_answer"]
     assert [s.content for s in final] == [_QUOTED]  # the quote did not cut it
@@ -135,40 +120,18 @@ async def test_flag_on_writes_the_answer_in_a_second_unbound_call(monkeypatch):
     assert write_call["options"] == step_call["options"]
 
 
-async def test_a_failed_write_ends_in_the_summary_not_in_an_empty_answer(monkeypatch):
-    monkeypatch.setattr(settings, "agent_step_typed", True)
-    monkeypatch.setattr(settings, "agent_answer_free_text", True)
+async def test_a_failed_write_ends_in_the_summary_not_in_an_empty_answer():
     steps, _ = await _run(['{"action": "final_answer"}'], fail_write=True)
     final = [s for s in steps if s.step_type == "final_answer"]
     assert len(final) == 1 and final[0].content.strip()
 
 
-async def test_flag_off_is_one_call_with_the_answer_in_json(monkeypatch):
-    monkeypatch.setattr(settings, "agent_step_typed", True)
-    monkeypatch.setattr(settings, "agent_answer_free_text", False)
+async def test_an_answer_that_came_with_the_step_is_used_as_it_is():
+    """A backend that does not enforce the schema may still send the answer
+    along. Then it IS the answer: no second call."""
     steps, calls = await _run(['{"action": "final_answer", "answer": "Fertig.", "reason": "ok"}'])
     assert [s.content for s in steps if s.step_type == "final_answer"] == ["Fertig."]
     assert all("format" in c for c in calls if c["messages"][0]["role"] == "system")
-
-
-async def test_without_the_typed_step_the_flag_does_nothing(monkeypatch):
-    """Untyped, the answer arrives in the step's free-form JSON as before."""
-    monkeypatch.setattr(settings, "agent_step_typed", False)
-    monkeypatch.setattr(settings, "agent_answer_free_text", True)
-    out: list[dict] = []
-
-    async def chat(**kwargs):
-        out.append(kwargs)
-        return _resp('{"action": "final_answer", "answer": "Fertig.", "reason": "ok"}')
-
-    _client.chat = chat
-    agent = AgentService(_registry(), max_steps=2)
-    ollama = MagicMock()
-    ollama.default_lang = "de"
-    steps = [s async for s in agent.run(message="x", ollama=ollama, executor=AsyncMock(),
-                                        lang="de", session_id="s")]
-    assert [s.content for s in steps if s.step_type == "final_answer"] == ["Fertig."]
-    assert len([c for c in out if c["messages"][0]["role"] == "system"]) == 1
 
 
 @pytest.mark.parametrize(("lang", "words"), [

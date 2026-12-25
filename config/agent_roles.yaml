@@ -7,7 +7,7 @@
 #   description:     Bilingual description (de/en) shown to the router LLM
 #   area:            Optional. Short bilingual summary of what the role's tools
 #                    are FOR, shown when an unscoped turn chooses its area first
-#                    (AGENT_PRESELECT_AREAS, services/tool_areas.py). Missing:
+#                    (services/tool_areas.py). Missing:
 #                    the full description is shown instead.
 #   mcp_servers:     List of MCP server names to include (null = all servers)
 #   internal_tools:  List of internal tool names to include (null = all)

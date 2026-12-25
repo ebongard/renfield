@@ -23,13 +23,18 @@ Loaded only when `agent_service.py`, `prompts/agent.yaml` or the chat handler is
 - Annahme über den Abstand: ein Durchgang, der einen knappen Abstand am entscheidenden Token unter Störung
   nachweislich vergrößert, wird angenommen, wenn der Katalog nebeneinander nicht schlechter wird (Design-Dok,
   Leitplanken). Fünf Wiederholungen allein sehen einen Zug, der im Fenster günstig steht, nicht.
-- Zweistufige Vorauswahl (`AGENT_PRESELECT_AREAS`, `services/tool_areas.py`): Bereiche = Rollen mit
+- Zweistufige Vorauswahl (`services/tool_areas.py`, immer für eine Rolle ohne Werkzeugbereich): Bereiche = Rollen mit
   Werkzeugbereich, gezeigt mit ihrem `area`-Text aus `agent_roles.yaml`. Neue Rolle mit Werkzeugen → `area`
   (de/en) mitschreiben; ohne ihn sieht Stufe 1 die lange Router-Beschreibung. Der Name der leeren Wahl steht
   je Sprache in `agent.yaml` (`tool_area_none_name`) — ein englisches „none“ im deutschen Prompt zog Züge an.
-- Gebundener Agentenschritt (`AGENT_STEP_TYPED`, `_build_agent_step_schema`): das Schema IST die Formenliste
+- Gebundener Agentenschritt (`_build_agent_step_schema`, jeder Schritt): das Schema IST die Formenliste
   des Prompts. Eine neue Antwortform im Prompt (neuer Schlüssel, neue Aktion) braucht dieselbe Form im Schema,
   sonst verbietet die Grammatik, was der Prompt verlangt.
+- Die Schlussform trägt nur die Entscheidung; die Antwort schreibt `_write_final_answer` als freien Text
+  (ein ASCII-`"` im JSON-String schnitt Antworten ab). Die Schritte des Zugs stehen direkt vor dem
+  Schrittauftrag am Prompt-Ende, nicht in der Mitte (dort rief qwen3.6 ein gelesenes Dokument erneut).
+- 🛑 Kein Schalter für eine Verbesserung bestehenden Verhaltens: ein Pfad, die Messung vor dem Merge ist die
+  Schranke (`CLAUDE.md`, Definition of Done 3). Schalter nur für neue Funktionalität.
 - 🛑 Ein Zug, der nie endet, ist ein Befund, kein Warten: nach `RENFIELD_CONV_BENCH_TURN_TIMEOUT` (300 s)
   schreibt der Prüfstand den Await-Pfad jedes App-Tasks in `hang_stacks` und bricht das Gespräch ab.
   Vorher wartete `receive_json` ohne Frist, ein Lauf hing stundenlang (2026-12-23).

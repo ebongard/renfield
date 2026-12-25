@@ -1,4 +1,4 @@
-"""The agent step bound to a JSON schema (`AGENT_STEP_TYPED`, D14).
+"""The agent step bound to a JSON schema (D14).
 
 The occasion (2026-12-23, conversation bench): the documents agent answered
 with two parallel searches one closing brace short, twice in a row. The loop
@@ -16,7 +16,7 @@ import pytest
 
 from services.agent_service import AgentService, _build_agent_step_schema
 from services.agent_tools import AgentToolRegistry
-from utils.config import Settings, settings
+from utils.config import settings
 
 pytestmark = pytest.mark.unit
 
@@ -38,15 +38,17 @@ class TestSchema:
         assert _valid(s, {"actions": [
             {"action": NAMES[0], "parameters": {}}, {"action": NAMES[1], "parameters": {"query": "x"}},
         ], "reason": "beide Quellen"})
-        assert _valid(s, {"action": "final_answer", "answer": "Fertig.", "reason": "ok"})
+        assert _valid(s, {"action": "final_answer"})
 
     def test_a_name_the_step_does_not_offer_cannot_come_back(self):
         s = _build_agent_step_schema(NAMES, 5)
         assert not _valid(s, {"action": "mcp.paperless.delete_document", "parameters": {}})
         assert not _valid(s, {"actions": [{"action": "web_search", "parameters": {}}]})
 
-    def test_a_final_answer_needs_its_answer(self):
+    def test_the_final_shape_is_the_decision_alone(self):
+        """The answer is written afterwards as plain text (D20)."""
         s = _build_agent_step_schema(NAMES, 5)
+        assert not _valid(s, {"action": "final_answer", "answer": "x"})
         assert not _valid(s, {"action": "final_answer", "reason": "ok"})
 
     def test_the_parallel_list_is_bounded_by_the_loop_limit(self):
@@ -58,7 +60,7 @@ class TestSchema:
 
     def test_with_no_tool_on_offer_only_the_final_answer_remains(self):
         s = _build_agent_step_schema([], 5)
-        assert _valid(s, {"action": "final_answer", "answer": "Ok."})
+        assert _valid(s, {"action": "final_answer"})
         assert not _valid(s, {"action": "anything", "parameters": {}})
 
 
@@ -66,13 +68,9 @@ def test_the_reason_is_bounded_so_the_step_cannot_run_into_num_predict():
     """Unbounded, the model reasoned on inside `reason` after it had chosen the
     action and ran out of tokens: 3 of 6 answers truncated (2026-12-24)."""
     s = _build_agent_step_schema(NAMES, 5)
-    for shape in s["anyOf"]:
+    for shape in s["anyOf"][:2]:
         assert shape["properties"]["reason"]["maxLength"] <= 400
-    assert not _valid(s, {"action": "final_answer", "answer": "ok", "reason": "x" * 1000})
-
-
-def test_the_flag_is_dark_by_default():
-    assert Settings.model_fields["agent_step_typed"].default is False
+    assert not _valid(s, {"action": NAMES[0], "parameters": {}, "reason": "x" * 1000})
 
 
 # --- the loop sends the schema, built from the names the prompt shows ---
@@ -124,15 +122,7 @@ async def _run_once() -> list[dict]:
     return [c for c in calls if (c.get("messages") or [{}])[0].get("role") == "system"]
 
 
-async def test_flag_off_sends_no_format_at_all(monkeypatch):
-    """Dark means byte-identical: the old step call carried no `format`."""
-    monkeypatch.setattr(settings, "agent_step_typed", False)
-    steps = await _run_once()
-    assert steps and all("format" not in c for c in steps)
-
-
-async def test_flag_on_binds_the_step_to_the_offered_names(monkeypatch):
-    monkeypatch.setattr(settings, "agent_step_typed", True)
+async def test_every_step_is_bound_to_the_offered_names():
     steps = await _run_once()
     assert steps
     schema = steps[0]["format"]
@@ -141,7 +131,3 @@ async def test_flag_on_binds_the_step_to_the_offered_names(monkeypatch):
         _registry().get_tool_names(), settings.agent_max_parallel_calls,
     )
     assert "mcp.homeassistant.turn_on" in schema["anyOf"][0]["properties"]["action"]["enum"]
-    # the prompt is the same either way
-    monkeypatch.setattr(settings, "agent_step_typed", False)
-    plain = await _run_once()
-    assert plain[0]["messages"] == steps[0]["messages"]

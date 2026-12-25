@@ -440,38 +440,11 @@ class Settings(BaseSettings):
     agent_preselect_timeout: float = Field(default=10.0, ge=1.0, le=60.0)
     """Timeout for tool pre-selection LLM call in agent_service.py:_preselect_tools.
     Short JSON-only response, deterministic — keep low to fail fast."""
-    agent_preselect_prompt_dump: bool = False
-    # Two-stage pre-selection for a role without a tool scope (`general`):
-    # choose 1-2 areas first, then the tools of those areas plus the
-    # cross-cutting ones (services/tool_areas.py). Dark: off, the one-stage
-    # path is unchanged.
-    agent_preselect_areas: bool = False
     # Binds the tool preselect's answer to a JSON schema (root array, `enum`
     # over the offered names). Dark: the `false` path is byte-identical to the
     # old one, and the prompt is the same either way.
     agent_preselect_typed: bool = False
-    # Binds every agent step's answer to a JSON schema: the three shapes the
-    # prompt teaches (one tool, parallel tools, final answer), tool names as an
-    # `enum` over the tools this step offers. llama-server enforces it, so an
-    # unparsable step (1.8 % of 11 211 bench turns, 2026-12-23) cannot happen.
-    # Dark: the `false` path sends no `format`, byte-identical; the prompt is
-    # the same either way.
-    agent_step_typed: bool = False
-    # With `agent_step_typed`: the final-answer shape carries only the
-    # decision (`{"action": "final_answer"}`), and the answer is written in a
-    # second, unbound call as plain text. Inside a JSON string an unescaped
-    # ASCII `"` ends the answer: Qwen4 closes German quotes („…") that way and
-    # lost the rest of 30 of 42 such answers (bench 2026-12-24). The second
-    # call reuses the step's prompt prefix. Dark: off, the step is unchanged.
-    agent_answer_free_text: bool = False
-    # The steps of this turn (calls and their results) stand directly before
-    # the step directive at the END of the prompt instead of in its middle,
-    # before the conversation context and the rules. In the middle, qwen3.6
-    # opened a document it had just read again: 4 of 4 on two recorded
-    # decision points, 4 of 4 "final" with the block at the end (2026-12-24);
-    # in the catalog a tool was called 3+ times in 26 of 210 turns. Dark: off,
-    # the prompt is byte-identical.
-    agent_steps_last: bool = False
+    agent_preselect_prompt_dump: bool = False
     """Logs the COMPLETE preselect prompt at INFO. Dark.
 
     🛑 The prompt contains the user's message UNTRUNCATED -- the regular line

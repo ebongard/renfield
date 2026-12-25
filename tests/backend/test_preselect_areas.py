@@ -82,9 +82,7 @@ DOCUMENTS = SimpleNamespace(name="documents", mcp_servers=["paperless"], interna
 
 
 @pytest.mark.asyncio
-async def test_flag_on_general_chooses_an_area_first_and_offers_only_its_tools(monkeypatch):
-    import services.agent_service as mod
-    monkeypatch.setattr(mod.settings, "agent_preselect_areas", True)
+async def test_general_chooses_an_area_first_and_offers_only_its_tools(monkeypatch):
     client, prompts = _client([["documents"], ["mcp.paperless.search_documents"]])
     chosen = await _service(GENERAL)._preselect_tools("Welche Rechnungen habe ich?", client, "m")
     assert list(chosen) == ["mcp.paperless.search_documents"]
@@ -97,18 +95,7 @@ async def test_flag_on_general_chooses_an_area_first_and_offers_only_its_tools(m
 
 
 @pytest.mark.asyncio
-async def test_flag_off_is_the_one_stage_path(monkeypatch):
-    import services.agent_service as mod
-    monkeypatch.setattr(mod.settings, "agent_preselect_areas", False)
-    client, prompts = _client([["mcp.paperless.search_documents"]])
-    await _service(GENERAL)._preselect_tools("Welche Rechnungen habe ich?", client, "m")
-    assert len(prompts) == 1 and "mcp.weather.get_weather" in prompts[0]
-
-
-@pytest.mark.asyncio
 async def test_a_scoped_role_never_takes_the_area_stage(monkeypatch):
-    import services.agent_service as mod
-    monkeypatch.setattr(mod.settings, "agent_preselect_areas", True)
     client, prompts = _client([["mcp.paperless.search_documents"]])
     await _service(DOCUMENTS)._preselect_tools("Welche Rechnungen habe ich?", client, "m")
     assert len(prompts) == 1
@@ -116,8 +103,6 @@ async def test_a_scoped_role_never_takes_the_area_stage(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_failed_area_stage_falls_back_to_all_tools(monkeypatch):
-    import services.agent_service as mod
-    monkeypatch.setattr(mod.settings, "agent_preselect_areas", True)
     prompts: list[str] = []
 
     async def chat(**kwargs):
@@ -139,8 +124,6 @@ def test_the_knowledge_search_says_it_holds_device_manuals():
 
 @pytest.mark.asyncio
 async def test_choosing_no_area_chooses_from_all_tools(monkeypatch):
-    import services.agent_service as mod
-    monkeypatch.setattr(mod.settings, "agent_preselect_areas", True)
     client, prompts = _client([["keiner"], ["mcp.weather.get_weather"]])
     await _service(GENERAL)._preselect_tools("Wie entkalke ich die Kaffeemaschine?", client, "m")
     assert len(prompts) == 2

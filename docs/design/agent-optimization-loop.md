@@ -551,6 +551,46 @@ das zweite.“ (Dokument schon gelesen), je 4 Aufrufe: qwen3.6 wiederholt 4/4, m
 Schrittauftrag 4/4 „fertig“; Qwen4 beide Male fertig. Der Schalter verschiebt nur den Block, der Inhalt
 bleibt gleich; ohne Schritte (erster Schritt) ist der Prompt unverändert.
 
+### D26 verworfen, die Schalter der Schleife entfernt (2026-12-25)
+
+D25 gegen D26 (mindestens drei Werkzeuge): Qwen4 151 → 159/165 (Rollläden zurück), qwen3.6 165 → 160/165 und
+34 → 31/45 („Sorry, ich meinte im Esszimmer.“ 5/5 verloren). Die Untergrenze verschiebt den Fehler von einem
+Modell zum anderen. Eigentümer dazu: Eine Mindestzahl passt nicht zu Integrationen mit weniger Werkzeugen.
+Verworfen, Zweig `loop/d26-preselect-min-three` bleibt ungemergt. Die Abhilfe ist, dass der Agent ein
+fehlendes Werkzeug nachfordern kann (Review der Agent-Architektur, Stufe 4), nicht dass die Vorauswahl mehr
+rät.
+
+Eigentümer (2026-12-25): „Es bringt nichts Funktionalität zu bauen und diese dann nicht anzuschalten.“ Die
+Schleife hatte vier Schalter gebaut (`AGENT_PRESELECT_AREAS`, `AGENT_STEP_TYPED`, `AGENT_ANSWER_FREE_TEXT`,
+`AGENT_STEPS_LAST`), alle Standard aus, keiner in der Produktions-ConfigMap. Sie sind entfernt: zweistufige
+Vorauswahl, gebundener Schritt, frei geschriebene Antwort und Schritte am Prompt-Ende sind der eine Pfad —
+genau die Kombination, die der Katalog seit D20/D25 misst. Frühere Abschnitte nennen die Schalter noch; sie
+beschreiben den Stand ihrer Messung. Neue Regel in `CLAUDE.md`, Definition of Done 3.
+
+### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
+
+Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, Stand 2026-12-25:
+
+| Review | Stand | Plan |
+|---|---|---|
+| Neun Lesebefunde gegen den Code prüfen | offen | als Nächstes, je Zeile bestätigt/widerlegt/eingeschränkt |
+| Stufe 0: Messung über die ganze Kette | Chat vorhanden (`measure-conversation.py`, 210 Züge); Sprachpfad fehlt | Sprachsätze ergänzen, vor Stufe 6 |
+| Stufe 1: Schritt an Schema binden | gebaut (D14), der eine Pfad | Reparaturstufen des Parsers löschen, sobald Stufe 0 die Schranke belegt; Variante `reason` vor `action` messen |
+| Stufe 2: Verlauf anhängend, Festes nach vorn | Teil: Schritte am Prompt-Ende (D25) | einplanen nach Stufe 4; Schranke: neu gelesene Token je Folgeschritt |
+| Stufe 3: sauberer nativer Pfad als Vergleich | offen | nach Stufe 2, je Modell entschieden |
+| Stufe 4: Kernmenge + Embedding + `tool_search` statt Vorauswahl-LLM | offen | NÄCHSTER Durchgang (löst den Fehler hinter D26) |
+| Stufe 5: Rollen als Bündel, Router und Planer zurück | offen | nur nach Freigabe des Eigentümers |
+| Stufe 6: Sprache auf die Schleife | offen | nur nach Freigabe des Eigentümers, hängt an Stufe 4 |
+| Regeln aus dem Prompt in Werkzeugvertrag, Beschreibung, Ergebnistext | offen | laufend; Reihenfolge der Abhilfe ab jetzt Code → Kontext → Prompt |
+| Nachbedingung je Werkzeug (Code prüft, ob die Aktion wirkte) | offen | mit der Regelverlagerung |
+| Kleine Einzelbefunde (Korrektursuche je Zug cachen, toter Verweis, toter Legacy-Zweig, Start-Check für Werkzeug ohne Rolle) | offen | eigener kleiner Durchgang |
+
+Abweichung vom Review, vom Eigentümer entschieden: kein Schalter je Stufe (siehe oben). Jede Stufe ist ein
+eigener Zweig und wird nur gemergt, wenn der Katalog nebeneinander die Schranke hält.
+
+Wo die Schleife dem Review widerspricht: D20 schreibt die Antwort in einem zweiten Modellaufruf (kein
+Prüfschritt, aber ein Aufruf mehr je Zug); D22 und D24 sind Prompt-Regeln.
+
 ### Phase 1 — Erste Durchgänge (Woche 1)
 
 Gegen die Grundmessung gemessen, parallel entwickelt:

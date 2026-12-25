@@ -47,6 +47,9 @@ def _service() -> AgentService:
     r = AgentToolRegistry.__new__(AgentToolRegistry)
     r._tools = {n: ToolDefinition(name=n, description=f"does {n}") for n in ALL_TOOLS}
     svc.tool_registry = r
+    # A role WITH a tool scope: these tests are about the tool stage. A role
+    # without one chooses its area first (test_preselect_areas.py).
+    svc.role = SimpleNamespace(mcp_servers=[], internal_tools=[])
     return svc
 
 
