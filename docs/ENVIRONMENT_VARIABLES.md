@@ -1148,6 +1148,12 @@ TELEPHONY_GATEWAY_ALERT_AFTER_SECONDS=300   # 60–86400; so lange ohne Gateway 
 TELEPHONY_OUTBOUND_ENABLED=false
 TELEPHONY_CALL_PER_HOUR=5          # 1–30 Anrufe je Nutzer und Stunde (Bestätigungsanrufe eingeschlossen)
 TELEPHONY_CALL_MAX_CHARS=400       # 50–1000 Zeichen gesprochene Nachricht
+# Anrufliste für den Agenten: internal.list_calls beantwortet „wer hat gestern angerufen?“ mit den ECKDATEN der
+# eingehenden Anrufe (Anrufer, angerufene Nummer, Zeit, Dauer, Ausgang, Mailbox-Nachricht ja/nein). Renfield
+# fragt das Gateway bei jeder Frage ab (GET /v1/calls, Asterisks Gesprächsdatensätze) und speichert nichts.
+# Nie ein Wort des Anrufers. Braucht TELEPHONY_ENABLED + AUTH_ENABLED und ein Gateway, das /v1/calls anbietet
+# (dort: cdr.conf und calls.cdr_file). Aus = kein Werkzeug.
+TELEPHONY_CALL_LIST_ENABLED=false
 # Renfield nimmt an (#1696, Phase 5): das Gateway bietet Anrufe auf seinen Agent-Leitungen live an (agent_offer);
 # Renfield nimmt an, indem es je Anruf eine eigene Audio-Verbindung öffnet. Mehrere Anrufe laufen parallel.
 # Aus (oder voll, Fehler, Deploy) = der Anrufer landet auf dem Anrufbeantworter. Kein Nutzer, keine Werkzeuge,

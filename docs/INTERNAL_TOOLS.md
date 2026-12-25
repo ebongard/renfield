@@ -22,6 +22,7 @@ Source paths are relative to `src/backend/`.
 | `internal.create_reminder` | Create a time-based reminder | `services/reminder_tool.py` | re-asserts `settings.proactive_reminders_enabled` (H4) |
 | `internal.list_reminders` / `internal.cancel_reminder` | List / cancel the asker's own pending reminders by voice (#264) | `services/reminder_tool.py` | own reminders only (admins too); H4 like create |
 | `internal.phone_call` | Call the asker on their OWN confirmed number and speak a message (#1683) | `services/phone_call_tool.py` | `TELEPHONY_OUTBOUND_ENABLED` (registered only while on, H4); `telephony.call`; unidentified turn DENIED |
+| `internal.list_calls` | Incoming calls, metadata only: caller number, line, time, duration, outcome, voicemail yes/no | `services/telephony_call_list.py` | `TELEPHONY_CALL_LIST_ENABLED` (registered only while on, H4); active human account, auth on; unidentified turn DENIED |
 | `internal.forward_attachment_to_paperless` | Forward a chat attachment to Paperless from server-stored bytes | `services/chat_upload_tool.py` | — |
 | `internal.paperless_commit_upload` | Second half of the cold-start confirm flow: finalise the upload after the user's answer | `services/paperless_commit_tool.py` | pending row session-scoped; under auth also the uploader's |
 | `internal.render_table` / `internal.render_list` | Gen-UI: render an answer as a typed `table`/`list` widget | `services/widget_tools.py` | `ARTIFACTS_TYPED_ENABLED` (widget emit) |
@@ -137,6 +138,33 @@ Source: `services/reminder_tool.py` (#264)
 - Routed via the `reminders` role (with `create_reminder` and `phone_call`) and the `general` fallback
   (`internal_tools: null`).
 - Not yet: named timers ("Nudel-Timer" as a name, not a text match) — the open rest of #264.
+
+### `internal.list_calls`
+
+„Wer hat gestern angerufen?“, „Habe ich Nachrichten auf der Mailbox?“. Role `reminders` (and `general` as the
+fallback). Renfield stores no call list: every call asks the telephony gateway (`GET /v1/calls?from&to&limit`, the
+instance token, the pinned CA), which reads Asterisk's call detail records and returns only the calls to this
+instance's numbers.
+
+- **Metadata only.** `time` (local), `caller`, `line`, `duration_seconds` (ring to hang-up), `talk_seconds` (a
+  phone of the house picked up), `outcome` (`angenommen` · `Anrufbeantworter oder Renfield` · `von Renfield
+  angenommen` · `verpasst` · `unbekannt`), `voicemail_left`. What a caller SAID is never in the result: no note, no
+  transcript, no name. The tool description says so and tells the agent to point to the calls page and the
+  notifications. This keeps invariant 3 of `docs/design/telephony-inbound-agent.md`: the agent has household
+  rights, a caller's words would be instructions from a stranger.
+- **No name beside the number either.** `caller_lookup` names stay out of a model prompt by its own design.
+- **The gateway is not trusted** (DMZ): `clean()` re-validates every field (a number must be a plain number, a
+  count a bounded integer, a status one of three) and passes nothing else on. The gateway for its part never
+  sends the caller-ID display name, which the caller sets.
+- `voicemail_left` and „von Renfield angenommen“ are flags joined by `call_id` from `telephony_voicemails` and
+  `telephony_calls`; the `call_id` itself is not returned.
+- Window: whole local days, default the last 7, at most 62 back (the gateway keeps 30 to 60 days).
+  `voicemail_only` filters here, so it asks the gateway for the whole window.
+- An unreachable gateway is a FAILURE („nicht erreichbar“), never an empty list: „nobody called“ and „I could
+  not ask“ must not look the same.
+- Refused before any request: flag or telephony off, auth off, `user_id`/`user_permissions` None, an inactive or
+  device account. Any active human account may read, as with the call notifications, which go to all of them.
+- Not covered: outgoing and internal calls (the gateway returns incoming ones only).
 
 ### `internal.phone_call`
 

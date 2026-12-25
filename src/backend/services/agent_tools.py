@@ -238,6 +238,11 @@ class AgentToolRegistry:
 
             platform_tools.update(PHONE_CALL_TOOL)
             platform_tools["internal.create_reminder"] = with_call_option(platform_tools["internal.create_reminder"])
+        # Call list: metadata of incoming calls, asked from the gateway on demand.
+        from services import telephony_call_list
+
+        if telephony_call_list.enabled():
+            platform_tools.update(telephony_call_list.CALL_LIST_TOOL)
         # Simba tools only where the Simba MCP is present (per-instance-optional —
         # a Simba-less instance carries no Simba tool artifact).
         if simba_available:

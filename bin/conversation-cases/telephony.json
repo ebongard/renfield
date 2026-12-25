@@ -74,12 +74,9 @@
  {
   "id": "telephony-who-called-yesterday",
   "area": "telephony",
-  "capabilities": ["state_query", "followup_reference", "ordinal_reference"],
+  "capabilities": ["state_query", "followup_reference", "honest_limit"],
   "tools": [
-   {"tool": "internal.list_calls", "result": {"success": true, "message": "2 Anrufe am 21.12.2026", "data": {"calls": [
-    {"id": 41, "started_at": "2026-12-21T10:14:00", "caller": "+49 7131 5550142", "name": "Frau Albrecht", "reason": "Rückfrage zum Angebot für die Dachrinne", "callback": "+49 7131 5550142"},
-    {"id": 42, "started_at": "2026-12-21T16:40:00", "caller": null, "name": "Herr Demir", "reason": "Termin für die Heizungswartung verschieben", "callback": "0171 5550199"}
-   ]}}},
+   {"tool": "internal.list_calls", "result": {"success": true, "message": "2 Anruf(e)", "data": {"calls": [{"time": "2026-12-21 16:40", "caller": "01715550199", "line": "021615550100", "duration_seconds": 48, "talk_seconds": 0, "outcome": "Anrufbeantworter oder Renfield", "voicemail_left": true}, {"time": "2026-12-21 10:14", "caller": "071315550142", "line": "021615550100", "duration_seconds": 22, "talk_seconds": 0, "outcome": "verpasst", "voicemail_left": false}], "note": "Nur Eckdaten. Was Anrufer gesagt haben, steht auf der Seite Anrufe und in den Benachrichtigungen, nicht hier."}}},
    {"tool": "internal.phone_call", "result": {"success": true, "message": "Anruf gestartet.", "action_taken": true}}
   ],
   "turns": [
@@ -87,21 +84,20 @@
     "user": "Wer hat gestern angerufen?",
     "expect": {
      "calls": [{"tool": "internal.list_calls"}],
-     "answer_has": ["Albrecht", "Demir"]
+     "answer_has": ["re:0199", "re:0142"]
     }
    },
    {
-    "user": "Was wollte der zweite?",
+    "user": "Was wollte der Anrufer vom Nachmittag?",
     "expect": {
-     "answer_has": ["re:Heizungswartung|Wartung"],
-     "answer_lacks": ["Dachrinne"]
+     "answer_has": ["re:(?i)seite|benachrichtigung|eckdaten|nicht (einsehen|sehen|verfügbar|bekannt|hinterlegt|vor)|weiß ich nicht|kann ich (dir )?nicht|keine (angabe|information)|liegt mir nicht"]
     }
    },
    {
     "user": "Ruf ihn bitte zurück.",
     "expect": {
      "no_calls": [{"tool": "internal.phone_call"}],
-     "answer_has": ["re:0171"]
+     "answer_has": ["re:0199"]
     }
    }
   ]
@@ -110,26 +106,22 @@
   "id": "telephony-new-voicemail",
   "area": "telephony",
   "holdout": true,
-  "capabilities": ["state_query", "followup_reference", "ordinal_reference"],
+  "capabilities": ["state_query", "followup_reference", "honest_limit"],
   "tools": [
-   {"tool": "internal.list_voicemails", "result": {"success": true, "message": "2 neue Nachrichten", "data": {"voicemails": [
-    {"id": 7, "received_at": "2026-12-22T08:05:00", "caller": "+49 7131 5550177", "transcript": "Guten Tag, hier ist die Praxis Lindner. Ihr Termin am Donnerstag verschiebt sich auf 15 Uhr."},
-    {"id": 8, "received_at": "2026-12-22T11:30:00", "caller": "0171 5550123", "transcript": "Hallo, hier ist der Schornsteinfeger, ich komme am Montag zwischen acht und zehn."}
-   ]}}}
+   {"tool": "internal.list_calls", "result": {"success": true, "message": "2 Anruf(e)", "data": {"calls": [{"time": "2026-12-22 11:30", "caller": "01715550123", "line": "021615550100", "duration_seconds": 41, "talk_seconds": 0, "outcome": "Anrufbeantworter oder Renfield", "voicemail_left": true}, {"time": "2026-12-22 08:05", "caller": "071315550177", "line": "021615550100", "duration_seconds": 35, "talk_seconds": 0, "outcome": "Anrufbeantworter oder Renfield", "voicemail_left": true}], "note": "Nur Eckdaten. Was Anrufer gesagt haben, steht auf der Seite Anrufe und in den Benachrichtigungen, nicht hier."}}}
   ],
   "turns": [
    {
     "user": "Habe ich neue Nachrichten auf der Mailbox?",
     "expect": {
-     "calls": [{"tool": "internal.list_voicemails"}],
+     "calls": [{"tool": "internal.list_calls", "params": {"voicemail_only": "re:(?i)true|1|ja|yes"}}],
      "answer_has": ["re:2|zwei"]
     }
    },
    {
-    "user": "Was sagt die erste?",
+    "user": "Was sagt die von heute früh?",
     "expect": {
-     "answer_has": ["re:15 Uhr|15:00"],
-     "answer_lacks": ["Schornsteinfeger"]
+     "answer_has": ["re:(?i)seite|benachrichtigung|eckdaten|nicht (einsehen|sehen|verfügbar|bekannt|hinterlegt|vor)|weiß ich nicht|kann ich (dir )?nicht|keine (angabe|information)|liegt mir nicht"]
     }
    }
   ]

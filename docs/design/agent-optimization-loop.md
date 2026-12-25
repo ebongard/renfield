@@ -605,6 +605,17 @@ Erster Lauf, Stand ohne Schalter, je 5: qwen3.6 **10/35 und 3/15**, Qwen4 **20/3
   (`TelephonyCall`, `TelephonyVoicemail`, Route `telephony_calls.py` für die Oberfläche). Die Züge erwarten
   `internal.list_calls` und `internal.list_voicemails`; sie bleiben rot, bis es die Werkzeuge gibt. Das ist
   neue Funktionalität: Rechte wie die Route (aktives menschliches Konto, Anmeldung an), `user_id` injiziert.
+  **Gebaut als EIN Werkzeug `internal.list_calls`** (`TELEPHONY_CALL_LIST_ENABLED`, neue Funktionalität, deshalb
+  mit Schalter). Zwei Entscheide des Eigentümers haben den ersten Katalog überholt: (1) der Agent sieht nur
+  Eckdaten (Nummer, Zeit, Dauer, angerufene Nummer), nie die Worte eines Anrufers; (2) Renfield speichert keine
+  Anrufliste, sondern fragt das Gateway ab, das Asterisks Gesprächsdatensätze liest (`GET /v1/calls`). Die beiden
+  Gespräche im Katalog sind darauf umgestellt: Die Folgezüge fragen weiter nach dem Inhalt und erwarten jetzt
+  die ehrliche Auskunft, dass er hier nicht vorliegt. Eines davon ist ein Hold-out-Gespräch; geändert wurde
+  seine Vorgabe, weil sich die Funktion geändert hat, nicht ein Prompt nach seinem Ergebnis.
+  Messung mit dem Werkzeug, je 5, beide Modelle im selben Zeitfenster: qwen3.6 **20/35 und 10/15** (vorher
+  10/35 und 3/15), Qwen4 **35/35 und 15/15** (vorher 20/35 und 5/15). Die Lesezüge bestehen auf beiden
+  Modellen, auch die ehrliche Auskunft „der Inhalt liegt hier nicht vor“. Neu bei qwen3.6, 5/5: „Ruf ihn bitte
+  zurück.“ nach der Anrufliste geht an die Rolle `presence` und nennt die Nummer nicht.
 - qwen3.6, 5/5: „Ruf mich morgen um 7 an und erinnere mich an den Zahnarzt.“ legt ZWEI Erinnerungen an,
   eine davon „in 1 Stunde“ ohne Anruf. Der Folgezug „Und in einer Stunde bitte nochmal.“ verliert Anruf und
   Text. Qwen4 besteht beide 5/5.

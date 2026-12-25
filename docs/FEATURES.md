@@ -556,6 +556,12 @@ Liste steht unter `/calls`, im Menü „Anrufe“. Seite, Menüeintrag und API g
 Anmeldung an sind. Ein Anruf, dessen Sitzung mit dem Pod starb, erscheint nach 10 Minuten als „abgebrochen“ (Aufgabe
 „Angenommene Anrufe aufräumen“, alle 10 Minuten, auch bei abgeschaltetem Agenten).
 
+Anrufliste im Chat (`TELEPHONY_CALL_LIST_ENABLED`, dark): „Wer hat gestern angerufen?“ oder „Habe ich Nachrichten
+auf der Mailbox?“ beantwortet der Agent mit `internal.list_calls`. Er sieht nur Eckdaten: Anrufer, angerufene
+Nummer, Zeit, Dauer, Ausgang und ob eine Nachricht hinterlassen wurde. Was ein Anrufer gesagt hat, sieht er nicht
+und verweist dafür auf die Seite „Anrufe“ und die Benachrichtigungen. Renfield speichert dafür nichts, sondern
+fragt das Telefonie-Gateway ab, das Asterisks Gesprächsdatensätze liest.
+
 ### Benachrichtigungs-Glocke (#1653, `NOTIFICATION_BELL_ENABLED`, dark)
 
 Eine Glocke mit Badge im Header zeigt die ungelesenen eigenen Benachrichtigungen, etwa Anrufe,

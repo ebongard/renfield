@@ -125,6 +125,12 @@ class ActionExecutor:
             from services.phone_call_tool import phone_call
             return await phone_call(parameters, user_id=user_id, user_permissions=user_permissions)
 
+        # Incoming calls, metadata only. user_id + permissions are injected here;
+        # the handler fails closed on an unidentified turn.
+        if intent == "internal.list_calls":
+            from services.telephony_call_list import list_calls
+            return await list_calls(parameters, user_id=user_id, user_permissions=user_permissions)
+
         # List / cancel the asker's own pending reminders (#264). Owner-scoped on
         # the injected user_id, admins included — never on an LLM-supplied id.
         if intent == "internal.list_reminders":
