@@ -567,13 +567,34 @@ Vorauswahl, gebundener Schritt, frei geschriebene Antwort und Schritte am Prompt
 genau die Kombination, die der Katalog seit D20/D25 misst. Frühere Abschnitte nennen die Schalter noch; sie
 beschreiben den Stand ihrer Messung. Neue Regel in `CLAUDE.md`, Definition of Done 3.
 
+### D28 verworfen: Begründung vor der Rolle im Router (2026-12-25)
+
+Anlass: `rental-balance-then-deadline` ging im letzten vollen Lauf auf qwen3.6 5/5 an `documents`. D21 ist es
+nicht: derselbe Baum (D25) wählte um 08:37 CET 5/5 `rental`, um 10:29 CET 5/5 `documents`, der Router-Prompt
+war gleich lang (1842 Token). Am Modellserver gemessen fällt die Rolle mit 0,48 gegen 0,29 (`general`) und 0,21
+(`documents`); die Rolle steht im JSON VOR der Begründung. Mit der Begründung zuerst liegt sie für diesen einen
+Fall bei 1,0 (20 von 20).
+
+Über den Katalog trägt das nicht (paarweise, 5 Wiederholungen, Hauptkatalog + Telefonie):
+
+| Modell | Training Haupt | Training Telefonie | Kontrollsatz |
+|---|---|---|---|
+| qwen3.6 alt → D28 | 165 → 165/165 | 25 → 19/35 | 46 → 51/60 |
+| Qwen4 alt → D28 | 149 → 151/165 | 35 → 32/35 | 60 → 55/60 |
+
+Gewinne und Verluste halten sich die Waage, auf Qwen4 verliert der Kontrollsatz fünf Züge. Verworfen, Zweig
+`loop/d28-router-reason-first` bleibt ungemergt. Zwei Befunde daraus bleiben: (1) „Ruf mich an" kippt mit D28
+3/5 zu `presence`, „Ruf ihn bitte zurück." geht schon ohne D28 5/5 dorthin — die Telefonwerkzeuge in
+`reminders` konkurrieren mit `presence`; eine eigene Rolle wird gemessen. (2) Ein Fall mit unveränderter Rolle
+schwankte zwischen den Ständen um drei Züge; Unterschiede dieser Größe an einem Fall sind Rauschen.
+
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 
 Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, Stand 2026-12-25:
 
 | Review | Stand | Plan |
 |---|---|---|
-| Neun Lesebefunde gegen den Code prüfen | offen | als Nächstes, je Zeile bestätigt/widerlegt/eingeschränkt |
+| Neun Lesebefunde gegen den Code prüfen | geprüft 2026-12-25, Tabelle unten | Befund 5 am freien Modellserver nachmessen |
 | Stufe 0: Messung über die ganze Kette | Chat vorhanden (`measure-conversation.py`, 210 Züge); Sprachpfad fehlt | Sprachsätze ergänzen, vor Stufe 6 |
 | Stufe 1: Schritt an Schema binden | gebaut (D14), der eine Pfad | Reparaturstufen des Parsers löschen, sobald Stufe 0 die Schranke belegt; Variante `reason` vor `action` messen |
 | Stufe 2: Verlauf anhängend, Festes nach vorn | Teil: Schritte am Prompt-Ende (D25) | einplanen nach Stufe 4; Schranke: neu gelesene Token je Folgeschritt |
@@ -590,6 +611,24 @@ eigener Zweig und wird nur gemergt, wenn der Katalog nebeneinander die Schranke 
 
 Wo die Schleife dem Review widerspricht: D20 schreibt die Antwort in einem zweiten Modellaufruf (kein
 Prüfschritt, aber ein Aufruf mehr je Zug); D22 und D24 sind Prompt-Regeln.
+
+#### Die neun Lesebefunde, geprüft am 2026-12-25
+
+„main" ist der Stand des Reviews, „Schleife" der Zweig `feat/telephony-read-tools`. Zeilen gelten für den Zweig.
+
+| Nr. | Lesebefund | main | Schleife | Beleg |
+|---|---|---|---|---|
+| 1 | Sprachpfad bietet nur zwei `internal.*`-Werkzeuge | bestätigt | gleich | Satellit und Gerätesocket rufen die Absichtserkennung und dann `ActionExecutor`, nie die Agentenschleife; `intent_registry.is_offered` lässt `mcp.*`, die Wissens-Absichten und die zwei Anwesenheitsabfragen durch. „Erinnere mich in fünf Minuten" erreicht kein Erinnerungswerkzeug. `docs/INTERNAL_TOOLS.md` nennt Erinnerungen „per Sprache", das stimmt am Satelliten nicht. Nicht verfolgt: Browser-Sprache über `/ws` |
+| 2 | Agentenschritt geht ohne `format` hinaus | bestätigt | eingeschränkt | Der erste Versuch ist gebunden (`_build_agent_step_schema`). Ungebunden bleiben die Nachfrage (`retry_kwargs`), der native Zweig und die beiden Antwortschreiber (Text, so gewollt) |
+| 3 | Nativer Pfad schickt denselben JSON-Prompt mit | bestätigt | gleich | `_build_agent_prompt` kennt keinen nativen Zweig; `tools` kommt nur dazu |
+| 4 | Kein Client setzt `supports_native_tools` | bestätigt | gleich | In Renfield nur gelesen und in Test-Attrappen gesetzt. In Reva setzen es zwei Clients (Anthropic, vLLM) |
+| 5 | Nutzernachricht vor der Werkzeugliste, Präfix-Cache greift nur bis dort | nicht nachgemessen | eingeschränkt | Seit D25 sind innerhalb eines Zuges 92–97 % des Schritt-Prompts unveränderter Anfang; zwischen zwei Zügen nur 665 von 8081 Zeichen. Gelesene gegen gecachte Token am Server: Messung war durch die laufende Bank gestört, wird wiederholt. 2000 neu gelesene Token kosten dort 0,16–0,33 s |
+| 6 | Promptgröße nur für den ungünstigsten Fall gerechnet | — | bestätigt | Gemessen über 210 Züge: Schritt-Prompt Median 2627, höchstens 4118 Token; die Budgetgrenze griff in 0 Zügen |
+| 7 | Kein Code prüft das Ergebnis einer Aktion | eingeschränkt | gleich | Geprüft wird, ob der AUFRUF gelang (Erfolgsmerker, Leer-Ergebnis-Riegel, Schleifenriegel, Marker für alte Fehler). Ob die WIRKUNG eintrat, prüft nichts |
+| 8 | `find_similar_corrections` läuft bei jedem Promptaufbau | bestätigt | gleich | In `_build_agent_prompt`, also je Schritt und bei jedem Budgetdurchgang, ohne Zwischenspeicher je Zug. Ohne vorhandene Korrektur fast kostenlos (gecachte Zählung), mit einer: je Aufbau ein Einbettungsaufruf für dieselbe Nachricht |
+| 9 | Benchmarks vom 16. und 21. April 2026 fehlen | bestätigt | gleich | Nicht in Renfield. Der vom 16. April liegt in Reva unter `docs/`, der vom 21. April nur auf dem Reva-Zweig `eval/qwen3.6`. Der Docstring von `_should_use_native_fc` zeigt ins falsche Repo |
+
+Folgen für den Plan: Befund 1 steht, Stufe 6 bleibt begründet. Befund 5 ist seit D25 für die Schritte eines Zuges weitgehend erledigt; der Rest von Stufe 2 betrifft den Anfang zwischen zwei Zügen und ist bei den gemessenen Promptgrößen höchstens einige Zehntelsekunden je Schritt wert. Befund 2 zeigt eine Lücke von D14: die Nachfrage ist nicht gebunden.
 
 ### Telefonie als fünfter Bereich (2026-12-25, `bin/conversation-cases/telephony.json`)
 

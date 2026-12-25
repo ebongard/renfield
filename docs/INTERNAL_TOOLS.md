@@ -20,7 +20,7 @@ Source paths are relative to `src/backend/`.
 | `internal.knowledge_search` | RAG chunk search PLUS circle-filtered Schicht A facts; returns provenance `data.sources` | `services/knowledge_tool.py` | circle filter (asker `user_id`) |
 | `internal.list_my_memories` | Enumerate the asker's own memories without the vector threshold | `services/memory_list_tool.py` | own memories only |
 | `internal.create_reminder` | Create a time-based reminder | `services/reminder_tool.py` | re-asserts `settings.proactive_reminders_enabled` (H4) |
-| `internal.list_reminders` / `internal.cancel_reminder` | List / cancel the asker's own pending reminders by voice (#264) | `services/reminder_tool.py` | own reminders only (admins too); H4 like create |
+| `internal.list_reminders` / `internal.cancel_reminder` | List / cancel the asker's own pending reminders through the agent loop in the chat (#264); a satellite or the device socket does not reach them, see the paths without the agent loop below | `services/reminder_tool.py` | own reminders only (admins too); H4 like create |
 | `internal.phone_call` | Call the asker on their OWN confirmed number and speak a message (#1683) | `services/phone_call_tool.py` | `TELEPHONY_OUTBOUND_ENABLED` (registered only while on, H4); `telephony.call`; unidentified turn DENIED |
 | `internal.list_calls` | Incoming calls, metadata only: caller number, line, time, duration, outcome, voicemail yes/no | `services/telephony_call_list.py` | `TELEPHONY_CALL_LIST_ENABLED` (registered only while on, H4); active human account, auth on; unidentified turn DENIED |
 | `internal.forward_attachment_to_paperless` | Forward a chat attachment to Paperless from server-stored bytes | `services/chat_upload_tool.py` | — |
@@ -124,7 +124,7 @@ Source: `services/reminder_tool.py`
 
 Source: `services/reminder_tool.py` (#264)
 
-- Answer "welche Erinnerungen/Timer laufen?" and "brich den Nudel-Timer ab" by voice. Before, listing and cancelling
+- Answer "welche Erinnerungen/Timer laufen?" and "brich den Nudel-Timer ab" in the chat (the satellite and the device socket run no agent loop and are not offered these tools, verified 2026-12-25). Before, listing and cancelling
   existed only as `GET`/`DELETE /api/reminders` for the web UI.
 - **Owner-scoped on the injected `user_id`, admins included** — unlike `GET /api/reminders`, where an admin sees
   all: a spoken question about "my timers" means one's own. An unidentified turn (`user_id=None`: unrecognised
