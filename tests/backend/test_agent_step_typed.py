@@ -131,3 +131,32 @@ async def test_every_step_is_bound_to_the_offered_names():
         _registry().get_tool_names(), settings.agent_max_parallel_calls,
     )
     assert "mcp.homeassistant.turn_on" in schema["anyOf"][0]["properties"]["action"]["enum"]
+
+
+async def test_the_retry_is_bound_to_the_same_schema():
+    """Unbound, the retry was the one step call free to return broken JSON."""
+    calls: list[dict] = []
+    replies = iter(["", _FINAL])
+
+    async def chat(**kwargs):
+        calls.append(kwargs)
+        resp = MagicMock()
+        resp.message = MagicMock()
+        # Only a step call (system message first) draws from the script; the
+        # preselect call before it must not eat the empty reply.
+        is_step = (kwargs.get("messages") or [{}])[0].get("role") == "system"
+        resp.message.content = next(replies, _FINAL) if is_step else _FINAL
+        resp.message.thinking = None
+        return resp
+
+    _client.chat = chat
+    agent = AgentService(_registry(), max_steps=2)
+    ollama = MagicMock()
+    ollama.default_lang = "de"
+    async for _ in agent.run(message="Wie warm ist es?", ollama=ollama, executor=AsyncMock(),
+                             lang="de", session_id="s"):
+        pass
+    steps = [c for c in calls if (c.get("messages") or [{}])[0].get("role") == "system"]
+    assert len(steps) >= 2
+    assert "Du MUSST jetzt" in steps[1]["messages"][1]["content"]
+    assert steps[1]["format"] == steps[0]["format"]

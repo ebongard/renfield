@@ -2953,6 +2953,11 @@ class AgentService:
                     retry_kwargs: dict = dict(classification_kwargs)
                     if use_native_fc and native_fc_tools:
                         retry_kwargs["tools"] = native_fc_tools
+                    elif "format" in chat_kwargs:
+                        # The retry asks for the same step, so it is bound to
+                        # the same schema: unbound, the one call that follows
+                        # a broken answer was the only one free to break again.
+                        retry_kwargs["format"] = chat_kwargs["format"]
                     retry_call: dict = dict(
                         model=agent_model,
                         messages=[
