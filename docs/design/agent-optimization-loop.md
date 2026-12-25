@@ -607,6 +607,27 @@ Kein Durchlauf, nur eine Messung für Stufe 4. qwen3.6 paarweise: Training Haupt
 Kontrollsatz 60/60. Die Angebotsgröße wirkt je Modell entgegengesetzt; Weglassen ist keine Lösung, ein kleines
 Angebot mit Nachfordern (Stufe 4) bleibt der Plan.
 
+### Stufe 4 vorab gemessen: Einbettung ersetzt die Vorauswahl nicht (2026-12-25)
+
+Ohne Modellaufruf gemessen, ein Durchgang über beide Kataloge, 27 Züge mit Vorauswahl und erwartetem Werkzeug.
+Frage: Steht das erwartete Werkzeug im Angebot?
+
+| Auswahl | erwartetes Werkzeug angeboten |
+|---|---|
+| Vorauswahl durch das Modell (heute, Angebot im Median 3 Werkzeuge) | 27 von 27 |
+| Einbettung, ganze Werkzeugzeile, beste 6 / beste 10 | 15 / 20 |
+| Einbettung, erste 200 Zeichen der Zeile, beste 6 / beste 10 | 22 / 25 |
+| Einbettung, erster Satz, beste 6 / beste 10 | 20 / 25 |
+| Einbettung mit Anweisungs-Präfix an der Anfrage, beste 6 / beste 10 | 12 / 22 |
+
+Anfrage war die Nachricht, bei Folgezügen zusätzlich der vorige Zug (das Bessere von beiden zählt). Die lange
+englische Werkzeugbeschreibung verdünnt den Treffer; `mcp.paperless.search_documents` liegt mit der ganzen Zeile
+auf Rang 7 bis 12 von 33. Auch die beste Variante verliert bei sechs Treffern fünf Züge, die die Vorauswahl
+heute hat. Der Review-Vorschlag „Einbettung statt Vorauswahl-LLM" wird deshalb NICHT gebaut. Was bleibt, ist der
+eigentliche Fehler: eine falsche Vorauswahl ist endgültig. D31 baut dafür den Rückweg — ein Werkzeug, mit dem der
+Agent ein fehlendes Werkzeug nachfordert, und den Riegel, der einen Aufruf außerhalb des Angebots abweist —
+und lässt die Vorauswahl, wie sie ist.
+
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 
 Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, Stand 2026-12-25:
@@ -618,7 +639,7 @@ Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, S
 | Stufe 1: Schritt an Schema binden | gebaut (D14), der eine Pfad | Reparaturstufen des Parsers löschen, sobald Stufe 0 die Schranke belegt; Variante `reason` vor `action` messen |
 | Stufe 2: Verlauf anhängend, Festes nach vorn | Teil: Schritte am Prompt-Ende (D25) | einplanen nach Stufe 4; Schranke: neu gelesene Token je Folgeschritt |
 | Stufe 3: sauberer nativer Pfad als Vergleich | offen | nach Stufe 2, je Modell entschieden |
-| Stufe 4: Kernmenge + Embedding + `tool_search` statt Vorauswahl-LLM | offen | NÄCHSTER Durchgang (löst den Fehler hinter D26) |
+| Stufe 4: Kernmenge + Embedding + `tool_search` statt Vorauswahl-LLM | vorab gemessen, Einbettung verworfen (Abschnitt oben) | D31: Nachfordern (`tool_search`) über der bestehenden Vorauswahl |
 | Stufe 5: Rollen als Bündel, Router und Planer zurück | offen | nur nach Freigabe des Eigentümers |
 | Stufe 6: Sprache auf die Schleife | offen | nur nach Freigabe des Eigentümers, hängt an Stufe 4 |
 | Regeln aus dem Prompt in Werkzeugvertrag, Beschreibung, Ergebnistext | offen | laufend; Reihenfolge der Abhilfe ab jetzt Code → Kontext → Prompt |
