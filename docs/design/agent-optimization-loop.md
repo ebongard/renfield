@@ -684,6 +684,34 @@ Der Antworttext trägt also zweierlei: den Sachstand (es liegen schon Treffer vo
 und den Ton (Emoji, Formulierung), an dem sie kippt. Ganz weglassen ist falsch; offen ist, den Sachstand ohne den
 Ton zu übergeben.
 
+### D33 nicht übernommen: Vorauswahl mit den Werkzeugergebnissen des vorigen Zuges (2026-12-26, Zweig `loop/d33-preselect-thread-tool-data`)
+
+Die Vorauswahl bekam zusätzlich zum Antworttext, was die Werkzeuge des vorigen Zuges zurückgaben (bis 600 Zeichen).
+Stichprobe vorab, 8 Folgezüge des Trainings, je drei Aufrufe: heute 7 von 8 (Qwen4) und 8 von 8 (qwen3.6), nur
+Ergebnisse 7 und 8, beides zusammen 8 und 8. Paarweise gemessen:
+
+| Katalog | qwen3.6 alt → D33 | Qwen4 alt → D33 |
+|---|---|---|
+| Hauptkatalog, Training (165) | 162 → 163 | 147 → 152 |
+| Telefonie, Training (35) | 22 → 24 | 35 → 35 |
+| Kontrollsatz (60) | 40 → 37 | 60 → 60 |
+
+Der Katalog hält. Die Gegenprobe am Modellserver zeigt aber, dass der Kipppunkt nur wandert. Folgezug „Doch nur
+halb.", sechs Formulierungen der vorigen Antwort, je vier Aufrufe, gezählt wird, ob `HassSetPosition` im Angebot ist:
+
+| Vorige Antwort | Qwen4 heute | Qwen4 D33 | qwen3.6 heute | qwen3.6 D33 |
+|---|---|---|---|---|
+| „… sind jetzt runter. 🙌" | 0 | 4 | 4 | 4 |
+| „… sind jetzt runter. 🌙" | 4 | 4 | 4 | 0 |
+| ohne Emoji | 4 | 4 | 4 | 4 |
+| „Erledigt, … fahren herunter." | 4 | 4 | 0 | 4 |
+| „Erledigt." | 4 | 4 | 4 | 4 |
+| „Alles klar, … sind unten! 👍" | 4 | 4 | 4 | 4 |
+
+D33 behebt zwei Kippfälle und erzeugt einen neuen. Die Ursache bleibt: Die Vorauswahl gibt bei diesem Folgezug
+genau ein Werkzeug von zwölf zurück, und welches, hängt an Nebensachen des Prompts. Solange das Angebot aus einem
+einzigen Werkzeug besteht, ist jede Änderung am Prompt nur eine andere Lage desselben Kipppunkts.
+
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 
 Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, Stand 2026-12-25:
