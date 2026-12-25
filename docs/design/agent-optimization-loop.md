@@ -628,6 +628,32 @@ eigentliche Fehler: eine falsche Vorauswahl ist endgültig. D31 baut dafür den 
 Agent ein fehlendes Werkzeug nachfordert, und den Riegel, der einen Aufruf außerhalb des Angebots abweist —
 und lässt die Vorauswahl, wie sie ist.
 
+### D31 verworfen: Werkzeuge nachfordern (2026-12-25, Zweig `loop/d31-request-tools`, nicht übernommen)
+
+Gebaut: `internal.request_tools` im Angebot, sobald die Vorauswahl gekürzt hat; die Kandidaten nach Einbettung
+gereiht, höchstens zwei Nachforderungen je Zug. Paarweise im selben Zeitfenster gemessen:
+
+| Katalog | qwen3.6 alt → D31 | Qwen4 alt → D31 |
+|---|---|---|
+| Hauptkatalog, Training (165) | 164 → 164 | 145 → 152 |
+| Telefonie, Training (35) | 26 → 24 | 35 → 35 |
+| Kontrollsatz (60) | 44 → 37 | 60 → 60 |
+| Züge mit Nachforderung | 0 von 260 | 5 von 260 |
+
+- qwen3.6 fordert nie nach; trotzdem fällt der Kontrollsatz um sieben Züge (Antwortfehler 11 → 18). Das zusätzliche
+  Werkzeug im Angebot kostet also, ohne je benutzt zu werden.
+- Qwen4 fordert nur in einem Fall nach (fünf Wiederholungen), der auch ohne bestand.
+- Der Zugewinn auf Qwen4 stammt nicht aus dem Nachfordern. Rollläden „Doch nur halb." 0 → 5: die Vorauswahl wählt
+  im D31-Baum `HassSetPosition`, im alten Baum `HassTurnOn`. Sechs Einzelläufe im Wechsel bestätigen das je 5 von 5.
+  Die beiden Vorauswahl-Prompts unterscheiden sich in genau einem Zeichen: dem Emoji am Ende der Antwort des
+  vorigen Zuges. Die übrigen zwei Züge sind ein Fall mit Rolle `conversation`, ohne Werkzeuge.
+- In keinem D31-Lauf trat der Zielfall auf (erwartetes Werkzeug nicht im Angebot). Ob ein Agent dann nachfordert,
+  ist damit nicht gemessen; gemessen ist, dass das Werkzeug dort schadet, wo es nicht gebraucht wird.
+
+Befund für den nächsten Durchgang: Die Vorauswahl auf Qwen4 ist bei diesem Folgezug nicht stabil. Sie gibt ein
+einziges Werkzeug zurück, obwohl der Prompt drei bis fünf verlangt, lässt das im vorigen Zug benutzte Werkzeug weg,
+obwohl der Prompt es für Korrekturen vorschreibt, und kippt an einem Zeichen, das mit der Aufgabe nichts zu tun hat.
+
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 
 Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, Stand 2026-12-25:
