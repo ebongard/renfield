@@ -464,6 +464,14 @@ class Settings(BaseSettings):
     # lost the rest of 30 of 42 such answers (bench 2026-12-24). The second
     # call reuses the step's prompt prefix. Dark: off, the step is unchanged.
     agent_answer_free_text: bool = False
+    # The steps of this turn (calls and their results) stand directly before
+    # the step directive at the END of the prompt instead of in its middle,
+    # before the conversation context and the rules. In the middle, qwen3.6
+    # opened a document it had just read again: 4 of 4 on two recorded
+    # decision points, 4 of 4 "final" with the block at the end (2026-12-24);
+    # in the catalog a tool was called 3+ times in 26 of 210 turns. Dark: off,
+    # the prompt is byte-identical.
+    agent_steps_last: bool = False
     """Logs the COMPLETE preselect prompt at INFO. Dark.
 
     🛑 The prompt contains the user's message UNTRUNCATED -- the regular line

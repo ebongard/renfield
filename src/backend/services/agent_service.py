@@ -2479,6 +2479,12 @@ class AgentService:
         # <tool_result> the model would treat as prior tool output (a real
         # escalation vector when a low-privilege household voice is the author).
         safe_message = neutralize_delimiters(message)
+        if settings.agent_steps_last and history_prompt.strip():
+            # D25: what the tools just returned stands next to the question
+            # it answers ("Was ist der nächste Schritt?"), not 6 000 characters
+            # before it.
+            step_directive = f"{history_prompt.strip()}\n\n{step_directive}"
+            history_prompt = ""
         prompt = prompt_manager.get(
             "agent", self._prompt_key, lang=lang,
             message=safe_message,

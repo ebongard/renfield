@@ -590,6 +590,15 @@ AGENT_STEP_TYPED=false
 # (`summary_answer_write_failed`).
 AGENT_ANSWER_FREE_TEXT=false
 
+# Die Schritte dieses Zugs (Aufrufe und Ergebnisse) direkt vor dem
+# Schrittauftrag am ENDE des Prompts statt in seiner Mitte (D25, dunkel).
+# Anlass: qwen3.6 oeffnete ein gerade gelesenes Dokument erneut, bis der
+# Wiederholungsriegel den Zug in die Zusammenfassung schnitt (ein Werkzeug
+# 3-mal oder oefter in 26 von 210 Pruefstandszuegen). An zwei mitgeschnittenen
+# Entscheidungspunkten: 4 von 4 Wiederholungen in der Mitte, 4 von 4 "fertig"
+# am Ende. `false` laesst den Prompt byte-gleich.
+AGENT_STEPS_LAST=false
+
 # Leere Vorauswahl = kein Werkzeug (#1599, dunkel). Antwortet die Vorauswahl
 # mit `[]` (die Aufgabe braucht kein Werkzeug — Rechnen, Smalltalk), bekommt
 # der Agent mit `true` KEINE Werkzeuge statt aller; eine Nutzerkorrektur

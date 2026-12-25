@@ -533,6 +533,24 @@ mitgeschnittenen Abschlussschritten, je 3 Aufrufe, vier Fassungen: drei davon ki
 (0/3), nur die jetzige hält ihn (3/3) und lässt den Vergleich weg (3/3). qwen3.6 ändert sie nicht (Gas 3/3,
 Wetter richtig, weiter mit den Folgetagen). Die Arztrechnungen (D23) im selben Lauf: 5/5 → 1/5 Fehler.
 
+### D22–D24 im Katalog, zweite Fassung — und die Mehrfachaufrufe (2026-12-24)
+
+D21 gegen D24 (neue Formulierung): qwen3.6 **165 gegen 160/165**, zurückgelegt **27 gegen 32/45**; Qwen4
+**158/165 und 45/45** (bester Qwen4-Stand, offen nur Entkalken). Die fünf qwen3.6-Verluste kommen aus der
+Zusammenfassung mit Fehlschlägen (D23): „Öffne das zweite.“ und „Was genau fehlt denn noch?“ enden bei
+qwen3.6 regelmäßig im Wiederholungsriegel, und die Fehlschläge der überzähligen Aufrufe bestimmten dann die
+Antwort. Dahinter steht ein alter Fehler, den die Zusammenfassung bisher verdeckte: Ein Werkzeug wird 3-mal
+oder öfter gerufen in 23 (D15), 26 (D21), 28 (D24) von 210 Zügen bei qwen3.6, 15 bei Qwen4; Abbrüche in die
+Zusammenfassung 6–8 bei qwen3.6, 0 bei Qwen4.
+
+### D25 — die Schritte stehen neben der Frage (2026-12-24, `AGENT_STEPS_LAST`)
+
+Im mitgeschnittenen Prompt steht „BISHERIGE SCHRITTE“ in der MITTE, rund 6 000 Zeichen vor „Was ist der
+nächste Schritt?“ (dazwischen Gesprächskontext, Regeln, Erinnerung). An zwei Entscheidungspunkten von „Öffne
+das zweite.“ (Dokument schon gelesen), je 4 Aufrufe: qwen3.6 wiederholt 4/4, mit dem Block direkt vor dem
+Schrittauftrag 4/4 „fertig“; Qwen4 beide Male fertig. Der Schalter verschiebt nur den Block, der Inhalt
+bleibt gleich; ohne Schritte (erster Schritt) ist der Prompt unverändert.
+
 ### Phase 1 — Erste Durchgänge (Woche 1)
 
 Gegen die Grundmessung gemessen, parallel entwickelt:
