@@ -654,6 +654,36 @@ Befund für den nächsten Durchgang: Die Vorauswahl auf Qwen4 ist bei diesem Fol
 einziges Werkzeug zurück, obwohl der Prompt drei bis fünf verlangt, lässt das im vorigen Zug benutzte Werkzeug weg,
 obwohl der Prompt es für Korrekturen vorschreibt, und kippt an einem Zeichen, das mit der Aufgabe nichts zu tun hat.
 
+### D32 verworfen: Vorauswahl ohne den Text der vorigen Antwort (2026-12-25, Zweig `loop/d32-preselect-thread-no-answer`)
+
+Auslöser war eine Stichprobe direkt am Modellserver: derselbe Vorauswahl-Prompt für „Doch nur halb.", nur die
+vorige Antwort verändert, je fünf Aufrufe in gemischter Reihenfolge. Angeboten wurde:
+
+| Vorige Antwort im Prompt | Qwen4 | qwen3.6 |
+|---|---|---|
+| „… sind jetzt runter. 🙌" | `HassTurnOn` (falsch) | `HassSetPosition` |
+| „… sind jetzt runter. 🌙" | `HassSetPosition` | `HassSetPosition` |
+| ohne Emoji | `HassSetPosition` | `HassSetPosition` |
+| anders formuliert („… fahren herunter.") | `HassSetPosition` | `HassTurnOff` (falsch) |
+| Antworttext weggelassen | `HassSetPosition` | `HassSetPosition` |
+
+D32 ließ den Antworttext deshalb ganz weg (Nutzernachricht und benutzte Werkzeuge blieben). Paarweise gemessen:
+
+| Katalog | qwen3.6 alt → D32 | Qwen4 alt → D32 |
+|---|---|---|
+| Hauptkatalog, Training (165) | 154 → 164 | 151 → 138 |
+| Telefonie, Training (35) | 20 → 24 | 35 → 35 |
+| Kontrollsatz (60) | 41 → 41 | 60 → 60 |
+
+- qwen3.6: zehn der zehn Züge im Hauptkatalog sind der Mietfall, den der Router im alten Lauf an `documents` gab
+  (knappe Router-Entscheidung, von D32 unberührt). Ohne ihn 164 zu 164.
+- Qwen4: drei Folgezüge zu Dokumenten fallen von 5 auf 0. Ohne die vorige Antwort sieht die Vorauswahl die
+  Trefferliste nicht mehr, hält die Frage für eine neue Suche und bietet `get_document` nicht an.
+
+Der Antworttext trägt also zweierlei: den Sachstand (es liegen schon Treffer vor), den die Vorauswahl braucht,
+und den Ton (Emoji, Formulierung), an dem sie kippt. Ganz weglassen ist falsch; offen ist, den Sachstand ohne den
+Ton zu übergeben.
+
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 
 Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, Stand 2026-12-25:
