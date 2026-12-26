@@ -1573,6 +1573,22 @@ class AgentService:
         self._role = role  # exposed to the agent_system_prompt hook (plugin role prompts)
         self._preselected_tools: dict | None = None
 
+    def _resolve_offered(self, name: str) -> str | None:
+        """Resolve a tool name the model emitted -- inside this turn's offer only.
+
+        The offer (the pre-selection) is what the prompt and the step schema
+        show. It is also the boundary of what a step may run: a name the
+        registry knows but the turn did not offer is refused like an unknown
+        one. The schema keeps a model on the offer; this holds where no schema
+        does (a retry without it, a repaired parse, text a tool result
+        smuggled into the step). No pre-selection means the whole registry
+        was offered.
+        """
+        resolved = self.tool_registry.resolve_tool_name(name)
+        if resolved is None or self._preselected_tools is None:
+            return resolved
+        return resolved if resolved in self._preselected_tools else None
+
     def _should_use_native_fc(self, agent_client) -> bool:
         """Whether this step should use native function calling.
 
@@ -3063,7 +3079,7 @@ class AgentService:
                 if not isinstance(parallel_reason, str):
                     parallel_reason = ""
                 valid_actions, unknown_tools, wrapped_final = _split_parallel_actions(
-                    parsed["actions"], self.tool_registry.resolve_tool_name)
+                    parsed["actions"], self._resolve_offered)
 
                 too_many = len(valid_actions) > settings.agent_max_parallel_calls
                 if too_many:
@@ -3378,7 +3394,7 @@ class AgentService:
                 return
 
             # Validate and resolve tool name (supports short names from small LLMs)
-            resolved = self.tool_registry.resolve_tool_name(action)
+            resolved = self._resolve_offered(action)
             if not resolved:
                 action = action[:_TOOL_NAME_SHOWN]
                 logger.warning(f"⚠️ Agent step {step_num}: Invalid tool '{action}'")

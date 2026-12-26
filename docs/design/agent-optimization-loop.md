@@ -857,6 +857,30 @@ geschrieben und nicht vorab gelaufen. Telefonie damit: 55 Trainings- und 15 Kont
 Die drei Züge im Hauptkatalog sind die Web-Folgefrage, die der Router in Fenster 1 dreimal nach `conversation`
 gab; in Fenster 2 bestand sie auf demselben Stand fünfmal.
 
+### D40 angenommen: was ein Zug anbietet, ist auch die Grenze beim Ausführen (2026-12-26)
+
+Befund aus der Sicherheitsprüfung der Stufe-5-Proben: die Vorauswahl engt Prompt und Schritt-Schema ein, der
+Schritt selbst löste den Werkzeugnamen aber gegen das ganze Register auf. Solange jede Rolle ihr eigenes Register
+hat, begrenzt die Rolle den Schaden; ein Zug aus der Rolle ohne Werkzeugbereich hat alle Werkzeuge hinter sich.
+Das Schema hält ein Modell auf dem Angebot, aber nicht überall steht eines (Wiederholung ohne Schema, reparierte
+Antwort, Text aus einem Werkzeugergebnis).
+
+D40: `AgentService._resolve_offered` löst einen Namen nur innerhalb des Angebots auf, für den Einzel- und den
+Parallelpfad. Außerhalb des Angebots gilt ein Name als unbekannt, mit der bestehenden Behandlung (Fehlerschritt,
+Abbruch nach wiederholten Fehlversuchen). Ohne Vorauswahl (`None`) gilt das ganze Register, eine leere Auswahl
+(`{}`) erlaubt nichts.
+
+Vorher gezählt, an fünf vorhandenen Läufen beider Modelle: 1609 ausgeführte Aufrufe in 1058 Zügen mit Vorauswahl,
+keiner außerhalb des Angebots. Die Grenze ändert also kein gemessenes Verhalten.
+
+| Katalog (qwen3.6, paarweise, alt → D40) | |
+|---|---|
+| Hauptkatalog, Training (165) | 164 → 164 |
+| Telefonie, Training (55) | 55 → 55 |
+| Kontrollsatz (60) | 49 → 49 |
+
+In beiden Läufen kein abgelehnter Werkzeugname.
+
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 
 Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, Stand 2026-12-25:

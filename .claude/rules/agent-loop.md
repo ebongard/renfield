@@ -210,6 +210,11 @@ die Grammatikfrage sitzt im `tool_preselect_prompt`, und jede Aenderung daran ge
 falsy — `_preselected_tools` nie per Wahrheitswert lesen, nur `is not None` / `isinstance(…, dict)`; ein AST-Test
 hält die Klasse. Eine leere Liste läuft weiter durch die Korrektur-Festnagelung: sie ist der Ausweg aus einem falschen `[]`.
 
+🛑 **Das Angebot ist auch die Grenze beim AUSFÜHREN (D40).** Jeder Schritt löst den Werkzeugnamen über
+`_resolve_offered` auf, Einzel- und Parallelpfad: ein Name, den das Register kennt, der Zug aber nicht angeboten
+hat, wird wie ein unbekannter abgelehnt. Kein Aufruf von `tool_registry.resolve_tool_name` an anderer Stelle der
+Schleife (`test_offer_is_the_execution_boundary.py`, am Syntaxbaum). `None` = keine Vorauswahl = ganzes Register.
+
 ## Ein angestossener Vorgang ist kein Fehlschlag
 Der Geraete-Hinweis („eine wiederholte Bitte an einem GERAET ist eine NEUE Bitte") loeste sich SELBST aus: nach
 dem erfolgreichen Werkzeugaufruf steht derselbe Vorgang als ERLEDIGT im Kontext — vom Agenten gerade erzeugt —
