@@ -102,6 +102,8 @@ Source: `services/reminder_tool.py`
 
 - Creates a time-based reminder ("erinnere mich in 30 Minuten daran …", "remind me at 18:00") that the reminder
   checker fires as a proactive notification.
+- The `message` contract asks for the subject itself, readable without the conversation: a request that only
+  refers back takes its subject from the conversation context (the reminder is delivered out of context).
 - Thin wrapper over `ReminderService.create_reminder`; the authenticated `user_id`/`session_id` are injected (never
   from LLM params).
 - **Re-asserts `settings.proactive_reminders_enabled` in-handler** (H4 — refuses rather than persist a row the

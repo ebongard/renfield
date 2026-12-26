@@ -58,6 +58,18 @@ def test_tool_definition_shape():
     assert set(defn["parameters"]) >= {"message", "trigger_at"}
 
 
+def test_the_reminder_text_contract_asks_for_the_subject_itself():
+    """A reminder is read later, without the conversation it came from.
+
+    "And again in an hour" stored the pointer ("think of it again") although
+    the subject stood in the conversation context: the contract only said
+    "what to remind the user about".
+    """
+    contract = REMINDER_TOOL["internal.create_reminder"]["parameters"]["message"]
+    assert "forgotten this conversation" in contract
+    assert "conversation context" in contract
+
+
 # ---------------------------------------------------------------------------
 # Happy path + injection
 # ---------------------------------------------------------------------------

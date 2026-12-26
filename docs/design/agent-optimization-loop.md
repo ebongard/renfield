@@ -732,6 +732,34 @@ verlangte ehrliche Grenze); das Muster ist berichtigt. Qwen4 zerlegte in zwei L�
 ändert D34 nichts. Im Kontrollsatz kam die Zerlegung in gleiche Rollen einmal vor (5 Wiederholungen, bestanden);
 die Summe dort fiel mit D34 nicht.
 
+### D35 angenommen: der Erinnerungstext ist die Sache selbst (2026-12-26)
+
+Befund: „Und in einer Stunde bitte nochmal." nach einem Anruf mit Inhalt legte auf qwen3.6 eine Erinnerung mit dem
+Text „Bitte nochmal daran denken" an. Der Verlauf stand vollständig im Prompt; der Vertrag von
+`internal.create_reminder` sagte zu `message` nur „what to remind the user about". D35 schreibt in den Vertrag, was
+die Erinnerung ist: die Sache selbst, lesbar für jemanden, der das Gespräch vergessen hat; ein reiner Rückverweis
+nimmt seinen Gegenstand aus dem Verlauf.
+
+Vier Formulierungen direkt am Modell, je mit und ohne geänderten Nachbartext bei `by_call` (3 Aufrufe je Zelle):
+
+| Formulierung von `message` | Nachbartext alt | Nachbartext neu |
+|---|---|---|
+| heute | Verweis | Verweis |
+| „self-contained … never the pointer" | Inhalt | Verweis, ohne Anruf |
+| „SUBJECT … forgotten this conversation" (gewählt) | Inhalt | Inhalt |
+| deutsche Fassung | falscher Satz, ohne Anruf | Inhalt |
+
+Zwei Fassungen kippten mit dem Nachbartext; gewählt ist die eine, die in beiden Spalten hält. `by_call` bleibt
+unverändert.
+
+| Katalog (qwen3.6, paarweise) | alt | D35 |
+|---|---|---|
+| Hauptkatalog, Training (165) | 165 | 165 |
+| Telefonie, Training (35) | 29 | 32 |
+| Kontrollsatz (60) | 41 | 41 |
+
+Der Zielzug 3 → 5 (im Fenster davor 0 von 5 auf der Basis).
+
 ### D36 angenommen: der Rückruf-Wunsch gehört zur Rolle mit der Anrufliste (2026-12-26)
 
 Befund: „Ruf ihn bitte zurück." nach einer Frage zur Anrufliste landete in 15 von 15 aufgezeichneten Zügen in
