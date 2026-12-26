@@ -881,6 +881,77 @@ keiner außerhalb des Angebots. Die Grenze ändert also kein gemessenes Verhalte
 
 In beiden Läufen kein abgelehnter Werkzeugname.
 
+### D41 nicht übernommen: Abgrenzung im Bereichstext von `presence` (2026-12-26, Zweig `loop/d41-area-summaries-draw-the-line`)
+
+Anlass: „Hat jemand eine Nachricht hinterlassen?" wählt auf beiden Ständen den Bereich `presence`. Die erste
+Fassung ergänzte zwei Bereichstexte (`presence`: „NICHT ein Anruf an mich selbst"; `documents`: ein Zusatz zur
+Wissensbasis). Sie verlor den Kontrollsatz in zwei Fenstern (44 → 40 und 43 → 37 von 60). Eine Auswertung nur nach
+Summen (12 Kontrollsatz-Züge, Bereichsfrage neu gestellt) zeigte: der `documents`-Zusatz verschiebt einen bestandenen
+Zug ins Web, die `presence`-Abgrenzung nur einen Zug, der vorher schon nicht bestand. Die zweite Fassung enthielt
+deshalb nur noch die `presence`-Zeile.
+
+| Fenster (qwen3.6, D40 → D41 zweite Fassung) | Training Haupt (185, mit Mehrbereichsfällen) | Training Telefonie (55) | Kontrollsatz (65) |
+|---|---|---|---|
+| 1 | 182 → 181 | 55 → 55 | 50 → 46 |
+| 2 | 180 → 177 | 55 → 54 | 51 → 52 |
+
+Kein Fenster zeigt einen Gewinn im Katalog. Der einzige belegte Nutzen ist die nachgestellte Bereichsfrage auf Qwen 4
+(49 → 51 von 52 Trainingszügen). Die Unterschiede in den Fenstern liegen in Zügen, die auch ohne Änderung streuen
+(derselbe D41-Stand erreichte im Haupt-Kontrollsatz 40 und 35 von 50 in zwei Fenstern). Ohne Gewinn Seite an Seite
+wird D41 nicht übernommen. Der Zweig bleibt liegen.
+
+### Stufe 5 gemessen: eine Schleife ohne Router und Planer (2026-12-26, Sondierungszweige `loop/s5a…` bis `loop/s5g-single-loop-on-d41`)
+
+Die Zweige sind Sondierungen, keine fertige Umsetzung. Gebaut wurde in Schritten: (5a) der Chat-Weg ruft weder Router
+noch Planer, jeder Zug läuft als unbeschränkte Rolle durch die zweistufige Vorauswahl; (5b) der gewählte Bereich bringt
+Prompt-Schlüssel und Schrittbudget der Rolle mit; (5c) kein Bereich gewählt heißt: nur die bereichsübergreifenden
+Werkzeuge; (5e) der Kontext des Zuges (`retrieve_context`) steht schon in der Bereichsfrage; (5f) ein Bereich mit
+höchstens sechs eigenen Werkzeugen wird ganz angeboten, ohne Werkzeugstufe.
+
+**Katalog Seite an Seite** (Training Haupt / Training Telefonie / Kontrollsatz; Summen ohne Angabe: 165 / 55 / 60; im letzten Paar
+hat die Schleife zwei Negativkontrollen mehr im Hauptkatalog, daher 195 statt 185):
+
+| Paar | Modell | heutiger Stand | Schleife |
+|---|---|---|---|
+| D38 gegen die Schleife auf D38 | Qwen 4 | 151 / 30 / 60 | 150 / 30 / 50 |
+| D39 gegen die Schleife auf D39 | qwen3.6 | 165 / 55 / 50 | 165 / 54 / 54 |
+| D39 gegen die Schleife auf D39 | Qwen 4 | 146 / 55 / 55 | 150 / 50 / 60 |
+| D41 erste Fassung gegen die Schleife darauf (bis 5e) | qwen3.6 | 164 / 55 / 46 | 164 / 52 / 45 |
+| D41 erste Fassung gegen die Schleife darauf (bis 5e) | Qwen 4 | 145 / 55 / 55 | 160 / 55 / 60 |
+| D41 zweite Fassung gegen 5f, mit Mehrbereichsfällen | qwen3.6 | 176 von 185 / 55 / 55 von 65 | 195 von 195 / 55 / 54 von 65 |
+| D41 zweite Fassung gegen 5f, mit Mehrbereichsfällen | Qwen 4 | 167 von 185 / 55 / 55 von 65 | 180 von 195 / 55 / 65 von 65 |
+
+Befunde:
+
+- **Mehrbereichszüge.** Der Katalog hatte keinen Zug, der zwei Bereiche braucht; der Planer war nie gemessen. Vier
+  Trainingsfälle und ein Kontrollfall kamen dazu (`bin/conversation-cases/multi-area.json`). Erste Messung: heute 15
+  von 20, Schleife 20 von 20. Im letzten Paar verliert der heutige Stand „Anrufe und Rollläden" 0 von 5 (der Router
+  wählt nur `smart_home`) und „Dokument und Erinnerung" 2 von 5; die Schleife besteht alle.
+- **Ein kleiner Bereich braucht alle seine Werkzeuge (5f).** Vor 5f fiel der Folgezug einer Erinnerung („in einer
+  Stunde nochmal") von 5 auf 2. Der Prompt-Vergleich zeigte als einzigen Unterschied die angebotene Werkzeugliste:
+  die Schleife bot ein Werkzeug an, die Rolle heute alle fünf. Mit 5f besteht der Zug wieder; der Bereich spart dabei
+  einen Modellaufruf. Die Sondierung umgeht an dieser Stelle das Anheften aus Korrekturen — das gehört in der
+  Umsetzung behoben.
+- **Kontext vor der Bereichswahl (5e).** Das Miet-Plugin liefert über `retrieve_context` eine Faktenzeile zu eigenen
+  Mietern und Objekten; das Modell entscheidet weiter selbst. Negativkontrollen: ein Dokument-Auftrag, der einen Mieter
+  nennt, bleibt 5 von 5 bei `documents`; ein Mietername, der auch eine Jahreszeit ist, wählte richtig das Web, die
+  Antwort bestand aber 0 von 5, weil sie Mieter erwähnte — die Zeile färbte auf die Antwort ab. Das Plugin
+  übergeht deshalb einen Familiennamen direkt hinter einem Artikel. Die Zeile in Anführungszeichen entscheidet auf
+  beiden Modellen gleich wie ohne.
+- **Offen auf Qwen 4: die Werkzeugstufe wählt zu wenig.** Im Mittel 1,45 bis 1,64 Werkzeuge (qwen3.6: 2,35 bis 2,52).
+  Der Folgezug „Was hat die von … gekostet?" verliert in der Schleife 5 von 5, weil `get_document` nicht angeboten
+  wird (zwei statt drei Werkzeuge); 5f greift dort nicht, der Bereich ist größer als sechs. Zwei Formulierungen der
+  Regel im Prompt der Werkzeugstufe behoben je einen Zug und brachen einen anderen (40 von 41 in jeder Variante) —
+  über den Wortlaut nicht lösbar.
+- **Offen auf Qwen 4: die Wissensbasis-Frage** (`docs-knowledge-base-howto`) geht auf beiden Ständen ins Web. Nur mit
+  dem verworfenen `documents`-Zusatz aus D41 bestand sie.
+- **Eigene Formulierungen** (20 Telefonie-Sätze, nicht im Katalog): Schleife 105 von 110, heute 99 von 110.
+
+Stand: Die Schleife verliert auf qwen3.6 keinen gemeinsamen Trainingszug und gewinnt die Mehrbereichszüge; der
+Kontrollsatz liegt gleichauf (54 gegen 55). Auf Qwen 4 gewinnt sie Kontrollsatz und Hauptkatalog bis auf den
+Werkzeugstufen-Befund. Die Sondierung setzt auf D41 auf; eine Umsetzung setzt auf dem Kettenkopf ohne D41 auf und
+wird dort neu gemessen. Das Zusammenführen bleibt eine Entscheidung des Eigentümers.
+
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 
 Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, Stand 2026-12-25:

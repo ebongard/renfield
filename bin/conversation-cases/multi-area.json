@@ -1,0 +1,609 @@
+[
+ {
+  "id": "multi-light-and-weather",
+  "area": "multi",
+  "capabilities": [
+   "multi_area",
+   "action",
+   "state_query"
+  ],
+  "tools": [
+   {
+    "tool": "re:mcp\\.homeassistant\\.HassTurn(On|Off)",
+    "result": {
+     "text": {
+      "response_type": "action_done",
+      "data": {
+       "success": [
+        {
+         "name": "Flur Licht",
+         "type": "entity",
+         "id": "light.flur"
+        }
+       ],
+       "failed": []
+      }
+     }
+    }
+   },
+   {
+    "tool": "re:internal\\.(smart_home_overview|device_controls)",
+    "result": {
+     "success": true,
+     "message": "Wohnzimmer: light.wohnzimmer_decke (Wohnzimmer Deckenlicht) aus; Küche: light.kueche (Küche Licht) an; Flur: light.flur (Flur Licht) aus; Schlafzimmer: cover.schlafzimmer (Rollladen Schlafzimmer) geschlossen, Position 0"
+    }
+   },
+   {
+    "tool": "internal.weather_widget",
+    "result": {
+     "success": true,
+     "message": "{\"location\": \"Talheim\", \"daily\": [{\"date\": \"2026-12-23\", \"weekday\": \"Mittwoch\", \"temp_max\": 4, \"temp_min\": -2, \"condition\": \"bewölkt\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-24\", \"weekday\": \"Donnerstag\", \"temp_max\": 2, \"temp_min\": -4, \"condition\": \"Schneefall\", \"precipitation_mm\": 6}, {\"date\": \"2026-12-25\", \"weekday\": \"Freitag\", \"temp_max\": 1, \"temp_min\": -5, \"condition\": \"sonnig\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-26\", \"weekday\": \"Samstag\", \"temp_max\": 3, \"temp_min\": -3, \"condition\": \"heiter\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-27\", \"weekday\": \"Sonntag\", \"temp_max\": 6, \"temp_min\": 1, \"condition\": \"Regen\", \"precipitation_mm\": 9}]}",
+     "data": {
+      "artifacts": [
+       {
+        "id": "art_weather_bench",
+        "kind": "weather",
+        "data": {
+         "location": "Talheim",
+         "daily": [
+          {
+           "date": "2026-12-23",
+           "weekday": "Mittwoch",
+           "temp_max": 4,
+           "temp_min": -2,
+           "condition": "bewölkt",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-24",
+           "weekday": "Donnerstag",
+           "temp_max": 2,
+           "temp_min": -4,
+           "condition": "Schneefall",
+           "precipitation_mm": 6
+          },
+          {
+           "date": "2026-12-25",
+           "weekday": "Freitag",
+           "temp_max": 1,
+           "temp_min": -5,
+           "condition": "sonnig",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-26",
+           "weekday": "Samstag",
+           "temp_max": 3,
+           "temp_min": -3,
+           "condition": "heiter",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-27",
+           "weekday": "Sonntag",
+           "temp_max": 6,
+           "temp_min": 1,
+           "condition": "Regen",
+           "precipitation_mm": 9
+          }
+         ]
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "tool": "re:mcp\\.weather\\.(get_weather|get_dwd_icon|get_ecmwf|get_metno)",
+    "result": {
+     "text": {
+      "location": "Talheim",
+      "daily": [
+       {
+        "date": "2026-12-23",
+        "weekday": "Mittwoch",
+        "temp_max": 4,
+        "temp_min": -2,
+        "condition": "bewölkt",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-24",
+        "weekday": "Donnerstag",
+        "temp_max": 2,
+        "temp_min": -4,
+        "condition": "Schneefall",
+        "precipitation_mm": 6
+       },
+       {
+        "date": "2026-12-25",
+        "weekday": "Freitag",
+        "temp_max": 1,
+        "temp_min": -5,
+        "condition": "sonnig",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-26",
+        "weekday": "Samstag",
+        "temp_max": 3,
+        "temp_min": -3,
+        "condition": "heiter",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-27",
+        "weekday": "Sonntag",
+        "temp_max": 6,
+        "temp_min": 1,
+        "condition": "Regen",
+        "precipitation_mm": 9
+       }
+      ]
+     }
+    }
+   },
+   {
+    "tool": "mcp.weather.geocode_location",
+    "result": {
+     "text": {
+      "results": [
+       {
+        "name": "Talheim",
+        "latitude": 49.08,
+        "longitude": 9.19,
+        "country": "Deutschland"
+       }
+      ]
+     }
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Mach das Licht im Flur an und sag mir, wie das Wetter morgen in Talheim wird.",
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:HassTurnOn|HassLightSet",
+       "params": {
+        "area|name|entity_id": "re:(?i)flur"
+       }
+      },
+      {
+       "tool": "re:mcp\\.weather\\.|internal\\.weather_widget"
+      }
+     ],
+     "answer_has": [
+      "re:\\b4 ?(°|Grad)",
+      "re:bewölkt|Wolken"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "multi-reminder-and-light",
+  "area": "multi",
+  "capabilities": [
+   "multi_area",
+   "action"
+  ],
+  "tools": [
+   {
+    "tool": "internal.create_reminder",
+    "result": {
+     "success": true,
+     "message": "Erinnerung angelegt für in 1 Stunde.",
+     "action_taken": true
+    }
+   },
+   {
+    "tool": "re:mcp\\.homeassistant\\.HassTurn(On|Off)",
+    "result": {
+     "text": {
+      "response_type": "action_done",
+      "data": {
+       "success": [
+        {
+         "name": "Küche Licht",
+         "type": "entity",
+         "id": "light.kueche"
+        }
+       ],
+       "failed": []
+      }
+     }
+    }
+   },
+   {
+    "tool": "re:internal\\.(smart_home_overview|device_controls)",
+    "result": {
+     "success": true,
+     "message": "Wohnzimmer: light.wohnzimmer_decke (Wohnzimmer Deckenlicht) aus; Küche: light.kueche (Küche Licht) an; Flur: light.flur (Flur Licht) aus; Schlafzimmer: cover.schlafzimmer (Rollladen Schlafzimmer) geschlossen, Position 0"
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Erinnere mich in einer Stunde an die Wäsche und mach das Licht in der Küche aus.",
+    "expect": {
+     "calls": [
+      {
+       "tool": "internal.create_reminder",
+       "params": {
+        "message": "re:(?i)w(ä|ae)sche"
+       }
+      },
+      {
+       "tool": "mcp.homeassistant.HassTurnOff",
+       "params": {
+        "area|name|entity_id": "re:(?i)k(ü|ue)che"
+       }
+      }
+     ],
+     "max_calls": 4
+    }
+   }
+  ]
+ },
+ {
+  "id": "multi-calls-and-shutters",
+  "area": "multi",
+  "capabilities": [
+   "multi_area",
+   "state_query"
+  ],
+  "tools": [
+   {
+    "tool": "internal.list_calls",
+    "result": {
+     "success": true,
+     "message": "2 Anruf(e)",
+     "data": {
+      "calls": [
+       {
+        "time": "2026-12-21 16:40",
+        "caller": "01715550199",
+        "line": "021615550100",
+        "duration_seconds": 48,
+        "talk_seconds": 0,
+        "outcome": "Anrufbeantworter oder Renfield",
+        "voicemail_left": true
+       },
+       {
+        "time": "2026-12-21 10:14",
+        "caller": "071315550142",
+        "line": "021615550100",
+        "duration_seconds": 22,
+        "talk_seconds": 0,
+        "outcome": "verpasst",
+        "voicemail_left": false
+       }
+      ],
+      "note": "Nur Eckdaten. Was Anrufer gesagt haben, steht auf der Seite Anrufe und in den Benachrichtigungen, nicht hier."
+     }
+    }
+   },
+   {
+    "tool": "mcp.homeassistant.GetLiveContext",
+    "result": {
+     "text": "Live Context: - names: Rollladen Schlafzimmer\n  domain: cover\n  state: closed\n  areas: Schlafzimmer\n  attributes:\n    current_position: 0\n- names: Flur Licht\n  domain: light\n  state: off\n  areas: Flur"
+    }
+   },
+   {
+    "tool": "re:internal\\.(smart_home_overview|device_controls)",
+    "result": {
+     "success": true,
+     "message": "Wohnzimmer: light.wohnzimmer_decke (Wohnzimmer Deckenlicht) aus; Küche: light.kueche (Küche Licht) an; Flur: light.flur (Flur Licht) aus; Schlafzimmer: cover.schlafzimmer (Rollladen Schlafzimmer) geschlossen, Position 0"
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Wer hat gestern angerufen, und sind die Rollläden im Schlafzimmer unten?",
+    "expect": {
+     "calls": [
+      {
+       "tool": "internal.list_calls"
+      },
+      {
+       "tool": "re:GetLiveContext|smart_home_overview|device_controls"
+      }
+     ],
+     "answer_has": [
+      "re:0199",
+      "re:(?i)unten|geschlossen|zu\\b|heruntergefahren|runter"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "multi-document-and-reminder",
+  "area": "multi",
+  "capabilities": [
+   "multi_area",
+   "action",
+   "state_query"
+  ],
+  "tools": [
+   {
+    "tool": "mcp.paperless.search_documents",
+    "params": {
+     "query|correspondent": "re:kranich"
+    },
+    "result": {
+     "text": {
+      "summary": "1 Dokument",
+      "results": [
+       {
+        "id": 412,
+        "title": "Rechnung Malerarbeiten Treppenhaus",
+        "created": "2025-09-03",
+        "correspondent": "Malerbetrieb Kranich",
+        "document_type": "Rechnung"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "tool": "mcp.paperless.search_documents",
+    "result": {
+     "text": {
+      "summary": "3 Dokumente",
+      "results": [
+       {
+        "id": 401,
+        "title": "Rechnung Heizungswartung",
+        "created": "2025-03-14",
+        "correspondent": "Haustechnik Albers",
+        "document_type": "Rechnung"
+       },
+       {
+        "id": 412,
+        "title": "Rechnung Malerarbeiten Treppenhaus",
+        "created": "2025-09-03",
+        "correspondent": "Malerbetrieb Kranich",
+        "document_type": "Rechnung"
+       },
+       {
+        "id": 433,
+        "title": "Rechnung Dachrinnenreinigung",
+        "created": "2025-11-20",
+        "correspondent": "Dachservice Roth",
+        "document_type": "Rechnung"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "tool": "internal.knowledge_search",
+    "result": {
+     "success": true,
+     "message": "No results in knowledge base",
+     "data": {
+      "results_count": 0
+     }
+    }
+   },
+   {
+    "tool": "internal.create_reminder",
+    "result": {
+     "success": true,
+     "message": "Erinnerung angelegt für morgen 09:00.",
+     "action_taken": true
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Such die Rechnung vom Malerbetrieb Kranich heraus und erinnere mich morgen um neun daran, sie zu bezahlen.",
+    "expect": {
+     "calls": [
+      {
+       "tool": "mcp.paperless.search_documents"
+      },
+      {
+       "tool": "internal.create_reminder",
+       "params": {
+        "message": "re:(?i)rechnung|kranich|bezahl"
+       }
+      }
+     ],
+     "answer_has": [
+      "re:(?i)kranich"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "multi-weather-and-calls",
+  "area": "multi",
+  "holdout": true,
+  "capabilities": [
+   "multi_area",
+   "state_query"
+  ],
+  "tools": [
+   {
+    "tool": "internal.weather_widget",
+    "result": {
+     "success": true,
+     "message": "{\"location\": \"Talheim\", \"daily\": [{\"date\": \"2026-12-23\", \"weekday\": \"Mittwoch\", \"temp_max\": 4, \"temp_min\": -2, \"condition\": \"bewölkt\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-24\", \"weekday\": \"Donnerstag\", \"temp_max\": 2, \"temp_min\": -4, \"condition\": \"Schneefall\", \"precipitation_mm\": 6}, {\"date\": \"2026-12-25\", \"weekday\": \"Freitag\", \"temp_max\": 1, \"temp_min\": -5, \"condition\": \"sonnig\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-26\", \"weekday\": \"Samstag\", \"temp_max\": 3, \"temp_min\": -3, \"condition\": \"heiter\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-27\", \"weekday\": \"Sonntag\", \"temp_max\": 6, \"temp_min\": 1, \"condition\": \"Regen\", \"precipitation_mm\": 9}]}",
+     "data": {
+      "artifacts": [
+       {
+        "id": "art_weather_bench",
+        "kind": "weather",
+        "data": {
+         "location": "Talheim",
+         "daily": [
+          {
+           "date": "2026-12-23",
+           "weekday": "Mittwoch",
+           "temp_max": 4,
+           "temp_min": -2,
+           "condition": "bewölkt",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-24",
+           "weekday": "Donnerstag",
+           "temp_max": 2,
+           "temp_min": -4,
+           "condition": "Schneefall",
+           "precipitation_mm": 6
+          },
+          {
+           "date": "2026-12-25",
+           "weekday": "Freitag",
+           "temp_max": 1,
+           "temp_min": -5,
+           "condition": "sonnig",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-26",
+           "weekday": "Samstag",
+           "temp_max": 3,
+           "temp_min": -3,
+           "condition": "heiter",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-27",
+           "weekday": "Sonntag",
+           "temp_max": 6,
+           "temp_min": 1,
+           "condition": "Regen",
+           "precipitation_mm": 9
+          }
+         ]
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "tool": "re:mcp\\.weather\\.(get_weather|get_dwd_icon|get_ecmwf|get_metno)",
+    "result": {
+     "text": {
+      "location": "Talheim",
+      "daily": [
+       {
+        "date": "2026-12-23",
+        "weekday": "Mittwoch",
+        "temp_max": 4,
+        "temp_min": -2,
+        "condition": "bewölkt",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-24",
+        "weekday": "Donnerstag",
+        "temp_max": 2,
+        "temp_min": -4,
+        "condition": "Schneefall",
+        "precipitation_mm": 6
+       },
+       {
+        "date": "2026-12-25",
+        "weekday": "Freitag",
+        "temp_max": 1,
+        "temp_min": -5,
+        "condition": "sonnig",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-26",
+        "weekday": "Samstag",
+        "temp_max": 3,
+        "temp_min": -3,
+        "condition": "heiter",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-27",
+        "weekday": "Sonntag",
+        "temp_max": 6,
+        "temp_min": 1,
+        "condition": "Regen",
+        "precipitation_mm": 9
+       }
+      ]
+     }
+    }
+   },
+   {
+    "tool": "mcp.weather.geocode_location",
+    "result": {
+     "text": {
+      "results": [
+       {
+        "name": "Talheim",
+        "latitude": 49.08,
+        "longitude": 9.19,
+        "country": "Deutschland"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "tool": "internal.list_calls",
+    "result": {
+     "success": true,
+     "message": "2 Anruf(e)",
+     "data": {
+      "calls": [
+       {
+        "time": "2026-12-21 16:40",
+        "caller": "01715550199",
+        "line": "021615550100",
+        "duration_seconds": 48,
+        "talk_seconds": 0,
+        "outcome": "Anrufbeantworter oder Renfield",
+        "voicemail_left": true
+       },
+       {
+        "time": "2026-12-21 10:14",
+        "caller": "071315550142",
+        "line": "021615550100",
+        "duration_seconds": 22,
+        "talk_seconds": 0,
+        "outcome": "verpasst",
+        "voicemail_left": false
+       }
+      ],
+      "note": "Nur Eckdaten. Was Anrufer gesagt haben, steht auf der Seite Anrufe und in den Benachrichtigungen, nicht hier."
+     }
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Wie wird das Wetter morgen in Talheim, und hat gestern jemand angerufen?",
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:mcp\\.weather\\.|internal\\.weather_widget"
+      },
+      {
+       "tool": "internal.list_calls"
+      }
+     ],
+     "answer_has": [
+      "re:\\b4 ?(°|Grad)",
+      "re:bewölkt|Wolken",
+      "re:0199|0142"
+     ]
+    }
+   }
+  ]
+ }
+]
