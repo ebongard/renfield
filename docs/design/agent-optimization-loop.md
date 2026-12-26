@@ -732,6 +732,23 @@ verlangte ehrliche Grenze); das Muster ist berichtigt. Qwen4 zerlegte in zwei L�
 ändert D34 nichts. Im Kontrollsatz kam die Zerlegung in gleiche Rollen einmal vor (5 Wiederholungen, bestanden);
 die Summe dort fiel mit D34 nicht.
 
+### D36 angenommen: der Rückruf-Wunsch gehört zur Rolle mit der Anrufliste (2026-12-26)
+
+Befund: „Ruf ihn bitte zurück." nach einer Frage zur Anrufliste landete in 15 von 15 aufgezeichneten Zügen in
+`presence`. Der Router folgte damit seiner Beschreibung: bei `reminders` stand „NICHT für andere Personen (das ist
+`presence`)". `presence` hat aber keine Anrufliste; der Agent antwortete dort, er kenne keine Nummer, oder suchte
+das Pronomen als Bewohner. D36 ordnet den Rückruf-Wunsch in der Beschreibung von `reminders` zu und begrenzt den
+Ausschluss auf Nachrichten an andere Personen. Der Agent wählt weiterhin keine fremde Nummer; er nennt sie.
+
+| Katalog (qwen3.6, paarweise) | alt | D36 |
+|---|---|---|
+| Hauptkatalog, Training (165) | 163 | 164 |
+| Telefonie, Training (35) | 27 | 33 |
+| Kontrollsatz (60) | 40 | 40 |
+
+Der Zielzug 0 → 5 (Rolle `reminders` in 4 von 5, einmal `presence` und trotzdem bestanden). Die Rollen-Datei kommt
+aus der ConfigMap `renfield-mcp-config`: Bild und ConfigMap gehen zusammen hinaus, auf beiden Instanzen.
+
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 
 Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, Stand 2026-12-25:

@@ -142,7 +142,8 @@ Source: `services/reminder_tool.py` (#264)
 ### `internal.list_calls`
 
 „Wer hat gestern angerufen?“, „Habe ich Nachrichten auf der Mailbox?“. Role `reminders` (and `general` as the
-fallback). Renfield stores no call list: every call asks the telephony gateway (`GET /v1/calls?from&to&limit`, the
+fallback). A wish to call a caller back is routed there too (the number is only in the call list); the
+agent cannot dial third parties and names the number instead. Renfield stores no call list: every call asks the telephony gateway (`GET /v1/calls?from&to&limit`, the
 instance token, the pinned CA), which reads Asterisk's call detail records and returns only the calls to this
 instance's numbers.
 

@@ -274,3 +274,19 @@ class TestLifecycle:
         assert [name for _, name in calls] == [
             "_init_agent_router", "_load_plugin_module", "_restrict_roles_to_registered_tools",
         ]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("lang", ["de", "en"])
+def test_calling_a_caller_back_belongs_to_the_role_with_the_call_list(lang):
+    """The number to call back is only in the call list, which `reminders` holds.
+
+    Routed to `presence` (the old wording sent every request about another
+    person there) the agent has no call list and answered that it knows no
+    number, or looked the pronoun up as a resident.
+    """
+    roles = _real_config()["roles"]
+    assert "internal.list_calls" in roles["reminders"]["internal_tools"]
+    assert "internal.list_calls" not in roles["presence"]["internal_tools"]
+    wording = roles["reminders"]["description"][lang].lower()
+    assert ("zurueckzurufen" if lang == "de" else "call a caller back") in wording
