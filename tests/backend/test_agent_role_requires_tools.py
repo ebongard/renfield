@@ -290,3 +290,19 @@ def test_calling_a_caller_back_belongs_to_the_role_with_the_call_list(lang):
     assert "internal.list_calls" not in roles["presence"]["internal_tools"]
     wording = roles["reminders"]["description"][lang].lower()
     assert ("zurueckzurufen" if lang == "de" else "call a caller back") in wording
+
+
+@pytest.mark.unit
+def test_the_call_list_role_names_the_answering_machine_in_both_texts():
+    """Router text and area summary both say where voicemail questions go.
+
+    The area summary (what a turn without a router chooses from) named only
+    "who called when"; "messages on the mailbox" then read as e-mail and went
+    to `documents`. German says Anrufbeantworter; Mailbox stays as the second
+    name the mobile carriers use.
+    """
+    role = _real_config()["roles"]["reminders"]
+    assert "anrufbeantworter" in role["description"]["de"].lower()
+    assert "mailbox" in role["description"]["de"].lower()
+    assert "anrufbeantworter" in role["area"]["de"].lower()
+    assert "voicemail" in role["area"]["en"].lower()

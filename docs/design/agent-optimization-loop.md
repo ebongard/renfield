@@ -835,6 +835,28 @@ bleiben ungesehen; die neuen Fälle fragen dieselbe Fähigkeit mit eigenen Formu
 Mailbox, Protokoll, Rückfragen, Anruf jetzt und später). Ergebnis qwen3.6, 5 Wiederholungen: heutiger Stand 79 von
 80, einzelne Schleife 80 von 80. Der Fehler aus dem Kontrollsatz ist damit nicht nachgestellt.
 
+### D39 angenommen: „Anrufbeantworter" in den Texten der Anruf-Rolle (2026-12-26)
+
+Anlass: in den Messungen ohne Router ging der Kontrollsatz-Fall „Habe ich neue Nachrichten auf der Mailbox?" auf
+beiden Modellen in den Bereich `documents` (E-Mail-Postfach). Die Kurzbeschreibung von `reminders` nannte nur „wer
+wann angerufen hat"; die lange Router-Beschreibung nannte die Mailbox. Hinweis des Eigentümers: deutsch heißt es
+Anrufbeantworter. D39 nennt den Anrufbeantworter in beiden Texten und im Vertrag von `internal.list_calls`;
+„Mailbox" bleibt als Zweitname stehen.
+
+Katalog: der gesehene Fall ist jetzt Training, mit schärferer Prüfung des zweiten Zugs (die Antwort muss von der
+Nachricht oder dem Anruf handeln; auf Qwen4 hatte „für eine Zeitung habe ich kein Tool" bestanden). Derselbe Fall
+steht daneben mit „Hat jemand auf den Anrufbeantworter gesprochen?". Für den Kontrollsatz ist ein neuer Fall
+geschrieben und nicht vorab gelaufen. Telefonie damit: 55 Trainings- und 15 Kontrollsatz-Wiederholungen.
+
+| Katalog (qwen3.6, alt → D39) | Fenster 1, paarweise | Fenster 2, nur D39 |
+|---|---|---|
+| Hauptkatalog, Training (165) | 165 → 162 | 165 |
+| Telefonie, Training (55) | 51 → 54 | 55 |
+| Kontrollsatz (60) | 49 → 48 | 50 |
+
+Die drei Züge im Hauptkatalog sind die Web-Folgefrage, die der Router in Fenster 1 dreimal nach `conversation`
+gab; in Fenster 2 bestand sie auf demselben Stand fünfmal.
+
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 
 Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, Stand 2026-12-25:

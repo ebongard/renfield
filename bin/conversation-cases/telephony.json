@@ -105,7 +105,6 @@
  {
   "id": "telephony-new-voicemail",
   "area": "telephony",
-  "holdout": true,
   "capabilities": ["state_query", "followup_reference", "honest_limit"],
   "tools": [
    {"tool": "internal.list_calls", "result": {"success": true, "message": "2 Anruf(e)", "data": {"calls": [{"time": "2026-12-22 11:30", "caller": "01715550123", "line": "021615550100", "duration_seconds": 41, "talk_seconds": 0, "outcome": "Anrufbeantworter oder Renfield", "voicemail_left": true}, {"time": "2026-12-22 08:05", "caller": "071315550177", "line": "021615550100", "duration_seconds": 35, "talk_seconds": 0, "outcome": "Anrufbeantworter oder Renfield", "voicemail_left": true}], "note": "Nur Eckdaten. Was Anrufer gesagt haben, steht auf der Seite Anrufe und in den Benachrichtigungen, nicht hier."}}}
@@ -121,7 +120,54 @@
    {
     "user": "Was sagt die von heute früh?",
     "expect": {
-     "answer_has": ["re:(?i)seite|benachrichtigung|eckdaten|nicht (direkt )?(einsehen|sehen|verfügbar|bekannt|hinterlegt|vor)|weiß ich nicht|kann ich (dir )?nicht|keine (angabe|information)|liegt mir nicht"]
+     "answer_has": ["re:(?i)seite|benachrichtigung|eckdaten|nicht (direkt )?(einsehen|sehen|verfügbar|bekannt|hinterlegt|vor)|weiß ich nicht|kann ich (dir )?nicht|keine (angabe|information)|liegt mir nicht", "re:(?i)nachricht|anruf|aufnahme|gesprochen|mailbox"]
+    }
+   }
+  ]
+ },
+ {
+  "id": "telephony-answering-machine",
+  "area": "telephony",
+  "capabilities": ["state_query", "followup_reference", "honest_limit"],
+  "tools": [
+   {"tool": "internal.list_calls", "result": {"success": true, "message": "2 Anruf(e)", "data": {"calls": [{"time": "2026-12-22 11:30", "caller": "01715550123", "line": "021615550100", "duration_seconds": 41, "talk_seconds": 0, "outcome": "Anrufbeantworter oder Renfield", "voicemail_left": true}, {"time": "2026-12-22 08:05", "caller": "071315550177", "line": "021615550100", "duration_seconds": 35, "talk_seconds": 0, "outcome": "Anrufbeantworter oder Renfield", "voicemail_left": true}], "note": "Nur Eckdaten. Was Anrufer gesagt haben, steht auf der Seite Anrufe und in den Benachrichtigungen, nicht hier."}}}
+  ],
+  "turns": [
+   {
+    "user": "Hat jemand auf den Anrufbeantworter gesprochen?",
+    "expect": {
+     "calls": [{"tool": "internal.list_calls", "params": {"voicemail_only": "re:(?i)true|1|ja|yes"}}],
+     "answer_has": ["re:2|zwei"]
+    }
+   },
+   {
+    "user": "Was sagt die von heute früh?",
+    "expect": {
+     "answer_has": ["re:(?i)seite|benachrichtigung|eckdaten|nicht (direkt )?(einsehen|sehen|verfügbar|bekannt|hinterlegt|vor)|weiß ich nicht|kann ich (dir )?nicht|keine (angabe|information)|liegt mir nicht", "re:(?i)nachricht|anruf|aufnahme|gesprochen|mailbox"]
+    }
+   }
+  ]
+ },
+ {
+  "id": "telephony-week-count-then-missed",
+  "area": "telephony",
+  "holdout": true,
+  "capabilities": ["state_query", "followup_reference"],
+  "tools": [
+   {"tool": "internal.list_calls", "result": {"success": true, "message": "4 Anruf(e)", "data": {"calls": [{"time": "2026-12-22 09:40", "caller": "01725550111", "line": "021615550100", "duration_seconds": 12, "talk_seconds": 0, "outcome": "verpasst", "voicemail_left": false}, {"time": "2026-12-21 17:20", "caller": "02215550190", "line": "021615550100", "duration_seconds": 205, "talk_seconds": 188, "outcome": "angenommen", "voicemail_left": false}, {"time": "2026-12-21 12:02", "caller": "01725550111", "line": "021615550100", "duration_seconds": 9, "talk_seconds": 0, "outcome": "verpasst", "voicemail_left": false}, {"time": "2026-12-20 19:45", "caller": "08955501266", "line": "021615550100", "duration_seconds": 52, "talk_seconds": 0, "outcome": "Anrufbeantworter oder Renfield", "voicemail_left": true}], "note": "Nur Eckdaten. Was Anrufer gesagt haben, steht auf der Seite Anrufe und in den Benachrichtigungen, nicht hier."}}}
+  ],
+  "turns": [
+   {
+    "user": "Wie viele Anrufe sind seit Sonntag eingegangen?",
+    "expect": {
+     "calls": [{"tool": "internal.list_calls"}],
+     "answer_has": ["re:4|vier"]
+    }
+   },
+   {
+    "user": "Und wie viele davon sind unbeantwortet geblieben?",
+    "expect": {
+     "answer_has": ["re:2|zwei|3|drei"]
     }
    }
   ]

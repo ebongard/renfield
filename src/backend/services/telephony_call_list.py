@@ -43,7 +43,7 @@ CALL_LIST_TOOL: dict = {
         "description": (
             "List the phone calls that came in on this household's lines: caller number, called line, "
             "time, duration and whether somebody picked up, plus whether a voicemail was left. Use this "
-            "for 'wer hat angerufen?', 'gab es heute Anrufe?', 'habe ich Nachrichten auf der Mailbox?', "
+            "for 'wer hat angerufen?', 'gab es heute Anrufe?', 'hat jemand auf den Anrufbeantworter gesprochen?', "
             "'wann hat die 0171 ... angerufen?'. It returns numbers and times ONLY -- what a caller SAID "
             "(their name, their request, a voicemail's text) is not available to you: point the user to "
             "the calls page and their notifications for that. It cannot call anyone back."
