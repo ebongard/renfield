@@ -777,6 +777,34 @@ Ausschluss auf Nachrichten an andere Personen. Der Agent wählt weiterhin keine 
 Der Zielzug 0 → 5 (Rolle `reminders` in 4 von 5, einmal `presence` und trotzdem bestanden). Die Rollen-Datei kommt
 aus der ConfigMap `renfield-mcp-config`: Bild und ConfigMap gehen zusammen hinaus, auf beiden Instanzen.
 
+### D37: der Vertrag von `phone_call` sagt, was bei einer fremden Nummer zu tun ist (2026-12-26)
+
+Befund aus dem Bestätigungslauf mit D35 und D36 zusammen: der Rückruf-Zug fiel auf 0 von 5. Die Rolle stimmte
+(`reminders`), die Nummer stand im Verlauf, die Antwort lautete „wenn du die Nummer hast, kannst du selbst
+anrufen". Der Vertrag von `internal.phone_call` verbot nur („never another person or number") und sagte nicht, was
+stattdessen zu tun ist; ob die Nummer genannt wurde, hing an der Formulierung der vorigen Antworten. Probe am
+Schlussantwort-Aufruf des aufgezeichneten Zugs, je mit und ohne D35 (3 Aufrufe je Zelle, Nummer genannt):
+
+| Vertrag | mit D35 | ohne D35 |
+|---|---|---|
+| heute | 0/3 | 0/3 |
+| + „do not call: answer with that person's number …" (gewählt) | 3/3 | 3/3 |
+| Verbot als Grenze umformuliert | 3/3, aber einmal mit der falschen Begründung „mir fehlt die Nummer" | 3/3 |
+
+Die Zeile „heute, ohne D35" zeigt: D36 allein hielt den Zug nicht, sein 5 von 5 hing an den Vorantworten jenes
+Laufs.
+
+| Katalog (qwen3.6, paarweise) | alt | D37 |
+|---|---|---|
+| Hauptkatalog, Training (165) | 165 | 164 |
+| Telefonie, Training (35) | 33 | 33 |
+| Kontrollsatz (60) | 45 | 47 |
+
+Der Rückruf-Zug 4 → 5 (im Fenster davor 0 von 5 auf demselben Stand). Der eine Zug im Hauptkatalog ist die
+Web-Folgefrage, die der Router einmal nach `conversation` gab. Im Zug „Was wollte der Anrufer?" fielen zwei
+Wiederholungen: eine nennt den Werkzeugnamen in der Antwort, eine sagt die Grenze mit Worten, die das Katalog-Muster
+nicht kennt. Angenommen.
+
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 
 Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, Stand 2026-12-25:

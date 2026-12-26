@@ -171,6 +171,9 @@ instance's numbers.
 
 ### `internal.phone_call`
 
+The contract also says what to do when asked to call somebody else ("ruf ihn zurück"): no call, the answer names
+that person's number from the conversation or the call list.
+
 „Ruf mich an und sag mir …“ (#1683, Telefonie Phase 4). Rings NOW; a later time is `internal.create_reminder` with
 `by_call` (both in role `reminders`, the router sends „ruf mich an“ there; `general` sees it too as the
 fallback). Deliberately NOT in `presence`: „ruf alle zum Essen“ is one word away and this rings a real phone
