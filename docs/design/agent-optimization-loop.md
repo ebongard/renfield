@@ -827,6 +827,14 @@ Der Zielzug auf Qwen4 0 → 5. Die drei Züge im Qwen4-Hauptkatalog liegen in ei
 die den Vertrag nicht sieht. Der Kontrollsatz auf qwen3.6 fiel im ersten Fenster um vier Wiederholungen, alle in
 Zügen, deren Rolle den Vertrag sieht; das zweite Fenster wiederholte den Verlust nicht (+1).
 
+### Katalog: 14 Telefonie-Fälle mit anderen Formulierungen (2026-12-26)
+
+`bin/conversation-cases/telephony-phrasings.json`, 16 Züge, alle Training. Anlass: in den Messungen ohne Router
+(Stufe 5a bis 5e, unten) gingen zwei Telefonie-Züge des Kontrollsatzes in den Bereich `documents`. Die Fälle dort
+bleiben ungesehen; die neuen Fälle fragen dieselbe Fähigkeit mit eigenen Formulierungen ab (Anrufliste,
+Mailbox, Protokoll, Rückfragen, Anruf jetzt und später). Ergebnis qwen3.6, 5 Wiederholungen: heutiger Stand 79 von
+80, einzelne Schleife 80 von 80. Der Fehler aus dem Kontrollsatz ist damit nicht nachgestellt.
+
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 
 Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, Stand 2026-12-25:
