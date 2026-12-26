@@ -83,7 +83,8 @@ REMINDER_TOOL: dict = {
 # (`agent_tools` swaps the definition), so a dark instance's tool text is unchanged.
 CALL_OPTION_PARAM = (
     "true when the user wants to be reminded BY PHONE CALL ('ruf mich um 7 an und erinnere mich "
-    "an ...', 'erinnere mich per Anruf'); omit otherwise (optional)"
+    "an ...', 'erinnere mich per Anruf'), also when the request repeats or continues a "
+    "phone call from earlier in the conversation; omit otherwise (optional)"
 )
 
 

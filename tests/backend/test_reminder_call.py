@@ -25,6 +25,17 @@ MOBILE = "+491701234567"
 
 
 @pytest.mark.unit
+def test_the_call_option_covers_a_request_that_continues_a_call():
+    """"And again in an hour" after a call is a reminder BY CALL.
+
+    Qwen4 dropped `by_call` on that turn (0 of 5) once the reminder text
+    contract changed, and still answered that it would ring.
+    """
+    from services.reminder_tool import CALL_OPTION_PARAM
+
+    assert "repeats or continues a phone call" in CALL_OPTION_PARAM
+
+
 def test_the_call_contract_says_what_to_do_about_somebody_else():
     """"Call him back" cannot ring anyone: the contract says to name the number.
 

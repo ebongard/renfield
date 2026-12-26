@@ -805,6 +805,28 @@ Web-Folgefrage, die der Router einmal nach `conversation` gab. Im Zug „Was wol
 Wiederholungen: eine nennt den Werkzeugnamen in der Antwort, eine sagt die Grenze mit Worten, die das Katalog-Muster
 nicht kennt. Angenommen.
 
+### D38 angenommen: der Anruf-Schalter gilt auch für die Fortsetzung eines Anrufs (2026-12-26)
+
+Befund aus dem Qwen4-Vergleich zu D35: der Folgezug „Und in einer Stunde bitte nochmal." fiel dort von 5 auf 0. Mit
+dem neuen Text für `message` schrieb Qwen4 den Inhalt richtig, ließ aber `by_call` weg und sagte trotzdem einen
+Anruf zu. D38 ergänzt den Vertrag von `by_call`: auch wenn die Bitte einen Anruf aus dem Gespräch wiederholt oder
+fortsetzt. Probe am aufgezeichneten Schritt, 3 Aufrufe je Zelle, Inhalt und Schalter richtig:
+
+| `message` / `by_call` | Qwen4 | qwen3.6 |
+|---|---|---|
+| D35 / heute | Inhalt ja, Schalter nein | beides |
+| D35 / D38 (gewählt) | beides | beides |
+
+| Katalog (paarweise, alt → D38) | Qwen4 | qwen3.6, Fenster 1 | qwen3.6, Fenster 2 |
+|---|---|---|---|
+| Hauptkatalog, Training (165) | 153 → 150 | 164 → 163 | 165 → 164 |
+| Telefonie, Training (35) | 30 → 35 | 33 → 35 | 34 → 34 |
+| Kontrollsatz (60) | 60 → 60 | 47 → 43 | 40 → 41 |
+
+Der Zielzug auf Qwen4 0 → 5. Die drei Züge im Qwen4-Hauptkatalog liegen in einem Fall der Rolle `conversation`,
+die den Vertrag nicht sieht. Der Kontrollsatz auf qwen3.6 fiel im ersten Fenster um vier Wiederholungen, alle in
+Zügen, deren Rolle den Vertrag sieht; das zweite Fenster wiederholte den Verlust nicht (+1).
+
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 
 Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, Stand 2026-12-25:
