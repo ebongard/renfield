@@ -1096,10 +1096,10 @@ Offen vor dem Merge:
   Nummer …"). Der Agent-Prompt kennt keinen gesprochenen Kanal. Der Katalog erwartet seit 2026-12-27 eine Antwort
   ohne Auszeichnung (`answer_lacks` in `voice.json`); damit besteht die Schleife 40 von 55, es fallen die Anrufliste
   und die Wissensbasis-Antwort (je 0 von 5, Listenform).
-  **Verworfen:** ein Absatz „Gesprochene Antwort" am Raumkontext des Agent-Prompts. Paarweise 40 → 35 von 55: die
-  beiden Listenantworten blieben Listen, und „Rollläden halb" fiel von 5 auf 0 von 5 (das Werkzeug wurde nicht mehr
-  gerufen). Nächster Ansatz: die Form dort festlegen, wo die Antwort entsteht (Antwortregeln der Rollen-Prompts
-  oder ein eigener Antwortschritt für den gesprochenen Kanal), nicht am Raumkontext und nicht durch Nachbearbeiten.
+  **Ungeprüft, nicht verworfen:** ein Absatz „Gesprochene Antwort" am Raumkontext des Agent-Prompts maß 40 → 35
+  von 55. Der Versuch war ungültig: `{room_context}` steht nur in drei der acht Prompt-Varianten (smart_home, media,
+  routine), der Absatz hat die beiden Listenantworten also nie erreicht. Neu zu messen im Platz, den jede Variante
+  trägt (`{self_learning_blocks}`, wie der Hinweis zum Wissensbasis-Schalter).
 - **Zeit.** Ein Zug kostet im Median eine Sekunde mehr (Bereichsfrage und Werkzeugstufe vor dem ersten Schritt).
 - **„Und wieder aus"** 0 von 5 auf beiden Wegen: die Schleife schaltet einen anderen Raum als den des vorigen Zuges.
 - Qwen 4 für den Sprachkatalog steht aus.
@@ -1107,6 +1107,30 @@ Offen vor dem Merge:
 Kennungen und Unter-Absichten: weder der Haushalt noch xidra deklariert welche (`agent_roles.yaml` beider Instanzen,
 kein Plugin mit `load_entity_patterns`); nur Reva nutzt sie. Eigene Katalogfälle für xidra entfallen damit, der Weg
 ist durch `test_single_agent_loop.py` gedeckt.
+
+### Wissensbasis-Schalter: Vorgabe an die Schleife statt eigener Weg (2026-12-27, Zweig `feat/knowledge-switch-on-the-loop`)
+
+Mit Stufe 5 entschied der Schalter der Chat-Eingabe den Weg: eingeschaltet lief jeder Zug über die
+Wissensbasis-Antwort, ohne Werkzeuge, und fiel bei leerer Suche auf ein reines Gespräch zurück. Ein Auftrag mit
+eingeschaltetem Schalter führte nichts aus und wurde trotzdem bestätigt. Jetzt ist der Schalter eine Vorgabe:
+`internal.knowledge_search` steht fest im Angebot (`_pin_knowledge_search`, über jeden Weg, der das Angebot
+festlegt), der Prompt sagt, dass eine Wissensfrage zuerst dort nachschlägt und eine leere Suche gesagt wird, und
+alle anderen Werkzeuge bleiben erreichbar. Der Zug behält dafür die Rolle ohne Zuschnitt, die gewählten Bereiche
+engen weiter ein. Eine in der Palette gewählte Rolle bleibt.
+
+Fünf Trainingsfälle und ein Kontrollfall mit `"use_rag": true` (`bin/conversation-cases/knowledge-switch.json`),
+qwen3.6, paarweise im selben Fenster:
+
+| Lauf | bisher | Vorgabe | Kontrollsatz |
+|---|---|---|---|
+| 1 (Hinweis nur in drei Prompt-Varianten) | 5 von 25 | 24 von 25 | 0 → 10 von 10 |
+| 2 (Hinweis in jeder Variante) | 5 von 25 | 25 von 25 | 0 → 10 von 10 |
+
+Der bisherige Weg bestand nur den Witz; Licht und Erinnerung bestätigte er ohne Werkzeug. Im Prüfstand ist seine
+Wissensbasis leer — die Zeile zur gefundenen Antwort sagt deshalb nichts über eine gefüllte. Chat-Katalog ohne
+Schalter unverändert: 195 von 195, 55 von 55, Kontrollsatz 55 von 65 in beiden Bäumen. Backend-Testreihe: 15728
+bestanden; die zwei roten Tests prüften den Hinweis am falschen Platz und sind auf dem Endstand grün.
+`test_knowledge_switch_on_the_loop.py` hält fest, dass JEDE Prompt-Variante den Hinweis trägt.
 
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 

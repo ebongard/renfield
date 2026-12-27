@@ -273,6 +273,10 @@ nicht mehr aus: Ergebnis `success=True` mit `background_job_already_started` aus
   der die Riegel des Einzelpfads bekam (Abschnitt unten). Alle sieben `agent_prompt*`-Varianten lehren die Form in
   de UND en an derselben Stelle, mit derselben Regel („EIN Tool, oder mehrere UNABHÄNGIGE gleichzeitig");
   `test_agent_prompt_parallel_form.py` hält beide Sprachen und den Parser im Gleichschritt.
+- **Der Wissensbasis-Schalter (`use_rag`) ist eine Vorgabe an die Schleife**, kein eigener Weg:
+  `agent.request_knowledge_base()` heftet `internal.knowledge_search` ins Angebot und setzt einen Prompt-Hinweis.
+  🛑 Ein Hinweis für JEDEN Zug gehört in `{self_learning_blocks}` — `{room_context}` haben nur drei der acht
+  Prompt-Varianten (smart_home, media, routine).
 - **`_parse_agent_json` repariert nichts.** Der Schritt ist an ein Schema gebunden (erster Aufruf UND Nachfrage),
   die Antwort ist das Objekt. Was kein Objekt ist, geht in die Nachfrage der Schleife. 🛑 Keine Reparaturstufe
   wieder einbauen: sie lasen in 2376 Agentenaufrufen des Katalogs keine Antwort (beide Modelle, 2026-12-27) und

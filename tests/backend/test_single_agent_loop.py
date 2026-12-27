@@ -58,20 +58,10 @@ class TestSettledRole:
         role = router.settled_role("Zeige mir X-1", _entity("smart_home"), role_hint="documents")
         assert role.name == "documents"
 
-    def test_the_knowledge_switch_settles_the_knowledge_path(self, router):
-        """Until stage 5 the switch only worked when the router model had
-        called the turn conversation."""
-        role = router.settled_role("Was steht im Mietvertrag?", None, knowledge_requested=True)
-        assert role.name == "knowledge" and role.route_layer == "knowledge_switch"
-        assert role.has_agent_loop is False
-
-    def test_the_picked_role_wins_over_the_knowledge_switch(self, router):
-        role = router.settled_role("x", None, role_hint="documents", knowledge_requested=True)
-        assert role.name == "documents"
-
-    def test_the_knowledge_switch_wins_over_an_entity(self, router):
-        role = router.settled_role("Zeige X-1", _entity("smart_home"), knowledge_requested=True)
-        assert role.name == "knowledge"
+    def test_the_knowledge_switch_settles_no_role(self):
+        """A forced knowledge-base turn reached no tool: a command given with
+        the switch on ran nothing. The switch is a request to the loop."""
+        assert "knowledge_requested" not in inspect.signature(AgentRouter.settled_role).parameters
 
     def test_settling_does_not_change_the_registered_role(self, router):
         router.settled_role("x", None, role_hint="documents")
@@ -106,6 +96,22 @@ class TestRoleForTurn:
         assert role.mcp_servers == router.roles["documents"].mcp_servers
         assert areas is None
         assert calls[0]["known"] == "Der Nutzer vermietet." and calls[0]["history"]
+
+    @pytest.mark.asyncio
+    async def test_with_the_knowledge_switch_one_area_keeps_the_whole_registry(self, router, asked):
+        """The search tool is pinned into the offer and belongs to one area
+        only: the turn keeps the unscoped role, the area still narrows."""
+        asked[1]["areas"] = ["smart_home"]
+        role, areas = await router.role_for_turn("Mach das Licht an.", None, knowledge_requested=True)
+        assert role.name == "general" and role.internal_tools is None
+        assert areas == ["smart_home"]
+
+    @pytest.mark.asyncio
+    async def test_with_the_knowledge_switch_a_picked_role_is_still_kept(self, router, asked):
+        role, areas = await router.role_for_turn(
+            "x", None, role_hint="documents", knowledge_requested=True)
+        assert role.name == "documents" and areas is None
+        assert asked[0] == []
 
     @pytest.mark.asyncio
     async def test_two_areas_run_the_unscoped_role_with_both_handed_on(self, router, asked):

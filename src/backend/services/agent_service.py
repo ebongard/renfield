@@ -1365,6 +1365,8 @@ async def choose_areas(
 # An area with at most this many tools of its own is offered whole; the same
 # bound below which a role's registry gets no pre-selection at all.
 _SMALL_AREA_TOOLS = 6
+#: The tool the knowledge-base switch of the chat input pins into the offer.
+KNOWLEDGE_SEARCH_TOOL = "internal.knowledge_search"
 
 
 def _tools_pinned_by_correction(
@@ -1494,6 +1496,15 @@ class AgentService:
             await websocket.send_json(step_to_ws_message(step))
     """
 
+    #: `(user_id,)` when the prompt's personal lookups run for another
+    #: identity than the tools do; None = the same one (`set_prompt_asker`).
+    #: Class-level like the next one: tests build the service without
+    #: `__init__`.
+    _prompt_asker: tuple[int | None] | None = None
+    #: The user switched the knowledge base on for this turn
+    #: (`request_knowledge_base`).
+    _knowledge_requested: bool = False
+
     def __init__(
         self,
         tool_registry: AgentToolRegistry,
@@ -1513,9 +1524,6 @@ class AgentService:
         # The one area the open loop chose for this turn (None: a scoped
         # role, no area, or two areas). Read by the caller after the run.
         self.chosen_area: str | None = None
-        #: `(user_id,)` when the prompt's personal lookups run for another
-        #: identity than the tools do; None = the same one (`set_prompt_asker`).
-        self._prompt_asker: tuple[int | None] | None = None
         # The areas the caller already asked for (None: ask here).
         self._given_areas: list[str] | None = chosen_areas
         self._role = role  # exposed to the agent_system_prompt hook (plugin role prompts)
@@ -1753,8 +1761,8 @@ class AgentService:
                 "Tool pre-selection failed inside a chosen area — offering the area's {} tools",
                 len(whole),
             )
-            return whole
-        return chosen
+            return self._pin_knowledge_search(whole)
+        return self._pin_knowledge_search(chosen)
 
     async def _choose_tools(
         self,
@@ -2263,6 +2271,31 @@ class AgentService:
                 "passes": list(passes_run),
             })
 
+    def request_knowledge_base(self) -> None:
+        """The user switched the knowledge base on for this turn.
+
+        A request to the loop, not another path: the search tool is on offer
+        whatever the pre-selection chose, and the prompt says that a question
+        of knowledge is looked up there first. Every other tool stays
+        reachable -- a command given with the switch on is still carried out,
+        and a search that finds nothing is said to have found nothing.
+        """
+        self._knowledge_requested = True
+
+    def _pin_knowledge_search(self, offer: dict | None) -> dict | None:
+        """Add the knowledge-base search to *offer* when the switch is on.
+        None is the whole registry and already holds it."""
+        if not self._knowledge_requested or offer is None:
+            return offer
+        tool = self.tool_registry._tools.get(KNOWLEDGE_SEARCH_TOOL)
+        if tool is None:
+            logger.warning("Knowledge base requested, but the registry holds no search tool")
+            return offer
+        if KNOWLEDGE_SEARCH_TOOL not in offer:
+            offer = {**offer, KNOWLEDGE_SEARCH_TOOL: tool}
+            logger.info("Tool pre-selection: knowledge base requested, search tool pinned")
+        return offer
+
     def set_prompt_asker(self, user_id: int | None) -> None:
         """Whose personal context the PROMPT may draw on (corrections, tool
         health, learned skills) -- when that differs from who runs the tools.
@@ -2500,6 +2533,12 @@ class AgentService:
         self_learning_blocks = "\n\n".join(
             b for b in (tool_corrections, tool_health_warnings, learned_skills) if b
         )
+        if self._knowledge_requested:
+            # In the one slot EVERY prompt variant carries. `{room_context}`
+            # exists in three of the eight only (smart_home, media, routine):
+            # a hint placed there never reached a documents or general turn.
+            hint = prompt_manager.get("agent", "knowledge_switch_hint", lang=lang).strip()
+            self_learning_blocks = "\n\n".join(b for b in (self_learning_blocks, hint) if b)
 
         # Build prompt from externalized template (role-specific or default).
         # #686: the user message fills the <user_message> DATA frame; neutralize

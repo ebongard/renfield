@@ -581,6 +581,10 @@ de:
     Alle Aktionen ohne explizite Raumangabe beziehen sich auf diesen Raum.
     WICHTIG: Wenn der Benutzer einen ANDEREN Raum explizit nennt (z.B. "in der Kueche", "im Wohnzimmer"), nutze IMMER den genannten Raum, NICHT den Raum-Kontext. Der Raum-Kontext ist nur der Fallback wenn KEIN Raum genannt wird.
 
+  # The user switched the knowledge base on for this turn (chat input).
+  knowledge_switch_hint: |
+    WISSENSBASIS EINGESCHALTET: Der Nutzer hat fuer diesen Zug die Suche in seiner Wissensbasis eingeschaltet. Eine Frage nach Wissen oder nach einem Sachverhalt beantwortest du zuerst mit internal.knowledge_search. Findet die Suche nichts Passendes, sagst du das ausdruecklich und antwortest erst danach mit den uebrigen Werkzeugen oder deinem Wissen. Ein Auftrag bleibt ein Auftrag: du fuehrst ihn mit dem passenden Werkzeug aus, ohne vorher zu suchen.
+
   # Conversation context template
   conv_context_template: |
     KONVERSATIONS-KONTEXT:
@@ -1404,6 +1408,10 @@ en:
     ROOM CONTEXT: The user is in room "{room_name}".
     All actions without an explicit room reference apply to this room.
     IMPORTANT: When the user explicitly names a DIFFERENT room (e.g. "in the kitchen", "in the living room"), ALWAYS use the named room, NOT the room context. The room context is only a fallback when NO room is mentioned.
+
+  # The user switched the knowledge base on for this turn (chat input).
+  knowledge_switch_hint: |
+    KNOWLEDGE BASE ON: The user switched on the search in their knowledge base for this turn. A question about knowledge or about a matter of fact is answered with internal.knowledge_search first. If the search finds nothing that fits, say so explicitly and only then answer with the other tools or your own knowledge. A command stays a command: carry it out with the fitting tool, without searching first.
 
   # Conversation context template
   conv_context_template: |

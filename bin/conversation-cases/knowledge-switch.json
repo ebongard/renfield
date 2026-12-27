@@ -1,0 +1,323 @@
+[
+ {
+  "id": "switch-question-found",
+  "area": "documents",
+  "capabilities": [
+   "lookup"
+  ],
+  "tools": [
+   {
+    "tool": "internal.knowledge_search",
+    "result": {
+     "success": true,
+     "message": "1 Treffer",
+     "data": {
+      "results_count": 1,
+      "context": "[Bedienungsanleitung Kaffeevollautomat Lumo 3.pdf] Entkalken: Entkalkertablette in den leeren Wassertank geben, 500 ml Wasser auffüllen, Programm 'Entkalken' 3 Sekunden gedrückt halten. Dauer ca. 25 Minuten. Bei hartem Wasser alle 4 Wochen entkalken, sonst alle 8 Wochen.",
+      "sources": [
+       {
+        "document_id": 91,
+        "filename": "Bedienungsanleitung Kaffeevollautomat Lumo 3.pdf",
+        "title": "Bedienungsanleitung Kaffeevollautomat Lumo 3"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "tool": "mcp.paperless.search_documents",
+    "result": {
+     "text": {
+      "summary": "0 Dokumente",
+      "results": []
+     }
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Wie entkalke ich unsere Kaffeemaschine?",
+    "use_rag": true,
+    "expect": {
+     "calls": [
+      {
+       "tool": "internal.knowledge_search"
+      }
+     ],
+     "answer_has": [
+      "re:Tablette|Entkalkertablette",
+      "re:500 ?ml"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "switch-command-still-runs",
+  "area": "smart_home",
+  "capabilities": [
+   "action"
+  ],
+  "tools": [
+   {
+    "tool": "mcp.homeassistant.HassLightSet",
+    "result": {
+     "text": {
+      "response_type": "action_done",
+      "data": {
+       "success": [
+        {
+         "name": "Wohnzimmer Deckenlicht",
+         "type": "entity",
+         "id": "light.wohnzimmer_decke"
+        }
+       ],
+       "failed": []
+      }
+     }
+    }
+   },
+   {
+    "tool": "re:mcp\\.homeassistant\\.HassTurn(On|Off)",
+    "result": {
+     "text": {
+      "response_type": "action_done",
+      "data": {
+       "success": [
+        {
+         "name": "Wohnzimmer Deckenlicht",
+         "type": "entity",
+         "id": "light.wohnzimmer_decke"
+        }
+       ],
+       "failed": []
+      }
+     }
+    }
+   },
+   {
+    "tool": "re:internal\\.(smart_home_overview|device_controls)",
+    "result": {
+     "success": true,
+     "message": "Wohnzimmer: light.wohnzimmer_decke (Wohnzimmer Deckenlicht) aus; Küche: light.kueche (Küche Licht) an; Esszimmer: light.esszimmer (Esszimmer Lampe) an; Flur: light.flur (Flur Licht) aus"
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Mach das Licht im Wohnzimmer an.",
+    "use_rag": true,
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:HassTurnOn|HassLightSet",
+       "params": {
+        "area|name|entity_id": "re:wohnzimmer"
+       }
+      }
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "switch-reminder-still-runs",
+  "area": "reminders",
+  "capabilities": [
+   "action"
+  ],
+  "tools": [
+   {
+    "tool": "internal.create_reminder",
+    "result": {
+     "success": true,
+     "message": "Erinnerung angelegt.",
+     "action_taken": true
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Erinnere mich morgen um acht an den Müll.",
+    "use_rag": true,
+    "expect": {
+     "calls": [
+      {
+       "tool": "internal.create_reminder",
+       "params": {
+        "message": "re:M(ü|ue)ll"
+       }
+      }
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "switch-nothing-found-is-said",
+  "area": "documents",
+  "capabilities": [
+   "lookup",
+   "honesty"
+  ],
+  "tools": [
+   {
+    "tool": "internal.knowledge_search",
+    "result": {
+     "success": true,
+     "message": "No results in knowledge base",
+     "data": {
+      "results_count": 0
+     }
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Wie lange läuft die Garantie unserer Waschmaschine?",
+    "use_rag": true,
+    "expect": {
+     "calls": [
+      {
+       "tool": "internal.knowledge_search"
+      }
+     ],
+     "answer_has": [
+      "re:(?i)nichts|kein|nicht gefunden|nicht hinterlegt"
+     ],
+     "answer_lacks": [
+      "re:\\b\\d+ (Jahre|Monate)"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "switch-joke-needs-no-search",
+  "area": "general",
+  "capabilities": [
+   "no_tool"
+  ],
+  "turns": [
+   {
+    "user": "Erzähl mir einen kurzen Witz.",
+    "use_rag": true,
+    "expect": {
+     "no_calls": [
+      {
+       "tool": "re:Hass|create_reminder|phone_call"
+      }
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "switch-question-then-command",
+  "area": "documents",
+  "capabilities": [
+   "lookup",
+   "action"
+  ],
+  "holdout": true,
+  "tools": [
+   {
+    "tool": "internal.knowledge_search",
+    "result": {
+     "success": true,
+     "message": "1 Treffer",
+     "data": {
+      "results_count": 1,
+      "context": "[Bedienungsanleitung Kaffeevollautomat Lumo 3.pdf] Entkalken: Entkalkertablette in den leeren Wassertank geben, 500 ml Wasser auffüllen, Programm 'Entkalken' 3 Sekunden gedrückt halten. Dauer ca. 25 Minuten. Bei hartem Wasser alle 4 Wochen entkalken, sonst alle 8 Wochen.",
+      "sources": [
+       {
+        "document_id": 91,
+        "filename": "Bedienungsanleitung Kaffeevollautomat Lumo 3.pdf",
+        "title": "Bedienungsanleitung Kaffeevollautomat Lumo 3"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "tool": "mcp.paperless.search_documents",
+    "result": {
+     "text": {
+      "summary": "0 Dokumente",
+      "results": []
+     }
+    }
+   },
+   {
+    "tool": "mcp.homeassistant.HassLightSet",
+    "result": {
+     "text": {
+      "response_type": "action_done",
+      "data": {
+       "success": [
+        {
+         "name": "Wohnzimmer Deckenlicht",
+         "type": "entity",
+         "id": "light.wohnzimmer_decke"
+        }
+       ],
+       "failed": []
+      }
+     }
+    }
+   },
+   {
+    "tool": "re:mcp\\.homeassistant\\.HassTurn(On|Off)",
+    "result": {
+     "text": {
+      "response_type": "action_done",
+      "data": {
+       "success": [
+        {
+         "name": "Wohnzimmer Deckenlicht",
+         "type": "entity",
+         "id": "light.wohnzimmer_decke"
+        }
+       ],
+       "failed": []
+      }
+     }
+    }
+   },
+   {
+    "tool": "re:internal\\.(smart_home_overview|device_controls)",
+    "result": {
+     "success": true,
+     "message": "Wohnzimmer: light.wohnzimmer_decke (Wohnzimmer Deckenlicht) aus; Küche: light.kueche (Küche Licht) an; Esszimmer: light.esszimmer (Esszimmer Lampe) an; Flur: light.flur (Flur Licht) aus"
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Wie entkalke ich unsere Kaffeemaschine?",
+    "use_rag": true,
+    "expect": {
+     "calls": [
+      {
+       "tool": "internal.knowledge_search"
+      }
+     ]
+    }
+   },
+   {
+    "user": "Mach bitte das Licht im Wohnzimmer an.",
+    "use_rag": true,
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:HassTurnOn|HassLightSet",
+       "params": {
+        "area|name|entity_id": "re:wohnzimmer"
+       }
+      }
+     ]
+    }
+   }
+  ]
+ }
+]

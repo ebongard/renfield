@@ -545,26 +545,24 @@ class AgentRouter:
         resolved: "ResolvedMessage | None",
         lang: str = "de",
         role_hint: str | None = None,
-        knowledge_requested: bool = False,
     ) -> AgentRole:
         """The role of a turn in the single loop: no model call, no embedding.
 
         A turn runs the unscoped role, and its pre-selection asks the model for
-        the area. Three things settle the role before that question, because
+        the area. Two things settle the role before that question, because
         they are facts and not a classification: the role the user picked in
-        the palette (or that a correction maps to), the knowledge-base switch
-        of the chat input, and an entity id in the message that belongs to one
-        domain. Such a turn runs that role as it always did, with its tool
-        scope and its sub-intent.
+        the palette (or that a correction maps to), and an entity id in the
+        message that belongs to one domain. Such a turn runs that role as it
+        always did, with its tool scope and its sub-intent.
 
-        The knowledge-base switch used to work only on a turn the router model
-        had classified as conversation; switched on, it now decides.
+        The knowledge-base switch of the chat input does NOT settle a role:
+        a forced knowledge-base turn reached no tool, so a command given with
+        the switch on ran nothing. The switch is a request to the loop
+        (`role_for_turn`, `AgentService.request_knowledge_base`).
         """
         settled: tuple[str, str] | None = None
         if role_hint and role_hint in self.roles:
             settled = (role_hint, "role_hint")
-        elif knowledge_requested:
-            return replace(KNOWLEDGE_ROLE, route_layer="knowledge_switch")
         elif (
             resolved and resolved.entity_matches and resolved.inferred_domain
             and resolved.inferred_domain in self.roles
@@ -604,10 +602,7 @@ class AgentRouter:
         role, with the answer handed on so the agent does not ask again
         (`[]` = none, None = the question failed and the agent decides).
         """
-        role = self.settled_role(
-            message, resolved, lang=lang, role_hint=role_hint,
-            knowledge_requested=knowledge_requested,
-        )
+        role = self.settled_role(message, resolved, lang=lang, role_hint=role_hint)
         if role.route_layer != "single_loop":
             return role, None
         from services.agent_service import choose_areas
@@ -618,6 +613,11 @@ class AgentRouter:
             message, client, role.model or default_agent_model(), lang,
             conversation_history, known_context,
         )
+        if knowledge_requested:
+            # The knowledge-base search is pinned into this turn's offer. It
+            # belongs to one area only, so the turn keeps the unscoped role
+            # and its whole registry; the chosen areas still narrow the offer.
+            return role, chosen
         if chosen and len(chosen) == 1 and chosen[0] in self.roles:
             area_role = self.roles[chosen[0]]
             sub_intent = self._infer_sub_intent(

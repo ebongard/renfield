@@ -640,8 +640,13 @@ def hang_stacks(ws) -> list[str]:
         return [f"stack dump failed: {exc!r}"]
 
 
-def _run_turn(ws, text: str, session_id: str) -> dict:
-    ws.send_json({"type": "text", "content": text, "session_id": session_id})
+def _run_turn(ws, text: str, session_id: str, use_rag: bool = False) -> dict:
+    # `use_rag`: the knowledge-base switch of the chat input (a turn's
+    # `"use_rag": true` in the case file).
+    frame = {"type": "text", "content": text, "session_id": session_id}
+    if use_rag:
+        frame["use_rag"] = True
+    ws.send_json(frame)
     deadline = _turn_deadline()
     answer: list[str] = []
     frames: list[str] = []
@@ -726,9 +731,9 @@ def test_conversation(bench, conversation, rep):
                     result = _run_satellite_turn(ws, turn["user"], index, satellite["spoken"])
                 elif mode == "reconnect":
                     with client.websocket_connect("/ws") as fresh:
-                        result = _run_turn(fresh, turn["user"], session_id)
+                        result = _run_turn(fresh, turn["user"], session_id, bool(turn.get("use_rag")))
                 else:
-                    result = _run_turn(ws, turn["user"], session_id)
+                    result = _run_turn(ws, turn["user"], session_id, bool(turn.get("use_rag")))
             except TurnTimeout:
                 stacks = hang_stacks(ws)
                 result = {"answer": "", "error": "turn timeout", "frames": [], "sources": 0}

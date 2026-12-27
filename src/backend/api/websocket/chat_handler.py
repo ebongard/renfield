@@ -2568,6 +2568,10 @@ async def websocket_endpoint(
                         message=content,
                     )
                     agent = AgentService(tool_registry, role=role, chosen_areas=_chosen_areas)
+                    if use_rag and settings.rag_enabled:
+                        # The knowledge-base switch is a request to the loop,
+                        # not a path of its own: every tool stays reachable.
+                        agent.request_knowledge_base()
                     executor = ActionExecutor(mcp_manager=mcp_manager, session_id=msg_session_id)
 
                     agent_tool_results = []
