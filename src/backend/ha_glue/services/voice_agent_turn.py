@@ -104,11 +104,16 @@ async def run_voice_turn_on_loop(
     time_context: str,
     user_permissions: list[str] | None,
     user_id: int | None,
+    prompt_user_id: int | None,
     session_id: str | None,
     learn_from_turn: bool,
     on_first_action: Callable[[], Awaitable[None]] | None = None,
 ) -> VoiceTurn | None:
     """Run one spoken turn through the agent loop, or None if there is none.
+
+    ``prompt_user_id``: the person the handler vouches for (recognised above
+    the identity floor), or None. Only that person's corrections, tool
+    warnings and skills may enter the prompt; ``user_id`` runs the tools.
 
     ``learn_from_turn``: whether the loop may store and learn from this turn
     (trajectory, skills). The caller says False unless a person was
@@ -157,6 +162,7 @@ async def run_voice_turn_on_loop(
         await run_hooks("filter_agent_tools", registry=registry, role=role, message=text)
 
         agent = AgentService(registry, role=role, chosen_areas=chosen_areas)
+        agent.set_prompt_asker(prompt_user_id)
         executor = _RefusalNotingExecutor(
             ActionExecutor(mcp_manager=mcp_manager, session_id=session_id)
         )
@@ -174,6 +180,10 @@ async def run_voice_turn_on_loop(
     tool_results: list = []
     announced = False
     broke = False
+    # A satellite turn IS voice: the tool-verification hook reads this marker
+    # to judge a call a voice asked for. Reset on every exit.
+    from utils.voice_context import voice_originated
+    voice_token = voice_originated.set(True)
     try:
         async for step in agent.run(
             message=text,
@@ -200,6 +210,8 @@ async def run_voice_turn_on_loop(
         logger.error(
             f"❌ Voice turn broke inside the loop: {type(e).__name__}: {error_text_without_content(e)}"
         )
+    finally:
+        voice_originated.reset(voice_token)
 
     shown_role = agent.chosen_area or role.name
     failed = _failed_agent_actions(outcomes, aborted_tools)

@@ -48,7 +48,7 @@ from services.folder_ingest_paperless import (
     resolve_document_type_from_metadata,
     resolve_tags_from_metadata,
 )
-from services.tool_gate import lacks
+from services.tool_gate import lacks, refused
 from utils.log_safety import error_text_without_content
 
 REEXTRACT_DEFAULT_CAP = 50
@@ -143,11 +143,11 @@ async def reextract_paperless_metadata(
 ) -> dict:
     """Gap-fill Paperless metadata (correspondent/document_type/tags) on filed docs."""
     if lacks(user_permissions, Permission.RAG_MANAGE):
-        return {
+        return refused({
             "success": False,
             "message": "Zum Nachziehen der Paperless-Metadaten fehlt die Berechtigung (RAG-Verwaltung).",
             "action_taken": False,
-        }
+        })
     if mcp_manager is None:
         return {"success": False, "message": "Paperless nicht verfügbar (kein MCP).", "action_taken": False}
 

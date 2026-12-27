@@ -1081,6 +1081,13 @@ den Agenten; der Sprachweg steht dort jetzt als begründete Ausnahme, danach 254
 Dateien). Chat-Katalog unverändert 195 von 195 und 55 von 55; Sprachkatalog mit der Erwartung „ohne Auszeichnung"
 40 von 55, Kontrollsatz 15 von 15.
 
+Sicherheitsprüfung nach dem Commit, drei Punkte: (1) der Prompt zog persönliche Korrekturen, Werkzeugwarnungen
+und Fertigkeiten für die ausführende Identität — auch für eine Stimme unterhalb der Erkennungsschwelle; jetzt nur
+für die Person, die der Handler oberhalb der Schwelle erkannt hat (`AgentService.set_prompt_asker`). (2) Ein Zug
+über die Schleife trägt die Marke `voice_originated`. (3) Sechs interne Werkzeuge kennzeichnen eine Verweigerung
+wegen Recht oder Identität (`tool_gate.refused`), darunter die Anrufliste; offen bleibt `internal.phone_call`, wo
+Verweigerung und „keine Nummer" in einem Rückgabewert stecken. Backend-Testreihe danach: 15718 bestanden, 0 rot.
+
 Offen vor dem Merge:
 
 - **Rechtegrenze.** Bisher begrenzte die Liste der Absichtserkennung, was eine Stimme ausführt; jetzt begrenzt es

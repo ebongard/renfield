@@ -94,3 +94,6 @@ verlässt und ob das Werkzeug den Vorauswahl-Prompt belastet (Föderationswerkze
 (Verfügbarkeit — `connected_set` enthält Peers) und `agent_router.role_for_intent` (die „Korrigieren"-Zuordnung, die
 für Peer-Intents nie eine Rolle fand). Wer nur den Filter anfasst, lässt zwei stille Lücken stehen.
 🛑 Router UND Planer tragen dafür eine eigene Peer-Regel (nur bei Kopplung); Wortlaut nur nach `bin/measure-router.py` ändern — `docs/FEDERATION_PAIRING.md` §1.
+- **Eine Verweigerung wegen Recht oder Identität trägt `permission_denied`** (`tool_gate.refused(...)`): ein
+  Sprachzug liest das Feld und spricht dann den festen Verweigerungssatz. Ausgeschaltete Funktion oder fehlender
+  Parameter ist KEINE Verweigerung.

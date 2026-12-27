@@ -164,7 +164,10 @@ async def _local_marks(call_ids: list[str]) -> tuple[set[str], set[str]]:
 async def list_calls(params: dict, user_id: int | None = None, user_permissions: list | None = None) -> dict:
     refusal = await _may_read(user_id, user_permissions)
     if refusal:
-        return _refuse(refusal)
+        if not enabled():
+            return _refuse(refusal)
+        from services.tool_gate import refused
+        return refused(_refuse(refusal))
 
     from services.daypart_service import _resolve_tz
     from services.voicemail_transcript import fetch_gateway_file

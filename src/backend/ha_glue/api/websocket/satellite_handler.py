@@ -1629,6 +1629,9 @@ async def satellite_websocket(
                             time_context=sat_time_context,
                             user_permissions=sat_user_permissions,
                             user_id=sat_user_id,
+                            # Personal prompt context only for the person
+                            # vouched for above the identity floor.
+                            prompt_user_id=speaker_user_id,
                             session_id=satellite_db_session_id,
                             # Stored and learned from only for a recognised
                             # person, never under the device account --

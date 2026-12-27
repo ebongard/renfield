@@ -44,8 +44,13 @@ class _FakeAgent:
         type(self).seen = {"role": role, "chosen_areas": chosen_areas, "registry": registry}
         self.chosen_area = None
 
+    def set_prompt_asker(self, user_id):
+        type(self).seen["prompt_asker"] = user_id
+
     async def run(self, **kwargs):
+        from utils.voice_context import voice_originated
         type(self).seen["run"] = kwargs
+        type(self).seen["voice_originated"] = voice_originated.get()
         for _ in type(self).executor_results:
             await kwargs["executor"].execute({"intent": "x"})
         for step in type(self).steps:
@@ -91,7 +96,7 @@ async def _turn(loop, **over):
         conversation_history=[{"role": "user", "content": "Hallo"}],
         room_context={"room_name": "Küche"}, time_context="Es ist 10:00.",
         user_permissions=["mcp.homeassistant"], user_id=7, session_id="room-1",
-        learn_from_turn=False,
+        learn_from_turn=False, prompt_user_id=None,
     )
     kwargs.update(over)
     return await vat.run_voice_turn_on_loop(**kwargs)
@@ -209,6 +214,60 @@ class TestTheTurn:
         await _turn(loop, on_first_action=announced)
 
         announced.assert_not_awaited()
+
+
+class TestPromptIdentity:
+    @pytest.mark.parametrize("vouched", [None, 42])
+    async def test_the_prompt_draws_only_on_the_person_the_handler_vouches_for(self, loop, vouched):
+        """The tools run as user 7 either way; whose corrections and skills
+        the prompt may carry is the handler's narrower answer."""
+        loop.script([AgentStep(step_number=1, step_type="final_answer", content="ok")])
+
+        await _turn(loop, user_id=7, prompt_user_id=vouched)
+
+        assert _FakeAgent.seen["prompt_asker"] == vouched
+        assert _FakeAgent.seen["run"]["user_id"] == 7
+
+    async def test_the_prompt_builder_uses_the_vouched_identity(self, monkeypatch):
+        from services import intent_feedback_service
+        from services.agent_service import AgentContext, AgentService
+
+        asked: list = []
+
+        class _Feedback:
+            def __init__(self, _db):
+                pass
+
+            async def find_similar_corrections(self, _message, feedback_type=None, user_id=None):
+                asked.append(user_id)
+                return []
+
+        monkeypatch.setattr(intent_feedback_service, "IntentFeedbackService", _Feedback)
+        registry = MagicMock()
+        registry.build_tools_prompt.return_value = ""
+        registry.get_tool_names.return_value = []
+
+        for vouched, expected in ((None, None), (42, 42)):
+            agent = AgentService(registry)
+            agent.set_prompt_asker(vouched)
+            await agent._build_agent_prompt("hi", AgentContext(original_message="hi"), user_id=7)
+            assert asked[-1] == expected
+
+        plain = AgentService(registry)  # negative control: no override, the tools' identity
+        await plain._build_agent_prompt("hi", AgentContext(original_message="hi"), user_id=7)
+        assert asked[-1] == 7
+
+
+class TestVoiceMarker:
+    async def test_the_loop_runs_marked_as_voice_and_the_marker_is_reset(self, loop):
+        from utils.voice_context import voice_originated
+        loop.script([AgentStep(step_number=1, step_type="final_answer", content="ok")])
+        assert voice_originated.get() is False
+
+        await _turn(loop)
+
+        assert _FakeAgent.seen["voice_originated"] is True
+        assert voice_originated.get() is False
 
 
 class TestLearning:
@@ -350,6 +409,9 @@ class TestTheHandlerCallsTheSeam:
 
     def test_session_scoped_tools_reach_the_room_conversation(self, call):
         assert call["session_id"] == "satellite_db_session_id"
+
+    def test_the_prompt_identity_is_the_vouched_speaker(self, call):
+        assert call["prompt_user_id"] == "speaker_user_id"
 
     def test_only_a_recognised_person_is_learned_from(self, call):
         """Never the device account: its turns are any voice in the house."""

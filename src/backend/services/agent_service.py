@@ -1513,6 +1513,9 @@ class AgentService:
         # The one area the open loop chose for this turn (None: a scoped
         # role, no area, or two areas). Read by the caller after the run.
         self.chosen_area: str | None = None
+        #: `(user_id,)` when the prompt's personal lookups run for another
+        #: identity than the tools do; None = the same one (`set_prompt_asker`).
+        self._prompt_asker: tuple[int | None] | None = None
         # The areas the caller already asked for (None: ask here).
         self._given_areas: list[str] | None = chosen_areas
         self._role = role  # exposed to the agent_system_prompt hook (plugin role prompts)
@@ -2260,6 +2263,18 @@ class AgentService:
                 "passes": list(passes_run),
             })
 
+    def set_prompt_asker(self, user_id: int | None) -> None:
+        """Whose personal context the PROMPT may draw on (corrections, tool
+        health, learned skills) -- when that differs from who runs the tools.
+
+        A spoken turn executes with the account the voice resolved to, but
+        that match can sit below the identity floor, and for an unrecognised
+        voice it is the device account. What is personal to somebody enters
+        a prompt -- and from there a spoken answer -- only for a person the
+        handler vouches for; `None` means nobody's.
+        """
+        self._prompt_asker = (user_id,)
+
     async def _build_agent_prompt(
         self,
         message: str,
@@ -2276,6 +2291,10 @@ class AgentService:
         user_id: int | None = None,
     ) -> str:
         """Build the prompt for the Agent LLM call."""
+        if self._prompt_asker is not None:
+            # Whose corrections, tool warnings and learned skills the prompt
+            # may carry is a narrower question than who executes the tools.
+            user_id = self._prompt_asker[0]
         tools_prompt = self.tool_registry.build_tools_prompt(
             tools=self._preselected_tools
         )
