@@ -583,6 +583,49 @@ class AgentRouter:
         )
         return replace(role, sub_intent=sub_intent, route_layer=layer)
 
+    async def role_for_turn(
+        self,
+        message: str,
+        resolved: "ResolvedMessage | None",
+        *,
+        lang: str = "de",
+        role_hint: str | None = None,
+        knowledge_requested: bool = False,
+        conversation_history: list[dict] | None = None,
+        known_context: str = "",
+    ) -> tuple[AgentRole, list[str] | None]:
+        """The role a chat turn runs, and the areas chosen for an open one.
+
+        A settled turn (`settled_role`) asks nothing. Any other turn gets the
+        ONE classification of the single loop, the area question. Exactly one
+        area: the turn runs that area's role, so everything keyed on the role
+        (tool scope, sub-intent, plugin tool filter, output gate, the role's
+        model) applies as it always did. Two areas or none: the unscoped
+        role, with the answer handed on so the agent does not ask again
+        (`[]` = none, None = the question failed and the agent decides).
+        """
+        role = self.settled_role(
+            message, resolved, lang=lang, role_hint=role_hint,
+            knowledge_requested=knowledge_requested,
+        )
+        if role.route_layer != "single_loop":
+            return role, None
+        from services.agent_service import choose_areas
+        from utils.llm_client import default_agent_model, get_agent_client
+
+        client, _ = get_agent_client(role.ollama_url, settings.agent_ollama_url)
+        chosen = await choose_areas(
+            message, client, role.model or default_agent_model(), lang,
+            conversation_history, known_context,
+        )
+        if chosen and len(chosen) == 1 and chosen[0] in self.roles:
+            area_role = self.roles[chosen[0]]
+            sub_intent = self._infer_sub_intent(
+                message, area_role.sub_intent_definitions or {}, lang,
+            ) if area_role.sub_intent_definitions else None
+            return replace(area_role, sub_intent=sub_intent, route_layer="area"), None
+        return role, chosen
+
     async def classify_with_context(
         self,
         message: str,

@@ -1428,6 +1428,79 @@ _PRESELECT_DESC_BUDGET: dict[str, int] = {
 }
 
 
+async def choose_areas(
+    message: str,
+    agent_client,
+    agent_model: str,
+    lang: str,
+    conversation_history: list[dict] | None,
+    known_context: str = "",
+) -> list[str] | None:
+    """Ask the model which one or two areas a turn belongs to.
+
+    The one classification of a chat turn (stage 5): the chat path asks it
+    before it builds the agent, and a turn with exactly one area then runs
+    that area's role. `[]` means none of the areas, None means the question
+    could not be answered (no areas, missing prompt, timeout, unusable
+    reply) -- the two are different and the caller must not mix them.
+    """
+    from services.tool_areas import areas
+
+    known = areas()
+    if not known:
+        return None
+    none_name = prompt_manager.get("agent", "tool_area_none_name", lang=lang) or "none"
+    none_line = prompt_manager.get("agent", "tool_area_none", lang=lang) or ""
+    area_list = "\n".join(
+        f"- {a.name}: {a.description.get(lang) or a.description.get('de') or ''}" for a in known
+    ) + f"\n- {none_name}: {none_line}"
+    prompt = prompt_manager.get(
+        "agent", "tool_area_prompt", lang=lang, message=message,
+        thread=_preselect_thread(conversation_history, lang) + (
+            # What the turn already knows about the user (memories, graph,
+            # plugin facts) stands before the choice.
+            prompt_manager.get("agent", "tool_area_known", lang=lang, known=known_context.strip())
+            if known_context.strip() else ""
+        ),
+        area_list=area_list,
+    )
+    if not prompt:
+        return None
+    kwargs = get_classification_chat_kwargs(agent_model)
+    kwargs["format"] = {
+        "type": "array",
+        "items": {"type": "string", "enum": [a.name for a in known] + [none_name]},
+        "minItems": 1, "maxItems": 2,
+    }
+    options = _llm_options_or_default(
+        "llm_options_tool_preselect", _DEFAULT_LLM_OPTIONS_TOOL_PRESELECT,
+    )
+    try:
+        with observe_duration(record_llm_call, agent_model, "agent_preselect_areas"):
+            raw = await asyncio.wait_for(
+                agent_client.chat(
+                    model=agent_model,
+                    messages=[{"role": "user", "content": prompt}],
+                    options=options, **kwargs,
+                ),
+                timeout=settings.agent_preselect_timeout,
+            )
+        chosen = json.loads(extract_response_content(raw) or "")
+    except Exception as e:
+        logger.warning("Area question failed ({})", type(e).__name__)
+        return None
+    if not isinstance(chosen, list) or not chosen:
+        logger.warning("Area question: unusable response")
+        return None
+    names = {a.name for a in known}
+    picked = list(dict.fromkeys(c for c in chosen if c in names))
+    if not picked and none_name not in chosen:
+        logger.warning("Area question: no known area in the response")
+        return None
+    logger.info("Area question: {}", picked or "no area")
+    return picked
+
+
 # An area with at most this many tools of its own is offered whole; the same
 # bound below which a role's registry gets no pre-selection at all.
 _SMALL_AREA_TOOLS = 6
@@ -1567,6 +1640,7 @@ class AgentService:
         step_timeout: float | None = None,
         total_timeout: float | None = None,
         role: Optional["AgentRole"] = None,
+        chosen_areas: list[str] | None = None,
     ):
         self.tool_registry = tool_registry
         self.role = role
@@ -1578,6 +1652,8 @@ class AgentService:
         # The one area the open loop chose for this turn (None: a scoped
         # role, no area, or two areas). Read by the caller after the run.
         self.chosen_area: str | None = None
+        # The areas the caller already asked for (None: ask here).
+        self._given_areas: list[str] | None = chosen_areas
         self._role = role  # exposed to the agent_system_prompt hook (plugin role prompts)
         self._preselected_tools: dict | None = None
 
@@ -1702,83 +1778,41 @@ class AgentService:
         offered: list[str],
         known_context: str = "",
     ) -> list[str] | None:
-        """Stage 1 of the two-stage pre-selection: choose 1-2 areas, return
-        the tools of those areas plus the cross-cutting ones (order kept).
+        """Stage 1 of the two-stage pre-selection: the tools of the chosen
+        areas plus the cross-cutting ones (order kept).
 
-        None when no area was chosen, and on any failure: the caller then
-        chooses from all tools, exactly the one-stage path. Why two stages:
-        services/tool_areas.py.
+        The caller of the service may have asked the area question already
+        (`chosen_areas`); otherwise it is asked here. None on any failure: the
+        caller then chooses from all tools, the one-stage path. Why two
+        stages: services/tool_areas.py.
         """
         from services.tool_areas import areas, tools_of
 
-        known = areas()
-        if not known:
-            return None
-        none_name = prompt_manager.get("agent", "tool_area_none_name", lang=lang) or "none"
-        none_line = prompt_manager.get("agent", "tool_area_none", lang=lang) or ""
-        area_list = "\n".join(
-            f"- {a.name}: {a.description.get(lang) or a.description.get('de') or ''}" for a in known
-        ) + f"\n- {none_name}: {none_line}"
-        prompt = prompt_manager.get(
-            "agent", "tool_area_prompt", lang=lang, message=message,
-            thread=_preselect_thread(conversation_history, lang) + (
-                # What the turn already knows about the user (memories,
-                # graph, plugin facts) stands before the choice.
-                prompt_manager.get("agent", "tool_area_known", lang=lang, known=known_context.strip())
-                if known_context.strip() else ""
-            ),
-            area_list=area_list,
-        )
-        if not prompt:
-            return None
-        kwargs = get_classification_chat_kwargs(agent_model)
-        kwargs["format"] = {
-            "type": "array",
-            "items": {"type": "string", "enum": [a.name for a in known] + [none_name]},
-            "minItems": 1, "maxItems": 2,
-        }
-        options = _llm_options_or_default(
-            "llm_options_tool_preselect", _DEFAULT_LLM_OPTIONS_TOOL_PRESELECT,
-        )
-        try:
-            with observe_duration(record_llm_call, agent_model, "agent_preselect_areas"):
-                raw = await asyncio.wait_for(
-                    agent_client.chat(
-                        model=agent_model,
-                        messages=[{"role": "user", "content": prompt}],
-                        options=options, **kwargs,
-                    ),
-                    timeout=settings.agent_preselect_timeout,
-                )
-            chosen = json.loads(extract_response_content(raw) or "")
-        except Exception as e:
-            logger.warning(
-                "Tool area pre-selection failed ({}) — choosing from all {} tools",
-                type(e).__name__, len(offered),
+        picked = self._given_areas
+        if picked is None:
+            picked = await choose_areas(
+                message, agent_client, agent_model, lang, conversation_history, known_context,
             )
+        if picked is None:
+            logger.warning("Tool area pre-selection failed — choosing from all {} tools", len(offered))
             return None
-        if not isinstance(chosen, list) or not chosen:
-            logger.warning("Tool area pre-selection unusable response — choosing from all {} tools", len(offered))
-            return None
-        picked = [c for c in chosen if c != none_name]
         if not picked:
-            # None of the areas: they do not help, choose from all tools.
             # No area means no area's tools: only the cross-cutting ones stay
             # on offer, not the whole registry.
             narrowed = tools_of([], offered)
             logger.info(
-                "Tool area pre-selection: {} -> {}/{} cross-cutting tools",
-                chosen, len(narrowed), len(offered),
+                "Tool area pre-selection: no area -> {}/{} cross-cutting tools",
+                len(narrowed), len(offered),
             )
             return narrowed or None
         narrowed = tools_of(picked, offered)
         logger.info(
-            "Tool area pre-selection: {} -> {}/{} tools", chosen, len(narrowed), len(offered),
+            "Tool area pre-selection: {} -> {}/{} tools", picked, len(narrowed), len(offered),
         )
         # An area brings its instructions. One area chosen: the turn runs
         # with that area's prompt and step budget.
         if len(picked) == 1:
-            bundle = next((a for a in known if a.name == picked[0]), None)
+            bundle = next((a for a in areas() if a.name == picked[0]), None)
             if bundle is not None:
                 self.chosen_area = bundle.name
                 self._prompt_key = bundle.prompt_key
@@ -1818,7 +1852,46 @@ class AgentService:
             input_signature,
         )
 
+    # Class-level defaults: a service built without __init__ (tests) reads them.
+    chosen_area: str | None = None
+    _given_areas: list[str] | None = None
+    _area_offer: dict | None = None
+
     async def _preselect_tools(
+        self,
+        message: str,
+        agent_client,
+        agent_model: str,
+        lang: str = "de",
+        corrected_intent: str | None = None,
+        session_id: str | None = None,
+        conversation_history: list[dict] | None = None,
+        known_context: str = "",
+    ) -> dict | None:
+        """The turn's offer: a dict of tools, or None for the whole registry.
+
+        Once an area is chosen, a tool stage that fails does NOT fall back to
+        the whole registry: the offer stays the area's tools. An unscoped
+        turn would otherwise get every tool of the instance on a timeout or
+        an unusable reply.
+        """
+        self._area_offer = None
+        chosen = await self._choose_tools(
+            message, agent_client, agent_model, lang,
+            corrected_intent=corrected_intent, session_id=session_id,
+            conversation_history=conversation_history, known_context=known_context,
+        )
+        if chosen is None and self._area_offer is not None:
+            whole = dict(self._area_offer)
+            self._pin_correction(whole, corrected_intent, "area-fallback")
+            logger.warning(
+                "Tool pre-selection failed inside a chosen area — offering the area's {} tools",
+                len(whole),
+            )
+            return whole
+        return chosen
+
+    async def _choose_tools(
         self,
         message: str,
         agent_client,
@@ -1831,8 +1904,7 @@ class AgentService:
     ) -> dict | None:
         """Pre-select relevant tools via LLM when there are many available.
 
-        Returns filtered tools dict or None (use all tools).
-        Gracefully falls back to all tools on any error.
+        Returns filtered tools dict or None (the stage did not decide).
         """
         tool_names = self.tool_registry.get_tool_names()
         if len(tool_names) <= 6:
@@ -1889,6 +1961,7 @@ class AgentService:
                     )
                     return whole
                 offered = narrowed
+                self._area_offer = {n: self.tool_registry._tools[n] for n in narrowed}
         tool_lines = [
             preselect_tool_line(name, self.tool_registry._tools[name])
             for name in offered

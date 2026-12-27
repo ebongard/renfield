@@ -963,48 +963,54 @@ Schnellwege der Plugins über Unter-Absichten. Diese vier legen den Bereich fest
 
 ### Stufe 5 umgesetzt: eine Schleife (2026-12-27, Zweig `feat/single-agent-loop`)
 
-Die Sondierung ist als Code mit Tests gebaut:
+**Erster Entwurf (Commit `805274e6`).** Jeder offene Zug lief als `general`, der Agent wählte den Bereich in
+seiner Vorauswahl. Gemessen, Kettenkopf gegen den Entwurf:
 
-- `AgentRouter.settled_role` ersetzt `classify_with_context` im Chat-Weg und ruft kein Modell. Rollen-Hinweis der
-  Palette, Rolle aus einer Korrektur und die Kennung eines einzigen Bereichs legen die Rolle fest; jeder andere
-  Zug läuft als `general` mit `route_layer="single_loop"`.
-- Der Chat-Weg ruft `detect_multi_domain` nicht mehr. Der Orchestrator führt weiter einen Plan aus, den ein Plugin
-  über `pre_orchestration` liefert.
-- Vorauswahl: ein Bereich bringt Prompt-Schlüssel, Schrittbudget und seinen Namen (`chosen_area`) mit; kein Bereich
-  bietet nur die bereichsübergreifenden Werkzeuge an; ein Bereich mit höchstens sechs eigenen Werkzeugen wird ganz
-  angeboten, die Korrektur-Festnagelung läuft auch dort (`_pin_correction`); `memory_context` steht in der
-  Bereichsfrage (`tool_area_known`).
-- Abzeichen, Aktivität und `agent_role` zeigen den gewählten Bereich statt `general`.
-- Die `presence`-Zeile aus D41 ist dabei.
-- Der Schreibzugriff auf `_active_domain` entfällt, niemand liest den Wert mehr.
+| Modell | Kettenkopf (Training Haupt / Telefonie / Kontrollsatz 65) | Entwurf |
+|---|---|---|
+| qwen3.6 | 177 von 185 / 55 / 50 | 195 von 195 / 54 / 60 |
+| Qwen 4 | 167 von 185 / 55 / 55 | 181 von 195 / 55 / 65 |
 
-| qwen3.6, Kettenkopf gegen die Umsetzung | Training Haupt | Training Telefonie | Kontrollsatz (65) |
+Zwei Reviews fanden am Entwurf dieselbe Klasse Fehler: Was an der ROLLE hängt, sah nur noch `general` — der
+Werkzeugfilter der Plugins (`filter_agent_tools`), die Ausgabeschranke (`check_output`), der Rollen-Prompt der
+Plugins, das Rollenmodell, die Unter-Absichten (für getippte Bitten ganz weg), der Medienraum des Zuges und die
+Routing-Spur. Dazu fiel eine gescheiterte Werkzeugstufe nach gewähltem Bereich aufs ganze Register zurück.
+
+**Umbau.** Die Bereichsfrage steht jetzt VOR dem Agenten (`AgentRouter.role_for_turn`, `choose_areas`):
+
+- Eine Tatsache legt die Rolle fest, ohne Modell (`settled_role`): Rollen-Hinweis der Palette, Rolle aus einer
+  Korrektur, Wissensbasis-Schalter des Eingabefelds, Kennung eines einzigen Bereichs.
+- Sonst die Bereichsfrage, mit dem Kontext des Zuges (`memory_context`). Genau ein Bereich: der Zug läuft als
+  Rolle dieses Bereichs, alles Rollenbezogene gilt wie bisher. Zwei Bereiche oder keiner: `general`, die Antwort
+  geht an den Agenten weiter (`chosen_areas`), der nicht erneut fragt.
+- Nach gewähltem Bereich fällt eine gescheiterte Werkzeugstufe auf den Bereich zurück, nicht aufs Register.
+- Der Chat-Weg ruft weder `classify_with_context` noch `detect_multi_domain`. Der Orchestrator führt weiter einen
+  Plan aus, den ein Plugin über `pre_orchestration` liefert.
+- Die `presence`-Zeile aus D41 ist dabei. Der Schreibzugriff auf `_active_domain` entfällt.
+
+Unterschied zum Entwurf: Ein Zug mit einem Bereich sieht in der Werkzeugstufe nur die Werkzeuge der Rolle, nicht
+zusätzlich die bereichsübergreifenden — wie ein gerouteter Zug heute. Deshalb neu gemessen:
+
+| qwen3.6, Kettenkopf gegen den Umbau | Training Haupt | Training Telefonie | Kontrollsatz (65) |
 |---|---|---|---|
-| Kettenkopf | 177 von 185 | 55 von 55 | 50 |
-| Umsetzung | 195 von 195 | 54 von 55 | 60 |
+| Kettenkopf | 177 von 185 | 54 von 55 | 49 |
+| Umbau | 195 von 195 | 55 von 55 | 60 |
 
-| Qwen 4, Kettenkopf gegen die Umsetzung | Training Haupt | Training Telefonie | Kontrollsatz (65) |
-|---|---|---|---|
-| Kettenkopf | 167 von 185 | 55 von 55 | 55 |
-| Umsetzung | 181 von 195 | 55 von 55 | 65 |
-
-Die Umsetzung hat zwei Negativkontrollen mehr im Hauptkatalog (10 Züge). Auf Qwen 4 verliert sie den Folgezug
-„Was hat die von … gekostet?" (1 von 5, Werkzeugstufe bietet `get_document` nicht an) und die Wissensbasis-Frage
-(0 von 10; Kettenkopf 2 von 10); sie gewinnt den Pronomen-Folgezug und „Rollläden halb" (je 0 → 5).
-Backend-Testreihe: 15661 bestanden, 45 übersprungen.
+Backend-Testreihe auf dem Umbau: 15676 bestanden, 2 rot (ein Strukturtest zeigte auf die verschobene Methode, eine
+Protokollzeile verstieß gegen die Inhaltsregel); beide behoben und mit ihren Dateien neu gelaufen.
 
 Offen, bewusst nicht in diesem Schritt:
 
 - **Rückbau.** `classify_with_context`, `classify`, der semantische Router und `detect_multi_domain` stehen noch im
   Baum und werden vom Chat-Weg nicht mehr gerufen. Sie fallen erst nach Freigabe der Schleife durch den Eigentümer.
-- **Routing-Spuren.** `post_routing` feuert vor der Bereichswahl; ein offener Zug steht dort als `general` /
-  `single_loop`. Der gewählte Bereich steht in `agent_role` der Antwort.
-- **xidra.** Kennungen und Unter-Absichten laufen über `settled_role` wie bisher, der Katalog misst sie nicht.
-  Fälle dafür fehlen.
-- **Die werkzeuglosen Wege.** `conversation` erreicht nur noch ein festgelegter Zug (Palette). Der
-  Wissensbasis-Schalter des Eingabefelds legt den Wissensweg jetzt selbst fest (`knowledge_switch`); bisher wirkte
-  er nur, wenn das Router-Modell den Zug als Gespräch einordnete. Geänderte Wirkung: bei eingeschaltetem Schalter
-  antwortet JEDER Zug aus der Wissensbasis, auch eine Gerätebitte.
+- **Scheitert die Bereichsfrage selbst**, entscheidet der Agent wie bisher die Rolle `general`: Werkzeugstufe über
+  das ganze Register.
+- **xidra.** Kennungen legen die Rolle fest wie bisher, Unter-Absichten hängen an der Rolle des Bereichs. Der
+  Katalog misst beides nicht; Fälle dafür fehlen.
+- **Wissensbasis-Schalter.** Er legt den Wissensweg jetzt selbst fest (`knowledge_switch`); bisher wirkte er nur,
+  wenn das Router-Modell den Zug als Gespräch einordnete. Geänderte Wirkung: eingeschaltet antwortet JEDER Zug aus
+  der Wissensbasis, auch eine Gerätebitte. Der werkzeuglose Weg `conversation` ist nur noch über die Palette
+  erreichbar.
 
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 

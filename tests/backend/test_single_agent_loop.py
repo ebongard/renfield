@@ -78,6 +78,67 @@ class TestSettledRole:
         assert router.roles["documents"].route_layer != "role_hint"
 
 
+class TestRoleForTurn:
+    """The area question is the one classification; one area runs its role."""
+
+    @pytest.fixture
+    def asked(self, monkeypatch):
+        calls: list[dict] = []
+        answer: dict = {"areas": None}
+
+        async def choose_areas(message, client, model, lang, history, known_context=""):
+            calls.append({"message": message, "history": history, "known": known_context})
+            return answer["areas"]
+
+        monkeypatch.setattr("services.agent_service.choose_areas", choose_areas)
+        monkeypatch.setattr("utils.llm_client.get_agent_client", lambda *a, **k: (object(), "url"))
+        return calls, answer
+
+    @pytest.mark.asyncio
+    async def test_one_area_runs_that_areas_role(self, router, asked):
+        calls, answer = asked
+        answer["areas"] = ["documents"]
+        role, areas = await router.role_for_turn(
+            "Welche Rechnungen habe ich?", None, conversation_history=[{"role": "user", "content": "a"}],
+            known_context="Der Nutzer vermietet.",
+        )
+        assert role.name == "documents" and role.route_layer == "area"
+        assert role.mcp_servers == router.roles["documents"].mcp_servers
+        assert areas is None
+        assert calls[0]["known"] == "Der Nutzer vermietet." and calls[0]["history"]
+
+    @pytest.mark.asyncio
+    async def test_two_areas_run_the_unscoped_role_with_both_handed_on(self, router, asked):
+        asked[1]["areas"] = ["documents", "reminders"]
+        role, areas = await router.role_for_turn("x", None)
+        assert role.name == "general" and areas == ["documents", "reminders"]
+
+    @pytest.mark.asyncio
+    async def test_no_area_is_not_a_failed_question(self, router, asked):
+        asked[1]["areas"] = []
+        role, areas = await router.role_for_turn("Erzaehl einen Witz.", None)
+        assert role.name == "general" and areas == []
+
+    @pytest.mark.asyncio
+    async def test_a_failed_question_leaves_the_decision_to_the_agent(self, router, asked):
+        asked[1]["areas"] = None
+        role, areas = await router.role_for_turn("x", None)
+        assert role.name == "general" and areas is None
+
+    @pytest.mark.asyncio
+    async def test_a_settled_turn_asks_nothing(self, router, asked):
+        calls, answer = asked
+        answer["areas"] = ["research"]
+        role, areas = await router.role_for_turn("x", None, role_hint="documents")
+        assert role.name == "documents" and areas is None and calls == []
+
+    @pytest.mark.asyncio
+    async def test_the_registered_role_keeps_its_layer(self, router, asked):
+        asked[1]["areas"] = ["documents"]
+        await router.role_for_turn("x", None)
+        assert router.roles["documents"].route_layer != "area"
+
+
 class TestChatPath:
     """What the chat path calls, read from its syntax tree (not its prose)."""
 
@@ -90,7 +151,7 @@ class TestChatPath:
         }
 
     def test_it_settles_the_role_without_the_router_model(self, called):
-        assert "settled_role" in called
+        assert "role_for_turn" in called
         assert "classify_with_context" not in called and "classify" not in called
 
     def test_it_runs_no_model_planner(self, called):
@@ -98,3 +159,12 @@ class TestChatPath:
 
     def test_a_plugin_plan_is_still_run(self, called):
         assert "run_orchestrated" in called
+
+    def test_the_agent_gets_the_areas_the_turn_already_chose(self):
+        tree = ast.parse(CHAT_HANDLER.read_text())
+        built = [
+            n for n in ast.walk(tree)
+            if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "AgentService"
+        ]
+        assert built, "the chat path builds no AgentService: the test checks nothing"
+        assert all("chosen_areas" in {k.arg for k in n.keywords} for n in built)

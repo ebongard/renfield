@@ -177,6 +177,82 @@ class TestSmallArea:
         assert len(prompts) == 2
 
 
+class TestAreasAlreadyChosen:
+    @pytest.mark.asyncio
+    async def test_given_areas_are_not_asked_again(self):
+        svc = _service(GENERAL, NAMES + MANY_PAPERLESS)
+        svc._given_areas = ["documents"]
+        client, prompts = _client([["mcp.paperless.tool_1"]])
+        chosen = await svc._preselect_tools("x", client, "m")
+        assert list(chosen) == ["mcp.paperless.tool_1"]
+        assert len(prompts) == 1 and "Zu welchen Bereichen" not in prompts[0]
+
+    @pytest.mark.asyncio
+    async def test_given_no_area_offers_the_cross_cutting_tools_without_asking(self):
+        names = NAMES + [f"mcp.files.tool_{i}" for i in range(6)]
+        svc = _service(GENERAL, names)
+        svc._given_areas = []
+        client, prompts = _client([["mcp.files.list_files"]])
+        await svc._preselect_tools("x", client, "m")
+        assert len(prompts) == 1 and "mcp.weather.get_weather" not in prompts[0]
+
+
+class TestFailClosedToTheArea:
+    @pytest.mark.asyncio
+    async def test_a_failed_tool_stage_offers_the_area_not_the_registry(self):
+        """An unscoped turn would otherwise get every tool of the instance on
+        a timeout or an unusable reply."""
+        prompts: list[str] = []
+
+        async def chat(**kwargs):
+            prompts.append(kwargs["messages"][0]["content"])
+            content = json.dumps(["documents"]) if len(prompts) == 1 else "kein json"
+            return SimpleNamespace(message=SimpleNamespace(content=content))
+
+        svc = _service(GENERAL, NAMES + MANY_PAPERLESS)
+        chosen = await svc._preselect_tools("x", SimpleNamespace(chat=chat), "m")
+        assert chosen is not None
+        assert "mcp.paperless.tool_0" in chosen and "internal.list_my_memories" in chosen
+        assert "mcp.weather.get_weather" not in chosen
+        assert "mcp.homeassistant.HassTurnOn" not in chosen
+
+    @pytest.mark.asyncio
+    async def test_the_fallback_still_carries_a_correction(self):
+        async def chat(**kwargs):
+            first = "Zu welchen Bereichen" in kwargs["messages"][0]["content"]
+            content = json.dumps(["documents"]) if first else "kein json"
+            return SimpleNamespace(message=SimpleNamespace(content=content))
+
+        svc = _service(GENERAL, NAMES + MANY_PAPERLESS)
+        chosen = await svc._preselect_tools(
+            "x", SimpleNamespace(chat=chat), "m", corrected_intent="mcp.weather.get_weather",
+        )
+        assert "mcp.weather.get_weather" in chosen
+
+
+class TestChooseAreas:
+    @pytest.mark.asyncio
+    async def test_none_of_the_areas_is_an_empty_list(self):
+        from services.agent_service import choose_areas
+        client, _ = _client([["keiner"]])
+        assert await choose_areas("x", client, "m", "de", None) == []
+
+    @pytest.mark.asyncio
+    async def test_an_unusable_reply_is_none(self):
+        from services.agent_service import choose_areas
+
+        async def chat(**_kw):
+            return SimpleNamespace(message=SimpleNamespace(content="kein json"))
+
+        assert await choose_areas("x", SimpleNamespace(chat=chat), "m", "de", None) is None
+
+    @pytest.mark.asyncio
+    async def test_an_area_that_does_not_exist_is_not_a_choice(self):
+        from services.agent_service import choose_areas
+        client, _ = _client([["no_such_area"]])
+        assert await choose_areas("x", client, "m", "de", None) is None
+
+
 class TestAreaBringsItsInstructions:
     @pytest.mark.asyncio
     async def test_one_area_brings_its_prompt_and_step_budget(self):

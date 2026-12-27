@@ -40,20 +40,24 @@ Loaded only when `agent_service.py`, `prompts/agent.yaml` or the chat handler is
   Vorher wartete `receive_json` ohne Frist, ein Lauf hing stundenlang (2026-12-23).
 
 ## 🛑 EINE Schleife: kein Router-Modell, kein Modell-Planer vor dem Agenten (Stufe 5)
-- Ein Zug läuft als Rolle ohne Werkzeugbereich (`general`); die Bereichsfrage der Vorauswahl ist die einzige
-  Einordnung. `AgentRouter.settled_role` ruft KEIN Modell: nur eine Tatsache legt die Rolle vorher fest —
-  Rollen-Hinweis der Palette, Rolle aus einer Korrektur, Wissensbasis-Schalter des Eingabefelds (`use_rag`),
-  Kennung eines einzigen Bereichs. Ein solcher Zug läuft
-  die Rolle wie bisher (Werkzeugbereich, Unter-Absicht). `test_single_agent_loop.py` hält das am Syntaxbaum.
-- Der Bereich bringt seine Anweisungen mit: EIN gewählter Bereich setzt Prompt-Schlüssel, Schrittbudget und
-  `chosen_area` (der Name für Abzeichen, Aktivität, `agent_role`); zwei Bereiche laufen mit dem offenen Prompt.
-- Kein Bereich = nur die bereichsübergreifenden Werkzeuge, nicht das ganze Register.
-- Ein Bereich mit höchstens sechs eigenen Werkzeugen wird GANZ angeboten, ohne Werkzeugstufe (auf ein Werkzeug
-  verengt verlor der Folgezug einer Erinnerung seinen Inhalt). Die Korrektur-Festnagelung läuft auch dort.
+- `AgentRouter.role_for_turn` entscheidet die Rolle eines Chat-Zuges. Eine Tatsache legt sie fest, ohne Modell
+  (`settled_role`): Rollen-Hinweis der Palette, Rolle aus einer Korrektur, Wissensbasis-Schalter des
+  Eingabefelds (`use_rag`), Kennung eines einzigen Bereichs. Jeder andere Zug bekommt die Bereichsfrage
+  (`choose_areas`) — die EINE Einordnung.
+- 🛑 Genau EIN Bereich → der Zug läuft als ROLLE dieses Bereichs. Alles, was an der Rolle hängt, gilt damit wie
+  immer: Werkzeugbereich, Unter-Absicht, `filter_agent_tools`, Ausgabeschranke, `agent_system_prompt`,
+  Rollenmodell, Routing-Spur. Ein erster Entwurf ließ jeden Zug als `general` laufen und wählte den Bereich erst
+  im Agenten — die rollenbezogenen Filter sahen dann nur `general` (Review 2026-12-27).
+- Zwei Bereiche oder keiner → `general`, die Antwort geht als `chosen_areas` an den Agenten (er fragt nicht
+  erneut). `[]` = kein Bereich = nur die bereichsübergreifenden Werkzeuge; `None` = Frage gescheitert, der
+  Agent entscheidet. Die beiden nie mischen.
+- 🛑 Nach gewähltem Bereich fällt eine gescheiterte Werkzeugstufe auf den BEREICH zurück, nie aufs ganze Register
+  (`_preselect_tools` um `_choose_tools`). Die Korrektur-Festnagelung läuft auf jedem dieser Wege (`_pin_correction`).
 - Was der Zug über den Nutzer weiß (`memory_context`, auch `retrieve_context` der Plugins), steht in der
   Bereichsfrage als Kontext, nicht als Anweisung. 🛑 Derselbe Text steht im Antwort-Prompt: eine Zeile, die zur
   Frage nicht gehört, färbt auf die Antwort ab — ein Plugin liefert sie nur, wenn die Frage sie trägt.
 - Der Orchestrator führt nur noch einen Plan aus, den ein PLUGIN liefert (`pre_orchestration`).
+  `test_single_agent_loop.py` hält die Aufrufe des Chat-Wegs am Syntaxbaum.
 
 ## 🛑 Werkzeugdaten stehen NICHT im Text des Verlaufs
 - Eine Assistenten-Nachricht im Verlauf trägt als `content` nur die Antwort; die Werkzeugdaten liegen in

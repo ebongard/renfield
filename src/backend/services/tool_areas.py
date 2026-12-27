@@ -13,8 +13,15 @@ the scoped roles.
 The areas ARE the scoped roles of `agent_roles.yaml` (`mcp_servers` or
 `internal_tools` set and non-empty). With an area chosen, the tools on offer
 are that area's tools plus the tools no area lists (memories, contacts,
-files, parcel tracking). Choosing none of the areas means the areas do not
-help: the caller then chooses from all tools, the one-stage path.
+files, parcel tracking). Choosing none of the areas leaves only those
+cross-cutting tools on offer.
+
+Since stage 5 the chat path asks the area question itself, before it builds
+the agent (`AgentRouter.role_for_turn`): a turn with exactly one area runs
+that area's ROLE, with the role's own tool scope and without the
+cross-cutting tools, exactly as a routed turn always did. The mapping below
+serves the turns that stay unscoped (two areas, none, or a caller without a
+role).
 
 Measured 2026-12-23 (D5b): also offering every internal tool that two or more
 areas list put about ten foreign tools (media, presence, render widgets)

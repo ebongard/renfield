@@ -81,7 +81,7 @@ def client(monkeypatch, seen, own_session_to_test_db):
 
     role = AgentRole(name="jira", description={"de": "Jira"}, route_layer="semantic")
     router = SimpleNamespace(
-        settled_role=MagicMock(return_value=role),
+        role_for_turn=AsyncMock(return_value=(role, None)),
         role_for_intent=lambda _i: None,
         roles={"jira": role},
     )

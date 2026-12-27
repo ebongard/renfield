@@ -2087,13 +2087,16 @@ async def websocket_endpoint(
                         else:
                             logger.debug(f"Regenerate: corrected intent {_corrected!r} mapped to no role; normal routing")
 
-                # One loop: the turn runs the unscoped role and its
-                # pre-selection asks the model for the area. Only a fact
-                # settles the role beforehand (palette role, correction,
-                # entity id) -- no router model, no embedding, no planner.
-                role = agent_router.settled_role(
+                # One loop: a fact settles the role (palette role, correction,
+                # knowledge switch, entity id); every other turn gets the area
+                # question, the one classification. One area: that area's
+                # role. Two or none: the unscoped role with the areas handed
+                # on. No router model, no embedding, no planner.
+                role, _chosen_areas = await agent_router.role_for_turn(
                     content, _resolved, lang=turn_lang, role_hint=_role_hint,
                     knowledge_requested=bool(use_rag and settings.rag_enabled),
+                    conversation_history=session_state.conversation_history or None,
+                    known_context=memory_context,
                 )
                 shown_role = role.name
                 logger.info(f"🎯 Router: {logged_content(content)} → {role.name}")
@@ -2564,7 +2567,7 @@ async def websocket_endpoint(
                         role=role,
                         message=content,
                     )
-                    agent = AgentService(tool_registry, role=role)
+                    agent = AgentService(tool_registry, role=role, chosen_areas=_chosen_areas)
                     executor = ActionExecutor(mcp_manager=mcp_manager, session_id=msg_session_id)
 
                     agent_tool_results = []
