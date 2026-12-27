@@ -98,6 +98,18 @@ def cross_cutting(tool_names: Iterable[str]) -> set[str]:
     return {n for n in tool_names if not any(a.lists(n) for a in _AREAS)}
 
 
+def internal_tools_without_a_role(tool_names: Iterable[str]) -> list[str]:
+    """The `internal.*` tools no role lists, sorted.
+
+    A new internal tool is two steps: its definition, and its name in a
+    role's `internal_tools` (agent_roles.yaml, served from a ConfigMap).
+    Skip the second and the tool lands here: reachable only on a turn that
+    chose no single area. The start-up line and a test over the shipped
+    config make that visible instead of silent.
+    """
+    return sorted(n for n in cross_cutting(tool_names) if n.startswith("internal."))
+
+
 def tools_of(area_names: Iterable[str], tool_names: Iterable[str]) -> list[str]:
     """*tool_names* (order kept) that the named areas list, plus the
     cross-cutting ones."""

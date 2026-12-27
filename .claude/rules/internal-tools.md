@@ -19,6 +19,8 @@ Full table (every tool, purpose, source, gate): `docs/INTERNAL_TOOLS.md`.
 - Skip step 2 → the agent reports "no tool available" although the tool is registered: the router picks a role and
   the role filters tools (e.g. `internal.bluetooth_scan` → `smart_home`, `internal.presence_history` → `presence`).
 - The `general` role has `internal_tools: null` = all tools.
+- Guards: a start-up warning names the `internal.*` tools no role lists; `test_internal_tools_without_a_role.py`
+  pins the core set meant to have none — a new tool there by omission fails it.
 - Plugin tools in a role need step 2 too — the ConfigMap-served `agent_roles.yaml` (`renfield-mcp-config`) patched; conditional ones go in `requires_tools`.
 - `_HANDLERS`-only (NOT in `TOOLS`) = frame-dispatched, never agent-advertised (`internal.device_action`, reached
   only via the `device_action` WS frame). Do not add such a tool to `TOOLS`.

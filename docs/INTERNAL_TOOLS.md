@@ -472,6 +472,10 @@ validate→emit→persist path as the sub-intent producers.
    **ConfigMap-served** (`renfield-mcp-config`), NOT baked into the image, so prod needs the live ConfigMap patched
    too.
 
+Two guards make a skipped step 2 visible. At start-up the backend logs one warning naming the `internal.*` tools no
+role lists (after the plugins have registered theirs). And `tests/backend/test_internal_tools_without_a_role.py`
+pins the core tools that are meant to stand outside every role; a new tool that lands there by omission fails it.
+
 Skip step 2 and the agent reports "no tool available" even though the tool is registered — the router picks a role
 and the role filters tools (e.g. `internal.bluetooth_scan` → `smart_home`, `internal.presence_history` →
 `presence`). The `general` role has `internal_tools: null` = all tools.

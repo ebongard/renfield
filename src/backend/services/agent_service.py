@@ -210,6 +210,8 @@ class AgentContext:
     # checked via `is not None` so the empty-block case still hits the cache.
     _learned_skills_cache: str | None = None
     _tool_health_cache: str | None = None
+    # Same reason: the lookup embeds the SAME message once per prompt build.
+    _tool_corrections_cache: str | None = None
 
     # Token tracking
     total_input_tokens: int = 0
@@ -1681,9 +1683,10 @@ class AgentService:
         ``supports_native_tools = True``. Default is False so the ReAct
         path stays unchanged for every role that hasn't explicitly opted in.
 
-        Benchmarks (docs/qwen3.6-benchmark-full-2026-04-21.md and
-        docs/native-fc-benchmark-2026-04-16.md) show Native FC regresses
-        tool-selection accuracy on both qwen3.5:27b and qwen3.6:35b. Keep
+        Benchmarks show Native FC regresses tool-selection accuracy on both
+        qwen3.5:27b and qwen3.6:35b. They are not in this repository: the
+        one of 2026-04-16 lives in the Reva repository under `docs/`, the
+        one of 2026-04-21 only on its branch `eval/qwen3.6`. Keep
         the flag off unless a specific role + model pairing benchmarks
         clean in your own data.
         """
@@ -2496,20 +2499,28 @@ class AgentService:
             step_directive = prompt_manager.get("agent", "step_directive_first", lang=lang)
 
         # Load tool corrections from semantic feedback
-        tool_corrections = ""
-        try:
-            from services.database import AsyncSessionLocal
-            from services.intent_feedback_service import IntentFeedbackService
-            async with AsyncSessionLocal() as feedback_db:
-                service = IntentFeedbackService(feedback_db)
-                similar = await service.find_similar_corrections(
-                    message, feedback_type="agent_tool", user_id=user_id,
-                )
-                if similar:
-                    tool_corrections = service.format_agent_corrections(similar, lang=lang)
-                    logger.info(f"📝 {len(similar)} tool correction(s) injected into agent prompt")
-        except Exception as e:
-            logger.warning(f"⚠️ Agent tool correction lookup failed: {error_text_without_content(e)}")
+        # Looked up once per turn: the message does not change between the
+        # steps of a turn, and with a stored correction every build embedded
+        # it again (review 2026-12-24, finding 8). A failed lookup is not
+        # kept, so a later step of the turn asks again.
+        if context._tool_corrections_cache is not None:
+            tool_corrections = context._tool_corrections_cache
+        else:
+            tool_corrections = ""
+            try:
+                from services.database import AsyncSessionLocal
+                from services.intent_feedback_service import IntentFeedbackService
+                async with AsyncSessionLocal() as feedback_db:
+                    service = IntentFeedbackService(feedback_db)
+                    similar = await service.find_similar_corrections(
+                        message, feedback_type="agent_tool", user_id=user_id,
+                    )
+                    if similar:
+                        tool_corrections = service.format_agent_corrections(similar, lang=lang)
+                        logger.info(f"📝 {len(similar)} tool correction(s) injected into agent prompt")
+                context._tool_corrections_cache = tool_corrections
+            except Exception as e:
+                logger.warning(f"⚠️ Agent tool correction lookup failed: {error_text_without_content(e)}")
 
         # Load tool-health warnings (self-learning Phase 3). Per-user
         # rolling outcome counters; warns the LLM about tools currently

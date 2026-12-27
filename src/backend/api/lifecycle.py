@@ -493,6 +493,28 @@ async def _init_mcp(app: "FastAPI"):
         app.state.mcp_manager = None
 
 
+
+async def _report_internal_tools_without_a_role(mcp_manager) -> None:
+    """One start-up line naming the internal tools no role lists.
+
+    Some are meant to be reachable from any turn (memories, contacts); a
+    tool that was added without its role entry shows up in the same list.
+    Never fatal: the list is a report, the instance starts either way.
+    """
+    try:
+        from services.agent_tools import AgentToolRegistry
+        from services.tool_areas import internal_tools_without_a_role
+
+        registry = await AgentToolRegistry.create(mcp_manager=mcp_manager)
+        unlisted = internal_tools_without_a_role(registry.get_tool_names())
+        if unlisted:
+            logger.warning(
+                "Internal tools listed by no role in agent_roles.yaml "
+                "(reachable only on a turn without one area): {}", unlisted,
+            )
+    except Exception as e:
+        logger.warning(f"Could not check internal tools against the roles: {type(e).__name__}")
+
 async def _init_agent_router(app: "FastAPI"):
     """Initialize the Agent Router with role definitions."""
     if not settings.agent_enabled:
@@ -1003,6 +1025,9 @@ async def lifespan(app: "FastAPI"):
     from utils.hooks import run_hooks
     await run_hooks("startup", app=app)
     await _restrict_roles_to_registered_tools(app)
+    # After the plugins: most internal tools are registered by a plugin hook.
+    if getattr(app.state, "agent_router", None) is not None:
+        await _report_internal_tools_without_a_role(getattr(app.state, "mcp_manager", None))
     await run_hooks("register_routes", app=app)
 
     # With the local password provider off, a login needs an identity consumer

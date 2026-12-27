@@ -1024,11 +1024,11 @@ Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, S
 | Stufe 2: Verlauf anhängend, Festes nach vorn | Teil: Schritte am Prompt-Ende (D25) | einplanen nach Stufe 4; Schranke: neu gelesene Token je Folgeschritt |
 | Stufe 3: sauberer nativer Pfad als Vergleich | offen | nach Stufe 2, je Modell entschieden |
 | Stufe 4: Kernmenge + Embedding + `tool_search` statt Vorauswahl-LLM | vorab gemessen, Einbettung verworfen (Abschnitt oben) | D31: Nachfordern (`tool_search`) über der bestehenden Vorauswahl |
-| Stufe 5: Rollen als Bündel, Router und Planer zurück | offen | nur nach Freigabe des Eigentümers |
+| Stufe 5: Rollen als Bündel, Router und Planer zurück | gebaut und gemessen (2026-12-27, Zweig `feat/single-agent-loop`, Abschnitt oben) | Rückbau des alten Router- und Planer-Codes nach Freigabe des Eigentümers |
 | Stufe 6: Sprache auf die Schleife | offen | nur nach Freigabe des Eigentümers, hängt an Stufe 4 |
 | Regeln aus dem Prompt in Werkzeugvertrag, Beschreibung, Ergebnistext | offen | laufend; Reihenfolge der Abhilfe ab jetzt Code → Kontext → Prompt |
 | Nachbedingung je Werkzeug (Code prüft, ob die Aktion wirkte) | offen | mit der Regelverlagerung |
-| Kleine Einzelbefunde (Korrektursuche je Zug cachen, toter Verweis, toter Legacy-Zweig, Start-Check für Werkzeug ohne Rolle) | offen | eigener kleiner Durchgang |
+| Kleine Einzelbefunde (Korrektursuche je Zug cachen, toter Verweis, toter Legacy-Zweig, Start-Check für Werkzeug ohne Rolle) | drei von vier gebaut (2026-12-27, Zweig `loop/review-small-findings`): Korrektursuche einmal je Zug, Verweis berichtigt, Start-Meldung plus Test für interne Werkzeuge ohne Rolle | Der Legacy-Zweig im Chat-Handler bleibt: er ist der Weg bei `AGENT_ENABLED=false`, dem Standardwert, und damit nicht tot; sein Rückbau gehört zu Stufe 6 |
 
 Abweichung vom Review, vom Eigentümer entschieden: kein Schalter je Stufe (siehe oben). Jede Stufe ist ein
 eigener Zweig und wird nur gemergt, wenn der Katalog nebeneinander die Schranke hält.
