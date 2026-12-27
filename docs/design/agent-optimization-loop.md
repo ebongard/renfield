@@ -1157,7 +1157,8 @@ aufruft (mit Negativkontrolle). Aktiv bleiben der klassische Satellitenweg (Rüc
 Planer-Lauf für einen Plan, den ein Plugin liefert. Testreihe: 15752 bestanden, 0 rot.
 
 **Rechte-Obergrenze der unerkannten Stimme (Eigentümer-Entscheid 2026-12-27):** das Gerätekonto der
-Haushalts-Instanz trägt die Rolle „Gast" (vorher „Geraetekonto" mit `ha.control` und sieben Integrationen). Eine
+Haushalts-Instanz behält seine eigene Rolle „Geraetekonto", deren Rechte auf die von „Gast" beschnitten sind
+(`kb.none`, `ha.read`, `cam.none`, `chat.own`, `rooms.read`; vorher `ha.control` und sieben Integrationen). Eine
 nicht erkannte Stimme liest Gerätezustände und schaltet nichts. Nicht an einem Satelliten geprüft.
 
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
