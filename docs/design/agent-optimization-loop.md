@@ -1024,6 +1024,36 @@ Offen, bewusst nicht in diesem Schritt:
   der Wissensbasis, auch eine Gerätebitte. Der werkzeuglose Weg `conversation` ist nur noch über die Palette
   erreichbar.
 
+### Stufe 0 für die Sprache: 13 gesprochene Sätze (2026-12-27, `bin/conversation-cases/voice.json`)
+
+Zehn Trainingsfälle (11 Züge) und drei Kontrollfälle, je ein kurzer gesprochener Satz aus den Bereichen Licht,
+Rollläden, Erinnerung, Wetter, Anwesenheit, Anrufliste, Anruf, Wissensbasis und ein Witz. Derselbe Katalog, je fünf
+Wiederholungen, qwen3.6, selbes Fenster — einmal über den Satellitenweg (`--mode satellite`: Absichtserkennung,
+dann `ActionExecutor`), einmal über die Chat-Schleife:
+
+| Weg | Training (55) | Kontrollsatz (15) | Median je Zug |
+|---|---|---|---|
+| Satellit heute | 8 | 0 | 1,0 s |
+| Chat-Schleife | 50 | 15 | 1,8 s |
+
+Was der Satellitenweg tut, Zug für Zug:
+
+- **Behauptete Aktionen ohne Werkzeug.** „Erinnere mich in fünf Minuten an den Tee" und „… morgen früh um acht an
+  den Müll" antworten mit einer Bestätigung („ich habe die Erinnerung gespeichert") und rufen kein Werkzeug, je 0
+  von 5. Ebenso „Und wieder aus" nach dem Licht: „ist jetzt aus", ohne Aufruf.
+- **Kein Zugriff, wo die Schleife einen hat.** Rollläden, Anwesenheit, Anrufliste und Anruf antworten „darauf habe
+  ich keinen Zugriff", je 0 von 5.
+- **Wetter:** das Werkzeug wird gerufen, die Antwort meldet trotzdem, es gebe keine Daten (0 von 5).
+- **Wissensbasis:** die alte Absicht `knowledge.search` läuft, die Antwort kommt aus Modellwissen (0 von 5).
+- **Licht an:** 3 von 5; in zwei Läufen eine erfundene Kennung mit der Fläche „kuche".
+- Der Witz besteht 5 von 5.
+
+Die Chat-Schleife verliert einen Zug, 0 von 5: „Und wieder aus" ruft `HassTurnOff` nur mit `domain: light`, ohne
+die Küche — der Folgezug verliert den Raum. Das ist ein offener Fehler der Schleife, unabhängig von der Sprache.
+
+Damit ist der Lesebefund 1 des Reviews gemessen: Stufe 6 (Sprache auf die Schleife) ist die größte Lücke. Die
+Schranke für Stufe 6 steht: nicht unter 8 von 55, und die Zeit je Zug gegen 1,0 s im Median.
+
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 
 Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, Stand 2026-12-25:
@@ -1031,7 +1061,7 @@ Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, S
 | Review | Stand | Plan |
 |---|---|---|
 | Neun Lesebefunde gegen den Code prüfen | geprüft 2026-12-25, Tabelle unten | erledigt |
-| Stufe 0: Messung über die ganze Kette | Chat vorhanden (`measure-conversation.py`, 210 Züge); Sprachpfad fehlt | Sprachsätze ergänzen, vor Stufe 6 |
+| Stufe 0: Messung über die ganze Kette | Chat vorhanden (`measure-conversation.py`); Sprachpfad gemessen am 2026-12-27 (`voice.json`, Abschnitt oben) | Sprachkatalog vor Stufe 6 verbreitern (Folgezüge, Raumbezug des Satelliten) |
 | Stufe 1: Schritt an Schema binden | gebaut (D14, D30). Der Parser nennt die Reparaturstufe, die eine Antwort gelesen hat (`_repaired`); qwen3.6: 0 Reparaturen in 395 Zügen mit 1201 Agentenaufrufen (2026-12-27) | Zählung auf Qwen 4, dann die Stufen löschen; Variante `reason` vor `action` messen |
 | Stufe 2: Verlauf anhängend, Festes nach vorn | Teil: Schritte am Prompt-Ende (D25) | einplanen nach Stufe 4; Schranke: neu gelesene Token je Folgeschritt |
 | Stufe 3: sauberer nativer Pfad als Vergleich | offen | nach Stufe 2, je Modell entschieden |
