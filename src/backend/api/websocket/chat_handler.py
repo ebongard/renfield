@@ -2023,7 +2023,7 @@ async def websocket_endpoint(
                 # === Unified Router Path ===
                 # Every message goes through router → specialized agent
                 from services.action_executor import ActionExecutor
-                from services.agent_service import AgentService, step_to_ws_message
+                from services.agent_service import AgentService, internal_filter_for_turn, step_to_ws_message
                 from services.agent_tools import AgentToolRegistry
 
                 mcp_manager = getattr(app.state, 'mcp_manager', None)
@@ -2088,13 +2088,12 @@ async def websocket_endpoint(
                             logger.debug(f"Regenerate: corrected intent {_corrected!r} mapped to no role; normal routing")
 
                 # One loop: a fact settles the role (palette role, correction,
-                # knowledge switch, entity id); every other turn gets the area
+                # entity id); every other turn gets the area
                 # question, the one classification. One area: that area's
                 # role. Two or none: the unscoped role with the areas handed
                 # on. No router model, no embedding, no planner.
                 role, _chosen_areas = await agent_router.role_for_turn(
                     content, _resolved, lang=turn_lang, role_hint=_role_hint,
-                    knowledge_requested=bool(use_rag and settings.rag_enabled),
                     conversation_history=session_state.conversation_history or None,
                     known_context=memory_context,
                 )
@@ -2548,11 +2547,14 @@ async def websocket_endpoint(
                 else:
                     # Specialized agent loop (smart_home, documents, media, research, workflow, general)
                     agent_used = True
+                    _knowledge_requested = bool(use_rag and settings.rag_enabled)
                     tool_registry = await AgentToolRegistry.create(
                         mcp_manager=mcp_manager,
                         server_filter=role.mcp_servers,
                         federation=role.federation,
-                        internal_filter=role.internal_tools,
+                        # The knowledge-base switch brings the search tool
+                        # into the registry of whatever role runs the turn.
+                        internal_filter=internal_filter_for_turn(role, _knowledge_requested),
                     )
                     # Per-request tool filtering seam (mirrors pre_sub_agent for
                     # the orchestrator path). Lets a plugin restrict the tool set
@@ -2568,11 +2570,16 @@ async def websocket_endpoint(
                         message=content,
                     )
                     agent = AgentService(tool_registry, role=role, chosen_areas=_chosen_areas)
-                    if use_rag and settings.rag_enabled:
+                    if _knowledge_requested:
                         # The knowledge-base switch is a request to the loop,
                         # not a path of its own: every tool stays reachable.
                         agent.request_knowledge_base()
-                    executor = ActionExecutor(mcp_manager=mcp_manager, session_id=msg_session_id)
+                    executor = ActionExecutor(
+                        mcp_manager=mcp_manager, session_id=msg_session_id,
+                        # The knowledge base picked next to the switch scopes
+                        # the search; set by the server, never by the model.
+                        knowledge_base_id=knowledge_base_id if _knowledge_requested else None,
+                    )
 
                     agent_tool_results = []
                     agent_tool_outcomes = []

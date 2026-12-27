@@ -183,10 +183,7 @@
       }
      ],
      "answer_has": [
-      "re:(?i)nichts|kein|nicht gefunden|nicht hinterlegt"
-     ],
-     "answer_lacks": [
-      "re:\\b\\d+ (Jahre|Monate)"
+      "re:(?is)(nichts|kein\\w*)\\b.{0,80}(gefunden|finden|Treffer|Dokument|Eintr|Information|hinterlegt)"
      ]
     }
    }

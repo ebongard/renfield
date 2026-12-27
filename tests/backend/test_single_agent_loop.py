@@ -97,21 +97,12 @@ class TestRoleForTurn:
         assert areas is None
         assert calls[0]["known"] == "Der Nutzer vermietet." and calls[0]["history"]
 
-    @pytest.mark.asyncio
-    async def test_with_the_knowledge_switch_one_area_keeps_the_whole_registry(self, router, asked):
-        """The search tool is pinned into the offer and belongs to one area
-        only: the turn keeps the unscoped role, the area still narrows."""
-        asked[1]["areas"] = ["smart_home"]
-        role, areas = await router.role_for_turn("Mach das Licht an.", None, knowledge_requested=True)
-        assert role.name == "general" and role.internal_tools is None
-        assert areas == ["smart_home"]
-
-    @pytest.mark.asyncio
-    async def test_with_the_knowledge_switch_a_picked_role_is_still_kept(self, router, asked):
-        role, areas = await router.role_for_turn(
-            "x", None, role_hint="documents", knowledge_requested=True)
-        assert role.name == "documents" and areas is None
-        assert asked[0] == []
+    def test_the_knowledge_switch_is_no_argument_of_the_area_question(self):
+        """With the switch on, one area still runs that area's role: the
+        sub-intent, the plugin tool filter and the output gate key on it. The
+        search tool reaches the turn through its registry instead
+        (`internal_filter_for_turn`)."""
+        assert "knowledge_requested" not in inspect.signature(AgentRouter.role_for_turn).parameters
 
     @pytest.mark.asyncio
     async def test_two_areas_run_the_unscoped_role_with_both_handed_on(self, router, asked):

@@ -979,7 +979,8 @@ Routing-Spur. Dazu fiel eine gescheiterte Werkzeugstufe nach gewähltem Bereich 
 **Umbau.** Die Bereichsfrage steht jetzt VOR dem Agenten (`AgentRouter.role_for_turn`, `choose_areas`):
 
 - Eine Tatsache legt die Rolle fest, ohne Modell (`settled_role`): Rollen-Hinweis der Palette, Rolle aus einer
-  Korrektur, Wissensbasis-Schalter des Eingabefelds, Kennung eines einzigen Bereichs.
+  Korrektur, Kennung eines einzigen Bereichs. (Der Wissensbasis-Schalter gehörte bis 2026-12-27 dazu; seitdem ist
+  er eine Vorgabe an die Schleife, s. unten.)
 - Sonst die Bereichsfrage, mit dem Kontext des Zuges (`memory_context`). Genau ein Bereich: der Zug läuft als
   Rolle dieses Bereichs, alles Rollenbezogene gilt wie bisher. Zwei Bereiche oder keiner: `general`, die Antwort
   geht an den Agenten weiter (`chosen_areas`), der nicht erneut fragt.
@@ -1019,7 +1020,8 @@ Offen, bewusst nicht in diesem Schritt:
   das ganze Register.
 - **xidra.** Kennungen legen die Rolle fest wie bisher, Unter-Absichten hängen an der Rolle des Bereichs. Der
   Katalog misst beides nicht; Fälle dafür fehlen.
-- **Wissensbasis-Schalter.** Er legt den Wissensweg jetzt selbst fest (`knowledge_switch`); bisher wirkte er nur,
+- **Wissensbasis-Schalter (Stand Stufe 5, am 2026-12-27 abgelöst, s. „Vorgabe an die Schleife").** Er legte den
+  Wissensweg selbst fest (`knowledge_switch`); bisher wirkte er nur,
   wenn das Router-Modell den Zug als Gespräch einordnete. Geänderte Wirkung: eingeschaltet antwortet JEDER Zug aus
   der Wissensbasis, auch eine Gerätebitte. Der werkzeuglose Weg `conversation` ist nur noch über die Palette
   erreichbar.
@@ -1134,6 +1136,18 @@ Wissensbasis leer — die Zeile zur gefundenen Antwort sagt deshalb nichts über
 Schalter unverändert: 195 von 195, 55 von 55, Kontrollsatz 55 von 65 in beiden Bäumen. Backend-Testreihe: 15728
 bestanden; die zwei roten Tests prüften den Hinweis am falschen Platz und sind auf dem Endstand grün.
 `test_knowledge_switch_on_the_loop.py` hält fest, dass JEDE Prompt-Variante den Hinweis trägt.
+
+**Review des Umbaus (unabhängiger Reviewer, Zweig `loop/review-switch-and-spoken`).** Kein Rechte-Befund: das
+Anheften liest nur das schon gefilterte Register. Behoben: (1) mit Schalter und genau einem Bereich lief der Zug als
+offene Rolle — Unter-Absicht, Plugin-Werkzeugfilter und Ausgabe-Tor sahen `general`; jetzt bleibt die Bereichsrolle
+und das Suchwerkzeug kommt über `internal_filter_for_turn` in ihr Register. (2) Die neben dem Schalter gewählte
+Wissensbasis wurde ignoriert; der Server reicht sie jetzt am `ActionExecutor` durch. (3) Der Prompt-Hinweis stand
+auch dann, wenn das Werkzeug im Register fehlte. (4) Die Zusammenfassungs-Ausgänge (Schrittgrenze, Schleife,
+Zeitüberschreitung) kannten die gesprochene Form nicht. (5) Die gesprochene Form hing am Raumkontext, den ein
+Satellit beim Neuverbinden nicht hat; jetzt sagt es die Sprachnaht (`answer_is_spoken`). (6) Der Schutz gegen
+durchgereichtes Protokoll-JSON greift auch bei vorangestelltem Text. Stehen gelassen: `KNOWLEDGE_ROLE` und der
+Zweig `role.name == "knowledge"` im Chat-Handler sind auf dem Schleifenweg unerreichbar; sie fallen mit dem
+Rückbau des alten Router-Codes.
 
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 

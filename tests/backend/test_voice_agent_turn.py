@@ -44,6 +44,9 @@ class _FakeAgent:
         type(self).seen = {"role": role, "chosen_areas": chosen_areas, "registry": registry}
         self.chosen_area = None
 
+    def answer_is_spoken(self):
+        _FakeAgent.seen["spoken"] = True
+
     def set_prompt_asker(self, user_id):
         type(self).seen["prompt_asker"] = user_id
 
@@ -164,8 +167,17 @@ class TestTheTurn:
 
         kwargs = loop.router.role_for_turn.await_args.kwargs
         assert kwargs["role_hint"] is None
-        assert kwargs["knowledge_requested"] is False
+        assert "knowledge_requested" not in kwargs
         assert kwargs["known_context"] == ""
+
+    async def test_the_seam_says_that_the_answer_is_spoken(self, loop):
+        """The form of a spoken answer is set by the caller that speaks it,
+        not inferred from a room context a reconnecting satellite lacks."""
+        loop.script([AgentStep(step_number=1, step_type="final_answer", content="ok")])
+
+        await _turn(loop)
+
+        assert _FakeAgent.seen["spoken"] is True
 
     async def test_a_tool_that_ran_becomes_the_outcome_of_the_turn(self, loop):
         loop.script([

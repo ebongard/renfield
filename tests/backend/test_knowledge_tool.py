@@ -91,7 +91,8 @@ class TestKnowledgeSearch:
         assert "rechnung_2022_03.pdf" in result["data"]["context"]
         assert "nebenkosten_2022.pdf" in result["data"]["context"]
         mock_rag.search.assert_called_once_with(
-            query="Rechnungen 2022 Am Birkenhain", top_k=None, user_id=None
+            query="Rechnungen 2022 Am Birkenhain", top_k=None, user_id=None,
+            knowledge_base_id=None,
         )
 
     @pytest.mark.unit
@@ -219,7 +220,7 @@ class TestKnowledgeSearch:
             _teardown_stubs(stubs)
 
         assert result["success"] is True
-        mock_rag.search.assert_called_once_with(query="test", top_k=30, user_id=None)
+        mock_rag.search.assert_called_once_with(query="test", top_k=30, user_id=None, knowledge_base_id=None)
 
     @pytest.mark.unit
     async def test_no_results(self):
@@ -602,3 +603,25 @@ class TestUntitledDocumentSources:
         assert data["sources"] == [{"document_id": 42, "filename": "", "title": "", "tier": 0}]
         # Model-facing text: German by rule, and it must still say WHICH document.
         assert "Dokument 42" in data["context"]
+
+
+@pytest.mark.unit
+async def test_a_picked_knowledge_base_scopes_the_passage_search():
+    """The base picked next to the knowledge switch reaches the search as a
+    keyword of the dispatcher; the same name inside the model's parameters is
+    not read."""
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from services.knowledge_tool import knowledge_search
+
+    rag = MagicMock()
+    rag.search = AsyncMock(return_value=[])
+    session = MagicMock()
+    session.__aenter__ = AsyncMock(return_value=MagicMock())
+    session.__aexit__ = AsyncMock(return_value=False)
+    with patch("services.database.AsyncSessionLocal", return_value=session), \
+         patch("services.rag_service.RAGService", return_value=rag):
+        await knowledge_search({"query": "x", "knowledge_base_id": 99}, user_id=3, knowledge_base_id=7)
+
+    assert rag.search.await_args.kwargs["knowledge_base_id"] == 7
+

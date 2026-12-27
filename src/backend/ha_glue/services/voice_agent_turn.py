@@ -148,7 +148,7 @@ async def run_voice_turn_on_loop(
             logger.debug(f"Entity resolution skipped: {error_text_without_content(e)}")
 
         role, chosen_areas = await agent_router.role_for_turn(
-            text, resolved, lang=lang, role_hint=None, knowledge_requested=False,
+            text, resolved, lang=lang, role_hint=None,
             conversation_history=conversation_history or None, known_context="",
         )
 
@@ -163,6 +163,7 @@ async def run_voice_turn_on_loop(
 
         agent = AgentService(registry, role=role, chosen_areas=chosen_areas)
         agent.set_prompt_asker(prompt_user_id)
+        agent.answer_is_spoken()
         executor = _RefusalNotingExecutor(
             ActionExecutor(mcp_manager=mcp_manager, session_id=session_id)
         )

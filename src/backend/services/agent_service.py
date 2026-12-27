@@ -1369,6 +1369,20 @@ _SMALL_AREA_TOOLS = 6
 KNOWLEDGE_SEARCH_TOOL = "internal.knowledge_search"
 
 
+def internal_filter_for_turn(role, knowledge_requested: bool) -> list[str] | None:
+    """The internal tools of *role* for one turn.
+
+    With the knowledge-base switch on, the search tool joins a scoped role's
+    list, so the turn still runs as the role its area settled (tool scope,
+    sub-intent, plugin tool filter, output gate) and can search all the same.
+    None stays None: the unscoped role already holds every tool.
+    """
+    tools = role.internal_tools
+    if not knowledge_requested or tools is None or KNOWLEDGE_SEARCH_TOOL in tools:
+        return tools
+    return [*tools, KNOWLEDGE_SEARCH_TOOL]
+
+
 def _tools_pinned_by_correction(
     corrected_intent: str | None, registry: dict,
 ) -> list[str]:
@@ -1504,6 +1518,8 @@ class AgentService:
     #: The user switched the knowledge base on for this turn
     #: (`request_knowledge_base`).
     _knowledge_requested: bool = False
+    #: The answer is read aloud, not displayed (`answer_is_spoken`).
+    _spoken_answer: bool = False
 
     def __init__(
         self,
@@ -2282,6 +2298,15 @@ class AgentService:
         """
         self._knowledge_requested = True
 
+    def answer_is_spoken(self) -> None:
+        """This turn's answer is read aloud. Said by the caller that speaks
+        it (the voice seam), not inferred from the room context: a satellite
+        the manager has lost on a reconnect brings none."""
+        self._spoken_answer = True
+
+    def _knowledge_search_on_hand(self) -> bool:
+        return self._knowledge_requested and KNOWLEDGE_SEARCH_TOOL in self.tool_registry._tools
+
     def _pin_knowledge_search(self, offer: dict | None) -> dict | None:
         """Add the knowledge-base search to *offer* when the switch is on.
         None is the whole registry and already holds it."""
@@ -2533,13 +2558,15 @@ class AgentService:
         self_learning_blocks = "\n\n".join(
             b for b in (tool_corrections, tool_health_warnings, learned_skills) if b
         )
-        if self._knowledge_requested:
-            # In the one slot EVERY prompt variant carries. `{room_context}`
+        if self._knowledge_search_on_hand():
+            # Only with the tool in this turn's registry: a prompt that names
+            # a tool the step schema forbids makes the model report a search
+            # that never ran. In the one slot EVERY prompt variant carries. `{room_context}`
             # exists in three of the eight only (smart_home, media, routine):
             # a hint placed there never reached a documents or general turn.
             hint = prompt_manager.get("agent", "knowledge_switch_hint", lang=lang).strip()
             self_learning_blocks = "\n\n".join(b for b in (self_learning_blocks, hint) if b)
-        if room_context and room_context.get("device_type") == "satellite":
+        if self._spoken_answer:
             # The answer is read aloud: the chat form (bold, lists, line
             # breaks) is spoken as symbols or swallowed. Said in the prompt,
             # in the slot every variant carries, not repaired on the text.
@@ -3117,7 +3144,10 @@ class AgentService:
                     # No tool results but LLM gave some text — use it as answer
                     # Guard: don't leak truncated/malformed JSON as user-facing text
                     raw = response_text.strip()
-                    if raw.startswith("{") or raw.startswith("["):
+                    # A fenced or prefixed protocol object leaked verbatim once
+                    # the parser stopped repairing; a fence alone is not
+                    # protocol (an answer may open with a code block).
+                    if raw.startswith(("{", "[")) or '"action"' in raw:
                         logger.warning(f"⚠️ Agent step {step_num}: Suppressing malformed JSON from response")
                         yield AgentStep(
                             step_number=step_num,
@@ -3843,6 +3873,11 @@ class AgentService:
             results="\n".join(f"- {r}" for r in results),
             failures="\n".join(f"- {f}" for f in failures or ()),
         )
+        if self._spoken_answer:
+            # The summary exits (step budget, loop, timeout, failed tools)
+            # word an answer too, and it is read aloud just the same.
+            spoken = prompt_manager.get("agent", "spoken_channel_hint", lang=lang).strip()
+            summary_prompt_text = f"{summary_prompt_text}\n\n{spoken}"
         # YAML wins; the module-level constant is the fallback.
         llm_options_summary = _llm_options_or_default(
             "llm_options_summary", _DEFAULT_LLM_OPTIONS_SUMMARY,

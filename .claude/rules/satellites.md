@@ -168,5 +168,6 @@ a failed stop yields a WARNING that the service is probably still running — th
 Every `ignore_errors` check in `provision.yml` registers a result that the final "Acceptance — microphone and service"
 task reads (#1387, test-enforced). Never let two `when`-alternative tasks share a `register` — the skipped one
 overwrites the real result. Background: `src/satellite/provisioning/README.md` → Verification.
-- **Gesprochene Form steht im Agent-Prompt** (`spoken_channel_hint`, bei `device_type == "satellite"`), im Platz
-  `{self_learning_blocks}`, den jede Prompt-Variante trägt. Kein Nachbearbeiten des Antworttexts.
+- **Gesprochene Form steht im Agent-Prompt** (`spoken_channel_hint`), gesetzt von der Sprachnaht über
+  `agent.answer_is_spoken()` — nicht aus dem Raumkontext gelesen —, im Platz `{self_learning_blocks}`, den jede
+  Prompt-Variante trägt, und in den Zusammenfassungs-Ausgängen. Kein Nachbearbeiten des Antworttexts.

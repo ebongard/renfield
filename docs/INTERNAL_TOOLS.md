@@ -88,6 +88,9 @@ Source: `services/knowledge_tool.py`
   (de + en): measured 2026-12-22, a long conversation pushed the rule out of reach and the agent searched only
   Paperless (0/62 replays of the captured prompt); the reminder there brought both tools back (16/16). Rule `agent-loop.md`.
 
+
+Mit dem Wissensbasis-Schalter der Chat-Eingabe (`use_rag`) steht das Werkzeug im Register jeder Rolle, die den Zug führt (`internal_filter_for_turn`), und im Angebot. Die neben dem Schalter gewählte Wissensbasis setzt der Server am `ActionExecutor` (`knowledge_base_id`); ein gleichnamiger Parameter des Modells wird nicht gelesen.
+
 ### `internal.list_my_memories`
 
 Source: `services/memory_list_tool.py`

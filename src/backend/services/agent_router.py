@@ -558,7 +558,7 @@ class AgentRouter:
         The knowledge-base switch of the chat input does NOT settle a role:
         a forced knowledge-base turn reached no tool, so a command given with
         the switch on ran nothing. The switch is a request to the loop
-        (`role_for_turn`, `AgentService.request_knowledge_base`).
+        (`AgentService.request_knowledge_base`, `internal_filter_for_turn`).
         """
         settled: tuple[str, str] | None = None
         if role_hint and role_hint in self.roles:
@@ -588,7 +588,6 @@ class AgentRouter:
         *,
         lang: str = "de",
         role_hint: str | None = None,
-        knowledge_requested: bool = False,
         conversation_history: list[dict] | None = None,
         known_context: str = "",
     ) -> tuple[AgentRole, list[str] | None]:
@@ -613,11 +612,6 @@ class AgentRouter:
             message, client, role.model or default_agent_model(), lang,
             conversation_history, known_context,
         )
-        if knowledge_requested:
-            # The knowledge-base search is pinned into this turn's offer. It
-            # belongs to one area only, so the turn keeps the unscoped role
-            # and its whole registry; the chosen areas still narrow the offer.
-            return role, chosen
         if chosen and len(chosen) == 1 and chosen[0] in self.roles:
             area_role = self.roles[chosen[0]]
             sub_intent = self._infer_sub_intent(

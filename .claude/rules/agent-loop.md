@@ -41,8 +41,8 @@ Loaded only when `agent_service.py`, `prompts/agent.yaml` or the chat handler is
 
 ## 🛑 EINE Schleife: kein Router-Modell, kein Modell-Planer vor dem Agenten (Stufe 5)
 - `AgentRouter.role_for_turn` entscheidet die Rolle eines Chat-Zuges. Eine Tatsache legt sie fest, ohne Modell
-  (`settled_role`): Rollen-Hinweis der Palette, Rolle aus einer Korrektur, Wissensbasis-Schalter des
-  Eingabefelds (`use_rag`), Kennung eines einzigen Bereichs. Jeder andere Zug bekommt die Bereichsfrage
+  (`settled_role`): Rollen-Hinweis der Palette, Rolle aus einer Korrektur, Kennung eines einzigen
+  Bereichs (der Wissensbasis-Schalter legt KEINE Rolle fest, s. unten). Jeder andere Zug bekommt die Bereichsfrage
   (`choose_areas`) — die EINE Einordnung.
 - 🛑 Genau EIN Bereich → der Zug läuft als ROLLE dieses Bereichs. Alles, was an der Rolle hängt, gilt damit wie
   immer: Werkzeugbereich, Unter-Absicht, `filter_agent_tools`, Ausgabeschranke, `agent_system_prompt`,
@@ -274,7 +274,10 @@ nicht mehr aus: Ergebnis `success=True` mit `background_job_already_started` aus
   de UND en an derselben Stelle, mit derselben Regel („EIN Tool, oder mehrere UNABHÄNGIGE gleichzeitig");
   `test_agent_prompt_parallel_form.py` hält beide Sprachen und den Parser im Gleichschritt.
 - **Der Wissensbasis-Schalter (`use_rag`) ist eine Vorgabe an die Schleife**, kein eigener Weg:
-  `agent.request_knowledge_base()` heftet `internal.knowledge_search` ins Angebot und setzt einen Prompt-Hinweis.
+  `internal_filter_for_turn` bringt `internal.knowledge_search` in das Register der Rolle, die den Zug ohnehin
+  führt (ein Bereich bleibt seine Rolle), `agent.request_knowledge_base()` heftet es ins Angebot und setzt den
+  Prompt-Hinweis — nur wenn das Werkzeug im Register steht. Die gewählte Wissensbasis setzt der Server am
+  `ActionExecutor` (`knowledge_base_id`), nie das Modell.
   🛑 Ein Hinweis für JEDEN Zug gehört in `{self_learning_blocks}` — `{room_context}` haben nur drei der acht
   Prompt-Varianten (smart_home, media, routine).
 - **`_parse_agent_json` repariert nichts.** Der Schritt ist an ein Schema gebunden (erster Aufruf UND Nachfrage),
