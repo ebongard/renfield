@@ -615,7 +615,7 @@ AGENT_RESPONSE_TRUNCATION=2000
 # final_answer …) — vorher hing die an einem eigenen 1500er-Literal.
 AGENT_DEFAULT_NUM_PREDICT=2048
 
-# Agent Router Timeout (Sekunden)
+# Agent Router Timeout (Sekunden) — der Chat-Weg ruft den Router seit Stufe 5 nicht mehr
 AGENT_ROUTER_TIMEOUT=30.0
 ```
 
@@ -640,7 +640,8 @@ AGENT_ROUTER_MODEL=                        # leer => OLLAMA_INTENT_MODEL, sonst 
 AGENT_PRESELECT_TIMEOUT=10.0               # Werkzeug-Vorauswahl (1–60 s)
 AGENT_BUDGET_THRESHOLD=0.85                # Anteil des Token-Budgets, ab dem gekürzt wird (0,5–0,99)
 
-# Cross-MCP-Orchestrator (opt-in): zerlegt eine Anfrage über mehrere Domänen
+# Cross-MCP-Orchestrator (opt-in): führt einen Plan aus, den ein Plugin liefert
+# (`pre_orchestration`). Der Modell-Planer davor läuft seit Stufe 5 nicht mehr.
 AGENT_ORCHESTRATOR_ENABLED=false
 AGENT_ORCHESTRATOR_PARALLEL=true           # Teil-Agenten parallel
 ORCHESTRATOR_SYNTHESIS_TIMEOUT=30.0        # Zusammenführungs-Aufruf (5–300 s)
@@ -786,7 +787,10 @@ konfiguriert aus und tat nichts.
 
 #### `AGENT_ROUTER_URL` — der Router folgt den Tier-Flags NICHT
 
-Die Rollen-Klassifikation (`agent_router.classify`, läuft bei **jedem** Turn) umgeht
+**Seit Stufe 5 ruft der Chat-Weg die Rollen-Klassifikation nicht mehr** (`AgentRouter.settled_role`
+legt die Rolle ohne Modell fest); der Abschnitt beschreibt den verbliebenen Code.
+
+Die Rollen-Klassifikation (`agent_router.classify`) umgeht
 `use_openai_for_tier` absichtlich und wählt ihren Client so:
 
 ```

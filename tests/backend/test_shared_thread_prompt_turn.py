@@ -40,6 +40,8 @@ class _FakeAgent:
     """The first run searches and pins a variable (unless `searches` is off);
     every run is recorded."""
 
+    chosen_area = None  # a settled role: the open loop chose no area
+
     runs: list[dict] = []
     searches = True
 
@@ -134,7 +136,7 @@ def client(monkeypatch, room, asker, own_session_to_test_db):
 
     role = AgentRole(name="documents", description={"de": "Dokumente"}, route_layer="semantic")
     router = SimpleNamespace(
-        classify_with_context=AsyncMock(return_value=role),
+        settled_role=MagicMock(return_value=role),
         role_for_intent=lambda _i: None,
         roles={"documents": role},
     )

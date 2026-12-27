@@ -252,11 +252,13 @@ MEMORY_CONTRADICTION_THRESHOLD=0.6      # Untere Grenze für Widerspruchs-Check
 
 ### Übersicht
 
-Komplexe Anfragen werden automatisch erkannt und über einen ReAct-Loop (Reason + Act) bearbeitet. Der Agent Router klassifiziert jede Nachricht in eine spezialisierte Rolle, die bestimmt welche Tools und Modelle verwendet werden.
+Jede Chat-Nachricht läuft durch EINE Agentenschleife (ReAct: Reason + Act). Vor der Schleife steht kein Router-Modell und kein Modell-Planer: die Vorauswahl der Schleife fragt das Modell nach dem Bereich (eine Rolle mit Werkzeugen) und bietet dessen Werkzeuge an. Messungen und Begründung: `docs/design/agent-optimization-loop.md`, Stufe 5.
 
-### Agent Router
+### Rollen als Bereiche
 
-Jede Nachricht wird vom Router in genau eine Rolle klassifiziert:
+Eine Rolle mit Werkzeugen ist ein Bereich der Vorauswahl. Ein gewählter Bereich bringt seinen Prompt und sein Schrittbudget mit; zwei Bereiche laufen mit dem offenen Prompt; ohne Bereich bleiben nur die bereichsübergreifenden Werkzeuge (Erinnerungen an mich, Kontakte, Dateien, Paketverfolgung). Ein Bereich mit höchstens sechs eigenen Werkzeugen wird ganz angeboten. Fest steht die Rolle nur durch eine Tatsache: den Rollen-Hinweis der Palette, die Rolle aus „Korrigieren & neu beantworten", den Wissensbasis-Schalter des Eingabefelds (eingeschaltet antwortet jeder Zug aus der Wissensbasis) oder eine erkannte Kennung eines einzigen Bereichs (`AgentRouter.settled_role`, kein Modellaufruf). Das Rollen-Abzeichen zeigt den gewählten Bereich.
+
+Die Rollen:
 
 | Rolle | MCP-Server | Max Steps | Beschreibung |
 |-------|-----------|-----------|--------------|
@@ -275,13 +277,13 @@ Jede Nachricht wird vom Router in genau eine Rolle klassifiziert:
 
 Rollen werden in `config/agent_roles.yaml` definiert. Pro Rolle sind separate Modelle und Ollama-URLs konfigurierbar.
 
-**Routing-Spuren (`/admin/routing`, #1524):** Mit `ROUTING_TRACES_ENABLED=true` schreibt der Router jede Entscheidung in `routing_traces`: Rolle, Unterabsicht, die entscheidende Ebene (`role_hint`, `entity_id`, `continuity`, `semantic`, `llm`, `fallback`) und deren Wert, wo die Ebene einen hat (Kontinuitätspunktzahl, semantische Ähnlichkeit). Erfasst wird über den `post_routing`-Hook (`services/routing_trace_service.py`), gelesen über `GET /api/admin/routing-traces` und `GET /api/admin/routing-stats`. Die Zeile enthält die **vollständige Nachricht** (entschieden 2026-11-10): nur `Permission.ADMIN` liest sie, die Aufgabe „Routing-Spuren aufräumen" löscht nach `ROUTING_TRACES_RETENTION_DAYS` (Vorgabe 14) — auch bei ausgeschaltetem Schalter —, und mit einem gelöschten Konto verschwinden dessen Zeilen. Erfasst sind Chat-Turns über den WebSocket-Pfad; bis #1524 rief die Seite zwei Routen, die es nie gab.
+**Routing-Spuren (`/admin/routing`, #1524):** Mit `ROUTING_TRACES_ENABLED=true` schreibt der Router jede Entscheidung in `routing_traces`: Rolle, Unterabsicht, die entscheidende Ebene (`single_loop` für einen offenen Zug, `role_hint`, `entity_id`; ältere Zeilen tragen noch `continuity`, `semantic`, `llm`, `fallback`) und deren Wert, wo die Ebene einen hat (Kontinuitätspunktzahl, semantische Ähnlichkeit). Erfasst wird über den `post_routing`-Hook (`services/routing_trace_service.py`), gelesen über `GET /api/admin/routing-traces` und `GET /api/admin/routing-stats`. Die Zeile enthält die **vollständige Nachricht** (entschieden 2026-11-10): nur `Permission.ADMIN` liest sie, die Aufgabe „Routing-Spuren aufräumen" löscht nach `ROUTING_TRACES_RETENTION_DAYS` (Vorgabe 14) — auch bei ausgeschaltetem Schalter —, und mit einem gelöschten Konto verschwinden dessen Zeilen. Erfasst sind Chat-Turns über den WebSocket-Pfad; bis #1524 rief die Seite zwei Routen, die es nie gab.
 
 **Sprachzug-Spuren (#1613, Schritt 1):** Mit `VOICE_TURN_TRACES_ENABLED=true` schreibt das Backend am Ende jeder Satelliten-Sitzung eine **inhaltsfreie** Zeile in `voice_turn_traces`: Satellit, Raum, Grund für das Ende der Äußerung (`silence`, `timeout`, `button`, `canceled`, `expired`, `disconnect`, …), Aufnahmelänge, das VAD-Urteil des Geräts, Ende der Aufnahme, Ende der Antwortwiedergabe und `resumed`. `resumed` heißt: Am selben Gerät wurde noch während der Antwort oder höchstens 10 s danach wieder gesprochen, ein unscharfer Hinweis auf eine abgeschnittene Äußerung. Keine Person, kein Text, kein Audio. Gelesen wird nur als Summe über `GET /api/admin/voice-turns/stats` (nur Admin). Die Aufgabe „Sprachzug-Spuren aufräumen“ löscht nach `VOICE_TURN_TRACES_RETENTION_DAYS` (Vorgabe 30), auch bei ausgeschaltetem Schalter. Der voice-server begrenzt eine Browser-Äußerung über `MAX_UTTERANCE_SECONDS` (Vorgabe 600 s, bisher fest 60 s); seine Zwischentranskripte laufen über ein gleitendes 30-s-Fenster. Seit Schritt 1b auch der **Browser-Pfad**: Die Chat-Nachricht eines Sprachzugs trägt inhaltsfreie Zugdaten mit (Endgrund — `server_vad`, `max_utterance` vom voice-server, `silence` bzw. `button`, wenn der Browser selbst gestoppt hat —, Aufnahmelänge, Abstand zum Ende der vorigen Antwort, ein zufälliger Schlüssel je Seitenaufruf); das Backend schreibt daraus eine Zeile mit Quelle `browser`, ohne Raum und ohne Nutzer. `resumed` kommt hier aus dem im Browser gemessenen Abstand (≤ 10 s, 0 = in die Antwort hineingesprochen) und gilt nur innerhalb desselben Seitenaufrufs; die Statistik zeigt die Rate je Quelle. Details: `docs/VOICE_PIPELINE_DESIGN.md`.
 
 ### Complexity Detection
 
-Der `ComplexityDetector` erkennt per Regex, ob eine Nachricht den Agent Loop benötigt (Zero-Cost, kein LLM-Call). Er entscheidet nur noch im REST-Pfad `POST /api/chat/send`; der WebSocket-Chat schickt jede Nachricht über den Agent Router:
+Der `ComplexityDetector` erkennt per Regex, ob eine Nachricht den Agent Loop benötigt (Zero-Cost, kein LLM-Call). Er entscheidet nur noch im REST-Pfad `POST /api/chat/send`; der WebSocket-Chat schickt jede Nachricht in die Agentenschleife:
 
 | Muster | Erkennt | Beispiel |
 |--------|---------|---------|
@@ -296,9 +298,9 @@ Nachrichten unter 10 Zeichen werden immer als einfach eingestuft. Alle Muster un
 ### ReAct Loop
 
 ```
-User (WS) → Agent Router → Rolle auswählen
-                          → knowledge / conversation → RAG bzw. direkte Antwort (kein Loop)
-                          → andere Rollen → ReAct Loop:
+User (WS) → Rolle durch eine Tatsache festgelegt (Palette, Korrektur, Kennung)?
+                          → ja, knowledge / conversation → RAG bzw. direkte Antwort (kein Loop)
+                          → ja, andere Rolle, oder nein (offen: Bereichsfrage) → ReAct Loop:
                                           ├─ LLM: Plan → Tool Call 1
                                           ├─ Tool Result → zurück zum LLM
                                           ├─ LLM: Reasoning → Tool Call 2
@@ -339,7 +341,7 @@ AGENT_TOTAL_TIMEOUT=120.0         # Gesamt-Timeout
 AGENT_MODEL=                      # Optional: separates Modell
 AGENT_OLLAMA_URL=                 # Optional: separate Ollama-Instanz
 AGENT_CONV_CONTEXT_MESSAGES=12    # Konversations-Kontext im Agent Loop
-AGENT_ROUTER_TIMEOUT=30.0         # Router-Klassifikation Timeout
+AGENT_ROUTER_TIMEOUT=30.0         # Router-Klassifikation (vom Chat-Weg seit Stufe 5 nicht mehr gerufen)
 ```
 
 ## Intent Feedback Learning

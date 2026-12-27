@@ -44,6 +44,8 @@ class Area:
     description: dict[str, str]
     servers: frozenset[str]
     internal: frozenset[str]
+    prompt_key: str = "agent_prompt"
+    max_steps: int = 8
 
     def lists(self, tool_name: str) -> bool:
         if tool_name in self.internal:
@@ -72,7 +74,11 @@ def set_tool_areas(roles: Mapping[str, Any]) -> None:
         if not servers and not internal:
             continue  # no tools (conversation)
         shown = _text(getattr(role, "area", None)) or _text(getattr(role, "description", None))
-        areas.append(Area(name, shown, frozenset(servers or ()), frozenset(internal or ())))
+        areas.append(Area(
+            name, shown, frozenset(servers or ()), frozenset(internal or ()),
+            getattr(role, "prompt_key", None) or "agent_prompt",
+            getattr(role, "max_steps", None) or 8,
+        ))
     _AREAS[:] = areas
 
 

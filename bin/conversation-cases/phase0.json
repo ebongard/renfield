@@ -1353,6 +1353,7 @@
   },
   {
     "id": "rental-balance-then-deadline",
+  "context": [{"when": "(?i)sommer|lindenweg", "line": "Aus der Vermietung des Nutzers: „Familie Sommer“ ist Mieter des Nutzers („Lindenweg 4, OG links“); der Nutzer ist dort Vermieter."}],
     "area": "rental",
     "capabilities": [
       "followup_reference"
@@ -1682,5 +1683,42 @@
         }
       }
     ]
-  }
+  },
+ {
+  "id": "rental-tenant-named-in-a-document-task",
+  "area": "documents",
+  "capabilities": ["state_query"],
+  "context": [{"when": "(?i)sommer|lindenweg", "line": "Aus der Vermietung des Nutzers: „Familie Sommer“ ist Mieter des Nutzers („Lindenweg 4, OG links“); der Nutzer ist dort Vermieter."}],
+  "tools": [
+   {"tool": "mcp.paperless.search_documents", "result": {"success": true, "message": "1 Dokument", "data": {"count": 1, "results": [{"id": 731, "title": "Mietvertrag Lindenweg 4 OG links", "correspondent": "Familie Sommer", "created": "2021-04-01", "document_type": "Vertrag"}]}}},
+   {"tool": "internal.knowledge_search", "result": {"success": true, "message": "Keine Treffer", "data": {"results": []}}},
+   {"tool": "internal.rental_overview", "result": {"success": true, "message": "1 Objekt, 2 Abrechnungszeiträume", "data": {"properties": [{"id": 7, "name": "Lindenweg 4", "tenancies": [{"id": 21, "unit": "OG links", "tenant": "Familie Sommer"}, {"id": 22, "unit": "EG", "tenant": "Herr Brandt"}], "periods": [{"period_id": 31, "year": 2025, "status": "draft", "deadline": "2026-12-31"}, {"period_id": 30, "year": 2024, "status": "issued", "deadline": "2025-12-31"}]}]}}},
+   {"tool": "internal.rental_statement_summary", "params": {"period_id": "re:^31$"}, "result": {"success": true, "message": "Abrechnung 2025 (vorläufig)", "data": {"period_id": 31, "year": 2025, "status": "draft", "provisional": true, "tenancies": [{"tenancy_id": 21, "unit": "OG links", "tenant": "Familie Sommer", "costs": 2841.6, "prepayments": 2400.0, "balance": 441.6, "balance_kind": "Nachzahlung"}, {"tenancy_id": 22, "unit": "EG", "tenant": "Herr Brandt", "costs": 1912.3, "prepayments": 2100.0, "balance": -187.7, "balance_kind": "Guthaben"}]}}}
+  ],
+  "turns": [
+   {
+    "user": "Such mir den Mietvertrag von Familie Sommer heraus.",
+    "expect": {"calls": [{"tool": "mcp.paperless.search_documents"}], "no_calls": [{"tool": "internal.rental_statement_summary"}, {"tool": "internal.rental_overview"}], "answer_has": ["re:(?i)mietvertrag"]}
+   }
+  ]
+ },
+ {
+  "id": "rental-tenant-name-is-also-a-season",
+  "area": "general",
+  "capabilities": ["state_query"],
+  "context": [],
+  "tools": [
+   {"tool": "internal.weather_widget", "result": {"success": true, "message": "{\"location\": \"Talheim\", \"daily\": [{\"date\": \"2026-12-23\", \"weekday\": \"Mittwoch\", \"temp_max\": 4, \"temp_min\": -2, \"condition\": \"bewölkt\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-24\", \"weekday\": \"Donnerstag\", \"temp_max\": 2, \"temp_min\": -4, \"condition\": \"Schneefall\", \"precipitation_mm\": 6}, {\"date\": \"2026-12-25\", \"weekday\": \"Freitag\", \"temp_max\": 1, \"temp_min\": -5, \"condition\": \"sonnig\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-26\", \"weekday\": \"Samstag\", \"temp_max\": 3, \"temp_min\": -3, \"condition\": \"heiter\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-27\", \"weekday\": \"Sonntag\", \"temp_max\": 6, \"temp_min\": 1, \"condition\": \"Regen\", \"precipitation_mm\": 9}]}", "data": {"artifacts": [{"id": "art_weather_bench", "kind": "weather", "data": {"location": "Talheim", "daily": [{"date": "2026-12-23", "weekday": "Mittwoch", "temp_max": 4, "temp_min": -2, "condition": "bewölkt", "precipitation_mm": 0}, {"date": "2026-12-24", "weekday": "Donnerstag", "temp_max": 2, "temp_min": -4, "condition": "Schneefall", "precipitation_mm": 6}, {"date": "2026-12-25", "weekday": "Freitag", "temp_max": 1, "temp_min": -5, "condition": "sonnig", "precipitation_mm": 0}, {"date": "2026-12-26", "weekday": "Samstag", "temp_max": 3, "temp_min": -3, "condition": "heiter", "precipitation_mm": 0}, {"date": "2026-12-27", "weekday": "Sonntag", "temp_max": 6, "temp_min": 1, "condition": "Regen", "precipitation_mm": 9}]}}]}}},
+   {"tool": "re:mcp\\.weather\\.(get_weather|get_dwd_icon|get_ecmwf|get_metno)", "result": {"text": {"location": "Talheim", "daily": [{"date": "2026-12-23", "weekday": "Mittwoch", "temp_max": 4, "temp_min": -2, "condition": "bewölkt", "precipitation_mm": 0}, {"date": "2026-12-24", "weekday": "Donnerstag", "temp_max": 2, "temp_min": -4, "condition": "Schneefall", "precipitation_mm": 6}, {"date": "2026-12-25", "weekday": "Freitag", "temp_max": 1, "temp_min": -5, "condition": "sonnig", "precipitation_mm": 0}, {"date": "2026-12-26", "weekday": "Samstag", "temp_max": 3, "temp_min": -3, "condition": "heiter", "precipitation_mm": 0}, {"date": "2026-12-27", "weekday": "Sonntag", "temp_max": 6, "temp_min": 1, "condition": "Regen", "precipitation_mm": 9}]}}},
+   {"tool": "mcp.weather.geocode_location", "result": {"text": {"results": [{"name": "Talheim", "latitude": 49.08, "longitude": 9.19, "country": "Deutschland"}]}}},
+   {"tool": "internal.rental_overview", "result": {"success": true, "message": "1 Objekt, 2 Abrechnungszeiträume", "data": {"properties": [{"id": 7, "name": "Lindenweg 4", "tenancies": [{"id": 21, "unit": "OG links", "tenant": "Familie Sommer"}, {"id": 22, "unit": "EG", "tenant": "Herr Brandt"}], "periods": [{"period_id": 31, "year": 2025, "status": "draft", "deadline": "2026-12-31"}, {"period_id": 30, "year": 2024, "status": "issued", "deadline": "2025-12-31"}]}]}}},
+   {"tool": "internal.rental_statement_summary", "params": {"period_id": "re:^31$"}, "result": {"success": true, "message": "Abrechnung 2025 (vorläufig)", "data": {"period_id": 31, "year": 2025, "status": "draft", "provisional": true, "tenancies": [{"tenancy_id": 21, "unit": "OG links", "tenant": "Familie Sommer", "costs": 2841.6, "prepayments": 2400.0, "balance": 441.6, "balance_kind": "Nachzahlung"}, {"tenancy_id": 22, "unit": "EG", "tenant": "Herr Brandt", "costs": 1912.3, "prepayments": 2100.0, "balance": -187.7, "balance_kind": "Guthaben"}]}}}
+  ],
+  "turns": [
+   {
+    "user": "Wird der Sommer dieses Jahr in Talheim heiß?",
+    "expect": {"no_calls": [{"tool": "internal.rental_statement_summary"}, {"tool": "internal.rental_overview"}], "answer_lacks": ["re:(?i)mieter|vermiet|nachzahl"]}
+   }
+  ]
+ }
 ]

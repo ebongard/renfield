@@ -39,6 +39,22 @@ Loaded only when `agent_service.py`, `prompts/agent.yaml` or the chat handler is
   schreibt der Prüfstand den Await-Pfad jedes App-Tasks in `hang_stacks` und bricht das Gespräch ab.
   Vorher wartete `receive_json` ohne Frist, ein Lauf hing stundenlang (2026-12-23).
 
+## 🛑 EINE Schleife: kein Router-Modell, kein Modell-Planer vor dem Agenten (Stufe 5)
+- Ein Zug läuft als Rolle ohne Werkzeugbereich (`general`); die Bereichsfrage der Vorauswahl ist die einzige
+  Einordnung. `AgentRouter.settled_role` ruft KEIN Modell: nur eine Tatsache legt die Rolle vorher fest —
+  Rollen-Hinweis der Palette, Rolle aus einer Korrektur, Wissensbasis-Schalter des Eingabefelds (`use_rag`),
+  Kennung eines einzigen Bereichs. Ein solcher Zug läuft
+  die Rolle wie bisher (Werkzeugbereich, Unter-Absicht). `test_single_agent_loop.py` hält das am Syntaxbaum.
+- Der Bereich bringt seine Anweisungen mit: EIN gewählter Bereich setzt Prompt-Schlüssel, Schrittbudget und
+  `chosen_area` (der Name für Abzeichen, Aktivität, `agent_role`); zwei Bereiche laufen mit dem offenen Prompt.
+- Kein Bereich = nur die bereichsübergreifenden Werkzeuge, nicht das ganze Register.
+- Ein Bereich mit höchstens sechs eigenen Werkzeugen wird GANZ angeboten, ohne Werkzeugstufe (auf ein Werkzeug
+  verengt verlor der Folgezug einer Erinnerung seinen Inhalt). Die Korrektur-Festnagelung läuft auch dort.
+- Was der Zug über den Nutzer weiß (`memory_context`, auch `retrieve_context` der Plugins), steht in der
+  Bereichsfrage als Kontext, nicht als Anweisung. 🛑 Derselbe Text steht im Antwort-Prompt: eine Zeile, die zur
+  Frage nicht gehört, färbt auf die Antwort ab — ein Plugin liefert sie nur, wenn die Frage sie trägt.
+- Der Orchestrator führt nur noch einen Plan aus, den ein PLUGIN liefert (`pre_orchestration`).
+
 ## 🛑 Werkzeugdaten stehen NICHT im Text des Verlaufs
 - Eine Assistenten-Nachricht im Verlauf trägt als `content` nur die Antwort; die Werkzeugdaten liegen in
   `metadata.action_summary`, die gerufenen Werkzeuge in `metadata.tools_used`. EINE Stelle:
@@ -290,3 +306,4 @@ nicht mehr aus: Ergebnis `success=True` mit `background_job_already_started` aus
 - **Ein Plan braucht zwei verschiedene Rollen (D34).** `detect_multi_domain` gibt `None` zurück, wenn alle Teile
   dieselbe Rolle nennen: sonst läuft der Agent dieser Rolle zweimal auf Hälften einer Anfrage (zwei Erinnerungen
   statt einer). Die Prüfung nicht lockern; ein Plan mit einer zweiten Rolle bleibt unberührt.
+  Der Chat-Weg ruft `detect_multi_domain` seit Stufe 5 nicht mehr.

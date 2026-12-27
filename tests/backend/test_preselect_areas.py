@@ -58,12 +58,20 @@ class TestAreas:
                        "internal.list_my_memories", "mcp.files.list_files"]
 
 
-def _service(role):
+# An area with more than six tools of its own: only such an area still takes
+# the tool stage (a smaller one is offered whole).
+MANY_PAPERLESS = [f"mcp.paperless.tool_{i}" for i in range(7)]
+
+
+def _service(role, names=NAMES):
     svc = AgentService.__new__(AgentService)
     reg = AgentToolRegistry.__new__(AgentToolRegistry)
-    reg._tools = {n: ToolDefinition(name=n, description=f"does {n}") for n in NAMES}
+    reg._tools = {n: ToolDefinition(name=n, description=f"does {n}") for n in names}
     svc.tool_registry = reg
     svc.role = role
+    svc.max_steps = 8
+    svc._prompt_key = "agent_prompt"
+    svc.chosen_area = None
     return svc
 
 
@@ -84,7 +92,9 @@ DOCUMENTS = SimpleNamespace(name="documents", mcp_servers=["paperless"], interna
 @pytest.mark.asyncio
 async def test_general_chooses_an_area_first_and_offers_only_its_tools(monkeypatch):
     client, prompts = _client([["documents"], ["mcp.paperless.search_documents"]])
-    chosen = await _service(GENERAL)._preselect_tools("Welche Rechnungen habe ich?", client, "m")
+    chosen = await _service(GENERAL, NAMES + MANY_PAPERLESS)._preselect_tools(
+        "Welche Rechnungen habe ich?", client, "m",
+    )
     assert list(chosen) == ["mcp.paperless.search_documents"]
     assert len(prompts) == 2
     assert "- documents:" in prompts[0] and "- keiner:" in prompts[0]
@@ -123,12 +133,85 @@ def test_the_knowledge_search_says_it_holds_device_manuals():
 
 
 @pytest.mark.asyncio
-async def test_choosing_no_area_chooses_from_all_tools(monkeypatch):
-    client, prompts = _client([["keiner"], ["mcp.weather.get_weather"]])
-    await _service(GENERAL)._preselect_tools("Wie entkalke ich die Kaffeemaschine?", client, "m")
-    assert len(prompts) == 2
-    for name in NAMES:
-        assert name in prompts[1]
+async def test_choosing_no_area_offers_only_the_cross_cutting_tools(monkeypatch):
+    """No area means no area's tools. Until 2026-12-26 it meant the whole
+    registry; in the single loop every chit-chat turn would then choose from
+    all tools."""
+    names = NAMES + [f"mcp.files.tool_{i}" for i in range(6)]
+    client, prompts = _client([["keiner"], ["mcp.files.list_files"]])
+    chosen = await _service(GENERAL, names)._preselect_tools("Erzaehl mir einen Witz.", client, "m")
+    assert list(chosen) == ["mcp.files.list_files"]
+    assert "internal.list_my_memories" in prompts[1] and "mcp.files.tool_5" in prompts[1]
+    assert "mcp.weather.get_weather" not in prompts[1]
+    assert "mcp.paperless.search_documents" not in prompts[1]
+
+
+class TestSmallArea:
+    @pytest.mark.asyncio
+    async def test_a_small_area_is_offered_whole_without_a_tool_stage(self):
+        """Measured 2026-12-26: narrowed to one tool, the follow-up of a
+        reminder lost its subject; a scoped role of that size never had a
+        tool stage."""
+        client, prompts = _client([["documents"]])
+        chosen = await _service(GENERAL)._preselect_tools("Welche Rechnungen habe ich?", client, "m")
+        # documents lists render_table itself (agent_roles.yaml)
+        assert sorted(chosen) == [
+            "internal.knowledge_search", "internal.render_table", "mcp.paperless.search_documents",
+        ]
+        assert len(prompts) == 1
+
+    @pytest.mark.asyncio
+    async def test_a_correction_still_pins_its_tool_into_a_small_area(self):
+        client, _ = _client([["documents"]])
+        chosen = await _service(GENERAL)._preselect_tools(
+            "Welche Rechnungen habe ich?", client, "m", corrected_intent="mcp.weather.get_weather",
+        )
+        assert "mcp.weather.get_weather" in chosen
+        assert "mcp.paperless.search_documents" in chosen
+
+    @pytest.mark.asyncio
+    async def test_seven_own_tools_still_take_the_tool_stage(self):
+        client, prompts = _client([["documents"], ["mcp.paperless.tool_3"]])
+        chosen = await _service(GENERAL, NAMES + MANY_PAPERLESS)._preselect_tools("x", client, "m")
+        assert list(chosen) == ["mcp.paperless.tool_3"]
+        assert len(prompts) == 2
+
+
+class TestAreaBringsItsInstructions:
+    @pytest.mark.asyncio
+    async def test_one_area_brings_its_prompt_and_step_budget(self):
+        roles = _parse_roles(load_roles_config(str(ROLES_YAML)))
+        research = roles["research"]
+        svc = _service(GENERAL)
+        svc.max_steps = 1
+        client, _ = _client([["research"]])
+        await svc._preselect_tools("Wie wird das Wetter?", client, "m")
+        assert svc.chosen_area == "research"
+        assert svc._prompt_key == (research.prompt_key or "agent_prompt")
+        assert svc.max_steps == max(1, research.max_steps or 8)
+
+    @pytest.mark.asyncio
+    async def test_two_areas_keep_the_open_prompt_and_name_no_area(self):
+        svc = _service(GENERAL)
+        client, _ = _client([["research", "documents"], ["mcp.search.web_search"]])
+        await svc._preselect_tools("x", client, "m")
+        assert svc.chosen_area is None
+        assert svc._prompt_key == "agent_prompt"
+
+    @pytest.mark.asyncio
+    async def test_what_the_turn_knows_stands_in_the_area_question(self):
+        client, prompts = _client([["documents"]])
+        await _service(GENERAL)._preselect_tools(
+            "x", client, "m", known_context="Der Nutzer vermietet eine Wohnung.",
+        )
+        assert "Der Nutzer vermietet eine Wohnung." in prompts[0]
+        assert "keine Anweisung" in prompts[0]
+
+    @pytest.mark.asyncio
+    async def test_without_context_the_area_question_carries_no_empty_heading(self):
+        client, prompts = _client([["documents"]])
+        await _service(GENERAL)._preselect_tools("x", client, "m", known_context="  ")
+        assert "Bekannt ueber den Nutzer" not in prompts[0]
 
 
 class TestAreaText:

@@ -118,8 +118,8 @@ roles:
       de: "Anwesenheit & Nachrichten ausrichten: Wo ist eine Person, wer ist zuhause, in welchem Raum ist jemand; einer Person etwas ausrichten/Bescheid sagen/ansagen ('sag ihm/ihr ...', 'richte X aus'); ODER eine Rundansage an ALLE im Haus ('Ansage an alle', 'sag allen Bescheid', 'ruf alle zum Essen', 'Durchsage'). NICHT, wenn der Nutzer SELBST angerufen werden will ('ruf mich an' ist 'reminders')"
       en: "Presence & relaying messages: where is a person, who is home, which room is someone in; relay/announce a message to a person ('tell him/her ...', 'let X know ...'); OR a house-wide announcement to EVERYONE ('announce to all', 'tell everyone', 'call everyone for dinner'). NOT when the user wants to be called THEMSELVES ('call me' is 'reminders')"
     area:
-      de: "Wo ist wer im Haus; einer Person etwas ausrichten oder eine Ansage an alle"
-      en: "Who is where in the house; pass a message to a person or announce to everyone"
+      de: "Wo ist wer im Haus; einer ANDEREN Person etwas ausrichten oder eine Ansage an alle — NICHT ein Anruf an mich selbst"
+      en: "Who is where in the house; pass a message to ANOTHER person or announce to everyone — NOT a call to myself"
     mcp_servers: []
     internal_tools: [internal.get_user_location, internal.get_all_presence, internal.announce_in_room, internal.broadcast_announcement, internal.presence_history, internal.presence_map]
     max_steps: 5

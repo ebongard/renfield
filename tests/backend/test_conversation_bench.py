@@ -430,6 +430,18 @@ def bench(monkeypatch, bench_user, own_session_to_test_db):
         asyncio.run(plugin_registry.load_plugin_spec(spec))
         applied[f"plugin:{spec}"] = source
 
+    # What a plugin's `retrieve_context` hook would know (case field
+    # `context`: [{"when": <regex on the message>, "line": <text>}]).
+    scripted_context = {"entries": []}
+
+    async def _scripted_context(query="", **_kw):
+        import re as _re
+
+        lines = [e["line"] for e in scripted_context["entries"] if _re.search(e["when"], query or "")]
+        return "\n".join(lines) or None
+
+    hooks.register_hook("retrieve_context", _scripted_context)
+
     manager = standin_manager()
 
     @asynccontextmanager
@@ -461,7 +473,7 @@ def bench(monkeypatch, bench_user, own_session_to_test_db):
             roles = {"offered": sorted(getattr(router, "roles", {}) or {}),
                      "semantic_roles_embedded": len(getattr(semantic, "_role_embeddings", {}) or {})}
             yield {"client": client, "rec": rec, "now": now, "config": applied, "roles": roles,
-                   "satellite": satellite}
+                   "satellite": satellite, "context": scripted_context}
     finally:
         logger.remove(rec.sink_id)
         hooks._hooks.clear()
@@ -668,6 +680,7 @@ def test_conversation(bench, conversation, rep):
 
     client, rec = bench["client"], bench["rec"]
     bench["now"]["value"] = datetime.fromisoformat(conversation.get("now", DEFAULT_NOW))
+    bench["context"]["entries"] = conversation.get("context", [])
     mode = os.environ.get("RENFIELD_CONV_BENCH_MODE", "socket")
     wait = os.environ.get("RENFIELD_CONV_BENCH_EXTRACT", "wait") == "wait"
     keep_prompts = os.environ.get("RENFIELD_CONV_BENCH_PROMPTS") == "1"

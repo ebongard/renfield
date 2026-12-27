@@ -2015,6 +2015,9 @@ async def websocket_endpoint(
             # shortcut paths (which skip classification) don't NameError when the
             # shared persistence/done blocks reference it.
             role = None
+            # The name shown for the turn (badge, activity, stored metadata):
+            # the settled role, or the ONE area the open loop chose.
+            shown_role: str | None = None
 
             if not media_shortcut_handled and not paperless_confirm_handled and settings.agent_enabled and agent_router:
                 # === Unified Router Path ===
@@ -2084,28 +2087,16 @@ async def websocket_endpoint(
                         else:
                             logger.debug(f"Regenerate: corrected intent {_corrected!r} mapped to no role; normal routing")
 
-                # Context-aware classification (entity → continuity → semantic → LLM)
-                role = await agent_router.classify_with_context(
-                    content, _resolved, ollama,
-                    conversation_history=session_state.conversation_history if session_state.conversation_history else None,
-                    context_vars=_ctx_vars,
-                    lang=turn_lang,
-                    role_hint=_role_hint,
+                # One loop: the turn runs the unscoped role and its
+                # pre-selection asks the model for the area. Only a fact
+                # settles the role beforehand (palette role, correction,
+                # entity id) -- no router model, no embedding, no planner.
+                role = agent_router.settled_role(
+                    content, _resolved, lang=turn_lang, role_hint=_role_hint,
+                    knowledge_requested=bool(use_rag and settings.rag_enabled),
                 )
+                shown_role = role.name
                 logger.info(f"🎯 Router: {logged_content(content)} → {role.name}")
-
-                # Save active domain for continuity scoring on next message
-                if msg_session_id and role.name not in ("conversation", "general"):
-                    try:
-                        async with AsyncSessionLocal() as _ad_db:
-                            from services.conversation_service import ConversationService
-                            await ConversationService(_ad_db).save_context_vars(
-                                msg_session_id, {"_active_domain": role.name},
-                                user_id=asker_user_id if settings.auth_enabled else user_id,
-                                enforce_ownership=settings.auth_enabled,
-                            )
-                    except Exception:
-                        pass  # Non-critical
 
                 # Fire post_routing hook (async, fire-and-forget) for trace persistence
                 # NOTE: do NOT `import asyncio` here. asyncio is imported at module
@@ -2250,9 +2241,8 @@ async def websocket_endpoint(
                             )
 
                 # === Cross-MCP Orchestrator (opt-in via agent_orchestrator_enabled) ===
-                # Detect multi-domain queries before falling through to single-role
-                # dispatch. When detected, sub-agents fan out in parallel and a
-                # synthesizer composes the combined answer. Plugins can build an
+                # Runs a plan a PLUGIN supplies (pre_orchestration): sub-agents fan
+                # out in parallel and a synthesizer composes the combined answer. Plugins can build an
                 # Adaptive Card via the post_orchestration hook — the resulting
                 # `card` step lands on the WebSocket as `{"type": "card", ...}`.
                 orchestrated = False
@@ -2354,48 +2344,12 @@ async def websocket_endpoint(
                         )
                         break
 
-                    # Step 2 — if no plan, run the LLM planner. Skip the
-                    # ~3-10s planner round-trip for chitchat roles.
-                    #
-                    # Also skip it when the router took a high-confidence entity-id
-                    # route (Layer 1, conf 0.9): a specific named entity matched and
-                    # ALL matches were in ONE domain (reference_resolver only sets
-                    # inferred_domain for single-domain entity sets), so the query is
-                    # about that entity. Letting the speculative multi-domain planner
-                    # override it over-fans single-entity lookups — e.g. "Zeige mir
-                    # REVA-1" fanned to release+jira, where the release sub-agent then
-                    # hallucinated a "Release REVA-1" and bled a stale current_release_id.
-                    # Genuine cross-domain queries either match entities in multiple
-                    # domains (inferred_domain stays None → not gated) or route to a
-                    # non-entity layer / "general" (→ not gated); and release↔jira
-                    # bridging is still covered by the single agent's own bridge tools
-                    # (find_jira_issues_for_release / find_release_for_jira_issue).
-                    _entity_id_routed = bool(
-                        _resolved
-                        and getattr(_resolved, "entity_matches", None)
-                        and getattr(_resolved, "inferred_domain", None) == role.name
-                    )
-                    if _entity_id_routed:
-                        logger.info(
-                            f"🎼 Orchestrator: skipping planner — entity-id route to "
-                            f"'{role.name}' (conf 0.9) is authoritative for a single-entity query"
-                        )
+                    # Step 2 — no plan from a plugin: the turn stays one loop.
+                    # A request that spans two areas is the pre-selection's
+                    # matter (it may choose two areas); a model planner in
+                    # front lost the second half of such turns (measured
+                    # 2026-12-26, docs/design/agent-optimization-loop.md).
                     orchestrator = None
-                    if (
-                        sub_queries is None
-                        and not sub_intent_handled
-                        and role.name not in ("conversation", "knowledge")
-                        and not _entity_id_routed
-                    ):
-                        from services.orchestrator import QueryOrchestrator
-                        orchestrator = QueryOrchestrator(agent_router, mcp_manager)
-                        try:
-                            sub_queries = await orchestrator.detect_multi_domain(
-                                content, ollama, lang=turn_lang,
-                            )
-                        except Exception as _orch_err:
-                            logger.warning(f"Orchestrator detection failed, falling back to single-role: {error_text_without_content(_orch_err)}")
-                            sub_queries = None
 
                     if sub_queries and len(sub_queries) >= 2:
                         if orchestrator is None:
@@ -2718,11 +2672,12 @@ async def websocket_endpoint(
                     # render_table / render_list / weather_widget tools.
                     await _emit_turn_artifacts(_collect_tool_artifacts(agent_tool_results))
 
-                    logger.info(f"🤖 Agent [{role.name}] finished: {agent_steps_count} steps")
+                    shown_role = agent.chosen_area or role.name
+                    logger.info(f"🤖 Agent [{shown_role}] finished: {agent_steps_count} steps")
 
                     # Set intent info so frontend can show correction button
                     if not intent:
-                        intent = {"intent": f"agent.{role.name}", "confidence": 1.0, "parameters": {}}
+                        intent = {"intent": f"agent.{shown_role}", "confidence": 1.0, "parameters": {}}
 
             elif not media_shortcut_handled and not paperless_confirm_handled:
                 # === Legacy Ranked Intent Path (agent_enabled=false or no router) ===
@@ -2884,7 +2839,7 @@ WICHTIG: Nutze die ECHTEN Daten aus dem Ergebnis! Gib NUR die Antwort, KEIN JSON
                 "action_success": action_result.get("success") if action_result else None,
                 # Resolved agent role — persisted so the role badge rehydrates on
                 # history reload (unlike the live-only intentInfo). None on shortcut paths.
-                "agent_role": role.name if role else None,
+                "agent_role": shown_role,
             }
             if action_summary:
                 assistant_metadata[ACTION_SUMMARY_KEY] = action_summary
@@ -2915,7 +2870,7 @@ WICHTIG: Nutze die ECHTEN Daten aus dem Ergebnis! Gib NUR die Antwort, KEIN JSON
             subsystems_used = extract_subsystems_used(agent_tool_results)
             if subsystems_used:
                 assistant_metadata["subsystems_used"] = subsystems_used
-            turn_role = role.name if role else None
+            turn_role = shown_role
             await broadcast_turn_activity(
                 turn_role,
                 subsystems_used,
@@ -3237,8 +3192,8 @@ WICHTIG: Nutze die ECHTEN Daten aus dem Ergebnis! Gib NUR die Antwort, KEIN JSON
             # Resolved agent role for the chat role badge (item 6). Frontend gates
             # display on role_surfacing_enabled; always emitted so the flag flip
             # needs no backend redeploy.
-            if role:
-                done_msg["role"] = role.name
+            if shown_role:
+                done_msg["role"] = shown_role
             await websocket.send_json(done_msg)
 
             # Kiosk core-activity: turn finished → clear its "processing" mark.

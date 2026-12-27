@@ -306,3 +306,21 @@ def test_the_call_list_role_names_the_answering_machine_in_both_texts():
     assert "mailbox" in role["description"]["de"].lower()
     assert "anrufbeantworter" in role["area"]["de"].lower()
     assert "voicemail" in role["area"]["en"].lower()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("lang", ["de", "en"])
+def test_the_presence_summary_says_a_call_to_myself_is_not_a_message(lang):
+    """Where a turn chooses from the summaries, this line decides it (D41).
+
+    A call to the user themself is not a message passed on. Without the line
+    "call me and tell me ..." read as passing a message: measured on the area
+    question of every training turn, Qwen4 49 -> 51 of 52, in each of four
+    neighbouring variants; qwen3.6 52 -> 52.
+    """
+    presence = _real_config()["roles"]["presence"]["area"][lang]
+    other, not_me = {
+        "de": ("ANDEREN Person", "NICHT ein Anruf an mich selbst"),
+        "en": ("ANOTHER person", "NOT a call to myself"),
+    }[lang]
+    assert other in presence and not_me in presence

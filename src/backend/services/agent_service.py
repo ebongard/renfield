@@ -1428,6 +1428,11 @@ _PRESELECT_DESC_BUDGET: dict[str, int] = {
 }
 
 
+# An area with at most this many tools of its own is offered whole; the same
+# bound below which a role's registry gets no pre-selection at all.
+_SMALL_AREA_TOOLS = 6
+
+
 def _tools_pinned_by_correction(
     corrected_intent: str | None, registry: dict,
 ) -> list[str]:
@@ -1570,6 +1575,9 @@ class AgentService:
         self.step_timeout = step_timeout or settings.agent_step_timeout
         self.total_timeout = total_timeout or settings.agent_total_timeout
         self._prompt_key = (role.prompt_key if role else None) or "agent_prompt"
+        # The one area the open loop chose for this turn (None: a scoped
+        # role, no area, or two areas). Read by the caller after the run.
+        self.chosen_area: str | None = None
         self._role = role  # exposed to the agent_system_prompt hook (plugin role prompts)
         self._preselected_tools: dict | None = None
 
@@ -1692,6 +1700,7 @@ class AgentService:
         lang: str,
         conversation_history: list[dict] | None,
         offered: list[str],
+        known_context: str = "",
     ) -> list[str] | None:
         """Stage 1 of the two-stage pre-selection: choose 1-2 areas, return
         the tools of those areas plus the cross-cutting ones (order kept).
@@ -1712,7 +1721,13 @@ class AgentService:
         ) + f"\n- {none_name}: {none_line}"
         prompt = prompt_manager.get(
             "agent", "tool_area_prompt", lang=lang, message=message,
-            thread=_preselect_thread(conversation_history, lang), area_list=area_list,
+            thread=_preselect_thread(conversation_history, lang) + (
+                # What the turn already knows about the user (memories,
+                # graph, plugin facts) stands before the choice.
+                prompt_manager.get("agent", "tool_area_known", lang=lang, known=known_context.strip())
+                if known_context.strip() else ""
+            ),
+            area_list=area_list,
         )
         if not prompt:
             return None
@@ -1748,13 +1763,60 @@ class AgentService:
         picked = [c for c in chosen if c != none_name]
         if not picked:
             # None of the areas: they do not help, choose from all tools.
-            logger.info("Tool area pre-selection: {} -> all {} tools", chosen, len(offered))
-            return None
+            # No area means no area's tools: only the cross-cutting ones stay
+            # on offer, not the whole registry.
+            narrowed = tools_of([], offered)
+            logger.info(
+                "Tool area pre-selection: {} -> {}/{} cross-cutting tools",
+                chosen, len(narrowed), len(offered),
+            )
+            return narrowed or None
         narrowed = tools_of(picked, offered)
         logger.info(
             "Tool area pre-selection: {} -> {}/{} tools", chosen, len(narrowed), len(offered),
         )
+        # An area brings its instructions. One area chosen: the turn runs
+        # with that area's prompt and step budget.
+        if len(picked) == 1:
+            bundle = next((a for a in known if a.name == picked[0]), None)
+            if bundle is not None:
+                self.chosen_area = bundle.name
+                self._prompt_key = bundle.prompt_key
+                self.max_steps = max(self.max_steps, bundle.max_steps)
         return narrowed
+
+    def _pin_correction(
+        self, filtered: dict, corrected_intent: str | None, input_signature: str,
+    ) -> None:
+        """Add to *filtered* the tools an explicit user correction names.
+
+        Every path that settles the offer runs through here, also the one
+        that offers a small area whole: a correction may name a tool outside
+        the chosen area.
+        """
+        if not corrected_intent:
+            return
+        pinned = _tools_pinned_by_correction(
+            corrected_intent, self.tool_registry._tools,
+        )
+        newly_added = [n for n in pinned if n not in filtered]
+        for name in newly_added:
+            filtered[name] = self.tool_registry._tools[name]
+        # 🛑 ONE line, always -- even when nothing was pinned down.
+        # Without it five different cases look identical, namely
+        # SILENCE: `knowledge.ask` (no tool behind it), an unknown
+        # server, a server the chosen role does not own (palette role
+        # hint), a preselect that aborted earlier, and a tool the model
+        # had already picked. The next report "my correction did
+        # nothing" would then be just as hard to answer as the one that
+        # produced this branch.
+        logger.info(
+            "Tool pre-selection: correction {!r} pinned {} tool(s), "
+            "{} newly added{} (in={})",
+            corrected_intent, len(pinned), len(newly_added),
+            f" {sorted(newly_added)}" if newly_added else "",
+            input_signature,
+        )
 
     async def _preselect_tools(
         self,
@@ -1765,6 +1827,7 @@ class AgentService:
         corrected_intent: str | None = None,
         session_id: str | None = None,
         conversation_history: list[dict] | None = None,
+        known_context: str = "",
     ) -> dict | None:
         """Pre-select relevant tools via LLM when there are many available.
 
@@ -1805,8 +1868,26 @@ class AgentService:
         if self._is_unscoped_role():
             narrowed = await self._preselect_areas(
                 message, agent_client, agent_model, lang, conversation_history, offered,
+                known_context=known_context,
             )
             if narrowed:
+                # A small area is offered whole, the way a scoped role with
+                # at most six tools always was (no tool stage, one model call
+                # less). Measured 2026-12-26: narrowed to one tool, the
+                # follow-up of a reminder lost its subject -- the sibling
+                # contracts are part of what the step reads.
+                from services.tool_areas import cross_cutting
+
+                shared = cross_cutting(offered)
+                own = [n for n in narrowed if n not in shared]
+                if 0 < len(own) <= _SMALL_AREA_TOOLS:
+                    whole = {n: self.tool_registry._tools[n] for n in own}
+                    self._pin_correction(whole, corrected_intent, "small-area")
+                    logger.info(
+                        "Tool pre-selection: small area, all {} tools offered: {}",
+                        len(own), sorted(whole),
+                    )
+                    return whole
                 offered = narrowed
         tool_lines = [
             preselect_tool_line(name, self.tool_registry._tools[name])
@@ -1948,28 +2029,7 @@ class AgentService:
             # stand-in would be wrong -- the user means "this is a scanner
             # matter", not "call `list_scanners`". An `internal.<x>`, by
             # contrast, IS one tool and stays one.
-            if corrected_intent:
-                pinned = _tools_pinned_by_correction(
-                    corrected_intent, self.tool_registry._tools,
-                )
-                newly_added = [n for n in pinned if n not in filtered]
-                for name in newly_added:
-                    filtered[name] = self.tool_registry._tools[name]
-                # 🛑 ONE line, always -- even when nothing was pinned down.
-                # Without it five different cases look identical, namely
-                # SILENCE: `knowledge.ask` (no tool behind it), an unknown
-                # server, a server the chosen role does not own (palette role
-                # hint), a preselect that aborted earlier, and a tool the model
-                # had already picked. The next report "my correction did
-                # nothing" would then be just as hard to answer as the one that
-                # produced this branch.
-                logger.info(
-                    "Tool pre-selection: correction {!r} pinned {} tool(s), "
-                    "{} newly added{} (in={})",
-                    corrected_intent, len(pinned), len(newly_added),
-                    f" {sorted(newly_added)}" if newly_added else "",
-                    input_signature,
-                )
+            self._pin_correction(filtered, corrected_intent, input_signature)
 
             if no_tool_needed:
                 # `{}` and NOT `None`: `None` means "no preselect, use all".
@@ -2759,6 +2819,7 @@ class AgentService:
                 corrected_intent=corrected_intent,
                 session_id=context.session_id,
                 conversation_history=conversation_history,
+                known_context=memory_context,
             )
             # `is not None`: an empty selection (#1599) is 0 tools, not all.
             if self._preselected_tools is not None:

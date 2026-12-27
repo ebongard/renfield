@@ -539,6 +539,50 @@ class AgentRouter:
             names=paired_instance_prompt_names(getattr(self, "_mcp_manager", None)),
         )
 
+    def settled_role(
+        self,
+        message: str,
+        resolved: "ResolvedMessage | None",
+        lang: str = "de",
+        role_hint: str | None = None,
+        knowledge_requested: bool = False,
+    ) -> AgentRole:
+        """The role of a turn in the single loop: no model call, no embedding.
+
+        A turn runs the unscoped role, and its pre-selection asks the model for
+        the area. Three things settle the role before that question, because
+        they are facts and not a classification: the role the user picked in
+        the palette (or that a correction maps to), the knowledge-base switch
+        of the chat input, and an entity id in the message that belongs to one
+        domain. Such a turn runs that role as it always did, with its tool
+        scope and its sub-intent.
+
+        The knowledge-base switch used to work only on a turn the router model
+        had classified as conversation; switched on, it now decides.
+        """
+        settled: tuple[str, str] | None = None
+        if role_hint and role_hint in self.roles:
+            settled = (role_hint, "role_hint")
+        elif knowledge_requested:
+            return replace(KNOWLEDGE_ROLE, route_layer="knowledge_switch")
+        elif (
+            resolved and resolved.entity_matches and resolved.inferred_domain
+            and resolved.inferred_domain in self.roles
+        ):
+            settled = (resolved.inferred_domain, "entity_id")
+        if settled is None:
+            return replace(self.get_role("general"), route_layer="single_loop")
+        name, layer = settled
+        role = self.roles[name]
+        sub_intent = self._infer_sub_intent(
+            message, role.sub_intent_definitions or {}, lang,
+        ) if role.sub_intent_definitions else None
+        logger.info(
+            f"Settled role ({layer}): {logged_content(message, 60)} -> "
+            f"'{name}{'/' + sub_intent if sub_intent else ''}'"
+        )
+        return replace(role, sub_intent=sub_intent, route_layer=layer)
+
     async def classify_with_context(
         self,
         message: str,
