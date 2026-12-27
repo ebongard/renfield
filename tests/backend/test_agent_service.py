@@ -98,178 +98,35 @@ def recorded_outcomes(monkeypatch):
 # ============================================================================
 
 class TestParseAgentJson:
-    """Test robust JSON parsing from LLM output."""
+    """One agent step is a JSON object. The step is bound to a schema, so
+    nothing is repaired: what is not an object goes to the retry of the loop."""
 
     @pytest.mark.unit
     def test_clean_json(self):
         raw = '{"action": "final_answer", "answer": "Hello"}'
-        result = _parse_agent_json(raw)
-        assert result is not None
-        assert result["action"] == "final_answer"
+        assert _parse_agent_json(raw) == {"action": "final_answer", "answer": "Hello"}
 
     @pytest.mark.unit
-    def test_markdown_code_block(self):
-        raw = '```json\n{"action": "final_answer", "answer": "Hello"}\n```'
-        result = _parse_agent_json(raw)
-        assert result is not None
-        assert result["action"] == "final_answer"
+    def test_surrounding_whitespace_is_not_a_defect(self):
+        assert _parse_agent_json('\n {"action": "final_answer"} \n') == {"action": "final_answer"}
 
     @pytest.mark.unit
-    def test_json_with_surrounding_text(self):
-        raw = 'Here is my response: {"action": "final_answer", "answer": "Hello"} end.'
-        result = _parse_agent_json(raw)
-        assert result is not None
-        assert result["action"] == "final_answer"
-
-    @pytest.mark.unit
-    def test_invalid_json_returns_none(self):
-        raw = "This is just plain text without JSON."
-        result = _parse_agent_json(raw)
-        assert result is None
-
-    @pytest.mark.unit
-    def test_nested_json(self):
-        raw = '{"action": "weather.get_current", "parameters": {"location": "Berlin"}, "reason": "test"}'
-        result = _parse_agent_json(raw)
-        assert result is not None
-        assert result["action"] == "weather.get_current"
-        assert result["parameters"]["location"] == "Berlin"
-
-    @pytest.mark.unit
-    def test_json_with_trailing_text(self):
-        raw = '{"action": "final_answer", "answer": "Done"} some trailing text'
-        result = _parse_agent_json(raw)
-        assert result is not None
-        assert result["action"] == "final_answer"
-
-    @pytest.mark.unit
-    def test_empty_string(self):
-        assert _parse_agent_json("") is None
-
-    @pytest.mark.unit
-    def test_whitespace_only(self):
-        assert _parse_agent_json("   \n  ") is None
-
-    @pytest.mark.unit
-    def test_deeply_nested_json_with_arrays(self):
-        """Test parsing JSON with nested objects inside arrays (e.g. send_email with attachments)."""
-        raw = json.dumps({
+    def test_nested_json_with_arrays(self):
+        step = {
             "action": "mcp.email.send_email",
             "parameters": {
-                "account": "primary",
                 "to": "test@example.com",
-                "subject": "Invoices",
-                "body": "Here are your invoices.",
                 "attachments": [
-                    {"filename": "invoice1.pdf", "mime_type": "application/pdf", "content_base64": "$blob:step2_content_base64"},
-                    {"filename": "invoice2.pdf", "mime_type": "application/pdf", "content_base64": "$blob:step3_content_base64"},
-                ]
+                    {"filename": "invoice1.pdf", "content_base64": "$blob:step2_content_base64"},
+                    {"filename": "invoice2.pdf", "content_base64": "$blob:step3_content_base64"},
+                ],
             },
-            "reason": "Send the two invoices"
-        })
-        result = _parse_agent_json(raw)
-        assert result is not None
-        assert result["action"] == "mcp.email.send_email"
-        assert len(result["parameters"]["attachments"]) == 2
-        assert result["parameters"]["attachments"][0]["filename"] == "invoice1.pdf"
-
-    @pytest.mark.unit
-    def test_literal_newlines_in_string_value(self):
-        """Qwen3 emits literal newlines inside JSON strings — these must be escaped."""
-        raw = '{"action": "final_answer", "answer": "Line 1\nLine 2"}'
-        result = _parse_agent_json(raw)
-        assert result is not None
-        assert result["action"] == "final_answer"
-        assert result["answer"] == "Line 1\nLine 2"
-
-    @pytest.mark.unit
-    def test_literal_tabs_in_string_value(self):
-        """Literal tabs inside JSON strings should be escaped."""
-        raw = '{"action": "final_answer", "answer": "Col1\tCol2"}'
-        result = _parse_agent_json(raw)
-        assert result is not None
-        assert result["answer"] == "Col1\tCol2"
-
-    @pytest.mark.unit
-    def test_multiline_release_list(self):
-        """Realistic scenario: 21-entry release list with literal newlines between entries."""
-        entries = [f"[{i}] Release {i} | FAILED | 2026-02-{i:02d} | ID: Applications/Release{i}" for i in range(1, 22)]
-        answer = "\n".join(entries)
-        raw = '{"action": "final_answer", "answer": "' + answer + '"}'
-        result = _parse_agent_json(raw)
-        assert result is not None
-        assert result["action"] == "final_answer"
-        assert "[21]" in result["answer"]
-        assert result["answer"].count("\n") == 20
-
-    @pytest.mark.unit
-    def test_deeply_nested_json_with_surrounding_text(self):
-        """Deeply nested JSON embedded in text should still be parsed."""
-        inner = json.dumps({
-            "action": "mcp.email.send_email",
-            "parameters": {
-                "account": "test",
-                "to": "a@b.com",
-                "subject": "Test",
-                "body": "Hello",
-                "attachments": [{"filename": "f.pdf", "content_base64": "$blob:step1_content_base64"}]
-            },
-            "reason": "test"
-        })
-        raw = f"Here is my response: {inner} That's all."
-        result = _parse_agent_json(raw)
-        assert result is not None
-        assert result["action"] == "mcp.email.send_email"
-        assert len(result["parameters"]["attachments"]) == 1
-
-    # A German quotation closed with an ASCII quote ends the JSON string early.
-
-    @pytest.mark.unit
-    def test_german_quote_closed_with_ascii_quote_is_repaired(self):
-        raw = '{"action": "final_answer", "answer": "Er fragte: „Hast du was gefangen?" und ging."}'
-        with pytest.raises(json.JSONDecodeError):
-            json.loads(raw)  # negative control: the input really is broken JSON
-
-        result = _parse_agent_json(raw)
-
-        assert result == {
-            "action": "final_answer",
-            "answer": "Er fragte: „Hast du was gefangen?“ und ging.",
+            "reason": "Send the two invoices",
         }
+        assert _parse_agent_json(json.dumps(step)) == step
 
     @pytest.mark.unit
-    def test_german_quote_repair_also_inside_a_code_fence(self):
-        raw = '```json\n{"action": "final_answer", "answer": "Sie sagte „Ja" dazu."}\n```'
-        result = _parse_agent_json(raw)
-        assert result is not None
-        assert result["answer"] == "Sie sagte „Ja“ dazu."
-
-    @pytest.mark.unit
-    def test_german_quote_repair_with_a_raw_line_break_in_the_answer(self):
-        """Both defects at once: the stray quote and an unescaped newline."""
-        raw = '{"action": "final_answer", "answer": "Sie sagte „Ja" dazu.\nDann ging sie."}'
-        result = _parse_agent_json(raw)
-        assert result is not None
-        assert result["answer"] == "Sie sagte „Ja“ dazu.\nDann ging sie."
-
-    @pytest.mark.unit
-    def test_german_quote_repair_does_not_override_the_brace_method(self):
-        """The repair is the LAST resort. Here the ASCII quote is the real end of
-        the string and junk follows; the brace-counting method already reads the
-        object correctly, and requoting first would pull the junk into the answer."""
-        raw = '{"action":"final_answer","answer":"Er sagte „Ja"}"}'
-        assert _parse_agent_json(raw) == {"action": "final_answer", "answer": "Er sagte „Ja"}
-
-    @pytest.mark.unit
-    def test_german_quote_repair_leaves_an_escaped_quote_alone(self):
-        raw = '```json\n{"action": "final_answer", "answer": "Er sagte „Hallo\\" und „Tschuess" dann."}\n```'
-        result = _parse_agent_json(raw)
-        assert result is not None
-        assert result["answer"] == 'Er sagte „Hallo" und „Tschuess“ dann.'
-
-    @pytest.mark.unit
-    def test_valid_json_with_german_quotes_is_left_alone(self):
-        """Properly closed „…“ parses on the first attempt and stays as written."""
+    def test_german_quotes_inside_a_valid_string_stay_as_written(self):
         raw = json.dumps(
             {"action": "final_answer", "answer": "Er sagte „Nein“ und dann \"doch\"."},
             ensure_ascii=False,
@@ -277,15 +134,23 @@ class TestParseAgentJson:
         assert _parse_agent_json(raw)["answer"] == "Er sagte „Nein“ und dann \"doch\"."
 
     @pytest.mark.unit
-    def test_german_quote_repair_never_reaches_across_a_line(self):
-        """An opening mark with no closing mark on its line is not paired with a
-        JSON delimiter further down: the pattern stops at the line end."""
-        from services.agent_service import _GERMAN_QUOTE_ASCII_CLOSE
-
-        text = 'eine Zeile mit „offenem Zitat\nund "hier" erst die naechste'
-        assert _GERMAN_QUOTE_ASCII_CLOSE.sub(r"„\1“", text) == text
-        long_run = "„" + "x" * 301 + '"'
-        assert _GERMAN_QUOTE_ASCII_CLOSE.sub(r"„\1“", long_run) == long_run
+    @pytest.mark.parametrize("raw", [
+        "",
+        "   \n  ",
+        "This is just plain text without JSON.",
+        '```json\n{"action": "final_answer", "answer": "Hello"}\n```',
+        'Here is my response: {"action": "final_answer", "answer": "Hello"} end.',
+        '{"action": "final_answer", "answer": "Done"} some trailing text',
+        '{"action": "final_answer", "answer": "Line 1\nLine 2"}',
+        '{"action": "final_answer", "answer": "Er fragte: „Hast du was gefangen?" und ging."}',
+        '["action", "final_answer"]',
+        '"final_answer"',
+    ])
+    def test_what_is_not_a_json_object_is_not_repaired(self, raw):
+        """Each of these was once read by a repair stage (or is no object at
+        all). A schema-bound step never produces them; an endpoint that does
+        is asked again by the loop instead of being guessed at."""
+        assert _parse_agent_json(raw) is None
 
 
 # ============================================================================

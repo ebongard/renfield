@@ -273,10 +273,10 @@ nicht mehr aus: Ergebnis `success=True` mit `background_job_already_started` aus
   der die Riegel des Einzelpfads bekam (Abschnitt unten). Alle sieben `agent_prompt*`-Varianten lehren die Form in
   de UND en an derselben Stelle, mit derselben Regel („EIN Tool, oder mehrere UNABHÄNGIGE gleichzeitig");
   `test_agent_prompt_parallel_form.py` hält beide Sprachen und den Parser im Gleichschritt.
-- **„…" mit ASCII-Schlusszeichen beendet den JSON-String zu früh.** `_parse_agent_json` setzt das Schlusszeichen
-  auf dem ROHTEXT um (einzeilig, höchstens 300 Zeichen), nicht nach `_fix_json_control_chars`: der zählt
-  Anführungszeichen und maskiert sonst die Umbrüche um einen Codeblock. 🛑 Als LETZTE Methode: früher eingereiht
-  ersetzt sie ein richtiges Ergebnis der Klammerzählung durch ein anderes.
+- **`_parse_agent_json` repariert nichts.** Der Schritt ist an ein Schema gebunden (erster Aufruf UND Nachfrage),
+  die Antwort ist das Objekt. Was kein Objekt ist, geht in die Nachfrage der Schleife. 🛑 Keine Reparaturstufe
+  wieder einbauen: sie lasen in 2376 Agentenaufrufen des Katalogs keine Antwort (beide Modelle, 2026-12-27) und
+  verdecken sonst einen Endpunkt, der das Schema nicht durchsetzt.
 - **Der typisierte Planer hat einen eigenen Prompt** (`orchestrator_detect_prompt_typed`): Regeln und Beispiele in
   der Objektform des Schemas. Array- und `null`-Beispiele neben einem Objektschema ergaben bei jedem Auftrag einen
   leeren Plan. 🛑 Beide Planer-Prompts von Hand im Gleichschritt halten; ein Test vergleicht die Regeln 3–5.

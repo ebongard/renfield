@@ -868,175 +868,22 @@ def _resolve_blobs(params: any, blob_store: dict[str, str]) -> any:
     return params
 
 
-def _fix_json_control_chars(raw: str) -> str:
-    """Escape literal control characters inside JSON string values.
-
-    Some LLMs (e.g. Qwen3) emit literal newlines/tabs inside JSON strings
-    instead of the required \\n / \\t escapes, causing json.loads to fail.
-    This walks the string tracking in-string state and replaces only control
-    chars that appear inside quoted strings.
-    """
-    out: list[str] = []
-    in_string = False
-    escape = False
-    for ch in raw:
-        if escape:
-            out.append(ch)
-            escape = False
-            continue
-        if ch == '\\' and in_string:
-            out.append(ch)
-            escape = True
-            continue
-        if ch == '"':
-            in_string = not in_string
-            out.append(ch)
-            continue
-        if in_string and ord(ch) < 0x20:
-            if ch == '\n':
-                out.append('\\n')
-            elif ch == '\r':
-                out.append('\\r')
-            elif ch == '\t':
-                out.append('\\t')
-            else:
-                out.append(f'\\u{ord(ch):04x}')
-            continue
-        out.append(ch)
-    return ''.join(out)
-
-
-#: „text" -- a German opening mark whose closing mark is a bare ASCII quote. Kept to
-#: one line and 300 characters so it cannot swallow a real JSON delimiter far away;
-#: an escaped quote (\") is a correct one and is left alone.
-_GERMAN_QUOTE_ASCII_CLOSE = re.compile(r'„([^"“”„\n]{1,300})(?<!\\)"')
-
-
-def _strip_code_fence(raw: str) -> str:
-    """The body of a ```json ... ``` block, or the text unchanged."""
-    match = re.search(r"```(?:json)?\s*(\{.*\})\s*```", raw, re.DOTALL)
-    return match.group(1) if match else raw
-
-
-def _repaired(result: dict, stage: str) -> dict:
-    """Name the repair stage that read an agent reply.
-
-    The step is bound to a schema (D14), so the stages behind the direct
-    parse should never be needed. Whether that holds is a count, not a
-    belief: this line is what the conversation bench counts before a stage
-    is removed (review of the agent architecture, stage 1).
-    """
-    logger.info("Agent JSON read by repair stage: {}", stage)
-    return result
-
-
 def _parse_agent_json(raw: str) -> dict | None:
-    """
-    Robustly parse JSON from LLM output.
+    """Read one agent step: a JSON object, or None.
 
-    Handles:
-    - Clean JSON (including deeply nested structures)
-    - Markdown code blocks (```json ... ```)
-    - JSON embedded in text
-    - Common formatting issues
+    The step is bound to a schema (`_build_agent_step_schema`, first call and
+    retry alike), so the reply is the object itself. The repair stages that
+    once stood here (control characters, code fence, brace counting, trim,
+    German quotation marks) read no reply in 2376 agent calls of the
+    conversation catalog on either model (2026-12-27) and were removed. A
+    reply that is not an object goes to the retry of the loop, which asks
+    again under the same schema.
     """
-    raw = raw.strip()
-    if not raw:
-        return None
-
-    # Method 1: Direct parse (handles clean JSON of any nesting depth)
     try:
-        result = json.loads(raw)
-        if isinstance(result, dict):
-            return result
+        result = json.loads(raw.strip())
     except json.JSONDecodeError:
-        pass
-
-    # Method 1.5: Fix unescaped control characters in string values
-    fixed = _fix_json_control_chars(raw)
-    if fixed != raw:
-        try:
-            result = json.loads(fixed)
-            if isinstance(result, dict):
-                return _repaired(result, "control_chars")
-        except json.JSONDecodeError:
-            pass
-
-    # Method 2: Markdown code block
-    if "```" in raw:
-        match = re.search(r'```(?:json)?\s*(\{.*\})\s*```', raw, re.DOTALL)
-        if match:
-            try:
-                result = json.loads(match.group(1))
-                if isinstance(result, dict):
-                    return _repaired(result, "code_block")
-            except json.JSONDecodeError:
-                pass
-
-    # Method 3: Find balanced JSON object using brace counting
-    start = raw.find('{')
-    if start >= 0:
-        depth = 0
-        in_string = False
-        escape = False
-        for i in range(start, len(raw)):
-            c = raw[i]
-            if escape:
-                escape = False
-                continue
-            if c == '\\' and in_string:
-                escape = True
-                continue
-            if c == '"' and not escape:
-                in_string = not in_string
-                continue
-            if in_string:
-                continue
-            if c == '{':
-                depth += 1
-            elif c == '}':
-                depth -= 1
-                if depth == 0:
-                    candidate = raw[start:i + 1]
-                    try:
-                        result = json.loads(candidate)
-                        if isinstance(result, dict):
-                            return _repaired(result, "balanced_braces")
-                    except json.JSONDecodeError:
-                        break
-
-    # Method 4: Trim after last closing brace (last resort)
-    if '}' in raw:
-        trimmed = raw[:raw.rfind('}') + 1]
-        # Find the first opening brace
-        first_brace = trimmed.find('{')
-        if first_brace >= 0:
-            try:
-                result = json.loads(trimmed[first_brace:])
-                if isinstance(result, dict):
-                    return _repaired(result, "trim_after_brace")
-            except json.JSONDecodeError:
-                pass
-
-    # Method 5 (last resort): a German quotation closed with an ASCII quote inside
-    # a string value („Hast du was gefangen?" -- the closing mark ends the JSON
-    # string early). Tried only after every other method failed: run earlier it
-    # could replace a correct result of the brace-counting method with another
-    # dict. Requoted from the RAW text, because the control-character fix tracks
-    # string state by quote parity and the stray quote makes it escape the
-    # newlines around a code fence.
-    requoted = _GERMAN_QUOTE_ASCII_CLOSE.sub(r"„\1“", raw)
-    if requoted != raw:
-        for body in (requoted, _strip_code_fence(requoted)):
-            for candidate in (body, _fix_json_control_chars(body)):
-                try:
-                    result = json.loads(candidate)
-                    if isinstance(result, dict):
-                        return _repaired(result, "german_quote")
-                except json.JSONDecodeError:
-                    pass
-
-    return None
+        return None
+    return result if isinstance(result, dict) else None
 
 
 #: Top-level keys of the agent's JSON schema. The parse-failure fingerprint

@@ -1062,7 +1062,7 @@ Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, S
 |---|---|---|
 | Neun Lesebefunde gegen den Code prüfen | geprüft 2026-12-25, Tabelle unten | erledigt |
 | Stufe 0: Messung über die ganze Kette | Chat vorhanden (`measure-conversation.py`); Sprachpfad gemessen am 2026-12-27 (`voice.json`, Abschnitt oben) | Sprachkatalog vor Stufe 6 verbreitern (Folgezüge, Raumbezug des Satelliten) |
-| Stufe 1: Schritt an Schema binden | gebaut (D14, D30). Der Parser nennt die Reparaturstufe, die eine Antwort gelesen hat (`_repaired`); qwen3.6: 0 Reparaturen in 395 Zügen mit 1201 Agentenaufrufen (2026-12-27) | Zählung auf Qwen 4, dann die Stufen löschen; Variante `reason` vor `action` messen |
+| Stufe 1: Schritt an Schema binden | gebaut (D14, D30). Reparaturstufen des Parsers gezählt und gelöscht (2026-12-27): 0 Reparaturen in 395 Zügen je Modell, qwen3.6 1201 und Qwen 4 1175 Agentenaufrufe | Variante `reason` vor `action` messen |
 | Stufe 2: Verlauf anhängend, Festes nach vorn | Teil: Schritte am Prompt-Ende (D25) | einplanen nach Stufe 4; Schranke: neu gelesene Token je Folgeschritt |
 | Stufe 3: sauberer nativer Pfad als Vergleich | offen | nach Stufe 2, je Modell entschieden |
 | Stufe 4: Kernmenge + Embedding + `tool_search` statt Vorauswahl-LLM | vorab gemessen, Einbettung verworfen (Abschnitt oben) | D31: Nachfordern (`tool_search`) über der bestehenden Vorauswahl |
