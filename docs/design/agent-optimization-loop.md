@@ -1149,6 +1149,17 @@ durchgereichtes Protokoll-JSON greift auch bei vorangestelltem Text. Stehen gela
 Zweig `role.name == "knowledge"` im Chat-Handler sind auf dem Schleifenweg unerreichbar; sie fallen mit dem
 Rückbau des alten Router-Codes.
 
+**Alter Router abgeschaltet, nicht entfernt (2026-12-27, Zweig `loop/old-router-switched-off`, Eigentümer: „noch
+nicht, nur disablen").** Router-Modell (`AgentRouter.classify`) und Modell-Planer rief schon kein Zug mehr; der
+semantische Router wurde aber bei jedem Start noch gebaut und bettete jede Rollenbeschreibung ein. Der Aufbau
+entfällt, der Code bleibt. `test_old_router_is_switched_off.py` hält fest, dass kein Produktionscode ihn wieder
+aufruft (mit Negativkontrolle). Aktiv bleiben der klassische Satellitenweg (Rückfall, Bild-Züge) und der
+Planer-Lauf für einen Plan, den ein Plugin liefert. Testreihe: 15752 bestanden, 0 rot.
+
+**Rechte-Obergrenze der unerkannten Stimme (Eigentümer-Entscheid 2026-12-27):** das Gerätekonto der
+Haushalts-Instanz trägt die Rolle „Gast" (vorher „Geraetekonto" mit `ha.control` und sieben Integrationen). Eine
+nicht erkannte Stimme liest Gerätezustände und schaltet nichts. Nicht an einem Satelliten geprüft.
+
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 
 Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, Stand 2026-12-25:

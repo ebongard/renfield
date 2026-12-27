@@ -543,17 +543,12 @@ async def _init_agent_router(app: "FastAPI"):
         app.state.agent_roles_config = roles_config
         logger.info(f"✅ Agent router ready: {len(router.roles)} roles")
 
-        # Initialize Semantic Router for fast classification
-        if settings.semantic_router_enabled if hasattr(settings, 'semantic_router_enabled') else True:
-            try:
-                from services.semantic_router import SemanticRouter
-                sr = SemanticRouter(
-                    threshold=getattr(settings, 'semantic_router_threshold', 0.75)
-                )
-                await sr.initialize(router.roles)
-                router.set_semantic_router(sr)
-            except Exception as e:
-                logger.warning(f"SemanticRouter init failed (non-fatal): {error_text_without_content(e)}")
+        # The semantic router is switched off, not removed: no turn asks it
+        # any more (the single loop settles a role by a fact or by the area
+        # question, `AgentRouter.role_for_turn`), so embedding every role
+        # description at start-up bought nothing. `SemanticRouter`,
+        # `AgentRouter.classify` and the model planner stay in the tree until
+        # the owner approves their removal.
 
         # Load entity patterns for context-aware routing
         try:

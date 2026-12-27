@@ -280,6 +280,8 @@ nicht mehr aus: Ergebnis `success=True` mit `background_job_already_started` aus
   `ActionExecutor` (`knowledge_base_id`), nie das Modell.
   🛑 Ein Hinweis für JEDEN Zug gehört in `{self_learning_blocks}` — `{room_context}` haben nur drei der acht
   Prompt-Varianten (smart_home, media, routine).
+- **Der alte Router ist abgeschaltet, nicht entfernt** (`classify`, `SemanticRouter`, Modell-Planer): kein
+  Produktionscode ruft ihn, `test_old_router_is_switched_off.py` hält das. 🛑 Entfernen erst nach Freigabe.
 - **`_parse_agent_json` repariert nichts.** Der Schritt ist an ein Schema gebunden (erster Aufruf UND Nachfrage),
   die Antwort ist das Objekt. Was kein Objekt ist, geht in die Nachfrage der Schleife. 🛑 Keine Reparaturstufe
   wieder einbauen: sie lasen in 2376 Agentenaufrufen des Katalogs keine Antwort (beide Modelle, 2026-12-27) und
