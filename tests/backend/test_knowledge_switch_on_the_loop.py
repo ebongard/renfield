@@ -188,3 +188,33 @@ class TestEveryPromptVariantCarriesTheHint:
             if "WISSENSBASIS EINGESCHALTET" not in prompt:
                 missing.append(key)
         assert not missing, f"prompt variants without the knowledge hint: {missing}"
+
+
+class TestTheSpokenChannel:
+    """An answer that is read aloud carries no chat form. Said in the prompt,
+    in the slot every variant has -- the first attempt hung on
+    `{room_context}` and was measured without ever reaching most turns."""
+
+    quiet = TestEveryPromptVariantCarriesTheHint.quiet
+
+    async def test_a_satellite_turn_gets_the_hint_in_every_variant(self, quiet):
+        missing = []
+        for key in TestEveryPromptVariantCarriesTheHint._variants():
+            agent = _agent(TOOLS)
+            agent._prompt_key = key
+            prompt = await agent._build_agent_prompt(
+                "Wer hat angerufen?", AgentContext(original_message="x"),
+                room_context={"room_name": "Kueche", "device_type": "satellite"},
+            )
+            if "GESPROCHENE ANTWORT" not in prompt:
+                missing.append(key)
+        assert not missing, f"prompt variants without the spoken-channel hint: {missing}"
+
+    @pytest.mark.parametrize("room", [None, {"room_name": "Kueche", "device_type": "web_panel"}, {"room_name": "Kueche"}])
+    async def test_negative_control_a_displayed_answer_gets_none(self, quiet, room):
+        agent = _agent(TOOLS)
+
+        prompt = await agent._build_agent_prompt(
+            "Wer hat angerufen?", AgentContext(original_message="x"), room_context=room)
+
+        assert "GESPROCHENE ANTWORT" not in prompt

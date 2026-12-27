@@ -1096,10 +1096,13 @@ Offen vor dem Merge:
   Nummer …"). Der Agent-Prompt kennt keinen gesprochenen Kanal. Der Katalog erwartet seit 2026-12-27 eine Antwort
   ohne Auszeichnung (`answer_lacks` in `voice.json`); damit besteht die Schleife 40 von 55, es fallen die Anrufliste
   und die Wissensbasis-Antwort (je 0 von 5, Listenform).
-  **Ungeprüft, nicht verworfen:** ein Absatz „Gesprochene Antwort" am Raumkontext des Agent-Prompts maß 40 → 35
-  von 55. Der Versuch war ungültig: `{room_context}` steht nur in drei der acht Prompt-Varianten (smart_home, media,
-  routine), der Absatz hat die beiden Listenantworten also nie erreicht. Neu zu messen im Platz, den jede Variante
-  trägt (`{self_learning_blocks}`, wie der Hinweis zum Wissensbasis-Schalter).
+  **Gesprochene Form im Prompt (2026-12-27, Zweig `loop/spoken-form-in-the-prompt`):** der erste Versuch (Absatz am
+  Raumkontext, 40 → 35 von 55) war ungültig — `{room_context}` steht nur in drei der acht Prompt-Varianten, der
+  Absatz hat die Listenantworten nie erreicht. Im Platz, den jede Variante trägt (`{self_learning_blocks}`), für
+  Züge mit `device_type == "satellite"`: paarweise qwen3.6 **37 → 50 von 55**, Kontrollsatz 15 → 15 von 15, Median
+  1,9 → 1,7 s. Anrufliste und Anleitung kommen als Sätze, der Witz ohne Zeilenumbruch. Zwei Erwartungen des
+  Sprachkatalogs nehmen dafür ausgeschriebene Zahlen an („vier Grad", „500 Milliliter"); beide Läufe sind gegen
+  dieselben Erwartungen neu gewertet. Offen bleibt „Und wieder aus" (0 von 5, falscher Raum im Aufruf).
 - **Zeit.** Ein Zug kostet im Median eine Sekunde mehr (Bereichsfrage und Werkzeugstufe vor dem ersten Schritt).
 - **„Und wieder aus"** 0 von 5 auf beiden Wegen: die Schleife schaltet einen anderen Raum als den des vorigen Zuges.
 - Qwen 4 für den Sprachkatalog steht aus.

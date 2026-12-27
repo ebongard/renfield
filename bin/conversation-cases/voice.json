@@ -274,7 +274,7 @@
       }
      ],
      "answer_has": [
-      "re:\\b4 ?(°|Grad)",
+      "re:(?i)\\b(4|vier) ?(°|Grad)",
       "re:bewölkt|Wolken"
      ],
      "answer_lacks": [
@@ -568,7 +568,7 @@
      ],
      "answer_has": [
       "re:Tablette|Entkalkertablette",
-      "re:500 ?ml"
+      "re:(?i)500 ?(ml|Milliliter)|fünfhundert Milliliter"
      ],
      "answer_lacks": [
       "re:\\*\\*|__",

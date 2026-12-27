@@ -581,6 +581,10 @@ de:
     Alle Aktionen ohne explizite Raumangabe beziehen sich auf diesen Raum.
     WICHTIG: Wenn der Benutzer einen ANDEREN Raum explizit nennt (z.B. "in der Kueche", "im Wohnzimmer"), nutze IMMER den genannten Raum, NICHT den Raum-Kontext. Der Raum-Kontext ist nur der Fallback wenn KEIN Raum genannt wird.
 
+  # A turn whose answer is read aloud (satellite).
+  spoken_channel_hint: |
+    GESPROCHENE ANTWORT: Deine Antwort wird im Raum vorgelesen, nicht angezeigt. Schreibe sie als fortlaufenden Text in ganzen, kurzen Saetzen: ohne Fettschrift, ohne Listen und Aufzaehlungszeichen, ohne Ueberschriften, ohne Emojis und ohne Zeilenumbrueche. Mehrere Angaben oder Schritte verbindest du in Saetzen. Nenne nur, wonach gefragt wurde.
+
   # The user switched the knowledge base on for this turn (chat input).
   knowledge_switch_hint: |
     WISSENSBASIS EINGESCHALTET: Der Nutzer hat fuer diesen Zug die Suche in seiner Wissensbasis eingeschaltet. Eine Frage nach Wissen oder nach einem Sachverhalt beantwortest du zuerst mit internal.knowledge_search. Findet die Suche nichts Passendes, sagst du das ausdruecklich und antwortest erst danach mit den uebrigen Werkzeugen oder deinem Wissen. Ein Auftrag bleibt ein Auftrag: du fuehrst ihn mit dem passenden Werkzeug aus, ohne vorher zu suchen.
@@ -1408,6 +1412,10 @@ en:
     ROOM CONTEXT: The user is in room "{room_name}".
     All actions without an explicit room reference apply to this room.
     IMPORTANT: When the user explicitly names a DIFFERENT room (e.g. "in the kitchen", "in the living room"), ALWAYS use the named room, NOT the room context. The room context is only a fallback when NO room is mentioned.
+
+  # A turn whose answer is read aloud (satellite).
+  spoken_channel_hint: |
+    SPOKEN ANSWER: Your answer is read aloud in the room, not displayed. Write it as running text in short, complete sentences: no bold type, no lists or bullet points, no headings, no emojis and no line breaks. Join several items or steps in sentences. Say only what was asked for.
 
   # The user switched the knowledge base on for this turn (chat input).
   knowledge_switch_hint: |

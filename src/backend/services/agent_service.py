@@ -2539,6 +2539,12 @@ class AgentService:
             # a hint placed there never reached a documents or general turn.
             hint = prompt_manager.get("agent", "knowledge_switch_hint", lang=lang).strip()
             self_learning_blocks = "\n\n".join(b for b in (self_learning_blocks, hint) if b)
+        if room_context and room_context.get("device_type") == "satellite":
+            # The answer is read aloud: the chat form (bold, lists, line
+            # breaks) is spoken as symbols or swallowed. Said in the prompt,
+            # in the slot every variant carries, not repaired on the text.
+            spoken = prompt_manager.get("agent", "spoken_channel_hint", lang=lang).strip()
+            self_learning_blocks = "\n\n".join(b for b in (self_learning_blocks, spoken) if b)
 
         # Build prompt from externalized template (role-specific or default).
         # #686: the user message fills the <user_message> DATA frame; neutralize
