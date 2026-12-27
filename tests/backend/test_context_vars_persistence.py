@@ -579,6 +579,13 @@ def _entry_points() -> list[tuple[str, int, set[str]]]:
     return hits
 
 
+#: Entry points whose turn has no asker to keep the variables for. They are
+#: stored per asker (`_persist_turn_context_vars` refuses a turn without
+#: one); a spoken turn lands in the ROOM conversation, which belongs to the
+#: device account and to no asker. 🛑 No entry here without its reason.
+_NO_ASKER = {"ha_glue/services/voice_agent_turn.py"}
+
+
 @pytest.mark.unit
 def test_every_agent_entry_point_collects_context_vars():
     sites = _entry_points()
@@ -586,7 +593,10 @@ def test_every_agent_entry_point_collects_context_vars():
     # negative control: the search finds the known sites at all
     assert {"api/websocket/chat_handler.py", "api/routes/chat.py",
             "services/orchestrator.py"} <= files, sites
-    missing = [f"{f}:{line}" for f, line, kws in sites if "context_vars_out" not in kws]
+    missing = [
+        f"{f}:{line}" for f, line, kws in sites
+        if "context_vars_out" not in kws and f not in _NO_ASKER
+    ]
     assert not missing, f"agent entry point without context_vars_out: {missing}"
 
 

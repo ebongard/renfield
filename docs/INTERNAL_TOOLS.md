@@ -57,7 +57,8 @@ own data (`list_my_memories`, `list_chunkless_documents`, an attachment without 
 turn without a user under auth instead of falling back to an owner; so do `list_unfiled_documents` and
 `find_duplicate_documents`. Known asymmetry: a non-admin lists only their OWN chunkless documents, while
 `reindex_documents` (`RAG_MANAGE`) still acts on all of them.
-On the paths without the agent loop (device socket, satellite, REST chat, the legacy path in the chat) the intent
+On the paths without the agent loop (device socket, REST chat, the legacy path in the chat, the satellite without
+a loop) the intent
 name is model output: those paths execute an intent only if it was offered to the classifier
 (`intent_registry.is_offered`: the intent registry or `mcp.*`). On `/ws/device` each turn runs with the user of the
 handshake token and that user's role permissions; under auth a turn without an active user runs no tool.

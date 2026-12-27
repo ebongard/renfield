@@ -2553,8 +2553,14 @@ class AgentService:
         session_id: str | None = None,
         corrected_intent: str | None = None,
         context_vars_out: dict[str, Any] | None = None,
+        learn_from_turn: bool = True,
     ) -> AsyncGenerator[AgentStep, None]:
         """Thin wrapper around _run_impl.
+
+        ``learn_from_turn=False``: no post-turn bookkeeping (skill extraction,
+        trajectory capture, tool outcomes). For a turn with no identified
+        person behind it -- a voice running as the device account -- whose
+        words must not be stored or learned from under that account.
 
         ``context_vars_out``: when given, the turn's extracted context
         variables (``context_extractor.extract_context_vars`` over each tool
@@ -2665,7 +2671,7 @@ class AgentService:
             # — only the per-user write branches (tool-outcome, skill
             # auto-extraction) require a real owner; the helper gates
             # those internally.
-            should_dispatch = (
+            should_dispatch = learn_from_turn and (
                 settings.skills_enabled
                 or settings.trajectory_capture_enabled
                 or settings.tool_health_tracking_enabled

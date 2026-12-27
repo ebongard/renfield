@@ -166,6 +166,9 @@ def run_room(monkeypatch, room, own_session_to_test_db):
         ollama = _Ollama()
         app = MagicMock()
         app.state.ollama = ollama
+        # These tests drive the CLASSIC path (classification, executor, chat
+        # answer). No router means no loop -- a bare MagicMock would offer one.
+        app.state.agent_router = None
         frames = [{"type": "register", "satellite_id": SAT, "room": "Küche", "capabilities": {}}]
         for n in range(len(speakers)):
             frames += _voice_turn(n + 1)

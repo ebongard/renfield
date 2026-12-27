@@ -1054,6 +1054,53 @@ die Küche — der Folgezug verliert den Raum. Das ist ein offener Fehler der Sc
 Damit ist der Lesebefund 1 des Reviews gemessen: Stufe 6 (Sprache auf die Schleife) ist die größte Lücke. Die
 Schranke für Stufe 6 steht: nicht unter 8 von 55, und die Zeit je Zug gegen 1,0 s im Median.
 
+### Stufe 6 gebaut: ein Sprachzug läuft durch die Schleife (2026-12-27, Zweig `feat/voice-on-the-loop`)
+
+`ha_glue/services/voice_agent_turn.py` ist die eine Naht: Bereichsfrage, Registry der Rolle, Schleife, Ausgabe-Tor.
+Der Satelliten-Handler ruft sie einmal, mit der Identität, die er für die Stimme aufgelöst hat. Der alte Weg
+(Absichtserkennung, `ActionExecutor`, Chat-Antwort) bleibt für `AGENT_ENABLED=false` und für einen Zug mit
+Kamerabild. Kein Schalter: die Bedingung ist dieselbe wie im Chat.
+
+Paarweise, qwen3.6, selbes Fenster, `voice.json` über `--mode satellite`, je fünf Wiederholungen:
+
+| Weg | Training (55) | Kontrollsatz (15) | Median / p90 je Zug |
+|---|---|---|---|
+| alter Weg | 9 | 0 | 1,9 s / 3,7 s |
+| Schleife | 50 | 15 | 2,9 s / 4,4 s |
+
+Ein unabhängiger Reviewer fand fünf Punkte; vier sind behoben: unter dem Gerätekonto wird aus einem Zug nichts
+gelernt oder aufgezeichnet (`learn_from_turn`, nur für eine erkannte Person), ein Fehler in der Schleife wird
+gesprochen statt verschwiegen (vor dem Start: alter Weg), eine gelungene Aktion ohne Daten zählt gegen die
+Verweigerung, eine leere Antwort wird als Satz gesprochen. Nicht geändert: der Verweigerungssatz greift nur, wo ein
+Werkzeug `permission_denied` meldet — wie auf dem alten Weg. Der Sprachweg ruft die Plugin-Haken `post_routing`,
+Unter-Absichten und `pre_orchestration` nicht; kein Plugin beider Instanzen hängt nachweislich daran, geprüft ist
+das für die Unter-Absichten.
+
+Stand nach dem Review: Backend-Testreihe 15703 bestanden und 2 rot (beide Architekturtests über die Einstiege in
+den Agenten; der Sprachweg steht dort jetzt als begründete Ausnahme, danach 254 bestanden auf den acht betroffenen
+Dateien). Chat-Katalog unverändert 195 von 195 und 55 von 55; Sprachkatalog mit der Erwartung „ohne Auszeichnung"
+40 von 55, Kontrollsatz 15 von 15.
+
+Offen vor dem Merge:
+
+- **Rechtegrenze.** Bisher begrenzte die Liste der Absichtserkennung, was eine Stimme ausführt; jetzt begrenzt es
+  allein die Rolle des Gerätekontos. Jedes Recht dieser Rolle gilt für jede Stimme im Haus. Eigentümer-Entscheid.
+- **Gesprochene Form.** Die Schleife antwortet in Chat-Form: Fettschrift, Listen, Absätze („**16:40 Uhr** von der
+  Nummer …"). Der Agent-Prompt kennt keinen gesprochenen Kanal. Der Katalog erwartet seit 2026-12-27 eine Antwort
+  ohne Auszeichnung (`answer_lacks` in `voice.json`); damit besteht die Schleife 40 von 55, es fallen die Anrufliste
+  und die Wissensbasis-Antwort (je 0 von 5, Listenform).
+  **Verworfen:** ein Absatz „Gesprochene Antwort" am Raumkontext des Agent-Prompts. Paarweise 40 → 35 von 55: die
+  beiden Listenantworten blieben Listen, und „Rollläden halb" fiel von 5 auf 0 von 5 (das Werkzeug wurde nicht mehr
+  gerufen). Nächster Ansatz: die Form dort festlegen, wo die Antwort entsteht (Antwortregeln der Rollen-Prompts
+  oder ein eigener Antwortschritt für den gesprochenen Kanal), nicht am Raumkontext und nicht durch Nachbearbeiten.
+- **Zeit.** Ein Zug kostet im Median eine Sekunde mehr (Bereichsfrage und Werkzeugstufe vor dem ersten Schritt).
+- **„Und wieder aus"** 0 von 5 auf beiden Wegen: die Schleife schaltet einen anderen Raum als den des vorigen Zuges.
+- Qwen 4 für den Sprachkatalog steht aus.
+
+Kennungen und Unter-Absichten: weder der Haushalt noch xidra deklariert welche (`agent_roles.yaml` beider Instanzen,
+kein Plugin mit `load_entity_patterns`); nur Reva nutzt sie. Eigene Katalogfälle für xidra entfallen damit, der Weg
+ist durch `test_single_agent_loop.py` gedeckt.
+
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 
 Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, Stand 2026-12-25:
@@ -1067,7 +1114,7 @@ Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, S
 | Stufe 3: sauberer nativer Pfad als Vergleich | offen | nach Stufe 2, je Modell entschieden |
 | Stufe 4: Kernmenge + Embedding + `tool_search` statt Vorauswahl-LLM | vorab gemessen, Einbettung verworfen (Abschnitt oben) | D31: Nachfordern (`tool_search`) über der bestehenden Vorauswahl |
 | Stufe 5: Rollen als Bündel, Router und Planer zurück | gebaut und gemessen (2026-12-27, Zweig `feat/single-agent-loop`, Abschnitt oben) | Rückbau des alten Router- und Planer-Codes nach Freigabe des Eigentümers |
-| Stufe 6: Sprache auf die Schleife | offen | nur nach Freigabe des Eigentümers, hängt an Stufe 4 |
+| Stufe 6: Sprache auf die Schleife | gebaut und gemessen (Freigabe 2026-12-27, Abschnitt oben): 9 → 50 von 55 | Rechtegrenze entscheiden, gesprochene Form im Prompt, Qwen 4; Merge nach Freigabe |
 | Regeln aus dem Prompt in Werkzeugvertrag, Beschreibung, Ergebnistext | offen | laufend; Reihenfolge der Abhilfe ab jetzt Code → Kontext → Prompt |
 | Nachbedingung je Werkzeug (Code prüft, ob die Aktion wirkte) | offen | mit der Regelverlagerung |
 | Kleine Einzelbefunde (Korrektursuche je Zug cachen, toter Verweis, toter Legacy-Zweig, Start-Check für Werkzeug ohne Rolle) | drei von vier gebaut (2026-12-27, Zweig `loop/review-small-findings`): Korrektursuche einmal je Zug, Verweis berichtigt, Start-Meldung plus Test für interne Werkzeuge ohne Rolle | Der Legacy-Zweig im Chat-Handler bleibt: er ist der Weg bei `AGENT_ENABLED=false`, dem Standardwert, und damit nicht tot; sein Rückbau gehört zu Stufe 6 |

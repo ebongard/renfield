@@ -351,6 +351,9 @@ def run_turn(monkeypatch, own_session_to_test_db):
         monkeypatch.setattr(handler, "get_whisper_service", lambda: whisper)
         app = MagicMock()
         app.state.ollama = _Ollama()
+        # These tests drive the CLASSIC path (classification, executor, chat
+        # answer). No router means no loop -- a bare MagicMock would offer one.
+        app.state.agent_router = None
         app.state.mcp_manager = None
         pcm = base64.b64encode(b"\0" * 32000).decode("ascii")
         caps = {"tts_queue": True} if tts_queue else {}

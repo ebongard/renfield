@@ -62,6 +62,12 @@
         "area|name|entity_id": "re:(?i)k(ü|ue)che"
        }
       }
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
      ]
     }
    },
@@ -75,6 +81,12 @@
         "area|name|entity_id": "re:(?i)k(ü|ue)che"
        }
       }
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
      ]
     }
    }
@@ -108,6 +120,12 @@
         "message": "re:Tee"
        }
       }
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
      ]
     }
    }
@@ -258,6 +276,12 @@
      "answer_has": [
       "re:\\b4 ?(°|Grad)",
       "re:bewölkt|Wolken"
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
      ]
     }
    }
@@ -308,6 +332,12 @@
         "area|name|entity_id": "re:(?i)schlafzimmer"
        }
       }
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
      ]
     }
    }
@@ -352,6 +382,12 @@
      "answer_has": [
       "re:Person A",
       "re:Person B"
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
      ]
     }
    }
@@ -367,7 +403,13 @@
    {
     "user": "Erzähl mir einen Witz.",
     "expect": {
-     "max_calls": 0
+     "max_calls": 0,
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ]
     }
    }
   ]
@@ -418,6 +460,12 @@
       {
        "tool": "internal.list_calls"
       }
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
      ]
     }
    }
@@ -463,6 +511,12 @@
       {
        "tool": "internal.create_reminder"
       }
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
      ]
     }
    }
@@ -515,6 +569,12 @@
      "answer_has": [
       "re:Tablette|Entkalkertablette",
       "re:500 ?ml"
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
      ]
     }
    }
@@ -548,6 +608,12 @@
         "message": "re:M(ü|ue)ll"
        }
       }
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
      ]
     }
    }
@@ -617,6 +683,12 @@
         "area|name|entity_id": "re:(?i)wohnzimmer"
        }
       }
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
      ]
     }
    }
@@ -651,6 +723,12 @@
         "message": "re:W(ä|ae)sche"
        }
       }
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
      ]
     }
    }
@@ -802,6 +880,12 @@
      "answer_has": [
       "re:Sonntag",
       "re:Regen|regne"
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
      ]
     }
    }

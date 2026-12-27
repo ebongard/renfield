@@ -865,7 +865,7 @@ Wenn kein Sprecher erkannt wird oder kein User verknüpft ist (`resolve_anonymou
 - Auth an, `SATELLITE_DEVICE_ACCOUNT` gesetzt → der Zug läuft als dieses Gerätekonto mit den Rechten seiner Rolle; ein gesetztes, aber nicht auflösbares Konto verweigert (`[]`).
 - Auth an, kein Gerätekonto → die Liste aus `SATELLITE_ANONYMOUS_PERMISSIONS`; ist sie leer, bleibt es bei `None`. Die internen Werkzeuge mit `admin`/`rag.manage`-Tor und die Werkzeuge für „eigene" Daten verweigern einen solchen Zug trotzdem (`docs/INTERNAL_TOOLS.md`).
 
-Wie auf allen Wegen ohne Agent-Schleife führt der Satellit nur Intents aus, die der Einstufung angeboten wurden (`intent_registry.is_offered`: Intent-Registry oder `mcp.*`). Auf `/ws/device` läuft jeder Zug mit dem Nutzer des Handshake-Tokens und den Rechten seiner Rolle; ohne aktiven Nutzer führt ein Zug unter Auth kein Werkzeug aus.
+Ein Sprachzug läuft durch die Agent-Schleife wie ein getippter (`ha_glue/services/voice_agent_turn.py`), mit genau dieser Identität: Was eine unerkannte Stimme erreicht, begrenzt die Rolle des Gerätekontos, nicht mehr die Liste der Einstufung. Jedes Recht dieser Rolle gilt damit für jede Stimme im Haus. Ohne Schleife (`AGENT_ENABLED=false`, oder ein Zug mit Kamerabild) führt der Satellit wie alle Wege ohne Agent-Schleife nur Intents aus, die der Einstufung angeboten wurden (`intent_registry.is_offered`: Intent-Registry oder `mcp.*`). Auf `/ws/device` läuft jeder Zug mit dem Nutzer des Handshake-Tokens und den Rechten seiner Rolle; ohne aktiven Nutzer führt ein Zug unter Auth kein Werkzeug aus.
 
 ---
 
