@@ -996,6 +996,18 @@ zusätzlich die bereichsübergreifenden — wie ein gerouteter Zug heute. Deshal
 | Kettenkopf | 177 von 185 | 54 von 55 | 49 |
 | Umbau | 195 von 195 | 55 von 55 | 60 |
 
+| Qwen 4, Kettenkopf gegen den Umbau | Training Haupt | Training Telefonie | Kontrollsatz (65) |
+|---|---|---|---|
+| Kettenkopf | 167 von 185 | 55 von 55 | 55 |
+| Umbau | 179 von 195 | 55 von 55 | 65 |
+
+Auf Qwen 4 verliert der Umbau 16 Trainingszüge: die Wissensbasis-Frage (0 von 10, Kettenkopf 2 von 10), den
+Folgezug „Doch nur halb" (0 von 5 wie der Kettenkopf; der erste Entwurf bestand ihn 5 von 5) und einen von fünf
+beim Folgezug „Was hat die von … gekostet?" (der erste Entwurf bestand dort nur 1 von 5). Beide Folgezüge hängen
+an der Werkzeugstufe, die auf Qwen 4 ein einziges Werkzeug anbietet und dabei kippt: „Doch nur halb" bekam
+`HassTurnOn` statt `HassSetPosition`. Das ist der offene Befund zur Werkzeugstufe auf Qwen 4, kein Befund der
+Schleife; er steht für die Revalidierung mit Qwen 4 an.
+
 Backend-Testreihe auf dem Umbau: 15676 bestanden, 2 rot (ein Strukturtest zeigte auf die verschobene Methode, eine
 Protokollzeile verstieß gegen die Inhaltsregel); beide behoben und mit ihren Dateien neu gelaufen.
 
@@ -1020,7 +1032,7 @@ Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, S
 |---|---|---|
 | Neun Lesebefunde gegen den Code prüfen | geprüft 2026-12-25, Tabelle unten | erledigt |
 | Stufe 0: Messung über die ganze Kette | Chat vorhanden (`measure-conversation.py`, 210 Züge); Sprachpfad fehlt | Sprachsätze ergänzen, vor Stufe 6 |
-| Stufe 1: Schritt an Schema binden | gebaut (D14), der eine Pfad | Reparaturstufen des Parsers löschen, sobald Stufe 0 die Schranke belegt; Variante `reason` vor `action` messen |
+| Stufe 1: Schritt an Schema binden | gebaut (D14, D30). Der Parser nennt die Reparaturstufe, die eine Antwort gelesen hat (`_repaired`); qwen3.6: 0 Reparaturen in 395 Zügen mit 1201 Agentenaufrufen (2026-12-27) | Zählung auf Qwen 4, dann die Stufen löschen; Variante `reason` vor `action` messen |
 | Stufe 2: Verlauf anhängend, Festes nach vorn | Teil: Schritte am Prompt-Ende (D25) | einplanen nach Stufe 4; Schranke: neu gelesene Token je Folgeschritt |
 | Stufe 3: sauberer nativer Pfad als Vergleich | offen | nach Stufe 2, je Modell entschieden |
 | Stufe 4: Kernmenge + Embedding + `tool_search` statt Vorauswahl-LLM | vorab gemessen, Einbettung verworfen (Abschnitt oben) | D31: Nachfordern (`tool_search`) über der bestehenden Vorauswahl |

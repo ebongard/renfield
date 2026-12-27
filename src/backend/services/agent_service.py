@@ -918,6 +918,18 @@ def _strip_code_fence(raw: str) -> str:
     return match.group(1) if match else raw
 
 
+def _repaired(result: dict, stage: str) -> dict:
+    """Name the repair stage that read an agent reply.
+
+    The step is bound to a schema (D14), so the stages behind the direct
+    parse should never be needed. Whether that holds is a count, not a
+    belief: this line is what the conversation bench counts before a stage
+    is removed (review of the agent architecture, stage 1).
+    """
+    logger.info("Agent JSON read by repair stage: {}", stage)
+    return result
+
+
 def _parse_agent_json(raw: str) -> dict | None:
     """
     Robustly parse JSON from LLM output.
@@ -946,7 +958,7 @@ def _parse_agent_json(raw: str) -> dict | None:
         try:
             result = json.loads(fixed)
             if isinstance(result, dict):
-                return result
+                return _repaired(result, "control_chars")
         except json.JSONDecodeError:
             pass
 
@@ -957,7 +969,7 @@ def _parse_agent_json(raw: str) -> dict | None:
             try:
                 result = json.loads(match.group(1))
                 if isinstance(result, dict):
-                    return result
+                    return _repaired(result, "code_block")
             except json.JSONDecodeError:
                 pass
 
@@ -989,7 +1001,7 @@ def _parse_agent_json(raw: str) -> dict | None:
                     try:
                         result = json.loads(candidate)
                         if isinstance(result, dict):
-                            return result
+                            return _repaired(result, "balanced_braces")
                     except json.JSONDecodeError:
                         break
 
@@ -1002,7 +1014,7 @@ def _parse_agent_json(raw: str) -> dict | None:
             try:
                 result = json.loads(trimmed[first_brace:])
                 if isinstance(result, dict):
-                    return result
+                    return _repaired(result, "trim_after_brace")
             except json.JSONDecodeError:
                 pass
 
@@ -1020,7 +1032,7 @@ def _parse_agent_json(raw: str) -> dict | None:
                 try:
                     result = json.loads(candidate)
                     if isinstance(result, dict):
-                        return result
+                        return _repaired(result, "german_quote")
                 except json.JSONDecodeError:
                     pass
 
