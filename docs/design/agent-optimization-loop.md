@@ -898,7 +898,9 @@ deshalb nur noch die `presence`-Zeile.
 Kein Fenster zeigt einen Gewinn im Katalog. Der einzige belegte Nutzen ist die nachgestellte Bereichsfrage auf Qwen 4
 (49 → 51 von 52 Trainingszügen). Die Unterschiede in den Fenstern liegen in Zügen, die auch ohne Änderung streuen
 (derselbe D41-Stand erreichte im Haupt-Kontrollsatz 40 und 35 von 50 in zwei Fenstern). Ohne Gewinn Seite an Seite
-wird D41 nicht übernommen. Der Zweig bleibt liegen.
+wird D41 auf dem heutigen Stand nicht übernommen. In der Schleife der Stufe 5 hat die Zeile dagegen einen gemessenen
+Nutzen (siehe dort): ohne sie wählt Qwen 4 für „Ruf mich bitte an und sag mir …" in 5 von 5 Fällen `presence`. Der
+Zweig bleibt liegen und gehört zur Umsetzung der Stufe 5.
 
 ### Stufe 5 gemessen: eine Schleife ohne Router und Planer (2026-12-26, Sondierungszweige `loop/s5a…` bis `loop/s5g-single-loop-on-d41`)
 
@@ -920,9 +922,14 @@ hat die Schleife zwei Negativkontrollen mehr im Hauptkatalog, daher 195 statt 18
 | D41 erste Fassung gegen die Schleife darauf (bis 5e) | Qwen 4 | 145 / 55 / 55 | 160 / 55 / 60 |
 | D41 zweite Fassung gegen 5f, mit Mehrbereichsfällen | qwen3.6 | 176 von 185 / 55 / 55 von 65 | 195 von 195 / 55 / 54 von 65 |
 | D41 zweite Fassung gegen 5f, mit Mehrbereichsfällen | Qwen 4 | 167 von 185 / 55 / 55 von 65 | 180 von 195 / 55 / 65 von 65 |
+| Kettenkopf ohne D41 gegen 5f, mit Mehrbereichsfällen | qwen3.6 | 180 von 185 / 55 / 55 von 65 | 195 von 195 / 54 / 57 von 65 |
+| Kettenkopf ohne D41 gegen 5f, mit Mehrbereichsfällen | Qwen 4 | 167 von 185 / 55 / 55 von 65 | 181 von 195 / 50 / 65 von 65 |
 
 Befunde:
 
+- **Die `presence`-Zeile aus D41 gehört zur Schleife.** Ohne sie verliert die Schleife auf Qwen 4 den Zug „Ruf mich
+  bitte an und sag mir …" 5 von 5 (Bereich `presence`, `phone_call` nicht im Angebot; Telefonie 50 statt 55). Mit ihr
+  besteht er. Heute fängt der Router diesen Zug ab, deshalb zeigt D41 dort keinen Gewinn.
 - **Mehrbereichszüge.** Der Katalog hatte keinen Zug, der zwei Bereiche braucht; der Planer war nie gemessen. Vier
   Trainingsfälle und ein Kontrollfall kamen dazu (`bin/conversation-cases/multi-area.json`). Erste Messung: heute 15
   von 20, Schleife 20 von 20. Im letzten Paar verliert der heutige Stand „Anrufe und Rollläden" 0 von 5 (der Router
@@ -949,8 +956,10 @@ Befunde:
 
 Stand: Die Schleife verliert auf qwen3.6 keinen gemeinsamen Trainingszug und gewinnt die Mehrbereichszüge; der
 Kontrollsatz liegt gleichauf (54 gegen 55). Auf Qwen 4 gewinnt sie Kontrollsatz und Hauptkatalog bis auf den
-Werkzeugstufen-Befund. Die Sondierung setzt auf D41 auf; eine Umsetzung setzt auf dem Kettenkopf ohne D41 auf und
-wird dort neu gemessen. Das Zusammenführen bleibt eine Entscheidung des Eigentümers.
+Werkzeugstufen-Befund. Die Umsetzung nimmt die `presence`-Zeile aus D41 mit. Sie muss außerdem erhalten, was heute über
+die Rolle läuft und was die Sondierung stilllegt, ohne dass der Katalog es misst: den Rollen-Hinweis der
+Befehlspalette, die Rolle aus „Korrigieren & neu beantworten", die feste Zuordnung über erkannte Kennungen und die
+Schnellwege der Plugins über Unter-Absichten. Diese vier legen den Bereich fest und überspringen die Bereichsfrage. Das Zusammenführen bleibt eine Entscheidung des Eigentümers.
 
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 
