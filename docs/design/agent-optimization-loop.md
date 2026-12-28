@@ -1367,6 +1367,67 @@ Stand im ganzen Katalog 5 von 5, einzeln gemessen 1 von 20.
 
 Volle Backend-Suite: 15809 bestanden, 45 übersprungen.
 
+### Agent fordert Werkzeuge nach (2026-12-28, verworfen)
+
+Idee: Ein Zug in einem Bereich sieht in seiner Werkzeugliste einen zusätzlichen Eintrag, mit dem er
+selbst weitere Werkzeuge anfordert (höchstens zweimal je Zug). Die Anforderung beschreibt den Bedarf in
+einem Satz; die Werkzeugstufe wählt daraus über das Verzeichnis der offenen Rolle und erweitert das
+Angebot. Erwartet war, dass sich der Agent bei einer falschen Bereichswahl selbst hilft.
+
+Gepaart gegen den Stand des vorigen Abschnitts, je 5 Wiederholungen, 21:47–23:49 MEZ:
+
+| | qwen3.6 vorher | qwen3.6 nachher | Qwen 4 vorher | Qwen 4 nachher |
+|---|---|---|---|---|
+| Chat Training (265) | 260 | 259 | 265 | 247 |
+| Chat Hold-out (65) | 54 | 56 | 65 | 65 |
+| Sprache Training (55) | 50 | 50 | 55 | 55 |
+| Sprache Hold-out (15) | 15 | 15 | 15 | 15 |
+| Wissenswechsel Training (25) | 25 | 25 | 25 | 25 |
+| Wissenswechsel Hold-out (10) | 9 | 5 | 10 | 10 |
+| Chat p50/p90 s | 3,4/6,5 | 3,5/6,5 | 11,9/19,9 | 12,6/22,0 |
+| Züge mit Anforderung (Chat, von 330) | – | 2 | – | 19 |
+
+Die 18 auf Qwen 4 verlorenen Züge haben zwei Ursachen, beide in den Aufzeichnungen belegt:
+
+1. **Die bloße Anwesenheit des Eintrags ändert die Entscheidung.** Die Anleitungsfrage an die
+   Wissensbasis (beide Züge, 10 von 10 verloren): gleicher Bereich, gleiches Angebot aus drei Werkzeugen,
+   keine Anforderung — aber der Agent ruft gar kein Werkzeug mehr und antwortet aus Modellwissen.
+2. **Die Anforderung ersetzt das ehrliche Nein.** Der Folgezug nach dem Inhalt einer Nachricht auf dem
+   Anrufbeantworter (8 von 10 verloren): Der Inhalt ist absichtlich nicht einsehbar, die erwartete
+   Antwort sagt das. Stattdessen fordert der Agent Werkzeuge nach, bekommt zum Wortlaut seines Bedarfs
+   Nachrichten- und Suchwerkzeuge und ruft Schlagzeilen ab.
+
+Gegenprobe auf dem Stand OHNE die Korrektur der Bereichsfrage, Qwen 4, je 20 Wiederholungen,
+23:49–00:15 MEZ, Folgezug bestanden von 20:
+
+| Folgezug | ohne Eintrag | mit Eintrag | Anforderungen |
+|---|---|---|---|
+| „Was hat sie geschrieben?" nach einer Websuche | 10 | 20 | 0 |
+| „Was sagt die von heute früh?" nach der Anrufliste | 20 | 0 | 20 |
+
+Die falsche Bereichswahl, die der Eintrag hätte auffangen sollen, trat in diesem Lauf auf keiner Seite
+auf (Bereich in allen 80 Zügen richtig). Ob sich der Agent bei falschem Bereich selbst hilft, ist damit
+NICHT gemessen. Der Gewinn im ersten Folgezug kommt ohne eine einzige Anforderung zustande (mit Eintrag
+ruft der Agent die Websuche in 20 von 20, ohne in 10 von 20) — wieder Ursache 1, hier mit günstigem
+Vorzeichen. Der zweite Folgezug bestätigt Ursache 2 in 20 von 20.
+
+Auf qwen3.6 bleibt der Katalog gleich; der Eintrag wird zweimal benutzt. Der Hold-out des
+Wissenswechsels fällt von 9 auf 5, ohne Anforderung (nur Summe, nicht untersucht).
+
+Entscheidung: verworfen. Kein gemessener geretteter Fall, 18 verlorene Züge auf Qwen 4, und der Eintrag
+untergräbt eine Grenze, die ein Bereich absichtlich zieht. Der Code liegt ungemergt auf dem Zweig
+`loop/agent-requests-tools`. Was eine neue Variante vorher lösen müsste: Die Anforderung darf nicht über
+die Grenze des Bereichs hinaus wählen, wenn der Bereich das Gefragte bewusst nicht anbietet, und der
+Eintrag darf die Werkzeugwahl im Normalfall nicht verschieben. Dazu zwei Befunde der
+Sicherheitsprüfung des geparkten Commits: Die nachgeforderten Werkzeuge laufen nicht durch den Filter
+der Rolle des Zugs (`filter_agent_tools` wird nur für die offene Rolle gerufen), und eine Anforderung
+nach einem Werkzeugergebnis lässt fremden Text aus diesem Ergebnis den Zugriff erweitern. Beides müsste
+eine neue Variante schließen, bevor sie gemessen wird.
+
+Volle Backend-Suite auf dem verworfenen Stand: 15824 bestanden, 45 übersprungen, 1 Fehler
+(`test_federation_retrieve_deadline_pg`, eine Fristprüfung; allein wiederholt 5 von 5 bestanden, in den
+Suiteläufen der beiden vorigen Abschnitte grün).
+
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 
 Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, Stand 2026-12-25:
