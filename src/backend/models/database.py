@@ -1158,6 +1158,46 @@ class EmailIngestLog(Base):
     created_at = Column(DateTime, default=_utcnow)
 
 
+EMAIL_TRIAGE_TRIAL = "trial"  # judged only, the mailbox imports nothing yet
+EMAIL_TRIAGE_SKIPPED = "skipped"  # not an invoice; the row names nothing
+EMAIL_TRIAGE_PENDING = "pending"  # held for the owner
+EMAIL_TRIAGE_IMPORTING = "importing"
+EMAIL_TRIAGE_IMPORTED = "imported"
+EMAIL_TRIAGE_REJECTED = "rejected"
+EMAIL_TRIAGE_FAILED = "failed"
+
+
+class EmailTriageItem(Base):
+    """One judged attachment of a triaged mailbox (services/email_triage.py).
+
+    A row judged ``other`` (and a rejected one) keeps hashes only: message_id,
+    sender, subject and filename stay NULL.
+    """
+    __tablename__ = "email_triage_items"
+    __table_args__ = (
+        UniqueConstraint(
+            "mailbox_id", "message_key", "attachment_sha256",
+            name="uq_email_triage_mailbox_msg_attachment",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True)
+    mailbox_id = Column(String(120), nullable=False)
+    message_key = Column(String(64), nullable=False)  # sha256 of the Message-ID
+    attachment_sha256 = Column(String(64), nullable=False, index=True)
+    owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    verdict = Column(String(16), nullable=False)
+    status = Column(String(16), nullable=False, index=True)
+    message_id = Column(String(998), nullable=True)
+    sender = Column(String(500), nullable=True)
+    subject = Column(String(998), nullable=True)
+    filename = Column(String, nullable=True)
+    document_id = Column(Integer, ForeignKey("documents.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=_utcnow)
+    resolved_at = Column(DateTime, nullable=True)
+    resolved_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+
+
 # Document Processing Status Constants
 DOC_STATUS_PENDING = "pending"
 DOC_STATUS_PROCESSING = "processing"

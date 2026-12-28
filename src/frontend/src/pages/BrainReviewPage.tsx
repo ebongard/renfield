@@ -7,6 +7,7 @@ import LensFrame from '../components/wissen/LensFrame';
 import MergeProposalsSection from '../components/MergeProposalsSection';
 import DescriptionProposalsSection from '../components/DescriptionProposalsSection';
 import PdfSplitReviewSection from '../components/PdfSplitReviewSection';
+import EmailTriageSection from '../components/EmailTriageSection';
 import SimbaIngestReviewSection from '../components/SimbaIngestReviewSection';
 import DocumentDuplicatesSection from '../components/DocumentDuplicatesSection';
 import AddresseeReviewSection from '../components/AddresseeReviewSection';
@@ -116,6 +117,7 @@ export default function BrainReviewPage() {
       <MergeProposalsSection />
       <DescriptionProposalsSection enabled={features?.kg_description_proposals_enabled ?? false} />
       <PdfSplitReviewSection enabled={features?.pdf_split_enabled ?? false} />
+      <EmailTriageSection enabled={features?.email_triage_enabled ?? false} />
       <SimbaIngestReviewSection enabled={features?.simba_ingest_review_enabled ?? false} />
       <DocumentDuplicatesSection enabled={features?.document_dedupe_enabled ?? false} />
       <AddresseeReviewSection enabled={features?.ingest_addressee_ownership_enabled ?? false} />

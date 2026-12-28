@@ -12,7 +12,8 @@ the real upload, or rejects it.
   worker needs no simba MCP client. The review UI fetches the LIVE taxonomy for
   the dropdown via the backend (which has the mcp_manager).
 - Gated on ``folder_ingest_simba_enabled`` (re-asserted in the hook, H4) +
-  ``source == 'folder_ingest'`` + a .pdf filename.
+  ``source == 'folder_ingest'``, or a mail attachment filed by the invoice triage
+  (services/email_triage.py), + a .pdf filename.
 """
 from __future__ import annotations
 
@@ -30,6 +31,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
 from models.database import (
+    EMAIL_INGEST_SOURCE,
     FOLDER_INGEST_SOURCE,
     SIMBA_PROPOSAL_PENDING,
     SIMBA_PROPOSAL_REJECTED,
@@ -151,8 +153,15 @@ async def simba_ingest_post_hook(
         doc = (
             await db.execute(select(Document).where(Document.id == document_id))
         ).scalar_one_or_none()
-        if doc is None or doc.source != FOLDER_INGEST_SOURCE:
+        if doc is None:
             return
+        if doc.source != FOLDER_INGEST_SOURCE:
+            # Of the mailed documents only those the triage filed: a mailbox that
+            # imports everything holds more than vouchers.
+            from services.email_triage import is_triaged_import
+
+            if doc.source != EMAIL_INGEST_SOURCE or not await is_triaged_import(db, doc.file_hash):
+                return
         if not (doc.filename or "").lower().endswith(".pdf"):
             return
         # Idempotency: one proposal per document (any status).

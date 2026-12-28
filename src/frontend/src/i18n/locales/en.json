@@ -2900,6 +2900,25 @@
     "resolved": "Done",
     "undo": "Undo"
   },
+  "emailTriage": {
+    "title": "Invoices from email",
+    "trialHint": "Trial run: attachments are only judged, nothing is imported.",
+    "skipped_one": "{{count}} more attachment was judged not to be an invoice.",
+    "skipped_other": "{{count}} more attachments were judged not to be invoices.",
+    "verdict": {
+      "invoice": "Invoice",
+      "credit_note": "Credit note",
+      "unsure": "Unsure"
+    },
+    "status": {
+      "trial": "Trial run",
+      "pending": "Waiting for your decision",
+      "importing": "Importing",
+      "failed": "Import failed"
+    },
+    "import": "Import",
+    "reject": "Discard"
+  },
   "simbaReview": {
     "title": "Send to Simba — Review",
     "hint": "PDFs imported from the watch folder, for the tax accountant. Check the category/type and confirm — the transfer is irreversible.",

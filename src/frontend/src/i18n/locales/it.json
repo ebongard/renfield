@@ -2581,6 +2581,26 @@
     "resolved": "Fatto",
     "undo": "Annulla"
   },
+  "emailTriage": {
+    "title": "Fatture dalle e-mail",
+    "trialHint": "Prova: gli allegati vengono solo classificati, nulla viene importato.",
+    "skipped_one": "{{count}} altro allegato non è stato classificato come fattura.",
+    "skipped_many": "{{count}} altri allegati non sono stati classificati come fatture.",
+    "skipped_other": "{{count}} altri allegati non sono stati classificati come fatture.",
+    "verdict": {
+      "invoice": "Fattura",
+      "credit_note": "Nota di credito",
+      "unsure": "Incerto"
+    },
+    "status": {
+      "trial": "Prova",
+      "pending": "In attesa della tua decisione",
+      "importing": "Importazione in corso",
+      "failed": "Importazione non riuscita"
+    },
+    "import": "Importa",
+    "reject": "Scarta"
+  },
   "simbaReview": {
     "title": "Invia a Simba — Revisione",
     "hint": "PDF importati dalla cartella condivisa, per il commercialista. Controlla categoria/tipo e conferma — il trasferimento è irreversibile.",

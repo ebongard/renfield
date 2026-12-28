@@ -53,7 +53,7 @@ from utils.log_safety import error_text_without_content
 # Cross-repo push-contract version (mirrors FOLDER_INGEST_CONTRACT_VERSION).
 # Sent in the request + response header; bump on ANY request/response shape or
 # IngestStatus change.
-EMAIL_INGEST_CONTRACT_VERSION = "1"
+EMAIL_INGEST_CONTRACT_VERSION = "2"  # 2: status "triaged", metadata "body"
 
 
 @dataclass(frozen=True)
@@ -64,6 +64,15 @@ class MailboxTarget:
     owner: str  # username / numeric id / "" (ownerless)
     tier: int  # circle tier 0-4
     kb_name: str
+    #: None = file every attachment; "trial" / "live" = services/email_triage.py
+    triage: str | None = None
+
+
+def _triage_mode(entry: dict) -> str | None:
+    """Only an exact "live" may import; anything else that is present is a trial."""
+    if "triage" not in entry:
+        return None
+    return "live" if entry["triage"] == "live" else "trial"
 
 
 def resolve_mailbox_target(mailbox_id: str) -> MailboxTarget | None:
@@ -88,6 +97,7 @@ def resolve_mailbox_target(mailbox_id: str) -> MailboxTarget | None:
                 owner=str(entry.get("owner", "") or "").strip(),
                 tier=tier,
                 kb_name=str(entry.get("kb") or "").strip() or "Eingang",
+                triage=_triage_mode(entry),
             )
         except (ValueError, TypeError, AttributeError) as exc:
             logger.warning(

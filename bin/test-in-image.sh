@@ -22,7 +22,7 @@
 #   -- <args>    pytest arguments, paths under /work (default: /work/tests/backend -q)
 #
 # Needs RENFIELD_BUILD_HOST. The tree goes to <build-host>:/tmp/renfield-imgtest-<suffix>/
-# (src/backend tests bin config k8s docker-compose*.yml) and is removed after
+# (src/backend tests bin config deploy k8s docker-compose*.yml) and is removed after
 # the run by bin/lib/run-suite-in-image.sh, which does the work on the box.
 # Exit code: the suite's; 2 bad call / image missing; 3 the image drifts from the lock.
 set -euo pipefail
@@ -88,7 +88,7 @@ rsync_cmd=(rsync -az --delete -R
 
 if [[ $DRY_RUN == 1 ]]; then
   echo "  [dry-run] ssh $BUILD_HOST: docker image inspect $IMAGE"
-  echo "  [dry-run] rsync src/backend tests bin config k8s docker-compose*.yml -> $BUILD_HOST:$REMOTE/"
+  echo "  [dry-run] rsync src/backend tests bin config deploy k8s docker-compose*.yml -> $BUILD_HOST:$REMOTE/"
   echo "  [dry-run] ssh $BUILD_HOST: $remote_cmd"
   exit 0
 fi
@@ -105,7 +105,7 @@ ssh "$BUILD_HOST" "rm -rf $REMOTE && mkdir -p $REMOTE" < /dev/null
   cd "$REPO_ROOT"
   shopt -s nullglob
   compose_files=(docker-compose*.yml)
-  "${rsync_cmd[@]}" src/backend tests bin config k8s "${compose_files[@]}" "$BUILD_HOST:$REMOTE/"
+  "${rsync_cmd[@]}" src/backend tests bin config deploy k8s "${compose_files[@]}" "$BUILD_HOST:$REMOTE/"
 ) || { ssh "$BUILD_HOST" "rm -rf $REMOTE" < /dev/null || true; echo "ERROR: copying the tree to $BUILD_HOST failed." >&2; exit 2; }
 
 set +e

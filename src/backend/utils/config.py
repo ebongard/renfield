@@ -1468,6 +1468,8 @@ class Settings(BaseSettings):
     # (server-authoritative — the watcher only sends a mailbox_id). Each entry:
     #   {"id": "<stable mailbox id>", "owner": "<username|id|''>",
     #    "tier": <0-4>, "kb": "<target KB name>"}
+    # Optional "triage": "trial" | "live" for a general mailbox: the local model
+    # judges each attachment and only invoices are filed (services/email_triage.py).
     # Stored as a JSON STRING (EMAIL_INGEST_MAILBOXES_JSON, or the
     # renfield-mcp-config ConfigMap) and parsed by the email_ingest_mailboxes
     # property — graceful: a malformed value falls back to [] rather than

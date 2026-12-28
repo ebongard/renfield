@@ -2924,6 +2924,26 @@
     "resolved": "Terminé",
     "undo": "Annuler"
   },
+  "emailTriage": {
+    "title": "Factures reçues par e-mail",
+    "trialHint": "Essai\u00a0: les pièces jointes sont seulement classées, rien n’est importé.",
+    "skipped_one": "{{count}} autre pièce jointe n’a pas été classée comme facture.",
+    "skipped_many": "{{count}} autres pièces jointes n’ont pas été classées comme factures.",
+    "skipped_other": "{{count}} autres pièces jointes n’ont pas été classées comme factures.",
+    "verdict": {
+      "invoice": "Facture",
+      "credit_note": "Avoir",
+      "unsure": "Incertain"
+    },
+    "status": {
+      "trial": "Essai",
+      "pending": "En attente de votre décision",
+      "importing": "Importation en cours",
+      "failed": "Échec de l’importation"
+    },
+    "import": "Importer",
+    "reject": "Écarter"
+  },
   "simbaReview": {
     "blockedTitle": "Envoi impossible :",
     "tooLarge": "Le fichier fait {{size}} Mo, le portail Simba accepte au maximum {{max}} Mo. Réduisez-le (p. ex. avec une résolution de numérisation plus faible) ou divisez-le, puis soumettez-le à nouveau.",

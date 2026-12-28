@@ -123,6 +123,10 @@ export const keys = {
     all: ['documentDuplicates'] as const,
     proposals: () => ['documentDuplicates', 'proposals'] as const,
   },
+  emailTriage: {
+    all: ['emailTriage'] as const,
+    list: () => ['emailTriage', 'list'] as const,
+  },
   addresseeReviews: {
     all: ['addresseeReviews'] as const,
     list: () => ['addresseeReviews', 'list'] as const,
