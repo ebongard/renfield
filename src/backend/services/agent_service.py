@@ -1322,7 +1322,7 @@ async def choose_areas(
             # plugin facts) stands before the choice.
             prompt_manager.get("agent", "tool_area_known", lang=lang, known=known_context.strip())
             if known_context.strip() else ""
-        ),
+        ) + prompt_manager.supplement("agent", "tool_area", agent_model, lang),
         area_list=area_list,
     )
     if not prompt:
@@ -1860,7 +1860,8 @@ class AgentService:
         preselect_prompt = prompt_manager.get(
             "agent", "tool_preselect_prompt", lang=lang,
             message=message, tool_list=tool_list,
-            thread=_preselect_thread(conversation_history, lang),
+            thread=_preselect_thread(conversation_history, lang)
+            + prompt_manager.supplement("agent", "tool_preselect", agent_model, lang),
         )
         if not preselect_prompt:
             # 🛑 This too is a silent fallback to ALL tools: a missing or

@@ -1664,3 +1664,15 @@ llm_options_tool_preselect:
   temperature: 0
   num_predict: 512
   num_ctx: 4096
+
+# Additions per model family (prompt_manager.supplement). The prompts above are
+# the same for every model; a family gets a short block only where a paired
+# measurement showed it deviating. A model without an entry gets nothing.
+model_supplements:
+  qwen4:
+    de:
+      tool_area: "\n\nHinweis: Betrifft die Aufgabe etwas, das dem Haushalt selbst GEHOERT, stehen die Angaben dazu in den eigenen Unterlagen des Haushalts und nicht im Netz — auch wenn die Frage allgemein klingt."
+      tool_preselect: "\n\nHinweis: Der Agent kann nur aufrufen, was du hier nennst. Nenne deshalb JEDES Tool, mit dem sich die Aufgabe ausfuehren laesst, nicht nur das naheliegendste — auch das Tool fuer den Fall, dass die Aufgabe einen Wert, eine Stufe oder einen Teil verlangt statt nur an oder aus."
+    en:
+      tool_area: "\n\nNote: if the task concerns something the household itself OWNS, the details are in the household's own records and not on the web — even when the question sounds general."
+      tool_preselect: "\n\nNote: the agent can only call what you name here. Name EVERY tool that can carry out the task, not just the most obvious one — including the tool for the case that the task asks for a value, a level or a part rather than only on or off."

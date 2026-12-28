@@ -1199,6 +1199,45 @@ Nebenbefunde derselben Läufe:
 - Die Erwartung von `docs-nothing-found-is-an-answer` kennt die Formulierung „weder … noch …
   gefunden" nicht; sie wurde NICHT geändert, die betroffenen Züge zählen als Fehler.
 
+### Zusatz je Modellfamilie (2026-12-28, Zweig `loop/model-supplement-blocks`)
+
+Auslöser: Qwen 4 hält auf dem unveränderten Stand 231 bis 235 von 250 Chat-Zügen, die Fehler sind
+systematisch (5 von 5) und sitzen in zwei Stufen, die qwen3.6 mit demselben Prompt richtig
+beantwortet: die Bereichsfrage schickt eine Frage zu einem eigenen Gerät ins Netz, die Werkzeugstufe
+bietet für einen Stellwert nur das Schalt-Werkzeug an.
+
+Umsetzung: der gemeinsame Prompt bleibt, wie er ist. `agent.yaml` bekommt den Abschnitt
+`model_supplements` (Modellfamilie → Sprache → Schlüssel), `PromptManager.supplement()` liefert den
+Text der Familie, deren Name der Anfang des Modellnamens ist, sonst die leere Zeichenkette. Zwei
+Aufrufstellen in `agent_service.py` hängen ihn an (`tool_area`, `tool_preselect`). Ein Modell ohne
+Eintrag bekommt Byte für Byte denselben Prompt wie vorher; das prüft
+`tests/backend/test_model_supplement_blocks.py`, ebenso dass es genau diese zwei Aufrufstellen gibt.
+Kein Schalter: der Abschnitt ist Konfiguration des Prompts, kein neues Verhalten für qwen3.6.
+
+Messung, gepaart im selben Zeitfenster, je 5 Wiederholungen (alt = `loop/old-router-switched-off`):
+
+| | qwen3.6 alt | qwen3.6 neu | Qwen 4 alt | Qwen 4 neu |
+|---|---|---|---|---|
+| Chat, Training (250) | 250 | 250 | 231 | 250 |
+| Chat, Hold-out (65) | 58 | 55 | 65 | 65 |
+| Sprache, Training (55) | 50 | 50 | 40 | 45 |
+| Sprache, Hold-out (15) | 15 | 15 | 15 | 15 |
+| Chat p50 / p90 (s) | 3,0 / 6,2 | 3,0 / 6,6 | 11,6 / 23,1 | 12,2 / 22,2 |
+| Sprache p50 / p90 (s) | 1,6 / 2,0 | 1,6 / 2,0 | 9,5 / 14,0 | 9,8 / 12,8 |
+
+- Qwen 4: die vier systematisch falschen Chat-Züge sind 5 von 5 richtig, dazu der Sprachzug mit der
+  Anleitung zum eigenen Gerät. Der größte Prompt wächst von 5.637 auf 8.532 Token — das ist der Zug,
+  der jetzt die Wissensbasis durchsucht und deren Treffer im Prompt hat.
+- qwen3.6: der Prompt ist unverändert. Die Hold-out-Differenz 58 gegen 55 sind in beiden Läufen
+  ausschließlich Antwortformulierungen (7 und 10 Züge); derselbe Baum lag in früheren Läufen
+  zwischen 50 und 58.
+- Der Bench muss für Qwen 4 den Modellnamen setzen (`LLM_OPENAI_MODEL=qwen4`, `AGENT_MODEL=qwen4`),
+  sonst greift kein Zusatz.
+
+Offen auf Qwen 4 nach diesem Durchgang (Sprache, je 0 von 5): „Und wieder aus" (auch auf qwen3.6
+falsch, falscher Raum) und „Wetter morgen" (Werkzeuge im Angebot, kein Aufruf). Latenz auf der V100
+unverändert.
+
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 
 Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, Stand 2026-12-25:

@@ -100,6 +100,10 @@ Loaded only when `agent_service.py`, `prompts/agent.yaml` or the chat handler is
   vollem Namen) direkt hinter der Aufgabe (D2). Ohne ihn kam „Doch nur halb" als Satz ohne Objekt an und das
   nötige Werkzeug fehlte. Ohne vorherigen Zug ist der Prompt byte-gleich wie vorher — wer
   `tool_preselect_prompt` abruft, übergibt `thread` (sonst bleibt `{thread}` wörtlich stehen).
+- Zusatz je Modellfamilie: `agent.yaml` → `model_supplements` (Familie → Sprache → Schlüssel), gelesen von
+  `prompt_manager.supplement()` (Familie = Anfang des Modellnamens), angehängt an GENAU zwei Stellen: Bereichsfrage
+  (`tool_area`) und Werkzeugstufe (`tool_preselect`). 🛑 Ein Modell ohne Eintrag bekommt den gemeinsamen Prompt
+  byte-gleich; ein Zusatz kommt nur hinein, wenn eine gepaarte Messung den Unterschied zwischen den Modellen zeigt.
 - `_preselect_tools` ist eine eigene LLM-Schicht VOR dem Agenten. Fällt ein Werkzeug dort heraus, kann der Agent
   es nicht rufen, egal wie gut seine Beschreibung ist. Am 2026-10-26 fiel `scan_document` auf „scanne nach xidra"
   heraus (3 von 33) und der Agent griff `mcp.paperless.search_documents` — er suchte statt zu scannen.
