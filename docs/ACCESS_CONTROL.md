@@ -820,6 +820,27 @@ Die Permission-Prüfung folgt dieser Reihenfolge (first match wins):
 5. Keine YAML-Config → Konvention: `mcp.<server_name>` prüfen
 6. Keine Übereinstimmung → **Abgelehnt**
 
+### Konten eines Servers auf Personen beschränken (`account_access`)
+
+Eine Permission gilt für den ganzen Server. Bedient ein Server mehrere Konten (z.B. mehrere Postfächer), legt `account_access` je Konto fest, wer es nutzen darf:
+
+```yaml
+  - name: email
+    account_access:
+      argument: account          # Tool-Argument, das das Konto benennt
+      list_tool: list_accounts   # Ergebnis wird auf die lesbaren Konten gekürzt
+      readers:
+        anna: [anna]             # persönliches Postfach
+        info: [anna, ben]        # Postfach einer Gruppe
+```
+
+- Admins (`admin`) dürfen jedes Konto nutzen. Alle anderen müssen mit ihrem Benutzernamen in der Liste stehen; `mcp.*` allein genügt nicht.
+- Abgelehnt wird auch jeder unklare Fall: kein erkannter Benutzer, Konto ohne Liste, unbekanntes Konto.
+- Die Prüfung gilt **zusätzlich** zu den Permissions und nutzt den angemeldeten Benutzer, nie eine Angabe des LLM.
+- Ein fehlerhafter Eintrag lässt den Server gar nicht erst starten.
+- Wird ein Benutzername neu vergeben, gilt die Liste für die neue Person. Beim Umbenennen oder Löschen die Listen anpassen.
+- Mit `AUTH_ENABLED=false` ist die Prüfung aus (Einzelbenutzer).
+
 ### Wildcard-Matching
 
 ```
