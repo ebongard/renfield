@@ -1331,6 +1331,42 @@ Je Fall (bestandene von 5):
 
 Volle Backend-Suite auf dem Stand beider Durchgänge: 15801 bestanden, 45 übersprungen.
 
+### Bereichsfrage kennt den Bereich des Vorzugs (2026-12-28, angenommen)
+
+Anlass ist der Rückschritt aus dem vorigen Abschnitt. Die Bereichsfrage trug den Block der Werkzeugstufe
+zum vorherigen Zug: die genutzten Werkzeuge und eine Regel, die von Werkzeugen spricht. Welcher BEREICH
+der Vorzug war, stand nirgends. Jetzt hat sie einen eigenen Block (`tool_area_thread`): der Code leitet
+aus den genutzten Werkzeugen den Bereich ab, die Regel sagt, dass eine Fortsetzung oder Korrektur diesen
+Bereich behält und ein neues Thema nicht. Die Werkzeugstufe behält ihren Block unverändert.
+
+Gepaart, je 5 Wiederholungen, 19:07–20:58 MEZ:
+
+| | qwen3.6 vorher | qwen3.6 nachher | Qwen 4 vorher | Qwen 4 nachher |
+|---|---|---|---|---|
+| Chat Training (265) | 265 | 264 | 264 | 265 |
+| Chat Hold-out (65) | 59 | 57 | 65 | 65 |
+| Sprache Training (55) | 50 | 50 | 55 | 55 |
+| Sprache Hold-out (15) | 15 | 15 | 15 | 15 |
+| Wissenswechsel Training (25) | 25 | 25 | 25 | 25 |
+| Wissenswechsel Hold-out (10) | 10 | 10 | 10 | 10 |
+| Chat p50/p90 s | 2,4/4,2 | 2,4/4,4 | 11,2/19,8 | 10,8/20,1 |
+| Sprache p50/p90 s | 1,6/1,9 | 1,6/2,0 | 9,3/14,3 | 9,7/14,2 |
+
+Bei 5 Wiederholungen war das nicht zu entscheiden (ein Zug gewonnen, einer verloren). Die zwei
+betroffenen Gespräche deshalb einzeln mit je 20 Wiederholungen, Folgezug bestanden von 20:
+
+| Folgezug | qwen3.6 vorher | qwen3.6 nachher | Qwen 4 vorher | Qwen 4 nachher |
+|---|---|---|---|---|
+| „Was hat sie geschrieben?" nach einer Websuche | 20 | 20 | 11 | 20 |
+| „Was sagt die von heute früh?" nach der Anrufliste | 20 | 20 | 1 | 20 |
+
+Der auf qwen3.6 verlorene Zug der Hauptmessung (5 → 4) war eine Antwortformulierung bei richtigem
+Werkzeug und wiederholt sich in 20 Läufen nicht. Die Hold-out-Fehler von qwen3.6 sind auf beiden Seiten
+nur Antwortformulierungen (6 und 8). Nicht geklärt: der zweite Folgezug bestand auf Qwen 4 mit dem alten
+Stand im ganzen Katalog 5 von 5, einzeln gemessen 1 von 20.
+
+Volle Backend-Suite: 15809 bestanden, 45 übersprungen.
+
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 
 Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, Stand 2026-12-25:

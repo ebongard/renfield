@@ -106,6 +106,9 @@ Loaded only when `agent_service.py`, `prompts/agent.yaml` or the chat handler is
   byte-gleich; ein Zusatz kommt nur hinein, wenn eine gepaarte Messung den Unterschied zwischen den Modellen zeigt.
 - Raum-Kontext (`room_context_template`): Rangfolge genannter Raum → Raum des FORTGESETZTEN vorherigen Zugs → Raum des
   Geräts. Als die zweite Stufe fehlte, schaltete „und wieder aus" den Raum des Satelliten statt den des Vorzugs.
+- Die Bereichsfrage hat ihren EIGENEN Block zum Vorzug (`tool_area_thread`, `_area_thread`): er nennt den Bereich der
+  dort genutzten Werkzeuge. Mit dem Block der Werkzeugstufe ordnete Qwen 4 einen Folgezug nach dem Wortlaut der
+  Vorantwort ein (11 von 20 statt 20 von 20). Die beiden Blöcke nicht wieder zusammenlegen.
 - `_preselect_tools` ist eine eigene LLM-Schicht VOR dem Agenten. Fällt ein Werkzeug dort heraus, kann der Agent
   es nicht rufen, egal wie gut seine Beschreibung ist. Am 2026-10-26 fiel `scan_document` auf „scanne nach xidra"
   heraus (3 von 33) und der Agent griff `mcp.paperless.search_documents` — er suchte statt zu scannen.

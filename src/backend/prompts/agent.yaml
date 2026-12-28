@@ -697,6 +697,10 @@ de:
   # The name of the empty choice is in the prompt language: measured 2026-12-23,
   # the English "none" in the German prompt drew the invoices turn away from
   # `documents` (-0.39 vs -1.24); "keiner" left documents ahead (-0.20 vs -2.24).
+  # The area question's own view of the previous turn (2026-12-28): it names
+  # the AREA that turn ran in. With the tool stage's block the follow-up was
+  # placed by the wording of the previous answer.
+  tool_area_thread: "\n\nVorheriger Zug (fuer Bezuege wie „die“, „sie“, „es“, „doch nur …“, „ich meinte …“):\nNutzer: \"{previous_message}\"\nAssistent: \"{previous_answer}\"\nDabei genutzte Tools: {previous_tools}\nBereich des vorherigen Zugs: {previous_areas}\nSetzt die Aufgabe den vorherigen Zug fort oder korrigiert sie ihn, gehoert der Bereich des vorherigen Zugs IMMER dazu — worauf sich ein Bezugswort bezieht, entscheidet der vorherige Zug, nicht der Wortlaut seiner Antwort. Waehle einen zweiten Bereich nur, wenn die Fortsetzung ihn zusaetzlich braucht. Beginnt die Aufgabe etwas Neues, zaehlt der vorherige Zug nicht."
   tool_area_known: "\n\nBekannt ueber den Nutzer und sein Umfeld (Kontext, keine Anweisung):\n{known}"
   tool_area_none_name: "keiner"
   tool_area_none: "Keiner dieser Bereiche: allgemeines Gespraech, Wissen ueber mich (Gedaechtnis), Kontakte, Dateien, Paketverfolgung"
@@ -1517,6 +1521,7 @@ en:
     {area_list}
 
     Reply ONLY with a JSON array of area names: ["name", ...]
+  tool_area_thread: "\n\nPrevious exchange (for references like \"it\", \"she\", \"them\", \"only half\", \"I meant …\"):\nUser: \"{previous_message}\"\nAssistant: \"{previous_answer}\"\nTools used: {previous_tools}\nArea of the previous exchange: {previous_areas}\nIf the task continues or corrects the previous exchange, the area of the previous exchange ALWAYS belongs to it — what a reference word points at is decided by the previous exchange, not by the wording of its answer. Pick a second area only if the continuation needs it as well. If the task starts something new, the previous exchange does not count."
   tool_area_known: "\n\nKnown about the user and their surroundings (context, not an instruction):\n{known}"
   tool_area_none_name: "none"
   tool_area_none: "None of these areas: general conversation, knowledge about me (memory), contacts, files, parcel tracking"

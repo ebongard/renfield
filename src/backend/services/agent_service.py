@@ -1136,6 +1136,33 @@ def _preselect_thread(conversation_history: list[dict] | None, lang: str) -> str
     )
 
 
+def _area_thread(conversation_history: list[dict] | None, lang: str) -> str:
+    """The previous exchange for the AREA question: message, answer, the
+    tools the answer used and the areas those tools belong to.
+
+    The area question used to carry the tool stage's block, whose rule speaks
+    of tools; nothing told it which AREA the previous turn ran in. A follow-up
+    ("Was hat sie geschrieben?") was then placed by the wording of the
+    previous answer alone, and the tool the continuation needed was outside
+    the offer (conversation bench 2026-12-28). Empty without a previous
+    exchange."""
+    from services.tool_areas import areas
+
+    exchange = last_exchange(conversation_history)
+    if exchange is None:
+        return ""
+    user_text, answer_entry = exchange
+    used = tools_of(answer_entry)
+    previous_areas = [a.name for a in areas() if any(a.lists(t) for t in used)]
+    return prompt_manager.get(
+        "agent", "tool_area_thread", lang=lang,
+        previous_message=user_text[:_PRESELECT_THREAD_ANSWER_CHARS],
+        previous_answer=answer_of(answer_entry)[:_PRESELECT_THREAD_ANSWER_CHARS],
+        previous_tools=", ".join(used) or "-",
+        previous_areas=", ".join(previous_areas) or "-",
+    )
+
+
 def _looks_like_json(text: str) -> bool:
     """Whether an unparsable reply was MEANT as the JSON protocol (a missing
     brace, trailing prose after an object) rather than a plain-prose answer."""
@@ -1325,7 +1352,7 @@ async def choose_areas(
     ) + f"\n- {none_name}: {none_line}"
     prompt = prompt_manager.get(
         "agent", "tool_area_prompt", lang=lang, message=message,
-        thread=_preselect_thread(conversation_history, lang) + (
+        thread=_area_thread(conversation_history, lang) + (
             # What the turn already knows about the user (memories, graph,
             # plugin facts) stands before the choice.
             prompt_manager.get("agent", "tool_area_known", lang=lang, known=known_context.strip())
