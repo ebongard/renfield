@@ -1288,6 +1288,49 @@ Identitätsanspruch (0,7) gilt nur für Prompt-Kontext und Lernen. Vor der Schle
 eine klassifizierte Absicht begrenzt, jetzt erreicht er das Register der Rolle. Der Chat-Weg verlangt
 für denselben Anspruch die höhere Schwelle.
 
+### Raum im Folgezug und Ort der Wetterfrage (2026-12-28)
+
+Zwei Durchgänge, gemeinsam gemessen (Stand nach dem Review gegen beide Durchgänge, derselbe Katalog auf
+beiden Seiten, je 5 Wiederholungen, 16:46–18:29 MEZ). Der Katalog hat zwei neue Chat-Gespräche
+(Wetter ohne Ort; Wetter „dort" nach einer Frage zu einer Stadt), und der Sprachfall „Wetter morgen"
+lässt einen erfundenen Ort nicht mehr gelten.
+
+| | qwen3.6 vorher | qwen3.6 nachher | Qwen 4 vorher | Qwen 4 nachher |
+|---|---|---|---|---|
+| Chat Training (265) | 260 | 265 | 260 | 262 |
+| Chat Hold-out (65) | 56 | 56 | 65 | 65 |
+| Sprache Training (55) | 45 | 50 | 45 | 55 |
+| Sprache Hold-out (15) | 15 | 15 | 15 | 15 |
+| Chat p50/p90 s | 3,3/8,0 | 3,5/8,1 | 10,9/19,2 | 11,6/21,8 |
+| Sprache p50/p90 s | 2,2/3,6 | 2,2/3,6 | 8,9/14,0 | 9,0/14,2 |
+
+Je Fall (bestandene von 5):
+
+| Fall | qwen3.6 | Qwen 4 |
+|---|---|---|
+| Wetter ohne Ort, Chat | 0 → 5 | 0 → 5 |
+| Wetter ohne Ort, Sprache | 0 → 5 | 0 → 5 |
+| Wetter „dort" nach der Stadtfrage | 5 → 5 | 5 → 5 |
+| „Und wieder aus." (Sprache, Folgezug) | 0 → 0 | 0 → 5 |
+| „Was hat sie geschrieben?" (Chat, Folgezug) | 5 → 5 | 5 → 2 |
+
+- **Wetter:** trägt auf beiden Modellen. Vorher erfand qwen3.6 einen Ort; Qwen 4 fragte nach, was ohne
+  Ort der Installation richtig war. Der Betrieb braucht `HOME_LOCATION` (oder das vorhandene
+  `KIOSK_WEATHER_LOCATION`) in der Konfiguration der Instanz, sonst fragt das Werkzeug nach dem Ort.
+- **Raum im Folgezug:** trägt auf Qwen 4. qwen3.6 schaltet weiter im Raum des Geräts statt im Raum des
+  Vorzugs (5 von 5); der Text allein reicht dort nicht. Offen.
+- **Rückschritt auf Qwen 4, Ursache belegt:** die Bereichsfrage des Folgezugs hängt am Wortlaut der
+  VORHERIGEN Antwort. Nachgemessen mit je 10 Wiederholungen und Prompt-Mitschnitt: der Text der
+  Bereichsfrage ist auf beiden Seiten gleich, nur die Vorantwort unterscheidet sich. Mit einem
+  bestimmten Wortlaut der Vorantwort (er nennt „Übersetzungen") wählt Qwen 4 in 5 von 5 Fällen den
+  Bereich der eigenen Unterlagen, die Websuche des Vorzugs ist dann nicht im Angebot. Dieser Wortlaut
+  kam auf dem alten Stand in 15 Läufen nicht vor, auf dem neuen in 5 von 15: die geänderte Wetterregel
+  steht im Prompt des ersten Zugs und verschiebt dessen Formulierung. Die Schwäche liegt in der
+  Bereichsfrage (ein fortgesetzter Zug behält den Bereich des Vorzugs nicht), nicht in der Wetterregel;
+  sie bekommt einen eigenen Durchgang.
+
+Volle Backend-Suite auf dem Stand beider Durchgänge: 15801 bestanden, 45 übersprungen.
+
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 
 Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, Stand 2026-12-25:
