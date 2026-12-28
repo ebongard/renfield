@@ -33,6 +33,9 @@ DEFAULT_DAYS = 7
 MAX_DAYS = 62  # the gateway keeps at most two months
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 50
+# Voicemail is marked only on this side, so that filter reads this many calls
+# of the window and keeps the marked ones.
+VOICEMAIL_SCAN_LIMIT = 200
 MAX_RESPONSE_BYTES = 256 * 1024
 _MAX_SECONDS = 24 * 3600
 _CALL_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -76,8 +79,16 @@ def _day(value: object) -> date | None:
 
 def window(params: dict, zone, today: date) -> tuple[int, int]:
     """[first day 00:00, last day 24:00) local time as epoch seconds."""
-    last = _day(params.get("date_to")) or today
-    first = _day(params.get("date_from")) or last - timedelta(days=DEFAULT_DAYS - 1)
+    try:
+        return _window(_day(params.get("date_to")) or today, _day(params.get("date_from")), zone)
+    except (OverflowError, ValueError):
+        # A date at the edge of the calendar (year 1, year 9999) cannot be
+        # moved by a day: the default window instead of an exception.
+        return _window(today, None, zone)
+
+
+def _window(last: date, first: date | None, zone) -> tuple[int, int]:
+    first = first or last - timedelta(days=DEFAULT_DAYS - 1)
     if first > last:
         first, last = last, first
     first = max(first, last - timedelta(days=MAX_DAYS))
@@ -177,7 +188,7 @@ async def list_calls(params: dict, user_id: int | None = None, user_permissions:
     only_voicemail = _truthy(params.get("voicemail_only"))
     limit = _limit(params.get("limit"))
     # Voicemail is known only here, so that filter needs the whole window.
-    asked = 200 if only_voicemail else limit
+    asked = VOICEMAIL_SCAN_LIMIT if only_voicemail else limit
     try:
         body = await fetch_gateway_file(
             "/v1/calls", "", MAX_RESPONSE_BYTES, what="call list", query=f"from={start}&to={end}&limit={asked}")

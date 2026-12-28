@@ -76,8 +76,9 @@ class TestRoleForTurn:
         calls: list[dict] = []
         answer: dict = {"areas": None}
 
-        async def choose_areas(message, client, model, lang, history, known_context=""):
-            calls.append({"message": message, "history": history, "known": known_context})
+        async def choose_areas(message, client, model, lang, history, known_context="", session_id=None):
+            calls.append({"message": message, "history": history, "known": known_context,
+                          "session": session_id})
             return answer["areas"]
 
         monkeypatch.setattr("services.agent_service.choose_areas", choose_areas)

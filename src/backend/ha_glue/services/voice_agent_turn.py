@@ -44,6 +44,18 @@ _FAILED = {
 }
 
 
+_DONE_UNWORDED = {
+    "de": "Das ist erledigt, ich kann dir das Ergebnis aber gerade nicht nennen.",
+    "en": "That is done, but I cannot tell you the result just now.",
+}
+
+
+def spoken_done_unworded(lang: str) -> str:
+    """What a voice hears when a tool worked and the answer is missing: not
+    "try again" -- repeating a call or an announcement runs it twice."""
+    return _DONE_UNWORDED["de" if lang == "de" else "en"]
+
+
 def spoken_failure(lang: str) -> str:
     """What a voice hears when the turn broke or produced no answer: a
     sentence, never silence and never the exception's text."""
@@ -69,6 +81,8 @@ class VoiceTurn:
     tool_results: list
     #: The gate refused and nothing else succeeded: the answer IS the refusal.
     refused: bool
+    #: The tools the turn called, for the next turn's pre-selection.
+    tools_used: tuple[str, ...] = ()
 
 
 class _RefusalNotingExecutor:
@@ -135,6 +149,7 @@ async def run_voice_turn_on_loop(
     from services.action_executor import ActionExecutor
     from services.agent_service import AgentService
     from services.agent_tools import AgentToolRegistry
+    from services.conversation_thread import tools_used
     from services.output_gate import apply_check_output_gate
     from utils.hooks import run_hooks
 
@@ -150,6 +165,7 @@ async def run_voice_turn_on_loop(
         role, chosen_areas = await agent_router.role_for_turn(
             text, resolved, lang=lang, role_hint=None,
             conversation_history=conversation_history or None, known_context="",
+            session_id=session_id,
         )
 
         mcp_manager = getattr(app.state, "mcp_manager", None)
@@ -223,10 +239,15 @@ async def run_voice_turn_on_loop(
     # A refusal stands alone only if NO tool worked. Read from the outcomes,
     # not from `tool_results`: that list keeps only results that carry data,
     # and an action that succeeded without data is still an action.
-    refused = executor.refused and not any(success for _tool, success in outcomes)
+    worked = any(success for _tool, success in outcomes)
+    refused = executor.refused and not worked
     if refused:
         answer = spoken_refusal(lang)
         action_result = {"success": False, "permission_denied": True, "message": answer}
+    elif (broke or not answer) and worked:
+        # The action ran: its result stays as it is, and the voice is not
+        # told to try again.
+        answer = spoken_done_unworded(lang)
     elif broke or not answer:
         answer = spoken_failure(lang)
         if broke:
@@ -242,4 +263,5 @@ async def run_voice_turn_on_loop(
         action_result=action_result,
         tool_results=tool_results,
         refused=refused,
+        tools_used=tuple(tools_used(outcomes)),
     )

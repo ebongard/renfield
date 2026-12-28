@@ -183,6 +183,40 @@ class TestReport:
         assert paired_delta(before, after)["delta"] > 0
 
 
+class TestTurnsThatDidNotRun:
+    CONV = {"id": "a", "area": "documents", "capabilities": ["followup_reference"], "holdout": True}
+
+    def test_a_turn_after_a_hung_one_counts_as_failed(self):
+        from _conversation_bench import not_run_line
+
+        ran = [_turn("a", 0, True, holdout=True)]
+        with_rest = [*ran, not_run_line(self.CONV, 0, 1, "und dann?")]
+
+        summary = summarize(with_rest)
+        assert summary["turns"] == {**summary["turns"], "passed": 1, "total": 2}
+        assert summary["misses_by_class"] == {"infrastructure": 1}
+        assert with_rest[1]["holdout"] is True
+
+    def test_a_comparison_sees_the_turn_the_change_never_reached(self):
+        from _conversation_bench import not_run_line
+
+        before = [_turn("a", 0, True), _turn("a", 1, True)]
+        after = [_turn("a", 0, True), not_run_line(self.CONV, 0, 1, "und dann?")]
+
+        assert paired_delta(before, after)["delta"] < 0
+        # negative control: without the line the lost turn is invisible
+        assert paired_delta(before, after[:1])["delta"] == 0
+
+
+class TestLatency:
+    def test_a_turn_without_a_measured_time_is_not_within_the_budget(self):
+        from _conversation_bench import judge_turn
+
+        observed = {"answer": "ok", "calls": [], "error": None, "agent_ran": True, "seconds": None}
+        assert judge_turn({"max_seconds": 5}, observed)["checks"]["latency"] is False
+        assert judge_turn({"max_seconds": 5}, {**observed, "seconds": 2})["checks"]["latency"] is True
+
+
 class TestCases:
     def _write(self, tmp_path, cases):
         path = tmp_path / "cases.json"
@@ -196,6 +230,14 @@ class TestCases:
         ])
         assert [c["id"] for c in load_conversations([path], split="train")] == ["a"]
         assert [c["id"] for c in load_conversations([path], split="holdout")] == ["b"]
+
+    def test_a_holdout_sentence_that_is_also_trained_on_is_refused(self, tmp_path):
+        path = self._write(tmp_path, [
+            {"id": "a", "turns": [{"user": "Wie spät ist es?"}]},
+            {"id": "b", "holdout": True, "turns": [{"user": "x"}, {"user": " wie spät ist es? "}]},
+        ])
+        with pytest.raises(ValueError, match="hold-out conversations with a training sentence: \\['b'\\]"):
+            load_conversations([path])
 
     def test_a_script_entry_without_a_result_is_refused(self, tmp_path):
         path = self._write(tmp_path, [{"id": "a", "tools": [{"tool": "x"}], "turns": [{"user": "x"}]}])

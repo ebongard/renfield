@@ -78,6 +78,10 @@ token_budget_info: ContextVar[dict | None] = ContextVar("token_budget_info", def
 token_usage_info: ContextVar[dict | None] = ContextVar("token_usage_info", default=None)
 
 
+# How many items of ONE tool result a past turn keeps in the history prompt.
+_HISTORY_ITEMS_PER_RESULT = 3
+
+
 def _compress_history_message(content: str) -> str:
     """Compress a conversation history message for the agent prompt.
 
@@ -104,16 +108,19 @@ def _compress_history_message(content: str) -> str:
             # Typical format: "Aktionsergebnis — ...: \nmcp.paperless.search_documents → 75 Ergebnisse:\n  - id=2299, title=..."
             lines = action_block.split("\n")
             # Keep header + up to 3 result items
+            # per result section: a turn can carry several tools' results, and
+            # a cap over the whole block left the second tool with no item.
             compressed_lines = []
             item_count = 0
             for line in lines:
                 if line.strip().startswith("- "):
                     item_count += 1
-                    if item_count <= 3:
+                    if item_count <= _HISTORY_ITEMS_PER_RESULT:
                         compressed_lines.append(line)
-                    elif item_count == 4:
+                    elif item_count == _HISTORY_ITEMS_PER_RESULT + 1:
                         compressed_lines.append("  ... (weitere Ergebnisse gekürzt)")
                 else:
+                    item_count = 0
                     compressed_lines.append(line)
             action_prefix = "[" + "\n".join(compressed_lines) + "] "
 
@@ -1296,6 +1303,7 @@ async def choose_areas(
     lang: str,
     conversation_history: list[dict] | None,
     known_context: str = "",
+    session_id: str | None = None,
 ) -> list[str] | None:
     """Ask the model which one or two areas a turn belongs to.
 
@@ -1336,15 +1344,16 @@ async def choose_areas(
     options = _llm_options_or_default(
         "llm_options_tool_preselect", _DEFAULT_LLM_OPTIONS_TOOL_PRESELECT,
     )
+    call = {
+        "model": agent_model,
+        "messages": [{"role": "user", "content": prompt}],
+        "options": options, **kwargs,
+    }
     try:
+        await _maybe_dump_prompt(settings, session_id, 0, "areas", call)
         with observe_duration(record_llm_call, agent_model, "agent_preselect_areas"):
             raw = await asyncio.wait_for(
-                agent_client.chat(
-                    model=agent_model,
-                    messages=[{"role": "user", "content": prompt}],
-                    options=options, **kwargs,
-                ),
-                timeout=settings.agent_preselect_timeout,
+                agent_client.chat(**call), timeout=settings.agent_preselect_timeout,
             )
         chosen = json.loads(extract_response_content(raw) or "")
     except Exception as e:
@@ -1552,7 +1561,7 @@ class AgentService:
         show. It is also the boundary of what a step may run: a name the
         registry knows but the turn did not offer is refused like an unknown
         one. The schema keeps a model on the offer; this holds where no schema
-        does (a retry without it, a repaired parse, text a tool result
+        does (native function calling, a recovered send, text a tool result
         smuggled into the step). No pre-selection means the whole registry
         was offered.
         """
@@ -1666,6 +1675,7 @@ class AgentService:
         conversation_history: list[dict] | None,
         offered: list[str],
         known_context: str = "",
+        session_id: str | None = None,
     ) -> list[str] | None:
         """Stage 1 of the two-stage pre-selection: the tools of the chosen
         areas plus the cross-cutting ones (order kept).
@@ -1681,6 +1691,7 @@ class AgentService:
         if picked is None:
             picked = await choose_areas(
                 message, agent_client, agent_model, lang, conversation_history, known_context,
+                session_id=session_id,
             )
         if picked is None:
             logger.warning("Tool area pre-selection failed — choosing from all {} tools", len(offered))
@@ -1796,7 +1807,7 @@ class AgentService:
         Returns filtered tools dict or None (the stage did not decide).
         """
         tool_names = self.tool_registry.get_tool_names()
-        if len(tool_names) <= 6:
+        if len(tool_names) <= _SMALL_AREA_TOOLS:
             return None
 
         # Build compact tool list (name + description only, no parameters)
@@ -3468,14 +3479,23 @@ class AgentService:
             if action == "final_answer":
                 answer = parsed.get("answer", "")
                 if not use_native_fc and not answer:
+                    write_failure = None
                     try:
                         answer = await self._write_final_answer(
                             agent_client, step_call, response_text, lang,
+                            context=context, step_num=step_num,
                         )
                     except Exception as e:  # timeout or LLM error: summary below
                         await agent_circuit_breaker.record_failure()
+                        write_failure = type(e).__name__
+                    else:
+                        # An empty text is no answer either: the user would
+                        # get a blank bubble, a voice silence.
+                        if not answer:
+                            write_failure = "empty"
+                    if write_failure:
                         logger.warning(
-                            f"⚠️ Agent step {step_num}: writing the answer failed ({type(e).__name__})"
+                            f"⚠️ Agent step {step_num}: writing the answer failed ({write_failure})"
                         )
                         yield await self._build_summary_answer(
                             context, step_num, message, ollama, agent_model, lang=lang,
@@ -3732,6 +3752,7 @@ class AgentService:
 
     async def _write_final_answer(
         self, agent_client, step_call: dict, decision: str, lang: str,
+        *, context: "AgentContext | None" = None, step_num: int = 0,
     ) -> str:
         """Write the final answer as plain text after the step decided it is
         done.
@@ -3751,10 +3772,16 @@ class AgentService:
             {"role": "user", "content": prompt_manager.get("agent", "final_answer_write", lang=lang)},
         ]
         agent_model = step_call.get("model", "")
+        await _maybe_dump_prompt(
+            settings, context.session_id if context else None, step_num, "answer", call,
+        )
         with observe_duration(record_llm_call, agent_model, "agent_answer"):
             raw = await asyncio.wait_for(agent_client.chat(**call), timeout=self.step_timeout)
         _warn_if_truncated(raw, agent_model, "agent_answer")
-        return (extract_response_content(raw) or "").strip()
+        text = (extract_response_content(raw) or "").strip()
+        if context is not None:
+            context.track_tokens(call["messages"][-1]["content"], text)
+        return text
 
     async def _build_summary_answer(
         self,

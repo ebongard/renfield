@@ -279,7 +279,9 @@ data:
   LLM_OPENAI_FALLBACK_MODEL: "qwen3:8b"
   WAIT_CUDA_MAX_SECONDS: "30"
 
-  # Agent-role classification runs on EVERY turn. agent_router deliberately
+  # The old agent-role classifier is switched off (the single loop asks the
+  # area question through the agent client instead); these keys matter only
+  # where a measurement switches it back on. agent_router deliberately
   # bypasses get_agent_client (see services/agent_router.py::classify), so
   # these two keys -- not LLM_OPENAI_FOR_INTENT -- are the lever that moves it.
   #

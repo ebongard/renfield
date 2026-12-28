@@ -34,6 +34,7 @@ from ha_glue.services.voice_empty_turn import (
 from ha_glue.utils.config import ha_glue_settings
 from models.websocket_messages import WSErrorCode
 from services.conversation_service import record_asker
+from services.conversation_thread import TOOLS_USED_KEY
 from services.database import AsyncSessionLocal
 from services.intent_registry import intent_registry
 from services.turn_extraction import (
@@ -111,6 +112,7 @@ async def _route_satellite_tts_output(
 def _build_assistant_metadata(
     intent: dict | None,
     action_result: dict | None,
+    tools_used: tuple[str, ...] = (),
 ) -> dict:
     """Shape for both in-memory satellite history and DB save.
 
@@ -122,10 +124,15 @@ def _build_assistant_metadata(
     Returns a fresh dict each call — callers may mutate/annotate the result
     without affecting other sites.
     """
-    return {
+    metadata = {
         "intent": intent.get("intent") if intent else None,
         "action_success": action_result.get("success") if action_result else None,
     }
+    if tools_used:
+        # Tool NAMES only, for the next turn's pre-selection; a different
+        # asker does not get them (conversation_service strips the key).
+        metadata[TOOLS_USED_KEY] = list(tools_used)
+    return metadata
 
 
 # With `audio_end` the satellite reports WHY it stopped. `"timeout"` means:
@@ -1780,7 +1787,10 @@ Gib eine kurze, natürliche Antwort. KEIN JSON, nur Text."""
                     # The ollama client's pydantic Message model silently drops unknown
                     # keys, so keeping ``metadata`` on the in-memory dict is safe — it
                     # never reaches the LLM, only the agent prompt builder and the DB.
-                    assistant_metadata = _build_assistant_metadata(intent, action_result)
+                    assistant_metadata = _build_assistant_metadata(
+                        intent, action_result,
+                        voice_turn.tools_used if voice_turn is not None else (),
+                    )
                     # The asker is the recognised PERSON, never the device
                     # account; no speaker, no key (#1568).
                     record_asker(assistant_metadata, speaker_user_id)

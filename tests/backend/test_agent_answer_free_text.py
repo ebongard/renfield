@@ -3,7 +3,7 @@
 The occasion (2026-12-24, conversation bench on Qwen4): the answer lived in a
 JSON string, and Qwen4 closes German quotes („…") with an ASCII `"`. For JSON
 that ends the string; 30 of 42 answers with a „ lost everything after it, e.g.
-"Laut deinem Stromliefervertrag … (Tarif „Talheim Strom Öko". With the flag the
+"Laut deinem Stromliefervertrag … (Tarif „Talheim Strom Öko". The
 bound step only decides that it is done, and a second, unbound call writes the
 answer from the same prompt.
 """

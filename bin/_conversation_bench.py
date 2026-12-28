@@ -222,7 +222,9 @@ def judge_turn(expect: dict, observed: dict) -> dict:
         detail.extend(f"answer lacks: {p}" for p in has)
         detail.extend(f"answer has: {p}" for p in lacks)
     if "max_seconds" in expect:
-        checks["latency"] = (observed.get("seconds") or 0) <= expect["max_seconds"]
+        seconds = observed.get("seconds")
+        # No measured time is no proof of being within the budget.
+        checks["latency"] = seconds is not None and seconds <= expect["max_seconds"]
 
     passed = all(checks.values())
     if passed:
@@ -269,6 +271,14 @@ def load_conversations(paths: list[str], only: str | None = None,
         for entry in c.get("tools", []) + [e for t in c["turns"] for e in t.get("tools", [])]:
             if "tool" not in entry or "result" not in entry:
                 raise ValueError(f"{c['id']}: tool script entry without tool/result")
+    # A hold-out sentence that is also a training sentence measures nothing
+    # held out: prompts are tuned on the training turns.
+    trained = {t["user"].strip().lower() for c in conversations if not c.get("holdout")
+               for t in c["turns"]}
+    leaked = sorted({c["id"] for c in conversations if c.get("holdout")
+                     for t in c["turns"] if t["user"].strip().lower() in trained})
+    if leaked:
+        raise ValueError(f"hold-out conversations with a training sentence: {leaked}")
     if split == "train":
         conversations = [c for c in conversations if not c.get("holdout")]
     elif split == "holdout":
@@ -290,6 +300,21 @@ def wilson(passed: int, total: int, z: float = 1.96) -> tuple[float, float]:
     centre = (p + z * z / (2 * total)) / denom
     half = z * math.sqrt(p * (1 - p) / total + z * z / (4 * total * total)) / denom
     return max(0.0, centre - half), min(1.0, centre + half)
+
+
+def not_run_line(conversation: dict, rep: int, index: int, user: str) -> dict:
+    """The result line of a turn that never ran because an earlier turn of
+    its conversation hung: failed, class `infrastructure`."""
+    return {
+        "conversation": conversation["id"], "rep": rep, "turn": index,
+        "area": conversation.get("area"),
+        "capabilities": sorted(set(conversation.get("capabilities", []))),
+        "holdout": bool(conversation.get("holdout")),
+        "user": user, "answer": "", "calls": [], "seconds": None,
+        "error": "not run: an earlier turn of this conversation hung",
+        "verdict": {"passed": False, "failure": "infrastructure", "role_ok": None,
+                    "checks": {"finished": False}, "detail": ["not run"]},
+    }
 
 
 def summarize(turns: list[dict]) -> dict:

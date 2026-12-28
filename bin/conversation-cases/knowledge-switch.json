@@ -291,7 +291,7 @@
   ],
   "turns": [
    {
-    "user": "Wie entkalke ich unsere Kaffeemaschine?",
+    "user": "Wie bekomme ich den Kalk aus unserer Kaffeemaschine?",
     "use_rag": true,
     "expect": {
      "calls": [

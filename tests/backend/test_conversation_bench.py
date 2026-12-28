@@ -5,8 +5,8 @@ Skipped unless `RENFIELD_CONV_BENCH_CASES` names a case file; start it with
 module through `bin/run-backend-tests.sh` on a database of its own.
 
 Every conversation runs turn by turn through the REAL chat WebSocket route
-(`api/websocket/chat_handler.py`) on real Postgres, with the real router,
-semantic router, tool preselection, agent loop, memory retrieval and memory
+(`api/websocket/chat_handler.py`) on real Postgres, with the real area
+question, tool preselection, agent loop, memory retrieval and memory
 extraction, against the production models and the production ConfigMap
 values. Only two things are stood in for:
 
@@ -265,6 +265,23 @@ def _instrument(monkeypatch, rec: TurnRecorder) -> None:
 
     monkeypatch.setattr(ar.AgentRouter, "classify_with_context", classify_with_context)
 
+    # The single loop settles the role here; the classifier above runs only
+    # where a measurement switches the old router back on.
+    real_role_for_turn = ar.AgentRouter.role_for_turn
+
+    async def role_for_turn(self, *args, **kwargs):
+        token = _PHASE.set("router")
+        try:
+            role, chosen = await real_role_for_turn(self, *args, **kwargs)
+        finally:
+            _PHASE.reset(token)
+        rec.role = getattr(role, "name", None)
+        rec.route_layer = getattr(role, "route_layer", None)
+        rec.route_confidence = getattr(role, "route_confidence", None)
+        return role, chosen
+
+    monkeypatch.setattr(ar.AgentRouter, "role_for_turn", role_for_turn)
+
     real_run = asvc.AgentService.run
 
     async def run(self, *args, **kwargs):
@@ -302,7 +319,8 @@ def _instrument(monkeypatch, rec: TurnRecorder) -> None:
         finally:
             _PHASE.reset(token)
         rec.preselect_called = True
-        rec.offered = sorted(tools) if tools else None
+        # An EMPTY offer is an offer (no tool); only None means "all".
+        rec.offered = sorted(tools) if tools is not None else None
         return tools
 
     monkeypatch.setattr(asvc.AgentService, "_preselect_tools", preselect)
@@ -681,7 +699,7 @@ def _wait_for_extraction(rec: TurnRecorder, limit: float = 180.0) -> float | Non
 
 @pytest.mark.parametrize(("conversation", "rep"), _params())
 def test_conversation(bench, conversation, rep):
-    from _conversation_bench import agent_ran, judge_turn
+    from _conversation_bench import agent_ran, judge_turn, not_run_line
 
     client, rec = bench["client"], bench["rec"]
     bench["now"]["value"] = datetime.fromisoformat(conversation.get("now", DEFAULT_NOW))
@@ -776,7 +794,16 @@ def test_conversation(bench, conversation, rep):
                     fh.write(json.dumps(line, ensure_ascii=False, default=str) + "\n")
             if stacks is not None:
                 # The connection still waits on the hung turn: the rest of
-                # this conversation would measure that, not itself.
+                # this conversation would measure that, not itself. Each turn
+                # that did not run is written as failed -- left out, a
+                # comparison would drop it from both sides and a change that
+                # hangs turn N would look like it lost nothing after N.
+                for later, skipped in enumerate(conversation["turns"][index + 1:], start=index + 1):
+                    line = not_run_line(conversation, rep, later, skipped["user"])
+                    lines.append(line)
+                    if out:
+                        with open(out, "a", encoding="utf-8") as fh:
+                            fh.write(json.dumps(line, ensure_ascii=False) + "\n")
                 break
     finally:
         if ws_cm:

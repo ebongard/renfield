@@ -77,3 +77,40 @@ def test_both_stages_ask_for_the_supplement():
         ):
             wanted.add(node.args[1].value)
     assert wanted == set(KEYS)
+
+
+# --- behaviour: the block reaches the prompt that is SENT, at both stages ---
+
+from tests.backend import test_preselect_areas as areas
+
+
+@pytest.fixture
+def household_areas():
+    """The areas of the shipped role file, for the tests that ask for them."""
+    saved = list(areas.tool_areas._AREAS)
+    areas.tool_areas.set_tool_areas(areas._parse_roles(areas.load_roles_config(str(areas.ROLES_YAML))))
+    yield
+    areas.tool_areas._AREAS[:] = saved
+
+
+async def _stage_prompts(model: str) -> list[str]:
+    client, prompts = areas._client([["documents"], ["mcp.paperless.search_documents"]])
+    await areas._service(areas.GENERAL, areas.NAMES + areas.MANY_PAPERLESS)._preselect_tools(
+        "Welche Rechnungen habe ich?", client, model,
+    )
+    return prompts
+
+
+async def test_both_stages_send_the_block_for_the_family_and_nothing_for_others(household_areas):
+    from services.prompt_manager import prompt_manager
+
+    with_block = await _stage_prompts("qwen4")
+    without = await _stage_prompts("qwen3.6")
+
+    assert len(with_block) == len(without) == 2
+    for stage, key in enumerate(KEYS):
+        block = prompt_manager.supplement("agent", key, "qwen4", "de")
+        assert block and block in with_block[stage]
+        assert block not in without[stage]
+        # the block is the ONLY difference
+        assert with_block[stage].replace(block, "") == without[stage]

@@ -590,6 +590,7 @@ class AgentRouter:
         role_hint: str | None = None,
         conversation_history: list[dict] | None = None,
         known_context: str = "",
+        session_id: str | None = None,
     ) -> tuple[AgentRole, list[str] | None]:
         """The role a chat turn runs, and the areas chosen for an open one.
 
@@ -610,7 +611,7 @@ class AgentRouter:
         client, _ = get_agent_client(role.ollama_url, settings.agent_ollama_url)
         chosen = await choose_areas(
             message, client, role.model or default_agent_model(), lang,
-            conversation_history, known_context,
+            conversation_history, known_context, session_id=session_id,
         )
         if chosen and len(chosen) == 1 and chosen[0] in self.roles:
             area_role = self.roles[chosen[0]]

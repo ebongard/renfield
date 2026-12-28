@@ -64,6 +64,11 @@ def cmd_run(args) -> int:
     if args.workers > 1:
         env["RENFIELD_TEST_WORKERS"] = str(args.workers)
     env["RENFIELD_TEST_DB_SUFFIX"] = args.db_suffix
+    if Path(args.out).exists() and Path(args.out).stat().st_size:
+        # A second run appended to the same file would be read as more
+        # repetitions of the first under the same (conversation, rep) keys.
+        print(f"refusing to append to an existing result file: {args.out}", file=sys.stderr)
+        return 2
     command = ["sh", str(ROOT / "bin" / "run-backend-tests.sh"), str(ROOT),
                str(ROOT / "tests" / "backend" / "test_conversation_bench.py"),
                "-q", "-p", "no:cacheprovider", "-rN"]
@@ -77,7 +82,7 @@ def cmd_run(args) -> int:
 def cmd_report(args) -> int:
     turns = _load(args.file)
     if args.split != "all":
-        turns = [t for t in turns if t.get("holdout") == (args.split == "holdout")]
+        turns = [t for t in turns if bool(t.get("holdout")) == (args.split == "holdout")]
     print(json.dumps(summarize(turns), indent=2, ensure_ascii=False))
     if args.misses:
         for t in turns:
@@ -100,8 +105,8 @@ def cmd_compare(args) -> int:
     before, after = _load(args.before), _load(args.after)
     result = {}
     for split in ("train", "holdout"):
-        b = [t for t in before if t.get("holdout") == (split == "holdout")]
-        a = [t for t in after if t.get("holdout") == (split == "holdout")]
+        b = [t for t in before if bool(t.get("holdout")) == (split == "holdout")]
+        a = [t for t in after if bool(t.get("holdout")) == (split == "holdout")]
         result[split] = {"overall": paired_delta(b, a)}
         for area in sorted({t["area"] for t in b} & {t["area"] for t in a}):
             result[split][area] = paired_delta([t for t in b if t["area"] == area],
@@ -116,7 +121,7 @@ def main() -> int:
 
     run = sub.add_parser("run", help="run the bench (inside the backend container)")
     run.add_argument("--cases", nargs="+", required=True)
-    run.add_argument("--out", required=True, help="JSONL, appended")
+    run.add_argument("--out", required=True, help="JSONL; must not exist yet")
     run.add_argument("--reps", type=int, default=1)
     run.add_argument("--only")
     run.add_argument("--split", choices=("all", "train", "holdout"), default="all")

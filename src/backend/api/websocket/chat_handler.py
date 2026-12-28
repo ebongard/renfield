@@ -2095,7 +2095,7 @@ async def websocket_endpoint(
                 role, _chosen_areas = await agent_router.role_for_turn(
                     content, _resolved, lang=turn_lang, role_hint=_role_hint,
                     conversation_history=session_state.conversation_history or None,
-                    known_context=memory_context,
+                    known_context=memory_context, session_id=msg_session_id,
                 )
                 shown_role = role.name
                 logger.info(f"🎯 Router: {logged_content(content)} → {role.name}")
@@ -2857,8 +2857,8 @@ WICHTIG: Nutze die ECHTEN Daten aus dem Ergebnis! Gib NUR die Antwort, KEIN JSON
             }
             if action_summary:
                 assistant_metadata[ACTION_SUMMARY_KEY] = action_summary
-            # Which tools the turn called: the router reads it on the next turn
-            # (conversation_thread.turn_header).
+            # Which tools the turn called: the next turn's pre-selection reads
+            # it (agent_service._preselect_thread).
             _tools_used = tools_used(agent_tool_outcomes)
             if _tools_used:
                 assistant_metadata[TOOLS_USED_KEY] = _tools_used

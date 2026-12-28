@@ -186,9 +186,8 @@ Loaded only when `agent_service.py`, `prompts/agent.yaml` or the chat handler is
 - 🛑 Der Prüfstand (`bin/measure-agent-step.py`) baut weder echten Verlauf noch Erinnerungen und war vorher grün
   (`qwen3.6`, 13 Dokumentfälle × 5 + 5 Verlaufsfälle × 6, 95/95) — ein grüner Prüfstand widerlegt einen Live-Fehlgriff nicht. Den echten Prompt fängt `AGENT_PROMPT_DUMP_DIR`
   mit dem Präfix GENAU der betroffenen Sitzung ein; danach abschalten.
-- 🛑 Der Verlauf zeigt je Zug nur EIN Werkzeugergebnis (`chat_handler._build_agent_action_result`, das letzte
-  „search/list/get_" mit Daten, in der Reihenfolge der Aufrufe): nach einer parallelen Suche steht dort meist nur
-  Paperless, und das Modell ahmt das Muster nach.
+- Der Verlauf trägt je Zug JEDES Werkzeugergebnis mit Daten, in Aufrufreihenfolge (`chat_handler._agent_results`);
+  im Prompt bleiben je Ergebnis die ersten drei Einträge (`_compress_history_message`, Grenze je Ergebnis, nicht je Zug).
 
 ## Stale-error marker — the two halves must stay together
 - A failed tool turn is persisted with `action_success: False` in the message metadata.

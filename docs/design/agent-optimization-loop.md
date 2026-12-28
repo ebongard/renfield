@@ -1238,6 +1238,41 @@ Offen auf Qwen 4 nach diesem Durchgang (Sprache, je 0 von 5): „Und wieder aus"
 falsch, falscher Raum) und „Wetter morgen" (Werkzeuge im Angebot, kein Aufruf). Latenz auf der V100
 unverändert.
 
+### Review der Zweigkette vor dem Zusammenführen (2026-12-28)
+
+Drei unabhängige Prüfer (Sicherheit, Korrektheit, Tests und Doku) über den Produktivcode der ganzen
+Kette. Behoben im selben Zweig:
+
+- Verlauf: die Grenze von drei Einträgen galt über den ganzen Ergebnisblock; bei zwei Werkzeugen in
+  einem Zug blieb vom zweiten nur die Kopfzeile. Sie gilt jetzt je Ergebnis.
+- Ein leerer Text aus dem Schreibschritt ging als leere Antwort hinaus; jetzt der Rückfall wie bei
+  einem Fehler.
+- Sprachweg: die Zug-Metadaten trugen keine Werkzeugnamen, die Vorauswahl des Folgezugs sah „genutzte
+  Tools: -". Nach einer gelungenen Aktion ohne Antwort hieß es „versuch es noch einmal"; jetzt
+  „erledigt", und das Ergebnis der Aktion bleibt stehen.
+- Anrufliste: ein Datum am Rand des Kalenders (Jahr 1, Jahr 9999) lief in eine unbehandelte Ausnahme.
+- Prompt-Mitschnitt: Bereichsfrage und Schreibschritt fehlten.
+- Prüfstand: Züge nach einem hängenden Zug werden als nicht gelaufen und falsch geschrieben statt
+  weggelassen; ein leeres Angebot bleibt ein leeres Angebot; die Rolle wird wieder mitgeschrieben; ein
+  Hold-out-Satz, der wortgleich ein Trainingssatz war, ist umformuliert, und der Lader lehnt so einen
+  Katalog ab; eine vorhandene Ergebnisdatei wird nicht mehr fortgeschrieben.
+
+Nicht in diesem Durchgang, weil es Verhalten ändert und eine eigene Messung braucht:
+
+- Eine gescheiterte Bereichsfrage wird im Agenten ein zweites Mal gestellt (bis zu zweimal die
+  Vorauswahl-Frist bei belegtem Modellserver).
+- Scheitern Bereichsfrage UND Werkzeugstufe eines Zugs ohne Bereich, ist das ganze Register das Angebot.
+- Der Chat prüft die Nachricht auf eingeschleuste Anweisungen, der Sprachweg nicht.
+- Chat und Sprache bauen den Agenten eines Zugs mit doppeltem Code; ein gemeinsamer Helfer fehlt.
+- Trainingssätze stehen als Beispiele in Prompts und Werkzeugbeschreibungen; die Quote auf genau
+  diesen Zügen misst dann das Wiedererkennen des Beispiels.
+
+Offene Entscheidung des Eigentümers (2026-12-28 „vorerst offen lassen"): ein Sprachzug läuft ab der
+Erkennungsschwelle (0,25) mit Id und Rechten der erkannten Person; die strengere Schwelle für einen
+Identitätsanspruch (0,7) gilt nur für Prompt-Kontext und Lernen. Vor der Schleife war so ein Zug auf
+eine klassifizierte Absicht begrenzt, jetzt erreicht er das Register der Rolle. Der Chat-Weg verlangt
+für denselben Anspruch die höhere Schwelle.
+
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 
 Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, Stand 2026-12-25:
@@ -1471,6 +1506,8 @@ D1-Änderungen an Router und Rollen im eigenen Repo, sobald D1 angenommen ist.
 6. **Zählabfragen:** Darf ich weitere Zählabfragen auf den Produktionsdatenbanken stellen, nach Rolle, Ausgang
    und Werkzeugnamen, ohne Text?
 7. **xidra:** Bekommt xidra einen eigenen Katalogteil oder zunächst denselben?
+8. **Schwach erkannte Stimme (offen seit 2026-12-28):** Mit wessen Rechten läuft ein Sprachzug zwischen
+   Erkennungsschwelle und Identitätsschwelle? Siehe „Review der Zweigkette vor dem Zusammenführen“.
 
 ## Nach der Schleife (vorgemerkt)
 
