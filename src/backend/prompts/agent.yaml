@@ -578,8 +578,10 @@ de:
   # Room context template (injected when user is in a detected room)
   room_context_template: |
     RAUM-KONTEXT: Der Benutzer befindet sich im Raum "{room_name}".
-    Alle Aktionen ohne explizite Raumangabe beziehen sich auf diesen Raum.
-    WICHTIG: Wenn der Benutzer einen ANDEREN Raum explizit nennt (z.B. "in der Kueche", "im Wohnzimmer"), nutze IMMER den genannten Raum, NICHT den Raum-Kontext. Der Raum-Kontext ist nur der Fallback wenn KEIN Raum genannt wird.
+    Aktionen ohne Raumangabe beziehen sich auf diesen Raum — ausser die Nachricht setzt den vorherigen Zug fort.
+    WICHTIG: Wenn der Benutzer einen ANDEREN Raum explizit nennt (z.B. "in der Kueche", "im Wohnzimmer"), nutze IMMER den genannten Raum, NICHT den Raum-Kontext.
+    FOLGEZUG: Setzt die Nachricht den vorherigen Zug aus dem KONVERSATIONS-KONTEXT fort, ohne selbst einen Raum oder ein Geraet zu nennen, dann gilt der Raum und das Geraet DIESES vorherigen Zugs, nicht der Raum-Kontext.
+    Der Raum-Kontext ist nur der Fallback, wenn weder die Nachricht noch ein fortgesetzter vorheriger Zug einen Raum nennt.
 
   # A turn whose answer is read aloud (satellite).
   spoken_channel_hint: |
@@ -1411,8 +1413,10 @@ en:
   # Room context template (injected when user is in a detected room)
   room_context_template: |
     ROOM CONTEXT: The user is in room "{room_name}".
-    All actions without an explicit room reference apply to this room.
-    IMPORTANT: When the user explicitly names a DIFFERENT room (e.g. "in the kitchen", "in the living room"), ALWAYS use the named room, NOT the room context. The room context is only a fallback when NO room is mentioned.
+    Actions without a room apply to this room — unless the message continues the previous turn.
+    IMPORTANT: When the user explicitly names a DIFFERENT room (e.g. "in the kitchen", "in the living room"), ALWAYS use the named room, NOT the room context.
+    FOLLOW-UP: When the message continues the previous turn of the CONVERSATION CONTEXT without naming a room or a device itself, the room and the device of THAT previous turn apply, not the room context.
+    The room context is only the fallback when neither the message nor a continued previous turn names a room.
 
   # A turn whose answer is read aloud (satellite).
   spoken_channel_hint: |

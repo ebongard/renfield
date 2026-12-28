@@ -104,6 +104,8 @@ Loaded only when `agent_service.py`, `prompts/agent.yaml` or the chat handler is
   `prompt_manager.supplement()` (Familie = Anfang des Modellnamens), angehängt an GENAU zwei Stellen: Bereichsfrage
   (`tool_area`) und Werkzeugstufe (`tool_preselect`). 🛑 Ein Modell ohne Eintrag bekommt den gemeinsamen Prompt
   byte-gleich; ein Zusatz kommt nur hinein, wenn eine gepaarte Messung den Unterschied zwischen den Modellen zeigt.
+- Raum-Kontext (`room_context_template`): Rangfolge genannter Raum → Raum des FORTGESETZTEN vorherigen Zugs → Raum des
+  Geräts. Als die zweite Stufe fehlte, schaltete „und wieder aus" den Raum des Satelliten statt den des Vorzugs.
 - `_preselect_tools` ist eine eigene LLM-Schicht VOR dem Agenten. Fällt ein Werkzeug dort heraus, kann der Agent
   es nicht rufen, egal wie gut seine Beschreibung ist. Am 2026-10-26 fiel `scan_document` auf „scanne nach xidra"
   heraus (3 von 33) und der Agent griff `mcp.paperless.search_documents` — er suchte statt zu scannen.
