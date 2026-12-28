@@ -191,7 +191,7 @@ async def ingest_pushed_email(
             file_to_paperless=_should_file_paperless(),
         )
     except TriageUnavailable as exc:
-        logger.warning(f"email-triage: model unavailable ({exc}); the watcher retries")
+        logger.warning(f"email-triage: model unavailable ({error_text_without_content(exc)}); the watcher retries")
         raise HTTPException(
             status_code=503,
             detail={"message": "Triage model unavailable", "reason": "triage_unavailable"},
