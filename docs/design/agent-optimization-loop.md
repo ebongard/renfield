@@ -1257,6 +1257,21 @@ Kette. Behoben im selben Zweig:
   Hold-out-Satz, der wortgleich ein Trainingssatz war, ist umformuliert, und der Lader lehnt so einen
   Katalog ab; eine vorhandene Ergebnisdatei wird nicht mehr fortgeschrieben.
 
+Nachmessung gepaart (Stand vor den Korrekturen gegen Stand danach, je 5 Wiederholungen, 2026-12-28
+15:04–16:46 MEZ): die Korrekturen ändern keine Quote.
+
+| | qwen3.6 vorher | qwen3.6 nachher | Qwen 4 vorher | Qwen 4 nachher |
+|---|---|---|---|---|
+| Chat Training (250) | 250 | 250 | 250 | 250 |
+| Chat Hold-out (65) | 55 | 55 | 65 | 65 |
+| Sprache Training (55) | 50 | 50 | 45 | 45 |
+| Sprache Hold-out (15) | 15 | 15 | 15 | 15 |
+| Chat p50/p90 s | 2,5/6,2 | 2,5/5,8 | 11,7/20,1 | 10,9/19,5 |
+| Sprache p50/p90 s | 2,1/3,5 | 2,1/3,5 | 9,1/13,2 | 9,2/13,8 |
+
+Die offenen Sprachzüge sind dieselben wie vor dem Review: der fortgesetzte Lichtzug auf beiden
+Modellen, die Wetterfrage ohne Ort auf Qwen 4. Beide haben eigene Durchgänge.
+
 Nicht in diesem Durchgang, weil es Verhalten ändert und eine eigene Messung braucht:
 
 - Eine gescheiterte Bereichsfrage wird im Agenten ein zweites Mal gestellt (bis zu zweimal die
