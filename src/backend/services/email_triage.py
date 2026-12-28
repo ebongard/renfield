@@ -20,6 +20,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import subprocess
+import tempfile
+import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -59,6 +62,8 @@ VERDICTS = (INVOICE, CREDIT_NOTE, OTHER, UNSURE)
 _MAX_ATTACHMENT_CHARS = 4000
 _MAX_BODY_CHARS = 2000
 _MAX_PAGES = "3"
+_MAX_PDF_OUTPUT = 65536  # bytes
+_PDF_TIMEOUT_S = 30
 _LLM_TIMEOUT_S = 90
 
 _SYSTEM = (
@@ -98,24 +103,29 @@ def staged_path(item: EmailTriageItem) -> Path:
     return Path(settings.upload_dir) / "email_triage" / f"{item.id}-{item.attachment_sha256}.bin"
 
 
-async def _pdf_text(file_bytes: bytes) -> str:
-    """Text layer of the first pages, by poppler in its own process."""
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            "pdftotext", "-layout", "-l", _MAX_PAGES, "-", "-",
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
-    except OSError as exc:
-        logger.warning(f"email-triage: pdftotext not runnable: {type(exc).__name__}")
-        return ""
-    try:
-        out, _ = await asyncio.wait_for(proc.communicate(file_bytes), timeout=30)
-    except TimeoutError:
-        proc.kill()
-        await proc.wait()
-        return ""
+def _pdf_text(file_bytes: bytes) -> str:
+    """Text layer of the first pages, by poppler in its own process. Blocking.
+
+    The output is capped while reading: a small PDF can unfold into gigabytes."""
+    with tempfile.TemporaryFile() as source:
+        source.write(file_bytes)
+        source.seek(0)
+        try:
+            proc = subprocess.Popen(
+                ["pdftotext", "-layout", "-l", _MAX_PAGES, "-", "-"],
+                stdin=source, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            )
+        except OSError as exc:
+            logger.warning(f"email-triage: pdftotext not runnable: {type(exc).__name__}")
+            return ""
+        with proc:
+            timer = threading.Timer(_PDF_TIMEOUT_S, proc.kill)
+            timer.start()
+            try:
+                out = proc.stdout.read(_MAX_PDF_OUTPUT)
+            finally:
+                timer.cancel()
+                proc.kill()
     return " ".join(out.decode("utf-8", errors="replace").split())
 
 
@@ -145,7 +155,7 @@ async def classify_attachment(
     """One of VERDICTS. Raises :class:`TriageUnavailable` when the model cannot
     be asked -- an outage must not turn into a pile of ``unsure``."""
     is_pdf = filename.lower().endswith(".pdf")
-    text = await _pdf_text(file_bytes) if is_pdf else ""
+    text = await asyncio.to_thread(_pdf_text, file_bytes) if is_pdf else ""
     model = settings.ollama_chat_model or settings.ollama_model
     if not model:
         raise TriageUnavailable("no chat model configured")
@@ -155,8 +165,9 @@ async def classify_attachment(
         f"Mailtext:\n{body[:_MAX_BODY_CHARS]}\n\n"
         f"Inhalt des Anhangs:\n{text[:_MAX_ATTACHMENT_CHARS] or '(kein Text lesbar)'}"
     )
-    # The closing tag must stay ours.
-    mail = mail.replace("<mail>", "").replace("</mail>", "")
+    # No angle brackets from the mail, so the closing tag can only be ours.
+    # (Removing the tag itself would let "</ma</mail>il>" rebuild it.)
+    mail = mail.replace("<", " ").replace(">", " ")
     try:
         client = llm_client or get_default_client()
         response = await asyncio.wait_for(
