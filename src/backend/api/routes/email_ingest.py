@@ -41,6 +41,7 @@ from services.email_ingest import (
     resolve_email_ingest_client,
     resolve_mailbox_target,
 )
+from services.email_triage import TriageUnavailable, triage_email_document
 from services.folder_ingest import IngestStatus
 from utils.config import settings
 from utils.log_safety import error_text_without_content, logged_content
@@ -51,7 +52,8 @@ _CHUNK = 1024 * 1024  # 1 MiB streaming read
 
 
 class EmailIngestResponse(BaseModel):
-    """The 4-state push response. ``status`` ∈ ingested|duplicate|retry|failed."""
+    """The push response. ``status`` ∈ ingested|duplicate|retry|failed, plus
+    ``triaged`` (judged, not filed) for a mailbox with triage."""
 
     status: str
     document_id: int | None = None
@@ -159,7 +161,23 @@ async def ingest_pushed_email(
     # 6. Delegate to the bridge (server-authoritative sphere routing inside).
     # Any residual transient failure → 503/retry, never a raw 500 — the watcher
     # leaves the email in the inbox and re-pushes rather than mis-moving it.
+    target = resolve_mailbox_target(mailbox_id)
     try:
+        if target is not None and target.triage:
+            outcome = await triage_email_document(
+                file_bytes,
+                db=db,
+                target=target,
+                message_id=str(raw.get("message_id") or "").strip(),
+                filename=filename,
+                sender=str(raw.get("sender") or ""),
+                subject=str(raw.get("subject") or ""),
+                body=str(raw.get("body") or ""),
+                mime=(str(raw["mime"]) if raw.get("mime") else None),
+            )
+            return EmailIngestResponse(
+                status=outcome.status, document_id=outcome.document_id, detail=outcome.detail
+            )
         result = await ingest_email_document(
             file_bytes,
             db=db,
@@ -172,6 +190,12 @@ async def ingest_pushed_email(
             sha256=raw.get("sha256"),
             file_to_paperless=_should_file_paperless(),
         )
+    except TriageUnavailable as exc:
+        logger.warning(f"email-triage: model unavailable ({exc}); the watcher retries")
+        raise HTTPException(
+            status_code=503,
+            detail={"message": "Triage model unavailable", "reason": "triage_unavailable"},
+        ) from exc
     except Exception as exc:
         logger.error(f"email-ingest: unexpected error processing {logged_content(filename)}: {error_text_without_content(exc)}")
         raise HTTPException(

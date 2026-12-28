@@ -11,6 +11,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.database import (
+    EMAIL_INGEST_SOURCE,
     FOLDER_INGEST_SOURCE,
     SIMBA_PROPOSAL_PENDING,
     SIMBA_PROPOSAL_REJECTED,
@@ -97,6 +98,15 @@ async def test_hook_owner_falls_back_to_ingesting_user():
 async def test_hook_skips_non_folder_source():
     db = await _run_hook(_doc(source="meeting_transcript"))
     db.add.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("triaged,proposals", [(True, 1), (False, 0)])
+async def test_hook_takes_mail_only_from_the_invoice_triage(triaged, proposals):
+    with patch("services.email_triage.is_triaged_import", AsyncMock(return_value=triaged)):
+        db = await _run_hook(_doc(source=EMAIL_INGEST_SOURCE))
+    assert db.add.call_count == proposals
 
 
 @pytest.mark.unit

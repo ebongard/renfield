@@ -161,6 +161,8 @@ export interface FeatureFlags {
   /** True when watch-folder PDFs are routed to the Simba review queue (xidra).
    *  Gates the Simba review section on /brain/review. */
   simba_ingest_review_enabled?: boolean;
+  /** Gates the invoice triage section on /brain/review. */
+  email_triage_enabled?: boolean;
   /** Gates the KB near-duplicate document review section on /brain/review (#1170). */
   document_dedupe_enabled?: boolean;
   /** #1850: gates the addressee review section on /brain/review. */

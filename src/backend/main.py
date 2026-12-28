@@ -32,6 +32,7 @@ from api.routes import (
     circles,
     document_dedupe,
     email_ingest,
+    email_triage,
     federation_audit,
     federation_links,
     federation_pairing,
@@ -277,6 +278,7 @@ app.include_router(addressee_reviews.router, prefix="/api", tags=["Addressee Rev
 app.include_router(mcp_health.router, prefix="/api/mcp-health", tags=["MCP Health"])
 app.include_router(scanner_jobs.router, prefix="/api/scanner", tags=["Scanner Jobs"])
 app.include_router(email_ingest.router, prefix="/api/email-ingest", tags=["Email Ingest"])
+app.include_router(email_triage.router, prefix="/api/email-triage", tags=["Email Triage"])
 app.include_router(memory.router, prefix="/api/memory", tags=["Memory"])
 app.include_router(preferences.router, prefix="/api/preferences", tags=["Preferences"])
 app.include_router(telephony_calls.router, prefix="/api/telephony/calls", tags=["Telephony"])
