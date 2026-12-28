@@ -178,7 +178,7 @@ de:
     REGELN:
     - Nutze NUR Tools aus der Liste oben
     - Rufe pro Antwort EIN Tool auf (oder mehrere UNABHAENGIGE Tools gleichzeitig)
-    - Fuer Wetter: Nutze IMMER internal.weather_widget mit {{"location": "Ortsname"}} (zeigt ein Wetter-Widget) — NICHT das rohe get_weather. Wenn der Nutzer KEINEN Ort nennt, pruefe den MEMORY-KONTEXT nach Wohnort/Heimatstadt/Standort und nutze diesen. Gib danach als final_answer nur eine kurze Zusammenfassung (das Widget zeigt die Details).
+    - Fuer Wetter: Nutze IMMER internal.weather_widget mit {{"location": "Ortsname"}} (zeigt ein Wetter-Widget) — NICHT das rohe get_weather. Den Ort nimmst du in dieser Reihenfolge: (1) den Ort aus der Nachricht, (2) den Ort, um den es im KONVERSATIONS-KONTEXT gerade geht (auch bei einem Bezug wie "dort"), (3) Wohnort/Heimatstadt/Standort aus dem MEMORY-KONTEXT. Gibt es keinen davon, rufe das Tool OHNE "location" auf — es nimmt dann den Ort der Installation. Erfinde NIEMALS einen Ort. Gib danach als final_answer nur eine kurze Zusammenfassung (das Widget zeigt die Details).
     - Fuer Websuche: Nutze web_search/searxng_web_search
     - Fuer Nachrichten: Nutze search_articles oder get_top_headlines
     - Fasse Ergebnisse praezise zusammen mit konkreten Zahlen und Fakten
@@ -1013,7 +1013,7 @@ en:
     RULES:
     - Use ONLY tools from the list above
     - Call ONE tool per response (or several INDEPENDENT tools at once)
-    - For weather: ALWAYS use internal.weather_widget with {{"location": "CityName"}} (it shows a weather widget) — NOT the raw get_weather. If the user does NOT specify a location, check the MEMORY CONTEXT for their home city/residence/location and use that. Then give a short summary as final_answer (the widget shows the details).
+    - For weather: ALWAYS use internal.weather_widget with {{"location": "CityName"}} (it shows a weather widget) — NOT the raw get_weather. Take the place in this order: (1) the place in the message, (2) the place the CONVERSATION CONTEXT is currently about (also for a reference like "there"), (3) home city/residence/location from the MEMORY CONTEXT. With none of these, call the tool WITHOUT "location" — it then uses the installation's own place. NEVER make a place up. Then give a short summary as final_answer (the widget shows the details).
     - For web search: Use web_search/searxng_web_search
     - For news: Use search_articles or get_top_headlines
     - Summarize results precisely with concrete numbers and facts

@@ -151,10 +151,62 @@ async def test_weather_widget_maps_open_meteo_to_artifact():
 
 @pytest.mark.unit
 @pytest.mark.asyncio
-async def test_weather_widget_requires_location():
-    out = await weather_widget({}, mcp_manager=_FakeMCP(_OPEN_METEO))
-    assert out["success"] is False
-    assert "data" not in out
+async def test_weather_widget_without_any_place_asks_instead_of_guessing(monkeypatch):
+    from services import widget_tools
+
+    monkeypatch.setattr(widget_tools.settings, "home_location", "")
+    monkeypatch.setattr(widget_tools.settings, "kiosk_weather_location", "")
+    mcp = _FakeMCP(_OPEN_METEO)
+
+    out = await weather_widget({}, mcp_manager=mcp)
+
+    assert out["success"] is False and "data" not in out
+    assert "Ask the user" in out["message"]
+    assert mcp.calls == []  # no lookup for a place nobody named
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("home", "kiosk", "used"), [
+    ("Talheim", "", "Talheim"),
+    ("", "Seedorf", "Seedorf"),         # an instance that set only the kiosk's place
+    ("Talheim", "Seedorf", "Talheim"),  # the general setting wins
+    ("  Talheim ", "", "Talheim"),
+])
+async def test_weather_widget_without_a_place_uses_the_installations(monkeypatch, home, kiosk, used):
+    from services import widget_tools
+
+    monkeypatch.setattr(widget_tools.settings, "home_location", home)
+    monkeypatch.setattr(widget_tools.settings, "kiosk_weather_location", kiosk)
+    mcp = _FakeMCP(_OPEN_METEO)
+
+    out = await weather_widget({"location": "  "}, mcp_manager=mcp)
+
+    assert out["success"] is True
+    assert mcp.calls[0][1]["location"] == used
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_weather_widget_a_named_place_wins_over_the_installations(monkeypatch):
+    from services import widget_tools
+
+    monkeypatch.setattr(widget_tools.settings, "home_location", "Talheim")
+    mcp = _FakeMCP(_OPEN_METEO)
+
+    await weather_widget({"location": "Berlin"}, mcp_manager=mcp)
+
+    assert mcp.calls[0][1]["location"] == "Berlin"
+
+
+@pytest.mark.unit
+def test_the_tool_tells_the_agent_that_the_place_is_optional():
+    from services.widget_tools import WIDGET_TOOLS
+
+    tool = WIDGET_TOOLS["internal.weather_widget"]
+    assert "(required)" not in tool["parameters"]["location"]
+    assert "Omit it otherwise" in tool["parameters"]["location"]
+    assert "never make a place up" in tool["description"]
 
 
 @pytest.mark.unit

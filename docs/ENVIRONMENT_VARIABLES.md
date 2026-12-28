@@ -4249,6 +4249,12 @@ WEATHER_ENABLED=true
 # Requires WEATHER_ENABLED=true.
 KIOSK_WEATHER_LOCATION=
 
+# The place this installation stands in (city or postal code). The weather tool
+# uses it when a question names no place ("Wie wird das Wetter morgen?").
+# Empty = KIOSK_WEATHER_LOCATION; both empty = the agent asks for the place.
+# Env-only, like the kiosk's place.
+HOME_LOCATION=
+
 # Search (SearXNG)
 SEARCH_ENABLED=true
 

@@ -211,6 +211,10 @@ class Settings(BaseSettings):
     # no weather tile on /kiosk. Kept in the env, never in git (no real place
     # names committed). Consumed by the kiosk weather push (api/websocket/kiosk_data.py).
     kiosk_weather_location: str = ""
+    # The place this installation stands in (city or postal code): the weather
+    # tool uses it when a question names no place. Empty = the kiosk's place
+    # above, and with both empty the agent asks. Env only, never in git.
+    home_location: str = ""
     news_enabled: bool = False
     search_enabled: bool = False
     calendar_enabled: bool = False

@@ -282,6 +282,14 @@
       "re:\\n",
       "re:^\\s*([-*#]|\\d+\\.)\\s",
       "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ],
+     "no_calls": [
+      {
+       "tool": "re:weather",
+       "params": {
+        "location": "re:^(?!\\s*talheim\\s*$)\\s*\\S"
+       }
+      }
      ]
     }
    }

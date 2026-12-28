@@ -215,6 +215,10 @@ Source: `services/widget_tools.py`
 - **Gen-UI**: wraps `mcp.weather.get_weather` (Open-Meteo MCP, `WEATHER_ENABLED`) and maps it to the `weather`
   artifact (current conditions + a daily forecast).
 - Returns the raw data too so the agent can add a one-line spoken summary.
+- `location` is optional. Without it the tool uses the installation's own place (`HOME_LOCATION`, else
+  `KIOSK_WEATHER_LOCATION`); with neither set it declines and the agent asks. The agent passes a place only when
+  the message or the conversation names one — a voice without a memory context has no other source, and a model
+  left to fill a required field made one up.
 
 ### `internal.device_controls`
 
