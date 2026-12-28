@@ -1161,6 +1161,44 @@ Haushalts-Instanz behält seine eigene Rolle „Geraetekonto", deren Rechte auf 
 (`kb.none`, `ha.read`, `cam.none`, `chat.own`, `rooms.read`; vorher `ha.control` und sieben Integrationen). Eine
 nicht erkannte Stimme liest Gerätezustände und schaltet nichts. Nicht an einem Satelliten geprüft.
 
+### Verworfen: keine Werkzeugstufe innerhalb eines Bereichs (2026-12-28, nicht eingecheckt)
+
+Anlass: Auf Qwen 4 liegen alle systematischen Fehler des Endstands am Werkzeugangebot. Die
+Werkzeugstufe wählt innerhalb eines Bereichs genau ein Werkzeug („Doch nur halb" bekommt nur
+`HassTurnOn`), und der Fall kippt zwischen Läufen geschlossen (5/5 ↔ 0/5). Gemessen wurden zwei
+Varianten, jeweils ohne Werkzeugstufe, sobald die Rolle auf einen Bereich zugeschnitten ist:
+
+| Lauf | qwen3.6 alt | V1 | Qwen 4 alt | V1 | qwen3.6 alt | V2 | Qwen 4 alt | V2 |
+|---|---|---|---|---|---|---|---|---|
+| Chat Training (250) | 249 | 241 | 235 | 241 | 250 | 242 | 235 | 242 |
+| Chat Hold-out (65) | 50 | 46 | 65 | 65 | 58 | 56 | 65 | 65 |
+| Sprache Training (55) | 50 | 50 | 40 | 45 | 50 | 45 | 43 | 45 |
+| Sprache Hold-out (15) | 15 | 10 | 15 | 10 | 15 | 10 | 15 | 10 |
+
+V1: nur die Stufe weggelassen (Qwen-4-„alt" dort aus dem Lauf eine Stunde davor, nicht gepaart).
+V2: zusätzlich eine Faktenzeile im Agenten-Prompt, welches Werkzeug der vorherige Zug ausgeführt
+hat; vollständig gepaart.
+
+Befund: Die Variante behebt auf Qwen 4 „Doch nur halb" und „Und wieder aus" (je 0 → 5/5). Sie
+kostet auf qwen3.6 Chat-Training und in beiden Durchgängen bei BEIDEN Modellen den Hold-out der
+Sprache (15 → 10, je fünfmal falsche Werkzeugwahl). V1 verlor zusätzlich die Korrektur „ich
+meinte im Esszimmer" (5 → 0): der Halt für Korrekturen lag im Werkzeugangebot; die Faktenzeile
+aus V2 stellt ihn wieder her. Der größte Prompt wächst von rund 6.400 auf 8.800 Token.
+
+Entscheidung: nicht übernommen. Dieselbe Änderung hilft dem einen Modell und schadet dem
+anderen; das spricht für einen modellabhängigen Zusatz an der Werkzeugstufe statt für ihr
+Weglassen.
+
+Nebenbefunde derselben Läufe:
+
+- „Wie entkalke ich unsere Kaffeemaschine?" scheitert auf Qwen 4 an der BEREICHSFRAGE (Wahl
+  „Recherche" statt „Dokumente"), nicht an der Werkzeugstufe — der mitgeschnittene Prompt zeigt
+  den Recherche-Agenten mit der Websuche als einzigem Angebot.
+- „Wetter morgen" (Sprache, Qwen 4): die richtigen Werkzeuge liegen im Angebot und werden nicht
+  aufgerufen.
+- Die Erwartung von `docs-nothing-found-is-an-answer` kennt die Formulierung „weder … noch …
+  gefunden" nicht; sie wurde NICHT geändert, die betroffenen Züge zählen als Fehler.
+
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 
 Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, Stand 2026-12-25:
