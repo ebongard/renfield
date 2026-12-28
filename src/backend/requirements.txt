@@ -117,7 +117,7 @@ jsonschema>=4.21.0            # JSON Schema validation for MCP tool inputs
 # SHAs pinned 2026-07-10 (= each repo's then-current main; no code change).
 renfield-mcp-weather @ https://github.com/ebongard/renfield_mcp_weather/archive/58e57f3b2b5d15032c3ae49450f39db8d7963039.tar.gz  # 1.1.0 (structured 429 envelope)
 renfield-mcp-paperless @ https://github.com/ebongard/renfield-mcp-paperless/archive/1f0ecf06969fc372b39d4f7e0d0a53a26214edc7.tar.gz  # 1.13.1 + taxonomy refresh (#19) + modify_document_tags (#20)
-renfield-mcp-mail @ https://github.com/ebongard/renfield-mcp-mail/archive/f3c6729330a406b7e7e654ef0538add2d5885db5.tar.gz
+renfield-mcp-mail @ https://github.com/ebongard/renfield-mcp-mail/archive/2bcd860f05c7153572169c9f7850974d1c0e40e0.tar.gz
 aiosmtplib>=3.0                  # Required by renfield-mcp-mail (not auto-resolved from archive installs)
 renfield-mcp-jellyfin @ https://github.com/ebongard/renfield-mcp-jellyfin/archive/04200885102351bfeed4d35e3378540e4ffa8e6a.tar.gz
 renfield-mcp-tunein @ https://github.com/ebongard/renfield-mcp-tunein/archive/fa0a9295d9c7dc1217d029f7176f892c6662e24e.tar.gz
