@@ -54,6 +54,9 @@ _QUERY_BODY_MAX_BYTES = 64 * 1024
 
 _UNIFORM_REFUSAL = "Federation query failed"
 
+#: A paired peer's file may take this long to arrive in full.
+_DOCUMENT_READ_SECONDS = 120.0
+
 
 async def _read_capped(
     request: Request, cap: int, *, deadline_seconds: float | None = None,
@@ -213,6 +216,44 @@ async def peer_ping(request: Request, db: AsyncSession = Depends(get_db)):
         )
         raise HTTPException(status_code=400, detail="Federation query failed")
     return JSONResponse(content=wire_body(resp))
+
+
+def _document_call(handler) -> Callable[[Request, AsyncSession], Coroutine[Any, Any, Response]]:
+    """The switch and the uniform refusal, once for both document routes."""
+    async def route(request: Request, db: AsyncSession = Depends(get_db)) -> Response:
+        from services.document_transfer import TransferRefused, answer_json
+
+        if not settings.federation_document_receive_enabled:
+            raise HTTPException(status_code=404, detail="Not Found")
+        try:
+            return JSONResponse(content=answer_json(await handler(request, db)))
+        except TransferRefused as e:
+            logger.warning(f"Federation document call rejected: {error_text_without_content(e)}")
+            raise HTTPException(status_code=400, detail=_UNIFORM_REFUSAL) from None
+
+    return route
+
+
+async def _receive_document(request: Request, db: AsyncSession):
+    from services.document_transfer import HEADER, receive_document
+
+    # The envelope is checked first; only then is the file read, up to its signed size.
+    return await receive_document(
+        db, request.headers.get(HEADER),
+        lambda size: _read_capped(request, size, deadline_seconds=_DOCUMENT_READ_SECONDS),
+    )
+
+
+async def _document_status(request: Request, db: AsyncSession):
+    from services.document_transfer import HEADER, document_status
+
+    return await document_status(db, request.headers.get(HEADER))
+
+
+router.add_api_route(
+    "/peer/document", _document_call(_receive_document), methods=["POST"], include_in_schema=False)
+router.add_api_route(
+    "/peer/document/status", _document_call(_document_status), methods=["POST"], include_in_schema=False)
 
 
 async def _peer_ping_any_other_method(request: Request) -> Response:

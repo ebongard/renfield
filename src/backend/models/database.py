@@ -1198,6 +1198,29 @@ class EmailTriageItem(Base):
     resolved_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
 
 
+TRANSFER_QUEUED = "queued"
+TRANSFER_SENT = "sent"  # the peer has the file and is building its knowledge
+TRANSFER_DONE = "done"  # the peer signed that it is finished; erased here
+TRANSFER_FAILED = "failed"  # nothing erased here
+
+
+class DocumentTransfer(Base):
+    """A document moving to a paired instance (services/document_transfer.py).
+
+    Names nothing of the document: the row outlives it as the record of the move."""
+    __tablename__ = "document_transfers"
+
+    id = Column(Integer, primary_key=True)
+    document_id = Column(Integer, ForeignKey("documents.id", ondelete="SET NULL"), nullable=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    peer_user_id = Column(Integer, ForeignKey("peer_users.id", ondelete="SET NULL"), nullable=True)
+    sha256 = Column(String(64), nullable=False)
+    status = Column(String(16), nullable=False, index=True)
+    error = Column(String(80), nullable=True)  # a reason code
+    created_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, default=_utcnow)
+
+
 # Document Processing Status Constants
 DOC_STATUS_PENDING = "pending"
 DOC_STATUS_PROCESSING = "processing"

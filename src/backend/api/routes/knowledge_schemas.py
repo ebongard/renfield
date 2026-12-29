@@ -207,6 +207,19 @@ class MoveDocumentsRequest(BaseModel):
     target_knowledge_base_id: int
 
 
+class DocumentTransferRequest(BaseModel):
+    peer_id: int
+
+
+class DocumentTransferResponse(BaseModel):
+    id: int
+    document_id: int | None
+    peer_id: int | None
+    status: str
+    error: str | None
+    created_at: str | None
+
+
 class StatsResponse(BaseModel):
     document_count: int
     completed_documents: int
