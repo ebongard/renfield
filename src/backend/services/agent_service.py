@@ -1419,6 +1419,35 @@ def internal_filter_for_turn(role, knowledge_requested: bool) -> list[str] | Non
     return [*tools, KNOWLEDGE_SEARCH_TOOL]
 
 
+async def tools_a_stored_correction_names(
+    corrections: list[dict], role, open_role, mcp_manager, message: str,
+) -> dict:
+    """The tools the nearest stored correction names, taken from the unscoped
+    role's registry: `{name: definition}`, empty when it names no tool.
+
+    A turn runs in the area the area question chose, and the tools a
+    correction names may sit outside it -- that the turn landed elsewhere is
+    what the user corrected. The area question is not told: measured
+    2026-12-29, one model followed such a hint and the other kept its area in
+    10 of 10. The tools are handed to the agent instead, whatever the area.
+    The registry passes the plugin filter of the TURN's role like every other
+    registry of the turn; permissions are checked at execution as always.
+    """
+    if not corrections or open_role is None:
+        return {}
+    from utils.hooks import run_hooks
+
+    registry = await AgentToolRegistry.create(
+        mcp_manager=mcp_manager,
+        server_filter=open_role.mcp_servers,
+        federation=open_role.federation,
+        internal_filter=open_role.internal_tools,
+    )
+    await run_hooks("filter_agent_tools", registry=registry, role=role, message=message)
+    names = _tools_pinned_by_correction(corrections[0].get("corrected_value"), registry._tools)
+    return {name: registry._tools[name] for name in names}
+
+
 def _tools_pinned_by_correction(
     corrected_intent: str | None, registry: dict,
 ) -> list[str]:
@@ -2360,6 +2389,43 @@ class AgentService:
             logger.info("Tool pre-selection: knowledge base requested, search tool pinned")
         return offer
 
+    #: The asker's stored corrections for this turn's message, looked up by
+    #: the handler before the area question; None = not looked up, the prompt
+    #: builder asks itself.
+    _known_corrections: list[dict] | None = None
+    #: The tools the nearest of them names (`tools_a_stored_correction_names`).
+    _corrected_tools: dict = {}  # replaced as a whole, never mutated
+
+    def knows_corrections(self, corrections: list[dict], tools: dict | None = None) -> None:
+        """Hand over the stored corrections the handler found for this turn.
+
+        The agent prompt names them, and the nearest one puts its *tools* on
+        offer the way an explicit correction of this very message does --
+        also when they sit outside the turn's area, and unless the message
+        carries a correction of its own. Which tool the turn uses stays the
+        agent's decision.
+        """
+        self._known_corrections = list(corrections)
+        self._corrected_tools = dict(tools or {})
+
+    def _correction_for_turn(self, explicit: str | None) -> str | None:
+        """The correction the tool stage pins: the explicit one of this
+        message, else the nearest stored one -- whose tools join the turn's
+        registry first, so the offer can carry them in any area."""
+        if explicit is not None or not self._known_corrections:
+            return explicit
+        stored = self._known_corrections[0].get("corrected_value")
+        beyond = [n for n in self._corrected_tools if n not in self.tool_registry._tools]
+        for name in beyond:
+            self.tool_registry._tools[name] = self._corrected_tools[name]
+        # One line, always: without it "my correction did nothing" has no
+        # trace to start from (see `_pin_correction`).
+        logger.info(
+            "Stored correction applies: {!r}, {} tool(s) from outside the area",
+            stored, len(beyond),
+        )
+        return stored
+
     def set_prompt_asker(self, user_id: int | None) -> None:
         """Whose personal context the PROMPT may draw on (corrections, tool
         health, learned skills) -- when that differs from who runs the tools.
@@ -2480,15 +2546,24 @@ class AgentService:
         # kept, so a later step of the turn asks again.
         if context._tool_corrections_cache is not None:
             tool_corrections = context._tool_corrections_cache
+        elif self._known_corrections is not None:
+            from services.intent_feedback_service import IntentFeedbackService
+            tool_corrections = IntentFeedbackService(None).format_agent_corrections(
+                self._known_corrections, lang=lang,
+            )
+            context._tool_corrections_cache = tool_corrections
         else:
             tool_corrections = ""
             try:
                 from services.database import AsyncSessionLocal
-                from services.intent_feedback_service import IntentFeedbackService
+                from services.intent_feedback_service import (
+                    TOOL_CORRECTION_TYPES,
+                    IntentFeedbackService,
+                )
                 async with AsyncSessionLocal() as feedback_db:
                     service = IntentFeedbackService(feedback_db)
                     similar = await service.find_similar_corrections(
-                        message, feedback_type="agent_tool", user_id=user_id,
+                        message, feedback_type=TOOL_CORRECTION_TYPES, user_id=user_id,
                     )
                     if similar:
                         tool_corrections = service.format_agent_corrections(similar, lang=lang)
@@ -2889,6 +2964,8 @@ class AgentService:
         agent_client, resolved_url = get_agent_client(role_url, settings.agent_ollama_url)
         role_label = self.role.name if self.role else "default"
         logger.info(f"🤖 Agent [{role_label}] using Ollama: {resolved_url} / {agent_model}")
+
+        corrected_intent = self._correction_for_turn(corrected_intent)
 
         # Pre-select tools if many available (>6), otherwise use all
         total_tools = len(self.tool_registry.get_tool_names())

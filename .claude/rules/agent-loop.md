@@ -148,6 +148,14 @@ Loaded only when `agent_service.py`, `prompts/agent.yaml` or the chat handler is
   🛑 Festnageln heißt ANBIETEN, nicht benutzen: der Agent sieht das Werkzeug, wählt aber weiter selbst. Eine
   Zeile sagt immer, was die Korrektur bewirkt hat (`pinned N, M newly added`) — fünf verschiedene Fälle sahen
   vorher gleich aus, nämlich still.
+  🛑 **Eine GESPEICHERTE Korrektur wirkt im späteren Chat über denselben Weg.** Der Handler sucht sie vor der
+  Bereichsfrage (`similar_tool_corrections`, Typen `intent` UND `agent_tool` — das Chat-Menü schreibt `intent`,
+  der Agent las bis 2026-12-29 nur `agent_tool`, also nichts) und reicht sie dem Agenten (`knows_corrections`).
+  Ihre Werkzeuge kommen aus dem Verzeichnis der offenen Rolle, durch den Plugin-Filter der Rolle DES ZUGS
+  (`tools_a_stored_correction_names`), und treten dem Verzeichnis des Zugs bei, bevor die Werkzeugstufe
+  festnagelt. Die Bereichsfrage erfährt NICHTS davon: gemessen folgte ein Modell einem solchen Hinweis, das
+  andere blieb in 10 von 10 beim alten Bereich. Sie setzt auch keine Rolle fest (anders als die Korrektur DIESER
+  Nachricht): Ähnlichkeit ist kein Beleg, dass dasselbe gefragt ist.
 - 🛑 `AGENT_PRESELECT_PROMPT_DUMP` (dunkel) gibt den VOLLEN Prompt aus — eigener Schalter, nicht `LOG_LEVEL=DEBUG`:
   die Senke ist global und einstufig, ein DEBUG-Lauf schriebe auch gespeicherte Nachrichten mit. Der Prompt trägt
   die Nachricht ungekürzt.

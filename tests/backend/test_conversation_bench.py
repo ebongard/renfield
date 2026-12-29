@@ -480,6 +480,15 @@ def bench(monkeypatch, bench_user, own_session_to_test_db):
 
     app = FastAPI(lifespan=lifespan)
     app.include_router(ch.router)
+    # Corrections a case stores before its first turn go through the route
+    # the chat UI posts to, so they are stored exactly as a user's are.
+    from types import SimpleNamespace
+
+    from api.routes import feedback
+    from services.auth_service import get_current_user
+
+    app.include_router(feedback.router, prefix="/api/feedback")
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id=BENCH_USER_ID)
     satellite = None
     if os.environ.get("RENFIELD_CONV_BENCH_MODE") == "satellite":
         satellite = _satellite_edges(monkeypatch, rec)
@@ -723,6 +732,14 @@ def test_conversation(bench, conversation, rep):
         ws = ws_cm.__enter__() if ws_cm else None
     lines = []
     try:
+        for correction in conversation.get("corrections", []):
+            stored = client.post("/api/feedback/correction", json={
+                "message_text": correction["message"],
+                "feedback_type": correction.get("type", "intent"),
+                "original_value": correction["original"],
+                "corrected_value": correction["corrected"],
+            })
+            assert stored.status_code == 200, stored.text
         session_no = 0
         for index, turn in enumerate(conversation["turns"]):
             if turn.get("new_session"):

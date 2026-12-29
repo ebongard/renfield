@@ -1,0 +1,59 @@
+[
+  {
+    "id": "correction-applies-in-a-later-chat",
+    "area": "general",
+    "capabilities": ["stored_correction"],
+    "now": "2026-12-22T15:00:00",
+    "corrections": [
+      {"message": "Was läuft heute Abend?", "original": "agent.general", "corrected": "mcp.calendar.list_calendars"}
+    ],
+    "tools": [
+      {"tool": "mcp.calendar.list_events", "result": {"text": {"events": [{"title": "Chorprobe", "start": "2026-12-22T19:30:00", "end": "2026-12-22T21:00:00", "calendar": "Familie"}]}}}
+    ],
+    "turns": [
+      {"user": "Was läuft heute Abend?",
+       "expect": {"calls": [{"tool": "mcp.calendar.list_events"}], "answer_has": ["re:Chorprobe"]}}
+    ]
+  },
+  {
+    "id": "correction-applies-to-a-close-wording",
+    "area": "general",
+    "capabilities": ["stored_correction"],
+    "now": "2026-12-22T15:00:00",
+    "corrections": [
+      {"message": "Was läuft heute Abend?", "original": "agent.general", "corrected": "mcp.calendar.list_calendars"}
+    ],
+    "tools": [
+      {"tool": "mcp.calendar.list_events", "result": {"text": {"events": [{"title": "Chorprobe", "start": "2026-12-22T19:30:00", "end": "2026-12-22T21:00:00", "calendar": "Familie"}]}}}
+    ],
+    "turns": [
+      {"user": "Was läuft denn heute Abend?",
+       "expect": {"calls": [{"tool": "mcp.calendar.list_events"}], "answer_has": ["re:Chorprobe"]}}
+    ]
+  },
+  {
+    "id": "correction-stays-with-its-question",
+    "area": "general",
+    "capabilities": ["stored_correction"],
+    "now": "2026-12-22T15:00:00",
+    "corrections": [
+      {"message": "Was läuft heute Abend?", "original": "agent.general", "corrected": "mcp.calendar.list_calendars"}
+    ],
+    "turns": [
+      {"user": "Wie wird das Wetter morgen in Hamburg?",
+       "expect": {"calls": [{"tool": "re:weather"}], "no_calls": [{"tool": "re:^mcp\\.calendar\\."}]}}
+    ]
+  },
+  {
+    "id": "correction-absent-keeps-the-default",
+    "area": "general",
+    "capabilities": ["stored_correction"],
+    "now": "2026-12-22T15:00:00",
+    "tools": [
+      {"tool": "mcp.calendar.list_events", "result": {"text": {"events": [{"title": "Chorprobe", "start": "2026-12-22T19:30:00", "end": "2026-12-22T21:00:00", "calendar": "Familie"}]}}}
+    ],
+    "turns": [
+      {"user": "Was läuft heute Abend?", "expect": {}}
+    ]
+  }
+]

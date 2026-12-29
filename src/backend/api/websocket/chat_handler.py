@@ -23,6 +23,7 @@ from services.conversation_service import ConversationNotOwnedError, record_aske
 from services.conversation_thread import ACTION_SUMMARY_KEY, TOOLS_USED_KEY, tools_used
 from services.database import AsyncSessionLocal
 from services.input_guard import detect_injection
+from services.intent_feedback_service import similar_tool_corrections
 from services.intent_registry import intent_registry
 from services.turn_extraction import (
     # Re-exported under their historical private names: these two coroutines
@@ -2023,7 +2024,12 @@ async def websocket_endpoint(
                 # === Unified Router Path ===
                 # Every message goes through router → specialized agent
                 from services.action_executor import ActionExecutor
-                from services.agent_service import AgentService, internal_filter_for_turn, step_to_ws_message
+                from services.agent_service import (
+                    AgentService,
+                    internal_filter_for_turn,
+                    step_to_ws_message,
+                    tools_a_stored_correction_names,
+                )
                 from services.agent_tools import AgentToolRegistry
 
                 mcp_manager = getattr(app.state, 'mcp_manager', None)
@@ -2092,6 +2098,13 @@ async def websocket_endpoint(
                 # question, the one classification. One area: that area's
                 # role. Two or none: the unscoped role with the areas handed
                 # on. No router model, no embedding, no planner.
+                # What the user corrected for a similar message in an earlier
+                # chat. An explicit correction of THIS message settles the
+                # turn by itself and needs none.
+                _stored_corrections = (
+                    [] if _corrected or _role_hint
+                    else await similar_tool_corrections(content, user_id)
+                )
                 role, _chosen_areas = await agent_router.role_for_turn(
                     content, _resolved, lang=turn_lang, role_hint=_role_hint,
                     conversation_history=session_state.conversation_history or None,
@@ -2570,6 +2583,13 @@ async def websocket_endpoint(
                         message=content,
                     )
                     agent = AgentService(tool_registry, role=role, chosen_areas=_chosen_areas)
+                    agent.knows_corrections(
+                        _stored_corrections,
+                        await tools_a_stored_correction_names(
+                            _stored_corrections, role, agent_router.get_role("general"),
+                            mcp_manager, content,
+                        ) if role.route_layer == "area" else None,
+                    )
                     if _knowledge_requested:
                         # The knowledge-base switch is a request to the loop,
                         # not a path of its own: every tool stays reachable.

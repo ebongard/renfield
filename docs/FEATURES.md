@@ -362,6 +362,13 @@ Renfield lernt aus Nutzer-Korrekturen und verbessert die Intent-Erkennung über 
 2. **Embedding erstellen** — Die ursprüngliche Nachricht wird als 768-dim Vektor gespeichert
 3. **Ähnlichkeitssuche** — Bei zukünftigen Nachrichten werden semantisch ähnliche Korrekturen abgerufen (Cosine Similarity ≥ 0.75)
 4. **Few-Shot Injection** — Gefundene Korrekturen werden als Beispiele in den Intent-Prompt injiziert
+5. **Im Agenten (Chat und Sprache)** — Vor der Bereichsfrage sucht der Handler die Korrekturen des
+   Fragenden zu einer ähnlichen Nachricht, gleich unter welchem Typ sie gespeichert sind (das Chat-Menü
+   schreibt `intent`). Der Agent-Prompt nennt sie, und die Werkzeuge der nächstliegenden kommen ins
+   Angebot des Zugs — auch wenn sie außerhalb des gewählten Bereichs liegen. Welches Werkzeug der Zug
+   nutzt, entscheidet weiter der Agent. Bis 2026-12-29 las der Agent nur den Typ `agent_tool`, den
+   niemand schreibt: eine Korrektur wirkte beim sofortigen „Korrigieren & neu beantworten", in einem
+   späteren Chat nicht.
 
 **Nur eigene Korrekturen.** Ein Treffer geht mit dem Anfang der korrigierten Nachricht in den
 Prompt. Mit eingeschalteter Anmeldung zählen deshalb nur die Korrekturen des Fragenden (Intent,

@@ -319,8 +319,9 @@ class TestIntentFeedbackService:
 
         assert "TOOL-KORREKTUREN" in result
         assert "Aktienkurs Tesla" in result
-        assert "mcp.search.web" in result
-        assert "Verwende" in result
+        # An MCP value stands for its server (the menu submits a stand-in tool).
+        assert "ein Werkzeug von mcp.search" in result
+        assert "Richtig war" in result
 
     @pytest.mark.unit
     async def test_format_agent_corrections_english(self, feedback_service):
@@ -336,7 +337,7 @@ class TestIntentFeedbackService:
         result = feedback_service.format_agent_corrections(corrections, lang="en")
 
         assert "TOOL CORRECTIONS" in result
-        assert "Use" in result
+        assert "the right choice was a tool of mcp.search" in result
 
     # =========================================================================
     # Admin Operations
@@ -994,7 +995,7 @@ class TestCorrectionCallersForwardAsker:
             (chat_handler, "extract_ranked_intents("),
             (satellite_handler, "extract_ranked_intents("),
             (device_handler, "extract_intent("),
-            (agent_service, 'feedback_type="agent_tool"'),
+            (agent_service, "feedback_type=TOOL_CORRECTION_TYPES"),
         ):
             src = inspect.getsource(mod)
             idx = src.index(needle)

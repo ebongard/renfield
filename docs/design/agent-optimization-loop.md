@@ -1428,6 +1428,68 @@ Volle Backend-Suite auf dem verworfenen Stand: 15824 bestanden, 45 übersprungen
 (`test_federation_retrieve_deadline_pg`, eine Fristprüfung; allein wiederholt 5 von 5 bestanden, in den
 Suiteläufen der beiden vorigen Abschnitte grün).
 
+### Gespeicherte Korrektur wirkt im späteren Chat (2026-12-29, angenommen)
+
+Befund im Code, vor jeder Messung: Der einzige Korrektur-Knopf des Chats speichert den Typ `intent`
+(Original `agent.<rolle>`, Korrektur = ein Werkzeug des gewählten Servers als Platzhalter, oder
+`knowledge.ask` / `general.conversation`). Der Agent las ausschließlich den Typ `agent_tool`, den kein
+Code schreibt. Eine gespeicherte Korrektur erreichte damit keinen späteren Agent-Zug; nur das sofortige
+„Korrigieren & neu beantworten" wirkte (Rollenhinweis und Vorzug auf der Nachricht selbst).
+
+Der Prüfstand legt Korrekturen jetzt über denselben Speicherweg an wie das Menü
+(`POST /api/feedback/correction`, Schlüssel `corrections` eines Gesprächs). Vier Fälle in
+`bin/conversation-cases/corrections.json`: gleiche Frage in einem späteren Chat, ähnlicher Wortlaut, eine
+andere Frage (Kontrolle: die Korrektur bleibt bei ihrer Frage), keine Korrektur (Kontrolle: altes
+Verhalten).
+
+Zwei Varianten, je 5 Wiederholungen, bestanden von 10 über die beiden Korrekturfälle:
+
+| Variante | qwen3.6 | Qwen 4 |
+|---|---|---|
+| Ausgangsstand | 0 | 0 |
+| A: Die Bereichsfrage bekommt einen Hinweis auf den Bereich der Korrektur | 10 | 0 |
+| B: Die Werkzeuge der Korrektur kommen ins Angebot des Zugs | 10 | 10 |
+
+Variante A ist verworfen: Auf Qwen 4 blieb die Bereichsfrage trotz Hinweis beim alten Bereich, dessen
+Verzeichnis den korrigierten Server nicht enthält; der Vorzug fand nichts. Variante B lässt die
+Bereichsfrage unberührt. Der Zug schlägt einmal die ähnlichen Korrekturen des Fragenden nach (beide
+Typen); die nächstliegende benennt einen Server, dessen Werkzeuge aus dem Verzeichnis der offenen Rolle
+ins Angebot kommen, nachdem der Rechtefilter der Rolle DES ZUGS darüber gelaufen ist. Die Zeile im Prompt
+nennt die Wahl als „ein Werkzeug von mcp.<server>", weil das gespeicherte Werkzeug nur ein Platzhalter
+ist. Welches Werkzeug er ruft, entscheidet der Agent. Eine ausdrückliche Korrektur auf der Nachricht hat
+Vorrang; dann wird nichts nachgeschlagen.
+
+Ganzer Katalog gepaart gegen den Stand des vorvorigen Abschnitts, je 5 Wiederholungen,
+08:32–10:30 MEZ:
+
+| | qwen3.6 vorher | qwen3.6 nachher | Qwen 4 vorher | Qwen 4 nachher |
+|---|---|---|---|---|
+| Chat Training (285, davon 20 neu) | 274 | 285 | 272 | 285 |
+| Chat Hold-out (65) | 59 | 60 | 65 | 65 |
+| Sprache Training (55) | 50 | 50 | 55 | 55 |
+| Sprache Hold-out (15) | 15 | 15 | 15 | 15 |
+| Wissenswechsel Training (25) | 25 | 25 | 25 | 25 |
+| Wissenswechsel Hold-out (10) | 6 | 7 | 10 | 10 |
+| Chat p50/p90 s | 2,7/7,6 | 2,7/7,1 | 11,1/18,4 | 11,3/21,6 |
+
+Von den Gewinnen im Chat-Training entfallen je 10 auf die beiden Korrekturfälle. Die übrigen (qwen3.6
+einer, Qwen 4 drei, alle in zwei Telefonie-Fällen) liegen in Zügen ohne gespeicherte Korrektur und sind
+dem Durchgang nicht zugeordnet. Kein Fall verliert. Die beiden Kontrollfälle bestehen auf beiden Seiten
+in 5 von 5; im Fall ohne Korrektur steht keine Korrekturzeile im Prompt.
+
+Nach der Messung ist der Schritt in eine eigene Methode ausgelagert worden; die vier Korrekturfälle auf
+dem endgültigen Stand: 20 von 20 auf beiden Modellen. Suite: 15827 bestanden, 45 übersprungen.
+
+Beobachtet, nicht geändert:
+
+- Das Menü lädt die Server-Einträge nur für Admins. Alle anderen speichern nur die beiden
+  Kern-Einträge, die kein Werkzeug benennen; dort bleibt es bei der Zeile im Prompt.
+- Eine Korrektur auf den Kalender führt im SOFORTIGEN Weg in die Rolle der Routinen (Gute Nacht, Guten Morgen), weil nur sie
+  den Kalender-Server nennt. Der Kalender hat keinen eigenen Bereich.
+- Bereits gespeicherte Korrekturen einer Instanz beginnen mit dem Ausrollen zu wirken. Die Zeilen der
+  laufenden Instanzen sind nicht eingesehen worden.
+- Der Knopf selbst ist nicht im Browser geprüft worden.
+
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 
 Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, Stand 2026-12-25:

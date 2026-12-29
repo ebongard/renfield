@@ -48,6 +48,9 @@ class _FakeAgent:
     def __init__(self, *_a, **_kw):
         pass
 
+    def knows_corrections(self, _corrections, _tools=None):
+        pass
+
     async def run(self, **kw):
         _FakeAgent.runs.append({
             "user_id": kw.get("user_id"),
