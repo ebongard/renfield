@@ -44,6 +44,47 @@ def test_the_block_names_the_area_of_the_previous_turn(lang, household_areas):
     assert "documents" not in block
 
 
+_LIGHT = "mcp.homeassistant.HassTurnOn"
+
+
+def _ran(metadata: dict) -> list[dict]:
+    return [
+        {"role": "user", "content": "Mach das Licht an."},
+        {"role": "assistant", "content": "Das Licht ist an.",
+         "metadata": {TOOLS_USED_KEY: [_LIGHT], **metadata}},
+    ]
+
+
+def test_a_tool_two_areas_list_names_both_when_the_turn_recorded_no_area(household_areas):
+    # The control: without a recorded area the block falls back to every
+    # area that lists the tool. If this stops naming two, the tests below
+    # prove nothing.
+    block = svc._area_thread(_ran({}), "de")
+
+    assert "Bereich des vorherigen Zugs: smart_home, routine" in block
+
+
+@pytest.mark.parametrize("metadata", [
+    {"agent_role": "smart_home"},              # chat path
+    {"intent": "agent.smart_home"},            # satellite path: no agent_role
+])
+def test_the_block_names_the_area_the_turn_ran_in(metadata, household_areas):
+    block = svc._area_thread(_ran(metadata), "de")
+
+    assert "Bereich des vorherigen Zugs: smart_home\n" in block
+
+
+@pytest.mark.parametrize("metadata", [
+    {"agent_role": "general"},                 # ran without an area
+    {"intent": "homeassistant.turn_on"},       # not an agent turn
+    {"intent": "agent."},
+])
+def test_a_recorded_role_that_is_no_area_falls_back_to_the_tools(metadata, household_areas):
+    block = svc._area_thread(_ran(metadata), "de")
+
+    assert "Bereich des vorherigen Zugs: smart_home, routine" in block
+
+
 def test_a_previous_turn_without_tools_has_no_area(household_areas):
     block = svc._area_thread(_history(), "de")
 

@@ -22,7 +22,7 @@ from loguru import logger
 
 from services.agent_prompt_dump import maybe_dump as _maybe_dump_prompt
 from services.agent_tools import AgentToolRegistry, unsanitize_tool_name
-from services.conversation_thread import answer_of, last_exchange, tools_of, with_tool_data
+from services.conversation_thread import answer_of, last_exchange, role_of, tools_of, with_tool_data
 from services.prompt_manager import prompt_manager
 from services.scanner_jobs import SCAN_START_TOOL
 from utils.circuit_breaker import agent_circuit_breaker
@@ -1153,7 +1153,15 @@ def _area_thread(conversation_history: list[dict] | None, lang: str) -> str:
         return ""
     user_text, answer_entry = exchange
     used = tools_of(answer_entry)
-    previous_areas = [a.name for a in areas() if any(a.lists(t) for t in used)]
+    # The area the turn RAN in, when it recorded one. Deriving it from the
+    # tools names every area that lists them: a light switched in
+    # `smart_home` read "smart_home, routine", the rule below then kept both,
+    # and two areas are no area (conversation bench 2026-12-29).
+    ran_in = role_of(answer_entry)
+    previous_areas = (
+        [ran_in] if any(a.name == ran_in for a in areas())
+        else [a.name for a in areas() if any(a.lists(t) for t in used)]
+    )
     return prompt_manager.get(
         "agent", "tool_area_thread", lang=lang,
         previous_message=user_text[:_PRESELECT_THREAD_ANSWER_CHARS],

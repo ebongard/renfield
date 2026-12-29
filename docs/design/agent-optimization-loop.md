@@ -1490,6 +1490,47 @@ Beobachtet, nicht geändert:
   laufenden Instanzen sind nicht eingesehen worden.
 - Der Knopf selbst ist nicht im Browser geprüft worden.
 
+### Folgezug nennt den Bereich, in dem der Vorzug lief (2026-12-29, angenommen)
+
+Befund in den Aufzeichnungen: Der Block der Bereichsfrage nannte als „Bereich des vorherigen Zugs" jeden
+Bereich, der die benutzten Werkzeuge führt. Ein Lichtschalter aus dem Bereich Smart Home las sich als
+„smart_home, routine", die Regel „der Bereich des vorherigen Zugs gehört IMMER dazu" behielt beide, und
+zwei Bereiche sind kein Bereich: Der Folgezug „Und wieder aus." fiel in die offene Rolle und schaltete
+in der Katalogmessung des vorigen Abschnitts in 5 von 5 Läufen den Fernseher aus.
+
+Der Block nennt jetzt den Bereich, den der Zug selbst festgehalten hat (`agent_role` im Chat, der
+Intent `agent.<name>` am Satelliten, der kein `agent_role` speichert). Nur wenn das kein Bereich ist,
+bleibt die Ableitung aus den Werkzeugen.
+
+Gepaart, qwen3.6, der Folgezug mit 20 Wiederholungen, 13:16–13:18 MEZ:
+
+| | vorher | nachher |
+|---|---|---|
+| Folgezug läuft im Bereich Smart Home | 0 | 20 |
+| Folgezug läuft in der offenen Rolle | 20 | 0 |
+| Folgezug bestanden | 5 | 0 |
+
+Die Bereichswahl ist damit in 20 von 20 richtig. Bestanden wird der Fall trotzdem seltener: Im Prompt
+des Bereichs greift der Raumfehler des nächsten Abschnitts (Aufruf im Raum des Satelliten statt im Raum
+des Vorzugs, 13 von 20; kein Aufruf, 7 von 20). In der offenen Rolle traf der Agent den Raum in 5 von 20.
+
+Ganzer Katalog gepaart, je 5 Wiederholungen, 13:18–15:18 MEZ:
+
+| | qwen3.6 vorher | qwen3.6 nachher | Qwen 4 vorher | Qwen 4 nachher |
+|---|---|---|---|---|
+| Chat Training (285) | 284 | 284 | 285 | 285 |
+| Chat Hold-out (65) | 57 | 58 | 65 | 65 |
+| Sprache Training (55) | 50 | 50 | 55 | 55 |
+| Sprache Hold-out (15) | 15 | 15 | 15 | 15 |
+| Wissenswechsel Training (25) | 25 | 25 | 25 | 25 |
+| Wissenswechsel Hold-out (10) | 10 | 10 | 10 | 10 |
+| Chat p50/p90 s | 2,4/4,8 | 2,4/4,8 | 11,6/22,1 | 11,6/19,3 |
+
+Zwei Telefonie-Züge tauschen auf qwen3.6 je einen Lauf (5 → 4 und 4 → 5). Suite: 15835 bestanden,
+45 übersprungen, 1 fehlgeschlagen (`test_run_backend_tests_script`, der Lebenslauf einer eigenen
+Testdatenbank); allein wiederholt besteht die Datei mit 233 Tests. Während des Suitelaufs legte ein
+Prüfstandslauf eigene Datenbanken an; ob das die Ursache war, ist nicht untersucht.
+
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 
 Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, Stand 2026-12-25:
