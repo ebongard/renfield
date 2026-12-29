@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from models.database import DOC_SPLIT_OWNED_STATUSES, Document, DocumentTransfer, KnowledgeBase, User
+from models.database import DOC_SPLIT_OWNED_STATUSES, TRANSFER_RECEIVED, Document, DocumentTransfer, KnowledgeBase, User
 from models.database import Atom as AtomModel
 from models.permissions import Permission, has_permission, holds_no_rung_above
 from services.atom_service import AtomService
@@ -980,13 +980,14 @@ async def transfer_document(
     doc = await rag.get_document(document_id)
     if not doc:
         raise HTTPException(status_code=404, detail="Dokument nicht gefunden")
-    if not await check_document_access(doc, user, "delete", db):
-        raise HTTPException(status_code=403, detail="No delete access to this document")
+    for right in ("read", "delete"):  # it leaves for elsewhere, and leaves here
+        if not await check_document_access(doc, user, right, db):
+            raise HTTPException(status_code=403, detail=f"No {right} access to this document")
     try:
         return _transfer_view(await start_transfer(db, doc, user.id, request.peer_id))
     except TransferError as e:
         raise HTTPException(
-            status_code=404 if e.args[0] == "unknown_peer" else 409, detail={"reason": e.args[0]},
+            status_code={"unknown_peer": 404, "not_owner": 403}.get(e.args[0], 409), detail={"reason": e.args[0]},
         ) from None
 
 
@@ -998,7 +999,8 @@ async def list_transfers(
     if not user:
         return []
     rows = await db.execute(
-        select(DocumentTransfer).where(DocumentTransfer.user_id == user.id)
+        select(DocumentTransfer)
+        .where(DocumentTransfer.user_id == user.id, DocumentTransfer.status != TRANSFER_RECEIVED)
         .order_by(DocumentTransfer.id.desc()).limit(50)
     )
     return [_transfer_view(r) for r in rows.scalars()]

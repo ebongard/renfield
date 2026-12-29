@@ -2581,6 +2581,26 @@
     "resolved": "Fatto",
     "undo": "Annulla"
   },
+  "documentTransfer": {
+    "heading": "Istanza collegata",
+    "confirmTitle": "Sposta in {{instance}}",
+    "confirm_one": "Il documento viene trasferito a {{instance}} e lì analizzato di nuovo. Poi viene eliminato qui con tutto ciò che ne è derivato: fatti, grafo della conoscenza e Paperless.",
+    "confirm_many": "{{count}} documenti vengono trasferiti a {{instance}} e lì analizzati di nuovo. Poi vengono eliminati qui con tutto ciò che ne è derivato: fatti, grafo della conoscenza e Paperless.",
+    "confirm_other": "{{count}} documenti vengono trasferiti a {{instance}} e lì analizzati di nuovo. Poi vengono eliminati qui con tutto ciò che ne è derivato: fatti, grafo della conoscenza e Paperless.",
+    "startFailed": "Impossibile avviare lo spostamento.",
+    "status": {
+      "queued": "Trasferimento in corso",
+      "sent": "Analisi in corso nell'altra istanza",
+      "failed": "Spostamento non riuscito, il documento è ancora qui."
+    },
+    "reason": {
+      "not_accepting": "L'altra istanza non accetta documenti.",
+      "refused": "L'altra istanza ha rifiutato.",
+      "unpaired": "L'associazione non esiste più.",
+      "certificate_changed": "Il certificato dell'altra istanza è cambiato.",
+      "unreachable": "Non raggiungibile, nuovo tentativo in corso."
+    }
+  },
   "emailTriage": {
     "title": "Fatture dalle e-mail",
     "trialHint": "Prova: gli allegati vengono solo classificati, nulla viene importato.",
@@ -2591,14 +2611,17 @@
       "invoice": "Fattura",
       "credit_note": "Nota di credito",
       "unsure": "Incerto",
-      "not_company": "Non intestato all'azienda"
+      "private": "Intestato a una persona privata",
+      "no_recipient": "Nessun destinatario riconoscibile"
     },
     "status": {
       "trial": "Prova",
       "pending": "In attesa della tua decisione",
       "importing": "Importazione in corso",
+      "moving": "Trasferimento in corso",
       "failed": "Importazione non riuscita"
     },
+    "moveTo": "A {{instance}}",
     "import": "Importa",
     "reject": "Scarta"
   },

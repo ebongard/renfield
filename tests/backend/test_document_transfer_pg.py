@@ -17,6 +17,7 @@ import services.document_transfer as svc
 import services.federation_identity as identity_mod
 from models.database import (
     Document,
+    DocumentChunk,
     DocumentTransfer,
     EmailIngestLog,
     EmailTriageItem,
@@ -166,6 +167,10 @@ async def test_the_graph_forgets_what_only_this_document_knew(world):
         db.add(e)
         return e
 
+    db.add(KGEntity(user_id=w.other, name="Somebody Elses", entity_type="person",
+                    first_seen_at=during, last_seen_at=during))
+    db.add(DocumentChunk(document_id=w.doc_id, content="Loose Name bought annual things. Somebody Elses", chunk_index=0))
+    ent("Loose Name", during, during), ent("Ann", during, during)
     own, shared, _ = ent("Own Shop", during, during), ent("Shared", old, during), ent("Unrelated", during, during)
     kept = ent("Kept By Edge", during, during)
     await db.flush()
@@ -185,7 +190,7 @@ async def test_the_graph_forgets_what_only_this_document_knew(world):
     await _finish_remote(w)
     assert await _step(w, tid) == "done"
     names = set((await db.execute(select(KGEntity.name))).scalars())
-    assert names == {"Shared", "Unrelated", "Kept By Edge"}
+    assert names == {"Shared", "Unrelated", "Kept By Edge", "Somebody Elses", "Ann"}
     assert (await db.execute(select(KGRelation.source_session_id))).scalars().all() == ["chat"]
     assert await db.scalar(select(func.count()).select_from(EmailIngestLog)) == 0
     db.expire_all()
@@ -255,26 +260,125 @@ async def test_a_replayed_or_altered_request_files_nothing(world):
     forged = env.model_copy(update={"filename": "other.pdf", "nonce": "f" * 32})
     assert await post(base64.b64encode(forged.model_dump_json().encode()).decode()) == 400
     assert await post("nonsense") == 400
-    fresh = svc._envelope(svc.KIND_SEND, SHA, filename="a.pdf", size=len(DATA))
-    fresh.signature = w.far.near.sign(svc._signed_bytes(fresh)).hex()
-    assert await post(base64.b64encode(fresh.model_dump_json().encode()).decode(), b"%PDF-1.4 something else!!") == 400
+    out = await w.db.get(PeerUser, w.peer)
+
+    def signed(**change):
+        env = svc._envelope(svc.KIND_SEND, SHA, out, filename="a.pdf", size=len(DATA)).model_copy(update=change)
+        env.signature = w.far.near.sign(svc._signed_bytes(env)).hex()
+        return base64.b64encode(env.model_dump_json().encode()).decode()
+
+    assert await post(signed(), b"%PDF-1.4 something else!!") == 400
+    # Properly signed, but meant for another instance the sender is paired with.
+    assert await post(signed(recipient_pubkey="a" * 64)) == 400
     assert await _remote(w) == []
 
 
-async def test_an_answer_signed_by_another_key_erases_nothing(world):
+async def test_an_answer_signed_by_another_key_erases_nothing(world, monkeypatch):
     w = world
     tid = await _start(w)
     await _step(w, tid)
     await _finish_remote(w)
-    w.far.far = FederationIdentity(ed25519.Ed25519PrivateKey.generate())
+    real, stranger = svc._answer, FederationIdentity(ed25519.Ed25519PrivateKey.generate())
+
+    def forged(env, status, detail=""):
+        answer = real(env, status, detail)
+        answer.signature = stranger.sign(svc._signed_bytes(answer)).hex()
+        return answer
+
+    monkeypatch.setattr(svc, "_answer", forged)
     assert await _step(w, tid) == "failed"
     assert (await w.db.get(DocumentTransfer, tid)).error == "invalid_answer"
     assert await w.db.get(Document, w.doc_id) is not None
 
 
+async def test_a_peer_cannot_ask_about_content_it_did_not_deliver(world):
+    w = world
+    path = w.path.with_name("own.pdf")
+    path.write_bytes(DATA)
+    own = await RAGService(w.db).create_document_record_safe(
+        file_path=str(path), knowledge_base_id=None, filename="own.pdf", file_hash=SHA,
+        owner_user_id_override=w.receiver, circle_tier_override=0)
+    own.status, own.post_ingest_completed_at = "completed", T0
+    await w.db.commit()
+    peer = await w.db.get(PeerUser, w.peer)
+    answer = await svc._call(
+        peer, "/api/federation/peer/document/status", svc._envelope(svc.KIND_STATUS, SHA, peer), b"", w.far.client)
+    assert answer.status == "unknown"
+
+
+async def test_the_owner_is_checked_again_before_sending(world):
+    from models.database import Atom
+    w = world
+    doc = await w.db.get(Document, w.doc_id)
+    with pytest.raises(svc.TransferError, match="not_owner"):
+        await svc.start_transfer(w.db, doc, w.other, w.peer)
+    tid = await _start(w)
+    (await w.db.get(Atom, doc.atom_id)).owner_user_id = w.other
+    await w.db.commit()
+    assert await _step(w, tid) == "failed"
+    assert w.far.requests == []
+
+
+async def test_a_file_never_goes_out_unencrypted(world, monkeypatch):
+    async def _plain(peer):
+        return "http://far.example"
+
+    monkeypatch.setattr("services.federation_query_asker._usable_endpoint", _plain)
+    tid = await _start(world)
+    assert await _step(world, tid) == "failed"
+    assert world.far.requests == []
+
+
+@pytest.mark.parametrize("pin_matches", [True, False])
+async def test_the_pin_is_checked_on_the_connection_that_carries_the_file(world, tmp_path, monkeypatch, pin_matches):
+    import asyncio
+    import ssl
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "far.example")])
+    now = datetime.now()
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(1).not_valid_before(now - timedelta(days=2)).not_valid_after(now + timedelta(days=2))
+            .sign(key, hashes.SHA256()))
+    pem = tmp_path / "c.pem"
+    pem.write_bytes(cert.public_bytes(serialization.Encoding.PEM) + key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    ctx.load_cert_chain(pem)
+    got = []
+
+    async def serve(reader, writer):
+        got.append(await reader.read(65536))
+        if got[-1]:
+            writer.write(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(serve, "127.0.0.1", 0, ssl=ctx)
+
+    async def _endpoint(peer):
+        return f"https://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+
+    monkeypatch.setattr("services.federation_query_asker._usable_endpoint", _endpoint)
+    w = world
+    peer = await w.db.get(PeerUser, w.peer)
+    pin = cert.fingerprint(hashes.SHA256()).hex(":").upper() if pin_matches else "ab" * 32
+    peer.transport_config = {"tls_fingerprint": pin}
+    env = svc._envelope(svc.KIND_SEND, SHA, peer, filename="a.pdf", size=len(DATA))
+    outcome = await svc._call(peer, "/x", env, DATA, None)
+    await asyncio.sleep(0.05)
+    server.close()
+    assert outcome == ("refused" if pin_matches else "certificate_changed")
+    assert any(got) is pin_matches
+
+
 async def test_only_ones_own_pairing_and_only_once(world):
     w = world
-    for user, peer in ((w.other, w.peer), (w.sender, w.back), (w.sender, 999)):
+    for user, peer in ((w.sender, w.back), (w.sender, 999)):
         with pytest.raises(svc.TransferError, match="unknown_peer"):
             await _start(w, user, peer)
     await _start(w)
@@ -289,11 +393,11 @@ async def test_paperless_is_emptied_before_anything_is_erased(world, monkeypatch
     await w.db.commit()
     monkeypatch.setattr(svc.settings, "paperless_api_url", "http://paperless.example")
     monkeypatch.setattr(svc.settings, "paperless_api_token", "t")
-    calls, status = [], {"DELETE": 503, "POST": 200}
+    calls, status, added = [], {"GET": 200, "DELETE": 503, "POST": 200}, ["2026-01-05T11:01:00+01:00"]
 
     def handler(request):
         calls.append((request.method, request.url.path, request.content))
-        return httpx.Response(status[request.method])
+        return httpx.Response(status[request.method], json={"added": added[0]})
 
     mock = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     real = svc._delete_from_paperless
@@ -303,10 +407,50 @@ async def test_paperless_is_emptied_before_anything_is_erased(world, monkeypatch
     await _finish_remote(w)
     assert await _step(w, tid) == "sent"  # Paperless down: keep all of it, try again
     assert await w.db.get(Document, w.doc_id) is not None
-    status["DELETE"] = 204
+    # In Paperless before this document existed here: somebody else's entry.
+    added[0] = "2026-01-05T10:59:00+01:00"
+    calls.clear()
+    assert await real(w.db, await w.db.get(Document, w.doc_id), mock) is False
+    assert [c[0] for c in calls] == ["GET"]
+    added[0], status["DELETE"] = "2026-01-05T11:01:00+01:00", 204
     assert await _step(w, tid) == "done"
     assert calls[-2][:2] == ("DELETE", "/api/documents/77/") and calls[-1][1] == "/api/trash/"
     assert b"77" in calls[-1][2] and b"empty" in calls[-1][2]
+
+
+@pytest.mark.parametrize("arrives", [True, False])
+async def test_a_held_mail_attachment_moves_without_being_filed(world, monkeypatch, tmp_path, arrives):
+    from services import email_triage as triage
+
+    w = world
+    await w.db.delete(await w.db.get(Document, w.doc_id))
+    item = EmailTriageItem(mailbox_id="m", message_key="k", attachment_sha256=SHA, verdict="private", status="pending",
+                           owner_user_id=w.sender, subject="private", filename="f.pdf")
+    w.db.add(item)
+    await w.db.commit()
+    staged = triage.staged_path(item)
+    triage._write_staged(staged, DATA)
+    item_id = item.id
+    monkeypatch.setattr(svc.settings, "auth_enabled", False)
+    sender, stranger = await w.db.get(User, w.sender), await w.db.get(User, w.other)
+    assert await triage.move(w.db, item_id, stranger, w.peer) == "not_found"
+    assert await triage.move(w.db, item_id, sender, w.peer) == "ok"
+    assert await triage.move(w.db, item_id, sender, w.peer) == "already_resolved"
+    tid = await w.db.scalar(select(DocumentTransfer.id))
+    assert await _step(w, tid) == "sent"
+    (there,) = await _remote(w)
+    assert there.filename == "f.pdf"
+    if arrives:
+        await _finish_remote(w)
+        assert await _step(w, tid) == "done"
+    else:
+        there.status = "failed"
+        await w.db.commit()
+        assert await _step(w, tid) == "failed"
+    w.db.expire_all()
+    item = await w.db.get(EmailTriageItem, item_id)
+    assert staged.exists() is not arrives
+    assert (item.status, item.subject) == (("moved", None) if arrives else ("pending", "private"))
 
 
 async def test_migration_builds_what_the_model_declares(db_session):

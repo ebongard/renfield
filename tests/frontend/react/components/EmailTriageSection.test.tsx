@@ -16,6 +16,10 @@ vi.mock('../../../../src/frontend/src/api/resources/emailTriage', () => ({
   useResolveEmailTriage: () => ({ mutate, isPending: false, errorMessage: null }),
 }));
 
+vi.mock('../../../../src/frontend/src/api/resources/documentTransfer', () => ({
+  useMoveTargets: () => [{ id: 3, label: 'Home · alex' }],
+}));
+
 import EmailTriageSection from '../../../../src/frontend/src/components/EmailTriageSection';
 
 function item(over: Partial<TriageItem> = {}): TriageItem {
@@ -62,6 +66,8 @@ describe('EmailTriageSection', () => {
     renderWithRouter(<EmailTriageSection enabled />);
     fireEvent.click(screen.getByRole('button', { name: 'Importieren' }));
     expect(mutate).toHaveBeenCalledWith({ id: 5, action: 'import' });
+    fireEvent.click(screen.getByRole('button', { name: 'An Home · alex' }));
+    expect(mutate).toHaveBeenCalledWith({ id: 5, action: 'move', peerId: 3 });
     fireEvent.click(screen.getByRole('button', { name: 'Verwerfen' }));
     expect(mutate).toHaveBeenCalledWith({ id: 5, action: 'reject' });
   });

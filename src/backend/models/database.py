@@ -1165,6 +1165,8 @@ EMAIL_TRIAGE_IMPORTING = "importing"
 EMAIL_TRIAGE_IMPORTED = "imported"
 EMAIL_TRIAGE_REJECTED = "rejected"
 EMAIL_TRIAGE_FAILED = "failed"
+EMAIL_TRIAGE_MOVING = "moving"  # on its way to a paired instance
+EMAIL_TRIAGE_MOVED = "moved"  # there; the row names nothing
 
 
 class EmailTriageItem(Base):
@@ -1202,6 +1204,7 @@ TRANSFER_QUEUED = "queued"
 TRANSFER_SENT = "sent"  # the peer has the file and is building its knowledge
 TRANSFER_DONE = "done"  # the peer signed that it is finished; erased here
 TRANSFER_FAILED = "failed"  # nothing erased here
+TRANSFER_RECEIVED = "received"  # the other side of it: a peer delivered this here
 
 
 class DocumentTransfer(Base):
@@ -1213,6 +1216,8 @@ class DocumentTransfer(Base):
     id = Column(Integer, primary_key=True)
     document_id = Column(Integer, ForeignKey("documents.id", ondelete="SET NULL"), nullable=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    #: Instead of a document: an attachment held by the mail triage, never filed here.
+    triage_item_id = Column(Integer, ForeignKey("email_triage_items.id", ondelete="SET NULL"), nullable=True)
     peer_user_id = Column(Integer, ForeignKey("peer_users.id", ondelete="SET NULL"), nullable=True)
     sha256 = Column(String(64), nullable=False)
     status = Column(String(16), nullable=False, index=True)

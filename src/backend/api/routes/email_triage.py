@@ -60,6 +60,20 @@ async def import_item(item_id: int, db: AsyncSession = Depends(get_db), user=Dep
     return _answer(await triage.approve(db, item_id, user))
 
 
+class MoveRequest(BaseModel):
+    peer_id: int
+
+
+@router.post("/{item_id}/move")
+async def move_item(
+    item_id: int, body: MoveRequest,
+    db: AsyncSession = Depends(get_db), user=Depends(get_optional_user),
+):
+    """Hand the attachment to a connected instance instead of filing it here."""
+    _require_user(user)
+    return _answer(await triage.move(db, item_id, user, body.peer_id))
+
+
 @router.post("/{item_id}/reject")
 async def reject_item(item_id: int, db: AsyncSession = Depends(get_db), user=Depends(get_optional_user)):
     _require_user(user)

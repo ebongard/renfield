@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import secrets
 import time
 from collections.abc import Awaitable, Callable
@@ -34,11 +35,14 @@ from models.database import (
     DOC_SPLIT_OWNED_STATUSES,
     DOC_STATUS_COMPLETED,
     DOC_STATUS_FAILED,
+    EMAIL_TRIAGE_MOVED,
+    EMAIL_TRIAGE_PENDING,
     PAPERLESS_STATE_DONE,
     PAPERLESS_STATE_FAILED,
     TRANSFER_DONE,
     TRANSFER_FAILED,
     TRANSFER_QUEUED,
+    TRANSFER_RECEIVED,
     TRANSFER_SENT,
     Atom,
     Document,
@@ -50,6 +54,7 @@ from models.database import (
     KGEntityContactPoint,
     KGRelation,
     PaperlessAuditResult,
+    PaperlessUploadTracking,
     PeerUser,
 )
 from services.federation_identity import FederationIdentity, canonical_bytes, get_federation_identity
@@ -82,6 +87,7 @@ class Envelope(BaseModel):
     kind: str
     version: int = 1
     sender_pubkey: str = Field(..., min_length=64, max_length=64)
+    recipient_pubkey: str = Field(..., min_length=64, max_length=64)
     nonce: str = Field(..., min_length=16, max_length=64)
     timestamp: int
     sha256: str = Field(..., pattern=r"^[0-9a-f]{64}$")
@@ -134,6 +140,8 @@ async def _admit(db: AsyncSession, header: str | None, kind: str) -> tuple[Envel
         raise TransferRefused(f"malformed envelope ({type(exc).__name__})") from None
     if env.kind != kind or not _verify(env.sender_pubkey, env.signature, _signed_bytes(env)):
         raise TransferRefused("wrong kind or signature")
+    if env.recipient_pubkey != get_federation_identity().public_key_hex():
+        raise TransferRefused("addressed to another instance")
     now = time.time()
     if abs(now - env.timestamp) > NONCE_WINDOW_SECONDS:
         raise TransferRefused("timestamp outside the window")
@@ -185,19 +193,34 @@ async def receive_document(
     )
     if result.status is IngestStatus.FAILED:
         return _answer(env, FAILED, result.detail or "")
+    # The record that THIS peer delivered it: the status route answers from here.
+    peer_id = peer.id
+    receipt = await _receipt(db, peer_id, env.sha256)
+    if receipt is None:
+        receipt = DocumentTransfer(user_id=owner_id, peer_user_id=peer_id, sha256=env.sha256, status=TRANSFER_RECEIVED)
+        db.add(receipt)
+    receipt.document_id = result.document_id
+    await db.commit()
     return _answer(env, PROCESSING)
 
 
-async def document_status(db: AsyncSession, header: str | None) -> Answer:
-    """How far this instance is with a document the asking peer moved here."""
-    env, peer = await _admit(db, header, KIND_STATUS)
-    doc = (
+async def _receipt(db: AsyncSession, peer_id: int, sha256: str) -> DocumentTransfer | None:
+    return (
         await db.execute(
-            select(Document).join(Atom, Atom.atom_id == Document.atom_id)
-            .where(Document.file_hash == env.sha256, Atom.owner_user_id == peer.circle_owner_id)
-            .order_by(Document.id.desc()).limit(1)
+            select(DocumentTransfer).where(
+                DocumentTransfer.peer_user_id == peer_id, DocumentTransfer.sha256 == sha256,
+                DocumentTransfer.status == TRANSFER_RECEIVED,
+            ).limit(1)
         )
     ).scalar_one_or_none()
+
+
+async def document_status(db: AsyncSession, header: str | None) -> Answer:
+    """How far this instance is with a document the asking peer delivered. Content
+    it did not deliver is ``unknown``, whether or not it exists here."""
+    env, peer = await _admit(db, header, KIND_STATUS)
+    receipt = await _receipt(db, peer.id, env.sha256)
+    doc = await db.get(Document, receipt.document_id) if receipt and receipt.document_id else None
     if doc is None:
         return _answer(env, UNKNOWN)
     if doc.status == DOC_STATUS_FAILED:
@@ -216,8 +239,36 @@ async def document_status(db: AsyncSession, header: str | None) -> Answer:
 # ---------------------------------------------------------------------------
 
 
+async def own_peer_ids(db: AsyncSession, user_id: int | None) -> list[int]:
+    if user_id is None:
+        return []
+    return list((
+        await db.execute(
+            select(PeerUser.id).where(PeerUser.circle_owner_id == user_id, PeerUser.revoked_at.is_(None))
+        )
+    ).scalars())
+
+
+async def queue_triage_item(db: AsyncSession, item: EmailTriageItem, user_id: int, peer_id: int) -> None:
+    """Move a held mail attachment that was never filed here. Commits."""
+    db.add(DocumentTransfer(
+        triage_item_id=item.id, user_id=user_id, peer_user_id=peer_id,
+        sha256=item.attachment_sha256, status=TRANSFER_QUEUED,
+    ))
+    await db.commit()
+
+
+async def _owner_of(db: AsyncSession, doc: Document) -> int | None:
+    if not doc.atom_id:
+        return None
+    return await db.scalar(select(Atom.owner_user_id).where(Atom.atom_id == doc.atom_id))
+
+
 async def start_transfer(db: AsyncSession, doc: Document, user_id: int, peer_id: int) -> DocumentTransfer:
-    """Queue the move. The caller has checked the user's delete right on ``doc``."""
+    """Queue the move. The caller has checked the user's read and delete rights on
+    ``doc``; giving it away to another instance is its owner's alone."""
+    if await _owner_of(db, doc) != user_id:
+        raise TransferError("not_owner")
     peer = await db.get(PeerUser, peer_id)
     # Only one's own pairing: it decides whose inbox the document lands in.
     if peer is None or peer.revoked_at is not None or peer.circle_owner_id != user_id:
@@ -253,21 +304,38 @@ async def start_transfer(db: AsyncSession, doc: Document, user_id: int, peer_id:
     return row
 
 
+class CertificateChanged(Exception):
+    pass
+
+
+def _pin_check(pinned: str) -> Callable[[str, dict], Awaitable[None]]:
+    """Checks the pin on the very connection the file goes over, before a byte of
+    the request is written. A probe on a connection of its own proves nothing
+    about the next one."""
+    wanted, seen = "".join(c for c in pinned.lower() if c in "0123456789abcdef"), []
+
+    async def trace(event: str, info: dict) -> None:
+        if event.endswith("start_tls.complete"):
+            tls = info["return_value"].get_extra_info("ssl_object")
+            seen.append(hashlib.sha256(tls.getpeercert(binary_form=True) or b"").hexdigest())
+        elif event.endswith("send_request_headers.started") and seen != [wanted]:
+            raise CertificateChanged
+
+    return trace
+
+
 async def _call(
     peer: PeerUser, path: str, env: Envelope, content: bytes, client: httpx.AsyncClient | None,
 ) -> Answer | str | None:
     """The verified answer; a reason code when refused for good; None = try again."""
-    from services.federation_cert_pin import verify_peer_cert_fingerprint
     from services.federation_query_asker import _join, _tls_verify_for_peer, _usable_endpoint
 
     endpoint = await _usable_endpoint(peer)
     if endpoint is None:
         return "no_endpoint"
+    if not endpoint.lower().startswith("https://"):
+        return "insecure_endpoint"  # a query may go unencrypted if so configured, a file not
     pinned = (peer.transport_config or {}).get("tls_fingerprint")
-    if pinned:
-        matched, actual = await verify_peer_cert_fingerprint(endpoint, pinned)
-        if not matched:
-            return "certificate_changed" if actual else None
 
     env.signature = get_federation_identity().sign(_signed_bytes(env)).hex()
     headers = {
@@ -282,7 +350,10 @@ async def _call(
             **({} if verify is None else {"verify": verify}),
         )
     try:
-        async with client.stream("POST", _join(endpoint, path), content=content, headers=headers) as resp:
+        async with client.stream(
+            "POST", _join(endpoint, path), content=content, headers=headers,
+            extensions={"trace": _pin_check(pinned)} if pinned else {},
+        ) as resp:
             if resp.status_code == 404:
                 return "not_accepting"
             if resp.status_code == 400:
@@ -295,6 +366,8 @@ async def _call(
                 if len(raw) > _ANSWER_MAX:
                     return None
         answer = Answer.model_validate_json(raw)
+    except CertificateChanged:
+        return "certificate_changed"
     except (httpx.HTTPError, OSError, ValueError) as exc:
         logger.info(f"document transfer: peer {peer.id} not reached ({type(exc).__name__})")
         return None
@@ -312,36 +385,41 @@ async def _call(
     return answer
 
 
-def _envelope(kind: str, sha256: str, **more: Any) -> Envelope:
+def _envelope(kind: str, sha256: str, peer: PeerUser, **more: Any) -> Envelope:
     return Envelope(
-        kind=kind, sender_pubkey=get_federation_identity().public_key_hex(),
+        kind=kind, recipient_pubkey=peer.remote_pubkey, sender_pubkey=get_federation_identity().public_key_hex(),
         nonce=secrets.token_hex(16), timestamp=int(time.time()), sha256=sha256, **more,
     )
 
 
 async def advance(db: AsyncSession, transfer_id: int, client: httpx.AsyncClient | None = None) -> str:
     """One step of one transfer. Returns its status afterwards."""
+    from services.email_triage import staged_path
+
     row = await db.get(DocumentTransfer, transfer_id)
     if row is None or row.status not in (TRANSFER_QUEUED, TRANSFER_SENT):
         return row.status if row else TRANSFER_FAILED
     doc = await db.get(Document, row.document_id) if row.document_id else None
     peer = await db.get(PeerUser, row.peer_user_id) if row.peer_user_id else None
-    if doc is None or doc.file_hash != row.sha256:
+    item = await db.get(EmailTriageItem, row.triage_item_id) if row.triage_item_id else None
+    if item is None and (doc is None or doc.file_hash != row.sha256):
         return await _settle(db, row, TRANSFER_FAILED, "document_gone")
-    if peer is None or peer.revoked_at is not None:
+    if peer is None or peer.revoked_at is not None or peer.circle_owner_id != row.user_id:
         return await _settle(db, row, TRANSFER_FAILED, "unpaired")
+    if item is None and await _owner_of(db, doc) != row.user_id:
+        return await _settle(db, row, TRANSFER_FAILED, "not_owner")
 
     if row.status == TRANSFER_QUEUED:
         try:
-            data = Path(doc.file_path).read_bytes()
+            data = (staged_path(item) if item else Path(doc.file_path)).read_bytes()
         except OSError:
             return await _settle(db, row, TRANSFER_FAILED, "no_file")
         if hashlib.sha256(data).hexdigest() != row.sha256:
             return await _settle(db, row, TRANSFER_FAILED, "file_changed")
-        env = _envelope(KIND_SEND, row.sha256, filename=_short_name(doc.filename), size=len(data))
+        env = _envelope(KIND_SEND, row.sha256, peer, filename=_short_name((item or doc).filename), size=len(data))
         path = "/api/federation/peer/document"
     else:
-        data, env, path = b"", _envelope(KIND_STATUS, row.sha256), "/api/federation/peer/document/status"
+        data, env, path = b"", _envelope(KIND_STATUS, row.sha256, peer), "/api/federation/peer/document/status"
     await db.commit()  # no pooled connection across the network round trip
     answer = await _call(peer, path, env, data, client)
 
@@ -358,10 +436,16 @@ async def advance(db: AsyncSession, transfer_id: int, client: httpx.AsyncClient 
     if answer.status == PROCESSING:
         return await _settle(db, row, TRANSFER_SENT, None)
 
-    if not await _delete_from_paperless(db, doc):
+    if item is not None:
+        staged_path(item).unlink(missing_ok=True)
+        item.status = EMAIL_TRIAGE_MOVED
+        item.message_id = item.sender = item.subject = item.filename = None
+        return await _settle(db, row, TRANSFER_DONE, None)
+    paperless = await _delete_from_paperless(db, doc)
+    if paperless is None:
         return await _settle(db, row, TRANSFER_SENT, "paperless_delete")
     await erase_document(db, doc)
-    return await _settle(db, row, TRANSFER_DONE, None)
+    return await _settle(db, row, TRANSFER_DONE, None if paperless else "paperless_kept")
 
 
 def _short_name(name: str | None) -> str:
@@ -372,6 +456,12 @@ def _short_name(name: str | None) -> str:
 
 async def _settle(db: AsyncSession, row: DocumentTransfer, status: str, error: str | None) -> str:
     row.status, row.error = status, error
+    if status == TRANSFER_FAILED and row.triage_item_id:
+        # Back to the owner, who sees it held and decides again.
+        await db.execute(
+            update(EmailTriageItem).where(EmailTriageItem.id == row.triage_item_id)
+            .values(status=EMAIL_TRIAGE_PENDING)
+        )
     row.updated_at = datetime.now(UTC).replace(tzinfo=None)
     await db.commit()
     return status
@@ -405,8 +495,11 @@ async def run_transfers() -> str | None:
 
 async def _delete_from_paperless(
     db: AsyncSession, doc: Document, client: httpx.AsyncClient | None = None
-) -> bool:
-    """Delete the archived copy, trash included. False = not confirmed, try again."""
+) -> bool | None:
+    """Delete the archived copy, trash included. None = not confirmed, try again.
+
+    False = left alone: something else refers to it, or it was in Paperless before
+    this document (filing a duplicate links the existing entry, which is not ours)."""
     pid = doc.paperless_document_id
     if not pid:
         return True
@@ -414,26 +507,36 @@ async def _delete_from_paperless(
         select(func.count()).select_from(Document)
         .where(Document.paperless_document_id == pid, Document.id != doc.id)
     )
-    if shared:
-        return True
-    if not settings.paperless_api_url or not settings.paperless_api_token:
+    if shared or await db.scalar(
+        select(func.count()).select_from(PaperlessUploadTracking)
+        .where(PaperlessUploadTracking.paperless_document_id == pid)
+    ):
         return False
+    if not settings.paperless_api_url or not settings.paperless_api_token or not doc.created_at:
+        return None
+    created = doc.created_at.replace(tzinfo=UTC)
     await db.commit()
     base = settings.paperless_api_url.rstrip("/")
     headers = {"Authorization": f"Token {settings.paperless_api_token}"}
     owned = client or httpx.AsyncClient(timeout=30.0)
     try:
+        entry = await owned.get(f"{base}/api/documents/{pid}/", headers=headers)
+        if entry.status_code == 200:
+            if datetime.fromisoformat(entry.json()["added"].replace("Z", "+00:00")).astimezone(UTC) < created:
+                return False
+        elif entry.status_code != 404:
+            return None
         gone = await owned.delete(f"{base}/api/documents/{pid}/", headers=headers)
         if gone.status_code not in (204, 404):
-            return False
+            return None
         # 400 = not in the trash (any more), which is what we want.
         emptied = await owned.post(
             f"{base}/api/trash/", headers=headers, json={"documents": [pid], "action": "empty"},
         )
-        return emptied.status_code in (200, 204, 400)
-    except httpx.HTTPError as exc:
-        logger.warning(f"document transfer: Paperless not reached ({type(exc).__name__})")
-        return False
+        return True if emptied.status_code in (200, 204, 400) else None
+    except (httpx.HTTPError, ValueError, KeyError) as exc:
+        logger.warning(f"document transfer: Paperless not usable ({type(exc).__name__})")
+        return None
     finally:
         if client is None:
             await owned.aclose()
@@ -495,7 +598,8 @@ async def _erase_graph(db: AsyncSession, doc: Document) -> None:
     # Entities only this document knew: first AND last seen while it was being
     # processed, named in its text (or linked by it), and in no remaining edge.
     end = doc.post_ingest_completed_at or doc.processed_at
-    if doc.created_at is None or end is None:
+    owner_id = await _owner_of(db, doc)
+    if doc.created_at is None or end is None or owner_id is None:
         return
     text = " ".join(
         (await db.execute(select(DocumentChunk.content).where(DocumentChunk.document_id == doc.id))).scalars()
@@ -507,13 +611,15 @@ async def _erase_graph(db: AsyncSession, doc: Document) -> None:
     alone = (
         await db.execute(
             select(KGEntity.id, KGEntity.name, KGEntity.atom_id).where(
+                KGEntity.user_id == owner_id,
                 KGEntity.first_seen_at >= doc.created_at, KGEntity.last_seen_at <= end, ~still_used.exists(),
                 ~has_contact.exists(),
             )
         )
     ).all()
     for entity_id, name, atom_id in alone:
-        if entity_id not in linked and (name or "").casefold() not in text:
+        words = (name or "").casefold().strip()
+        if entity_id not in linked and not (words and re.search(rf"(?<!\w){re.escape(words)}(?!\w)", text)):
             continue
         await db.execute(delete(KGEntity).where(KGEntity.id == entity_id))
         if atom_id:

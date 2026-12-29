@@ -2900,6 +2900,25 @@
     "resolved": "Erledigt",
     "undo": "Rückgängig"
   },
+  "documentTransfer": {
+    "heading": "Verbundene Instanz",
+    "confirmTitle": "An {{instance}} verschieben",
+    "confirm_one": "Das Dokument wird an {{instance}} übergeben und dort neu eingelesen. Danach wird es hier mit allem gelöscht, was daraus entstanden ist: Fakten, Wissensgraph und Paperless.",
+    "confirm_other": "{{count}} Dokumente werden an {{instance}} übergeben und dort neu eingelesen. Danach werden sie hier mit allem gelöscht, was daraus entstanden ist: Fakten, Wissensgraph und Paperless.",
+    "startFailed": "Das Verschieben konnte nicht gestartet werden.",
+    "status": {
+      "queued": "Wird übergeben",
+      "sent": "Wird dort eingelesen",
+      "failed": "Verschieben fehlgeschlagen, das Dokument ist noch hier."
+    },
+    "reason": {
+      "not_accepting": "Die andere Instanz nimmt keine Dokumente an.",
+      "refused": "Die andere Instanz hat abgelehnt.",
+      "unpaired": "Die Kopplung besteht nicht mehr.",
+      "certificate_changed": "Das Zertifikat der anderen Instanz hat sich geändert.",
+      "unreachable": "Nicht erreichbar, wird erneut versucht."
+    }
+  },
   "emailTriage": {
     "title": "Rechnungen aus E-Mails",
     "trialHint": "Probelauf: Es wird nur eingestuft, nichts importiert.",
@@ -2909,14 +2928,17 @@
       "invoice": "Rechnung",
       "credit_note": "Gutschrift",
       "unsure": "Unsicher",
-      "not_company": "Nicht an die Firma gerichtet"
+      "private": "An eine Privatperson",
+      "no_recipient": "Kein Empfänger erkennbar"
     },
     "status": {
       "trial": "Probelauf",
       "pending": "Wartet auf deine Entscheidung",
       "importing": "Wird importiert",
+      "moving": "Wird übergeben",
       "failed": "Import fehlgeschlagen"
     },
+    "moveTo": "An {{instance}}",
     "import": "Importieren",
     "reject": "Verwerfen"
   },
