@@ -319,6 +319,21 @@ async def test_the_owner_is_checked_again_before_sending(world):
     assert w.far.requests == []
 
 
+async def test_a_held_attachment_that_changed_hands_is_not_sent(world):
+    w = world
+    item = EmailTriageItem(mailbox_id="m", message_key="k", attachment_sha256=SHA, verdict="private", status="moving",
+                           owner_user_id=w.sender, filename="f.pdf")
+    w.db.add(item)
+    await w.db.flush()
+    await svc.queue_triage_item(w.db, item, w.sender, w.peer)
+    item.owner_user_id = w.other
+    await w.db.commit()
+    tid = await w.db.scalar(select(DocumentTransfer.id))
+    assert await _step(w, tid) == "failed"
+    assert (await w.db.get(DocumentTransfer, tid)).error == "not_owner"
+    assert w.far.requests == []
+
+
 async def test_a_file_never_goes_out_unencrypted(world, monkeypatch):
     async def _plain(peer):
         return "http://far.example"
@@ -434,6 +449,8 @@ async def test_a_held_mail_attachment_moves_without_being_filed(world, monkeypat
     monkeypatch.setattr(svc.settings, "auth_enabled", False)
     sender, stranger = await w.db.get(User, w.sender), await w.db.get(User, w.other)
     assert await triage.move(w.db, item_id, stranger, w.peer) == "not_found"
+    # Sees the item like an admin does and has a pairing, but it is not theirs to send.
+    assert await triage.move(w.db, item_id, await w.db.get(User, w.receiver), w.back) == "not_found"
     assert await triage.move(w.db, item_id, sender, w.peer) == "ok"
     assert await triage.move(w.db, item_id, sender, w.peer) == "already_resolved"
     tid = await w.db.scalar(select(DocumentTransfer.id))

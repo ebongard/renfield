@@ -19,6 +19,8 @@ export interface TriageItem {
   subject: string | null;
   filename: string | null;
   created_at: string | null;
+  /** Only the owner may hand it to a connected instance; admins merely see it. */
+  can_move: boolean;
 }
 
 export interface TriageList {

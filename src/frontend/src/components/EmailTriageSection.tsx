@@ -9,8 +9,14 @@ interface Props {
   enabled: boolean;
 }
 
+interface ChoicesProps {
+  canMove: boolean;
+  disabled: boolean;
+  onChoose: (choice: TriageChoice) => void;
+}
+
 /** File it here, hand it to a connected instance, or drop it. */
-function Choices({ disabled, onChoose }: { disabled: boolean; onChoose: (choice: TriageChoice) => void }) {
+function Choices({ canMove, disabled, onChoose }: ChoicesProps) {
   const { t } = useTranslation();
   const targets = useMoveTargets();
   return (
@@ -21,7 +27,7 @@ function Choices({ disabled, onChoose }: { disabled: boolean; onChoose: (choice:
       >
         {t('emailTriage.import')}
       </button>
-      {targets.map((target) => (
+      {canMove && targets.map((target) => (
         <button
           key={target.id} type="button" className="btn-secondary text-sm" disabled={disabled}
           onClick={() => onChoose({ action: 'move', peerId: target.id })}
@@ -83,6 +89,7 @@ export default function EmailTriageSection({ enabled }: Props) {
             </p>
             {item.status === 'pending' && (
               <Choices
+                canMove={item.can_move}
                 disabled={resolve.isPending}
                 onChoose={(choice) => resolve.mutate({ id: item.id, ...choice })}
               />

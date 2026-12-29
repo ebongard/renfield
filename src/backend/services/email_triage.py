@@ -376,9 +376,12 @@ async def _queue_move(db: AsyncSession, item: EmailTriageItem, user_id: int | No
 
 
 async def move(db: AsyncSession, item_id: int, user, peer_id: int) -> str:
-    """Hand a held attachment to one of the user's own paired instances."""
+    """Hand a held attachment of one's own to one of one's own paired instances."""
     from services.document_transfer import own_peer_ids
 
+    held = await db.get(EmailTriageItem, item_id)
+    if held is None or not can_move(held, user):
+        return "not_found"
     if peer_id not in await own_peer_ids(db, getattr(user, "id", None)):
         return "not_found"
     item = await _claim(db, item_id, user, EMAIL_TRIAGE_MOVING)
@@ -411,6 +414,13 @@ def can_see(item: EmailTriageItem, user) -> bool:
     if user is None or getattr(user, "id", None) is None:
         return False
     return item.owner_user_id == user.id or _is_admin(user)
+
+
+def can_move(item: EmailTriageItem, user) -> bool:
+    """Sending it to another instance is the owner's alone; an admin who sees it
+    would send it to the admin's own pairing."""
+    user_id = getattr(user, "id", None)
+    return user_id is not None and item.owner_user_id == user_id
 
 
 def triage_enabled() -> bool:

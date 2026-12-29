@@ -32,6 +32,7 @@ function item(over: Partial<TriageItem> = {}): TriageItem {
     subject: 'Ihr Beleg',
     filename: 'beleg.pdf',
     created_at: '2026-12-28T09:00:00',
+    can_move: true,
     ...over,
   };
 }
@@ -59,6 +60,12 @@ describe('EmailTriageSection', () => {
     expect(screen.getByText(/Rechnung · Probelauf/)).toBeInTheDocument();
     expect(screen.getByText('2 weitere Anhänge wurden nicht als Rechnung eingestuft.')).toBeInTheDocument();
     expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it("does not offer to move somebody else's attachment", () => {
+    data.items = [item({ can_move: false })];
+    renderWithRouter(<EmailTriageSection enabled />);
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Importieren', 'Verwerfen']);
   });
 
   it('imports or discards a held attachment', () => {

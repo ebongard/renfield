@@ -406,7 +406,7 @@ async def advance(db: AsyncSession, transfer_id: int, client: httpx.AsyncClient 
         return await _settle(db, row, TRANSFER_FAILED, "document_gone")
     if peer is None or peer.revoked_at is not None or peer.circle_owner_id != row.user_id:
         return await _settle(db, row, TRANSFER_FAILED, "unpaired")
-    if item is None and await _owner_of(db, doc) != row.user_id:
+    if (item.owner_user_id if item else await _owner_of(db, doc)) != row.user_id:
         return await _settle(db, row, TRANSFER_FAILED, "not_owner")
 
     if row.status == TRANSFER_QUEUED:
