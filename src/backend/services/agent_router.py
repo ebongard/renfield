@@ -28,7 +28,9 @@ from loguru import logger
 # list of strings and an intent is `mcp.peer_<id>.<tool>`. So match on the
 # prefix -- but on the ONE definition `peer_mcp_registry` keeps for it, never
 # on a literal.
+from services.conversation_thread import answer_of, turn_header
 from services.peer_mcp_registry import FEDERATION_SERVER_PREFIX, paired_instance_prompt_names
+from services.tool_areas import set_tool_areas
 
 # Anti-dashboard guard: ``my_dashboard`` is the personal-overview
 # sub_intent. Messages that request a deliverable (status report,
@@ -107,6 +109,10 @@ class AgentRole:
     #: registers only while outbound calls are on, and must stay available
     #: without it. None = no requirement.
     requires_tools: list[str] | None = None
+    #: Short lang -> summary of what the role's tools are FOR, shown when an
+    #: unscoped turn chooses its area first (services/tool_areas.py). None:
+    #: the description is shown instead.
+    area: dict[str, str] | None = None
     max_steps: int = 8
     prompt_key: str = "agent_prompt"
     has_agent_loop: bool = True  # False for conversation and knowledge roles
@@ -192,6 +198,12 @@ def _parse_roles(config: dict) -> dict[str, AgentRole]:
         kb_raw = role_data.get("keyword_boost")
         keyword_boost = [str(k) for k in kb_raw if k] if isinstance(kb_raw, list) else None
 
+        area = role_data.get("area")
+        if isinstance(area, str):
+            area = {"de": area, "en": area}
+        if not isinstance(area, dict) or not area:
+            area = None
+
         rt_raw = role_data.get("requires_tools")
         requires_tools = [str(t) for t in rt_raw if t] if isinstance(rt_raw, list) else None
 
@@ -202,6 +214,7 @@ def _parse_roles(config: dict) -> dict[str, AgentRole]:
             federation=bool(role_data.get("federation", False)),
             internal_tools=role_data.get("internal_tools"),
             requires_tools=requires_tools or None,
+            area=area,
             max_steps=role_data.get("max_steps", 8),
             prompt_key=role_data.get("prompt_key", "agent_prompt"),
             has_agent_loop=has_agent_loop,
@@ -323,6 +336,7 @@ class AgentRouter:
             connected_servers = mcp_manager.get_connected_server_names()
 
         self.roles = _filter_available_roles(all_roles, connected_servers)
+        set_tool_areas(self.roles)
         # Kept for the pairings alone: they come and go while the process
         # runs, so `_peer_rule` asks on every turn instead of at start-up.
         self._mcp_manager = mcp_manager
@@ -342,6 +356,7 @@ class AgentRouter:
         kept = _filter_roles_by_registered_tools(self.roles, registered_tools)
         dropped = sorted(set(self.roles) - set(kept))
         self.roles = kept
+        set_tool_areas(self.roles)
         return dropped
 
     def set_semantic_router(self, router: "SemanticRouter") -> None:
@@ -523,6 +538,88 @@ class AgentRouter:
             role=self.federation_role_name(),
             names=paired_instance_prompt_names(getattr(self, "_mcp_manager", None)),
         )
+
+    def settled_role(
+        self,
+        message: str,
+        resolved: "ResolvedMessage | None",
+        lang: str = "de",
+        role_hint: str | None = None,
+    ) -> AgentRole:
+        """The role of a turn in the single loop: no model call, no embedding.
+
+        A turn runs the unscoped role, and its pre-selection asks the model for
+        the area. Two things settle the role before that question, because
+        they are facts and not a classification: the role the user picked in
+        the palette (or that a correction maps to), and an entity id in the
+        message that belongs to one domain. Such a turn runs that role as it
+        always did, with its tool scope and its sub-intent.
+
+        The knowledge-base switch of the chat input does NOT settle a role:
+        a forced knowledge-base turn reached no tool, so a command given with
+        the switch on ran nothing. The switch is a request to the loop
+        (`AgentService.request_knowledge_base`, `internal_filter_for_turn`).
+        """
+        settled: tuple[str, str] | None = None
+        if role_hint and role_hint in self.roles:
+            settled = (role_hint, "role_hint")
+        elif (
+            resolved and resolved.entity_matches and resolved.inferred_domain
+            and resolved.inferred_domain in self.roles
+        ):
+            settled = (resolved.inferred_domain, "entity_id")
+        if settled is None:
+            return replace(self.get_role("general"), route_layer="single_loop")
+        name, layer = settled
+        role = self.roles[name]
+        sub_intent = self._infer_sub_intent(
+            message, role.sub_intent_definitions or {}, lang,
+        ) if role.sub_intent_definitions else None
+        logger.info(
+            f"Settled role ({layer}): {logged_content(message, 60)} -> "
+            f"'{name}{'/' + sub_intent if sub_intent else ''}'"
+        )
+        return replace(role, sub_intent=sub_intent, route_layer=layer)
+
+    async def role_for_turn(
+        self,
+        message: str,
+        resolved: "ResolvedMessage | None",
+        *,
+        lang: str = "de",
+        role_hint: str | None = None,
+        conversation_history: list[dict] | None = None,
+        known_context: str = "",
+        session_id: str | None = None,
+    ) -> tuple[AgentRole, list[str] | None]:
+        """The role a chat turn runs, and the areas chosen for an open one.
+
+        A settled turn (`settled_role`) asks nothing. Any other turn gets the
+        ONE classification of the single loop, the area question. Exactly one
+        area: the turn runs that area's role, so everything keyed on the role
+        (tool scope, sub-intent, plugin tool filter, output gate, the role's
+        model) applies as it always did. Two areas or none: the unscoped
+        role, with the answer handed on so the agent does not ask again
+        (`[]` = none, None = the question failed and the agent decides).
+        """
+        role = self.settled_role(message, resolved, lang=lang, role_hint=role_hint)
+        if role.route_layer != "single_loop":
+            return role, None
+        from services.agent_service import choose_areas
+        from utils.llm_client import default_agent_model, get_agent_client
+
+        client, _ = get_agent_client(role.ollama_url, settings.agent_ollama_url)
+        chosen = await choose_areas(
+            message, client, role.model or default_agent_model(), lang,
+            conversation_history, known_context, session_id=session_id,
+        )
+        if chosen and len(chosen) == 1 and chosen[0] in self.roles:
+            area_role = self.roles[chosen[0]]
+            sub_intent = self._infer_sub_intent(
+                message, area_role.sub_intent_definitions or {}, lang,
+            ) if area_role.sub_intent_definitions else None
+            return replace(area_role, sub_intent=sub_intent, route_layer="area"), None
+        return role, chosen
 
     async def classify_with_context(
         self,
@@ -750,7 +847,12 @@ class AgentRouter:
             history_lines = []
             for msg in recent:
                 role_label = "User" if msg.get("role") == "user" else "Assistant"
-                content = msg.get("content", "")[:200]
+                # The answer the user read, not the tool data in front of it,
+                # and which role/tools handled the turn (conversation_thread).
+                header = turn_header(msg)
+                if header:
+                    role_label = f"{role_label} [{header}]"
+                content = answer_of(msg)[:200]
                 history_lines.append(f"  {role_label}: {content}")
             history_context = prompt_manager.get(
                 "router", "history_context_template", lang=lang,

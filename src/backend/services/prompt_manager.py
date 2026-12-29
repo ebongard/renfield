@@ -119,6 +119,23 @@ class PromptManager:
         self._load_all()
         logger.info("Prompts reloaded")
 
+    def supplement(self, file: str, key: str, model: str | None, lang: str | None = None) -> str:
+        """The model family's addition to a prompt, or "" when it has none.
+
+        The prompt is the same for every model; a family gets a short block
+        only where a paired measurement showed it deviating. Looked up under
+        ``model_supplements.<family>.<lang>.<key>``; a family matches when the
+        model name starts with it. No fallback to another language or family:
+        a model without an entry gets the prompt byte for byte as it is.
+        """
+        families = self._cache.get(file, {}).get("model_supplements") or {}
+        name = (model or "").lower()
+        for family, by_lang in families.items():
+            if name.startswith(str(family).lower()):
+                text = ((by_lang or {}).get(lang or self._default_lang) or {}).get(key)
+                return text if isinstance(text, str) else ""
+        return ""
+
     def get(self, file: str, key: str, default: str = "", lang: str | None = None, **kwargs) -> str:
         """
         Get a prompt string with optional variable substitution.

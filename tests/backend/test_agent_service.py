@@ -98,178 +98,35 @@ def recorded_outcomes(monkeypatch):
 # ============================================================================
 
 class TestParseAgentJson:
-    """Test robust JSON parsing from LLM output."""
+    """One agent step is a JSON object. The step is bound to a schema, so
+    nothing is repaired: what is not an object goes to the retry of the loop."""
 
     @pytest.mark.unit
     def test_clean_json(self):
         raw = '{"action": "final_answer", "answer": "Hello"}'
-        result = _parse_agent_json(raw)
-        assert result is not None
-        assert result["action"] == "final_answer"
+        assert _parse_agent_json(raw) == {"action": "final_answer", "answer": "Hello"}
 
     @pytest.mark.unit
-    def test_markdown_code_block(self):
-        raw = '```json\n{"action": "final_answer", "answer": "Hello"}\n```'
-        result = _parse_agent_json(raw)
-        assert result is not None
-        assert result["action"] == "final_answer"
+    def test_surrounding_whitespace_is_not_a_defect(self):
+        assert _parse_agent_json('\n {"action": "final_answer"} \n') == {"action": "final_answer"}
 
     @pytest.mark.unit
-    def test_json_with_surrounding_text(self):
-        raw = 'Here is my response: {"action": "final_answer", "answer": "Hello"} end.'
-        result = _parse_agent_json(raw)
-        assert result is not None
-        assert result["action"] == "final_answer"
-
-    @pytest.mark.unit
-    def test_invalid_json_returns_none(self):
-        raw = "This is just plain text without JSON."
-        result = _parse_agent_json(raw)
-        assert result is None
-
-    @pytest.mark.unit
-    def test_nested_json(self):
-        raw = '{"action": "weather.get_current", "parameters": {"location": "Berlin"}, "reason": "test"}'
-        result = _parse_agent_json(raw)
-        assert result is not None
-        assert result["action"] == "weather.get_current"
-        assert result["parameters"]["location"] == "Berlin"
-
-    @pytest.mark.unit
-    def test_json_with_trailing_text(self):
-        raw = '{"action": "final_answer", "answer": "Done"} some trailing text'
-        result = _parse_agent_json(raw)
-        assert result is not None
-        assert result["action"] == "final_answer"
-
-    @pytest.mark.unit
-    def test_empty_string(self):
-        assert _parse_agent_json("") is None
-
-    @pytest.mark.unit
-    def test_whitespace_only(self):
-        assert _parse_agent_json("   \n  ") is None
-
-    @pytest.mark.unit
-    def test_deeply_nested_json_with_arrays(self):
-        """Test parsing JSON with nested objects inside arrays (e.g. send_email with attachments)."""
-        raw = json.dumps({
+    def test_nested_json_with_arrays(self):
+        step = {
             "action": "mcp.email.send_email",
             "parameters": {
-                "account": "primary",
                 "to": "test@example.com",
-                "subject": "Invoices",
-                "body": "Here are your invoices.",
                 "attachments": [
-                    {"filename": "invoice1.pdf", "mime_type": "application/pdf", "content_base64": "$blob:step2_content_base64"},
-                    {"filename": "invoice2.pdf", "mime_type": "application/pdf", "content_base64": "$blob:step3_content_base64"},
-                ]
+                    {"filename": "invoice1.pdf", "content_base64": "$blob:step2_content_base64"},
+                    {"filename": "invoice2.pdf", "content_base64": "$blob:step3_content_base64"},
+                ],
             },
-            "reason": "Send the two invoices"
-        })
-        result = _parse_agent_json(raw)
-        assert result is not None
-        assert result["action"] == "mcp.email.send_email"
-        assert len(result["parameters"]["attachments"]) == 2
-        assert result["parameters"]["attachments"][0]["filename"] == "invoice1.pdf"
-
-    @pytest.mark.unit
-    def test_literal_newlines_in_string_value(self):
-        """Qwen3 emits literal newlines inside JSON strings — these must be escaped."""
-        raw = '{"action": "final_answer", "answer": "Line 1\nLine 2"}'
-        result = _parse_agent_json(raw)
-        assert result is not None
-        assert result["action"] == "final_answer"
-        assert result["answer"] == "Line 1\nLine 2"
-
-    @pytest.mark.unit
-    def test_literal_tabs_in_string_value(self):
-        """Literal tabs inside JSON strings should be escaped."""
-        raw = '{"action": "final_answer", "answer": "Col1\tCol2"}'
-        result = _parse_agent_json(raw)
-        assert result is not None
-        assert result["answer"] == "Col1\tCol2"
-
-    @pytest.mark.unit
-    def test_multiline_release_list(self):
-        """Realistic scenario: 21-entry release list with literal newlines between entries."""
-        entries = [f"[{i}] Release {i} | FAILED | 2026-02-{i:02d} | ID: Applications/Release{i}" for i in range(1, 22)]
-        answer = "\n".join(entries)
-        raw = '{"action": "final_answer", "answer": "' + answer + '"}'
-        result = _parse_agent_json(raw)
-        assert result is not None
-        assert result["action"] == "final_answer"
-        assert "[21]" in result["answer"]
-        assert result["answer"].count("\n") == 20
-
-    @pytest.mark.unit
-    def test_deeply_nested_json_with_surrounding_text(self):
-        """Deeply nested JSON embedded in text should still be parsed."""
-        inner = json.dumps({
-            "action": "mcp.email.send_email",
-            "parameters": {
-                "account": "test",
-                "to": "a@b.com",
-                "subject": "Test",
-                "body": "Hello",
-                "attachments": [{"filename": "f.pdf", "content_base64": "$blob:step1_content_base64"}]
-            },
-            "reason": "test"
-        })
-        raw = f"Here is my response: {inner} That's all."
-        result = _parse_agent_json(raw)
-        assert result is not None
-        assert result["action"] == "mcp.email.send_email"
-        assert len(result["parameters"]["attachments"]) == 1
-
-    # A German quotation closed with an ASCII quote ends the JSON string early.
-
-    @pytest.mark.unit
-    def test_german_quote_closed_with_ascii_quote_is_repaired(self):
-        raw = '{"action": "final_answer", "answer": "Er fragte: „Hast du was gefangen?" und ging."}'
-        with pytest.raises(json.JSONDecodeError):
-            json.loads(raw)  # negative control: the input really is broken JSON
-
-        result = _parse_agent_json(raw)
-
-        assert result == {
-            "action": "final_answer",
-            "answer": "Er fragte: „Hast du was gefangen?“ und ging.",
+            "reason": "Send the two invoices",
         }
+        assert _parse_agent_json(json.dumps(step)) == step
 
     @pytest.mark.unit
-    def test_german_quote_repair_also_inside_a_code_fence(self):
-        raw = '```json\n{"action": "final_answer", "answer": "Sie sagte „Ja" dazu."}\n```'
-        result = _parse_agent_json(raw)
-        assert result is not None
-        assert result["answer"] == "Sie sagte „Ja“ dazu."
-
-    @pytest.mark.unit
-    def test_german_quote_repair_with_a_raw_line_break_in_the_answer(self):
-        """Both defects at once: the stray quote and an unescaped newline."""
-        raw = '{"action": "final_answer", "answer": "Sie sagte „Ja" dazu.\nDann ging sie."}'
-        result = _parse_agent_json(raw)
-        assert result is not None
-        assert result["answer"] == "Sie sagte „Ja“ dazu.\nDann ging sie."
-
-    @pytest.mark.unit
-    def test_german_quote_repair_does_not_override_the_brace_method(self):
-        """The repair is the LAST resort. Here the ASCII quote is the real end of
-        the string and junk follows; the brace-counting method already reads the
-        object correctly, and requoting first would pull the junk into the answer."""
-        raw = '{"action":"final_answer","answer":"Er sagte „Ja"}"}'
-        assert _parse_agent_json(raw) == {"action": "final_answer", "answer": "Er sagte „Ja"}
-
-    @pytest.mark.unit
-    def test_german_quote_repair_leaves_an_escaped_quote_alone(self):
-        raw = '```json\n{"action": "final_answer", "answer": "Er sagte „Hallo\\" und „Tschuess" dann."}\n```'
-        result = _parse_agent_json(raw)
-        assert result is not None
-        assert result["answer"] == 'Er sagte „Hallo" und „Tschuess“ dann.'
-
-    @pytest.mark.unit
-    def test_valid_json_with_german_quotes_is_left_alone(self):
-        """Properly closed „…“ parses on the first attempt and stays as written."""
+    def test_german_quotes_inside_a_valid_string_stay_as_written(self):
         raw = json.dumps(
             {"action": "final_answer", "answer": "Er sagte „Nein“ und dann \"doch\"."},
             ensure_ascii=False,
@@ -277,15 +134,23 @@ class TestParseAgentJson:
         assert _parse_agent_json(raw)["answer"] == "Er sagte „Nein“ und dann \"doch\"."
 
     @pytest.mark.unit
-    def test_german_quote_repair_never_reaches_across_a_line(self):
-        """An opening mark with no closing mark on its line is not paired with a
-        JSON delimiter further down: the pattern stops at the line end."""
-        from services.agent_service import _GERMAN_QUOTE_ASCII_CLOSE
-
-        text = 'eine Zeile mit „offenem Zitat\nund "hier" erst die naechste'
-        assert _GERMAN_QUOTE_ASCII_CLOSE.sub(r"„\1“", text) == text
-        long_run = "„" + "x" * 301 + '"'
-        assert _GERMAN_QUOTE_ASCII_CLOSE.sub(r"„\1“", long_run) == long_run
+    @pytest.mark.parametrize("raw", [
+        "",
+        "   \n  ",
+        "This is just plain text without JSON.",
+        '```json\n{"action": "final_answer", "answer": "Hello"}\n```',
+        'Here is my response: {"action": "final_answer", "answer": "Hello"} end.',
+        '{"action": "final_answer", "answer": "Done"} some trailing text',
+        '{"action": "final_answer", "answer": "Line 1\nLine 2"}',
+        '{"action": "final_answer", "answer": "Er fragte: „Hast du was gefangen?" und ging."}',
+        '["action", "final_answer"]',
+        '"final_answer"',
+    ])
+    def test_what_is_not_a_json_object_is_not_repaired(self, raw):
+        """Each of these was once read by a repair stage (or is no object at
+        all). A schema-bound step never produces them; an endpoint that does
+        is asked again by the loop instead of being guessed at."""
+        assert _parse_agent_json(raw) is None
 
 
 # ============================================================================
@@ -1292,6 +1157,67 @@ class TestAgentServiceSafety:
         assert "nicht vollständig" in answer.content or "Entschuldigung" in answer.content
 
     @pytest.mark.unit
+    async def test_build_summary_answer_all_tools_failed_names_the_error(self):
+        """Every call failed: the answer is worded from the tool errors with the
+        failure prompt, and stays marked incomplete for the orchestrator."""
+        registry = AgentToolRegistry(mcp_manager=_make_mock_mcp_manager(), _init_only=True)
+        agent = AgentService(registry)
+
+        ctx = AgentContext(original_message="Zeig mir meine Rechnungen")
+        for n in (1, 2):
+            ctx.steps.append(AgentStep(
+                step_number=n, step_type="tool_result",
+                content="Archiv antwortet nicht (Zeitüberschreitung)", success=False,
+                tool="mcp.archive.search",
+            ))
+        prompts = []
+
+        async def mock_chat(**kwargs):
+            prompts.append(kwargs["messages"][-1]["content"])
+            resp = MagicMock()
+            resp.message = MagicMock()
+            resp.message.content = "Das Archiv antwortet gerade nicht. Versuch es bitte später noch einmal."
+            return resp
+
+        ollama = MagicMock()
+        ollama.client = MagicMock()
+        ollama.client.chat = mock_chat
+        _shared_agent_client.chat = mock_chat
+
+        answer = await agent._build_summary_answer(
+            ctx, 3, "Zeig mir meine Rechnungen", ollama, "test-model", trigger="loop_detected")
+        assert answer.content.startswith("Das Archiv antwortet gerade nicht")
+        assert answer.data == {"incomplete": True}
+        assert len(prompts) == 1
+        assert "fehlgeschlagen" in prompts[0]
+        # The same error twice is handed over once.
+        assert prompts[0].count("Zeitüberschreitung") == 1
+
+    @pytest.mark.unit
+    async def test_build_summary_answer_all_failed_and_llm_down_apologises(self):
+        """The wording call fails too: the static apology, still incomplete."""
+        registry = AgentToolRegistry(mcp_manager=_make_mock_mcp_manager(), _init_only=True)
+        agent = AgentService(registry)
+
+        ctx = AgentContext(original_message="test")
+        ctx.steps.append(AgentStep(
+            step_number=1, step_type="tool_result",
+            content="Fehler", success=False, tool="search",
+        ))
+
+        async def failing_chat(**kwargs):
+            raise RuntimeError("Model crashed")
+
+        ollama = MagicMock()
+        ollama.client = MagicMock()
+        ollama.client.chat = failing_chat
+        _shared_agent_client.chat = failing_chat
+
+        answer = await agent._build_summary_answer(ctx, 2, "test", ollama, "test-model", trigger="max_steps")
+        assert "nicht vollständig" in answer.content
+        assert answer.data == {"incomplete": True}
+
+    @pytest.mark.unit
     async def test_build_summary_answer_llm_failure_fallback(self):
         """When LLM summary fails, should return a fallback message."""
         registry = AgentToolRegistry(mcp_manager=_make_mock_mcp_manager(), _init_only=True)
@@ -1376,6 +1302,11 @@ class TestAgentServiceRetry:
 
         async def mock_chat(**kwargs):
             nonlocal call_count
+            # The pre-selection (tools, and for a role without a tool scope
+            # the area before them) is not a step: counted here, its empty
+            # answer stood in for the empty STEP and the retry never ran.
+            if _is_preselect_call(kwargs):
+                return _preselect_response()
             call_count += 1
             resp = MagicMock()
             resp.message = MagicMock()
@@ -1440,6 +1371,11 @@ class TestAgentServiceRetry:
 
         async def mock_chat(**kwargs):
             nonlocal call_count
+            # The pre-selection (tools, and for a role without a tool scope
+            # the area before them) is not a step: counted here, its empty
+            # answer stood in for the empty STEP and the retry never ran.
+            if _is_preselect_call(kwargs):
+                return _preselect_response()
             call_count += 1
             resp = MagicMock()
             resp.message = MagicMock()
@@ -3412,7 +3348,8 @@ class TestLlmCallDurationMetric:
             observed = self._observed(registry)
             assert observed[("agent_step", "ok")] == 1
             assert label_values(registry, self._FAMILY, "model") == {"test-agent-model"}
-            assert {call_type for call_type, _ in observed} <= {"agent_step", "agent_preselect"}
+            assert {call_type for call_type, _ in observed} <= {
+                "agent_step", "agent_preselect", "agent_preselect_areas"}
 
     @pytest.mark.unit
     async def test_step_timeout_is_observed_as_timeout(self):

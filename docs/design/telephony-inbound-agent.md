@@ -45,6 +45,9 @@ NO `telephony_guest` role in `agent_roles.yaml` (see invariants 2 and 8).
    prompt and no tools. It never reaches memory extraction, the knowledge graph, RAG, the chat history or the
    embedding model (see §5 notification). The dialogue prompt contains no household facts and no caller-lookup
    names, because a caller could talk them back out.
+   The chat agent can read the call list (`internal.list_calls`), but only its metadata: numbers, times,
+   durations, outcome. Note, transcript and the name a caller gave stay on the calls page and in the
+   notification; they are never part of a tool result.
 4. **No voiceprint, not even computed.** STT runs with `embed=false`, and the session rejects a reply that carries
    an embedding, like the voicemail transcript.
 5. **The caller is told first.** The greeting names Renfield as an AI assistant and says that the call is put into

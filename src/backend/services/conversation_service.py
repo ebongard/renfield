@@ -15,6 +15,7 @@ from sqlalchemy.orm import aliased
 
 from models.database import ATOM_TYPE_CONVERSATION, Conversation, Message
 from services.circle_sql import conversations_circles_filter
+from services.conversation_thread import ACTION_SUMMARY_KEY, TOOLS_USED_KEY
 from services.fts_languages import build_tsquery_union_sql
 from utils.config import settings
 from utils.log_safety import error_text_without_content
@@ -75,6 +76,10 @@ class ConversationDeletedError(ConversationNotOwnedError):
 #: client. Absent when the turn had no identity. Kept out of every client
 #: payload by the history route's allowlist (`CLIENT_METADATA_KEYS`).
 ASKER_METADATA_KEY = "asker_user_id"
+
+#: What a refused asker's turn takes out of the metadata: the tool data AND
+#: the names of the tools it called (the router shows those as `[Rolle; Werkzeuge]`).
+_ASKER_PRIVATE_KEYS = frozenset({ACTION_SUMMARY_KEY, TOOLS_USED_KEY})
 
 
 def record_asker(metadata: dict, asker_user_id: int | None) -> dict:
@@ -632,8 +637,9 @@ class ConversationService:
                 )
                 messages = result.scalars().all()
 
-            # Convert to the chat format (oldest first)
-            # Reconstruct action summary prefix for LLM context (kept out of DB content for clean UI)
+            # Convert to the chat format (oldest first). The tool data of a turn
+            # stays in the metadata (`action_summary`); only the agent prompt
+            # renders it (services/conversation_thread.py).
             #
             # 🛑 Under auth only for the caller who ASKED (#1568): in a shared
             # thread the next one to continue is another member, and the
@@ -647,21 +653,15 @@ class ConversationService:
             for msg in reversed(messages):
                 content = msg.content
                 metadata = msg.message_metadata
-                summary = (
-                    metadata.get("action_summary")
-                    if msg.role == "assistant" and isinstance(metadata, dict) else None
-                )
-                if summary and gate:
-                    if not tool_result_reaches_caller(
-                        metadata.get(ASKER_METADATA_KEY), user_id,
-                    ):
-                        summary = None
-                        metadata = {k: v for k, v in metadata.items() if k != "action_summary"}
-                if summary:
-                    content = (
-                        f"[Aktionsergebnis — Verwende diese Daten für "
-                        f"Folgeanfragen (IDs, Titel, etc.):\n{summary}]\n\n{content}"
-                    )
+                # Decided on the asker, for EVERY private key: a failed call
+                # leaves `tools_used` without an `action_summary`, and those
+                # tool names are the asker's too.
+                if (
+                    gate and msg.role == "assistant" and isinstance(metadata, dict)
+                    and _ASKER_PRIVATE_KEYS & metadata.keys()
+                    and not tool_result_reaches_caller(metadata.get(ASKER_METADATA_KEY), user_id)
+                ):
+                    metadata = {k: v for k, v in metadata.items() if k not in _ASKER_PRIVATE_KEYS}
                 context.append({
                     "role": msg.role,
                     "content": content,

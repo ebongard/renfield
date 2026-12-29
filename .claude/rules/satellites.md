@@ -72,6 +72,12 @@ Long form: `docs/design/ble-presence-improvement.md`, `docs/SATELLITE_ACOUSTIC_C
   raises `MissingGreenlet` on a lazy load — inside the session too. Both permission lookups swallow exceptions, so the
   failure mode is not a traceback but a recognised speaker with no id and no rights: no presence, no extraction.
 - A denial is marked `permission_denied` and SPOKEN; swallowing it would let the model answer the refused question.
+- **A spoken turn runs through the agent loop** (`ha_glue/services/voice_agent_turn.py`, stage 6): area question,
+  the role's registry, the loop, the output gate — one seam, called once from the handler with
+  `sat_user_permissions` / `sat_user_id` unchanged. 🛑 The device account's ROLE is now the whole bound of an
+  unrecognised voice; the classifier's list (`is_offered`) only guards the classic path, which remains for
+  `AGENT_ENABLED=false` and for a turn with a camera snapshot. A refusal with no tool that worked replaces the
+  model's answer (`_RefusalNotingExecutor`).
 
 ## Voice turn
 - 🛑 The turn runs inline, so the socket is read by `ClientFrameReader` meanwhile (#1570): frames wait and are processed
@@ -162,3 +168,6 @@ a failed stop yields a WARNING that the service is probably still running — th
 Every `ignore_errors` check in `provision.yml` registers a result that the final "Acceptance — microphone and service"
 task reads (#1387, test-enforced). Never let two `when`-alternative tasks share a `register` — the skipped one
 overwrites the real result. Background: `src/satellite/provisioning/README.md` → Verification.
+- **Gesprochene Form steht im Agent-Prompt** (`spoken_channel_hint`), gesetzt von der Sprachnaht über
+  `agent.answer_is_spoken()` — nicht aus dem Raumkontext gelesen —, im Platz `{self_learning_blocks}`, den jede
+  Prompt-Variante trägt, und in den Zusammenfassungs-Ausgängen. Kein Nachbearbeiten des Antworttexts.

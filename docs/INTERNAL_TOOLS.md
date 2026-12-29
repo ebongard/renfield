@@ -20,8 +20,9 @@ Source paths are relative to `src/backend/`.
 | `internal.knowledge_search` | RAG chunk search PLUS circle-filtered Schicht A facts; returns provenance `data.sources` | `services/knowledge_tool.py` | circle filter (asker `user_id`) |
 | `internal.list_my_memories` | Enumerate the asker's own memories without the vector threshold | `services/memory_list_tool.py` | own memories only |
 | `internal.create_reminder` | Create a time-based reminder | `services/reminder_tool.py` | re-asserts `settings.proactive_reminders_enabled` (H4) |
-| `internal.list_reminders` / `internal.cancel_reminder` | List / cancel the asker's own pending reminders by voice (#264) | `services/reminder_tool.py` | own reminders only (admins too); H4 like create |
+| `internal.list_reminders` / `internal.cancel_reminder` | List / cancel the asker's own pending reminders through the agent loop, in the chat and for a spoken turn (#264); the device socket does not reach them, see the paths without the agent loop below | `services/reminder_tool.py` | own reminders only (admins too); H4 like create |
 | `internal.phone_call` | Call the asker on their OWN confirmed number and speak a message (#1683) | `services/phone_call_tool.py` | `TELEPHONY_OUTBOUND_ENABLED` (registered only while on, H4); `telephony.call`; unidentified turn DENIED |
+| `internal.list_calls` | Incoming calls, metadata only: caller number, line, time, duration, outcome, voicemail yes/no | `services/telephony_call_list.py` | `TELEPHONY_CALL_LIST_ENABLED` (registered only while on, H4); active human account, auth on; unidentified turn DENIED |
 | `internal.forward_attachment_to_paperless` | Forward a chat attachment to Paperless from server-stored bytes | `services/chat_upload_tool.py` | — |
 | `internal.paperless_commit_upload` | Second half of the cold-start confirm flow: finalise the upload after the user's answer | `services/paperless_commit_tool.py` | pending row session-scoped; under auth also the uploader's |
 | `internal.render_table` / `internal.render_list` | Gen-UI: render an answer as a typed `table`/`list` widget | `services/widget_tools.py` | `ARTIFACTS_TYPED_ENABLED` (widget emit) |
@@ -56,7 +57,8 @@ own data (`list_my_memories`, `list_chunkless_documents`, an attachment without 
 turn without a user under auth instead of falling back to an owner; so do `list_unfiled_documents` and
 `find_duplicate_documents`. Known asymmetry: a non-admin lists only their OWN chunkless documents, while
 `reindex_documents` (`RAG_MANAGE`) still acts on all of them.
-On the paths without the agent loop (device socket, satellite, REST chat, the legacy path in the chat) the intent
+On the paths without the agent loop (device socket, REST chat, the legacy path in the chat, the satellite without
+a loop) the intent
 name is model output: those paths execute an intent only if it was offered to the classifier
 (`intent_registry.is_offered`: the intent registry or `mcp.*`). On `/ws/device` each turn runs with the user of the
 handshake token and that user's role permissions; under auth a turn without an active user runs no tool.
@@ -81,6 +83,13 @@ Source: `services/knowledge_tool.py`
   as chat **provenance chips**. With `CHAT_DOCUMENT_LINKS_ENABLED` each chip also gets a server-built open target
   (`api/websocket/document_sources.py`) and the fields of a document card (date, page count — from the
   circle-filtered lookup, not from this tool); the tool's own result is unchanged.
+- The documents agent must call it beside `mcp.paperless.search_documents` for every content search. The rule
+  stands in the REGELN AND, word for word, as a reminder directly before the step directive of `agent_prompt_documents`
+  (de + en): measured 2026-12-22, a long conversation pushed the rule out of reach and the agent searched only
+  Paperless (0/62 replays of the captured prompt); the reminder there brought both tools back (16/16). Rule `agent-loop.md`.
+
+
+Mit dem Wissensbasis-Schalter der Chat-Eingabe (`use_rag`) steht das Werkzeug im Register jeder Rolle, die den Zug führt (`internal_filter_for_turn`), und im Angebot. Die neben dem Schalter gewählte Wissensbasis setzt der Server am `ActionExecutor` (`knowledge_base_id`); ein gleichnamiger Parameter des Modells wird nicht gelesen.
 
 ### `internal.list_my_memories`
 
@@ -97,6 +106,8 @@ Source: `services/reminder_tool.py`
 
 - Creates a time-based reminder ("erinnere mich in 30 Minuten daran …", "remind me at 18:00") that the reminder
   checker fires as a proactive notification.
+- The `message` contract asks for the subject itself, readable without the conversation: a request that only
+  refers back takes its subject from the conversation context (the reminder is delivered out of context).
 - Thin wrapper over `ReminderService.create_reminder`; the authenticated `user_id`/`session_id` are injected (never
   from LLM params).
 - **Re-asserts `settings.proactive_reminders_enabled` in-handler** (H4 — refuses rather than persist a row the
@@ -119,7 +130,7 @@ Source: `services/reminder_tool.py`
 
 Source: `services/reminder_tool.py` (#264)
 
-- Answer "welche Erinnerungen/Timer laufen?" and "brich den Nudel-Timer ab" by voice. Before, listing and cancelling
+- Answer "welche Erinnerungen/Timer laufen?" and "brich den Nudel-Timer ab" in the chat and, since a spoken turn runs the agent loop, at a satellite (the device socket runs no agent loop and is not offered these tools). Before, listing and cancelling
   existed only as `GET`/`DELETE /api/reminders` for the web UI.
 - **Owner-scoped on the injected `user_id`, admins included** — unlike `GET /api/reminders`, where an admin sees
   all: a spoken question about "my timers" means one's own. An unidentified turn (`user_id=None`: unrecognised
@@ -134,7 +145,38 @@ Source: `services/reminder_tool.py` (#264)
   (`internal_tools: null`).
 - Not yet: named timers ("Nudel-Timer" as a name, not a text match) — the open rest of #264.
 
+### `internal.list_calls`
+
+„Wer hat gestern angerufen?“, „Hat jemand auf den Anrufbeantworter gesprochen?“. Role `reminders` (and `general` as the
+fallback). A wish to call a caller back is routed there too (the number is only in the call list); the
+agent cannot dial third parties and names the number instead. Renfield stores no call list: every call asks the telephony gateway (`GET /v1/calls?from&to&limit`, the
+instance token, the pinned CA), which reads Asterisk's call detail records and returns only the calls to this
+instance's numbers.
+
+- **Metadata only.** `time` (local), `caller`, `line`, `duration_seconds` (ring to hang-up), `talk_seconds` (a
+  phone of the house picked up), `outcome` (`angenommen` · `Anrufbeantworter oder Renfield` · `von Renfield
+  angenommen` · `verpasst` · `unbekannt`), `voicemail_left`. What a caller SAID is never in the result: no note, no
+  transcript, no name. The tool description says so and tells the agent to point to the calls page and the
+  notifications. This keeps invariant 3 of `docs/design/telephony-inbound-agent.md`: the agent has household
+  rights, a caller's words would be instructions from a stranger.
+- **No name beside the number either.** `caller_lookup` names stay out of a model prompt by its own design.
+- **The gateway is not trusted** (DMZ): `clean()` re-validates every field (a number must be a plain number, a
+  count a bounded integer, a status one of three) and passes nothing else on. The gateway for its part never
+  sends the caller-ID display name, which the caller sets.
+- `voicemail_left` and „von Renfield angenommen“ are flags joined by `call_id` from `telephony_voicemails` and
+  `telephony_calls`; the `call_id` itself is not returned.
+- Window: whole local days, default the last 7, at most 62 back (the gateway keeps 30 to 60 days).
+  `voicemail_only` filters here, so it asks the gateway for the whole window.
+- An unreachable gateway is a FAILURE („nicht erreichbar“), never an empty list: „nobody called“ and „I could
+  not ask“ must not look the same.
+- Refused before any request: flag or telephony off, auth off, `user_id`/`user_permissions` None, an inactive or
+  device account. Any active human account may read, as with the call notifications, which go to all of them.
+- Not covered: outgoing and internal calls (the gateway returns incoming ones only).
+
 ### `internal.phone_call`
+
+The contract also says what to do when asked to call somebody else ("ruf ihn zurück"): no call, the answer names
+that person's number from the conversation or the call list.
 
 „Ruf mich an und sag mir …“ (#1683, Telefonie Phase 4). Rings NOW; a later time is `internal.create_reminder` with
 `by_call` (both in role `reminders`, the router sends „ruf mich an“ there; `general` sees it too as the
@@ -434,6 +476,10 @@ validate→emit→persist path as the sub-intent producers.
    **ConfigMap-served** (`renfield-mcp-config`), NOT baked into the image, so prod needs the live ConfigMap patched
    too.
 
+Two guards make a skipped step 2 visible. At start-up the backend logs one warning naming the `internal.*` tools no
+role lists (after the plugins have registered theirs). And `tests/backend/test_internal_tools_without_a_role.py`
+pins the core tools that are meant to stand outside every role; a new tool that lands there by omission fails it.
+
 Skip step 2 and the agent reports "no tool available" even though the tool is registered — the router picks a role
 and the role filters tools (e.g. `internal.bluetooth_scan` → `smart_home`, `internal.presence_history` →
 `presence`). The `general` role has `internal_tools: null` = all tools.
@@ -465,4 +511,7 @@ calls are on, and must stay available without it.
 - `bin/measure-preselect.py` for `general`: it has `internal_tools: null`, so with the flag on EVERY user's
   `general` turn carries the ten rental tool descriptions in the pre-selection prompt — a known cost (prompt length,
   latency, mis-picks), unmeasured. `measure-preselect.py` has no offline mode (its `--url` defaults to the live model).
+  Measured since (2026-12-23, `docs/design/agent-optimization-loop.md`): the flat list of all 114 tools left the
+  tenant's own statement with the landlord's tools (0/5). Since the two-stage pre-selection (D8), a `general` turn first
+  chooses an area by its `area` summary and sees the rental tools only when it chose `rental` (5/5).
 - `max_steps: 20` for `rental` is a guess, not a measurement.

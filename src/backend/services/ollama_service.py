@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from services.conversation_thread import with_tool_data
 from services.input_guard import sanitize_user_input as _sanitize_user_input
 from services.prompt_manager import prompt_manager
 from utils.circuit_breaker import llm_circuit_breaker
@@ -666,7 +667,9 @@ WICHTIGE REGELN FÜR ANTWORTEN:
                     role = "User" if lang == "en" else "Nutzer"
                     if msg.get("role") != "user":
                         role = "Assistant" if lang == "en" else "Assistent"
-                    content = msg.get("content", "")[:2000]
+                    # The data block (ids, titles) resolves "das zweite"; it
+                    # lives in the metadata since D1 (services/conversation_thread.py).
+                    content = with_tool_data(msg)[:2000]
                     history_lines.append(f"  {role}: {content}")
 
                 history_context_prompt = prompt_manager.get(

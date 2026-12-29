@@ -28,7 +28,12 @@ BACKEND_ROOT = Path(__file__).resolve().parents[2] / "src" / "backend"
 #: The files that start the agent. If the list grows, the new call site has to
 #: carry the parameter -- or be excepted here with a reason.
 #: 🛑 Do not enter an exception without writing the reason next to it.
-_EXCEPTIONS: dict[str, str] = {}
+_EXCEPTIONS: dict[str, str] = {
+    "ha_glue/services/voice_agent_turn.py": (
+        "a spoken turn: a satellite has no 'correct & re-answer' control, "
+        "so there is no correction to forward"
+    ),
+}
 
 
 def _call_sites() -> list[tuple[str, int, set[str]]]:

@@ -94,7 +94,7 @@ def test_the_binding_is_the_ONLY_difference_the_flag_makes():
     # and `ast.parse` raises `IndentationError` on it. This test failed on that
     # before it ever checked anything.
     source = textwrap.dedent(
-        inspect.getsource(agent_service.AgentService._preselect_tools))
+        inspect.getsource(agent_service.AgentService._choose_tools))
     tree = ast.parse(ast.unparse(ast.parse(source)))  # comments fall away
 
     assignments: list[str] = []

@@ -120,6 +120,9 @@ async def _agent_prompt(message: str, memory_context: str, lang: str = "de") -> 
                                                   memory_context=memory_context)
 
 
+_STEP_DIRECTIVES = {"Was ist der nächste Schritt?", "What is the next step?"}
+
+
 def _first_line_after_tool_result(prompt: str) -> str:
     tail = prompt[prompt.rindex("</tool_result>") + len("</tool_result>"):]
     return next(ln.strip() for ln in tail.splitlines() if ln.strip())
@@ -254,8 +257,8 @@ class TestWhatIsMyNameWithoutMemories:
         lines = [ln.strip() for ln in prompt.splitlines()]
         assert anchor in lines, "#1692/#1707: the account name must reach the prompt"
         assert lines[lines.index(anchor) - 1] == heading
-        # what follows the tool result is the heading, never the bare name
-        assert _first_line_after_tool_result(prompt) == heading
+        # what follows the tool result is the step directive, never the bare name
+        assert _first_line_after_tool_result(prompt) in _STEP_DIRECTIVES
 
     @pytest.mark.parametrize("lang,question", [("it", "Come mi chiamo?"), ("fr", "Comment je m'appelle ?")])
     async def test_it_fr_turn_gets_the_default_language_block_under_its_heading(self, lang, question):
@@ -269,9 +272,13 @@ class TestWhatIsMyNameWithoutMemories:
         lines = [ln.strip() for ln in prompt.splitlines()]
         assert anchor in lines
         assert lines[lines.index(anchor) - 1] == heading
-        assert _first_line_after_tool_result(prompt) == heading
+        assert _first_line_after_tool_result(prompt) in _STEP_DIRECTIVES
 
-    async def test_negative_control_the_bare_line_is_what_follows_the_tool_result(self):
-        # The #1707 shape: memory_context IS the bare line. The detector must see it.
+    async def test_negative_control_a_bare_line_has_no_heading_above_it(self):
+        # The #1707 shape: memory_context IS the bare line. The heading check
+        # must see it. (The line no longer FOLLOWS the tool result: the steps
+        # stand at the end of the prompt, directly before the directive.)
         prompt = await _agent_prompt("Wie heiße ich?", "Der Benutzer heisst Lena Brandt.")
-        assert _first_line_after_tool_result(prompt) == "Der Benutzer heisst Lena Brandt."
+        lines = [ln.strip() for ln in prompt.splitlines()]
+        assert lines[lines.index("Der Benutzer heisst Lena Brandt.") - 1] != "BENUTZER (aus dem Benutzerkonto):"
+        assert _first_line_after_tool_result(prompt) in _STEP_DIRECTIVES

@@ -94,10 +94,10 @@ async def enqueue(event: dict) -> None:
         _wake.set()
 
 
-def gateway_file_url(prefix: str, name: str) -> str:
+def gateway_file_url(prefix: str, name: str, query: str = "") -> str:
     parts = urlsplit(settings.telephony_gateway_url)
     scheme = "https" if parts.scheme == "wss" else "http"
-    return urlunsplit((scheme, parts.netloc, f"{prefix}{name}", "", ""))
+    return urlunsplit((scheme, parts.netloc, f"{prefix}{name}", query, ""))
 
 
 def recording_url(name: str) -> str:
@@ -112,10 +112,10 @@ async def fetch_recording(name: str) -> bytes:
     return audio
 
 
-async def fetch_gateway_file(prefix: str, name: str, max_bytes: int, *, what: str) -> bytes:
-    """One file from the gateway (``/v1/recordings/``, ``/v1/faxes/``) with the instance
-    token and the pinned CA; size cap and deadline enforced while streaming.
-    ``what`` names it in the error text only -- never the file name."""
+async def fetch_gateway_file(prefix: str, name: str, max_bytes: int, *, what: str, query: str = "") -> bytes:
+    """One file from the gateway (``/v1/recordings/``, ``/v1/faxes/``; ``/v1/calls`` with a
+    ``query``) with the instance token and the pinned CA; size cap and deadline enforced
+    while streaming. ``what`` names it in the error text only -- never the file name."""
     import httpx
 
     from services.telephony_client import _is_loopback, ssl_context_for
@@ -131,7 +131,7 @@ async def fetch_gateway_file(prefix: str, name: str, max_bytes: int, *, what: st
 
     async def _download() -> bytes:
         async with httpx.AsyncClient(verify=verify, timeout=FETCH_TIMEOUT_S, follow_redirects=False) as client:
-            async with client.stream("GET", gateway_file_url(prefix, name), headers=headers) as resp:
+            async with client.stream("GET", gateway_file_url(prefix, name, query), headers=headers) as resp:
                 code = resp.status_code
                 if code == 404:
                     raise _Fail(f"{what} gone (404)")

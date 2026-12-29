@@ -55,7 +55,7 @@ A failing test is an issue, not noise: the backend suite is green, so investigat
 
 1. Tests written and green, with the output shown — evidence, not claims.
 2. Lint clean; frontend type-checks (see Testing for the real commands).
-3. New feature = **dark by default** (`*_ENABLED=false`), flag-off path byte-identical. New env vars → `docs/ENVIRONMENT_VARIABLES.md`.
+3. **Schalter nur für neue Funktionalität.** Eine neue Fähigkeit, die ein Betreiber an- oder abwählt (Integration, Funktion für nur eine Instanz), kommt **dark by default** (`*_ENABLED=false`), flag-off path byte-identical. Eine Korrektur oder Verbesserung bestehenden Verhaltens kommt OHNE Schalter: ein Pfad, die Messung vor dem Merge ist die Schranke, zurück geht es per Revert. Gebaut und nicht eingeschaltet ist nicht geliefert. New env vars → `docs/ENVIRONMENT_VARIABLES.md`.
 4. **A new `internal.*` tool is TWO steps:** `InternalToolService.TOOLS` + `_HANDLERS`, AND the tool name in the role's `internal_tools` list in `config/agent_roles.yaml` — which is ConfigMap-served (`renfield-mcp-config`), so the prod ConfigMap must be patched too. Skip step 2 and the agent reports "no tool available".
 5. Security seams: new routes/tools are permission-gated and fail-closed when auth is on; `user_id`/`session_id` are injected server-side, never taken from LLM params; new retrieval rows carry `circle_tier` + `atom_id` and go through `circle_sql`; every retrieval call passes `user_id=asker_id`.
 6. A live change that is not in git is a bug (manifests, ConfigMaps, image tags).

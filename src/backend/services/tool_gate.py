@@ -27,3 +27,14 @@ def anonymous_under_auth(user_id: int | None) -> bool:
     writes "the caller's own" data has nobody to scope to then -- and must
     not fall back to an owner (the write-time fallback is the first user)."""
     return settings.auth_enabled and user_id is None
+
+
+def refused(result: dict) -> dict:
+    """Mark a tool result as a refusal for want of identity or permission.
+
+    The flag is what a caller without a screen reads: a spoken turn answers a
+    refused request with a fixed sentence instead of the model's wording
+    (`voice_agent_turn`). Only for identity and permission -- a switched-off
+    feature or a missing parameter is a plain failure.
+    """
+    return {**result, "permission_denied": True}

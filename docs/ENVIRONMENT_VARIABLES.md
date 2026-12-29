@@ -378,8 +378,9 @@ Segmente zu `{id}` (Kardinalitätsschutz).
   (`utils/metrics.py::WebSocketGaugeMiddleware`): ab dem `accept`, bis der
   Endpunkt zurückkehrt; ein abgelehnter Handshake zählt nie (#82)
 - `renfield_llm_call_duration_seconds{model,call_type,outcome}`: Dauer der
-  LLM-Aufrufe der Agentenschleife (`agent_preselect`, `agent_step`,
-  `agent_retry`, `agent_summary`; `outcome` = `ok`/`timeout`/`error`). Andere
+  LLM-Aufrufe der Agentenschleife (`agent_preselect`, `agent_preselect_areas`, `agent_step`,
+  `agent_retry`, `agent_summary`, `agent_answer` (der Schreibaufruf der
+  Schlussantwort); `outcome` = `ok`/`timeout`/`error`). Andere
   LLM-Aufrufe (Router, Intent, Erinnerungs-Extraktion, RAG-Antwort) werden
   NICHT gemessen (#82)
 - `renfield_mcp_tool_duration_seconds{server,outcome}`: Dauer der an einen
@@ -401,7 +402,8 @@ Segmente zu `{id}` (Kardinalitätsschutz).
   `AgentService.run()` (ein orchestrierter Zug zählt je Teil-Agent). Werte in
   `utils/metrics.py::AGENT_OUTCOMES`: `final_answer`, `aborted`, `cancelled`,
   `error`, `llm_error`, `empty_response`, `parse_failed_no_results` und
-  `summary_<auslöser>` (`max_steps`, `loop_detected`, `timeout_total`, …; #1381)
+  `summary_<auslöser>` (`max_steps`, `loop_detected`, `timeout_total`,
+  `answer_write_failed`, …; #1381)
 - `renfield_agent_schema_repairs_total{kind}`: Agent-Antworten, die erst nach
   einer Formreparatur angenommen wurden (`answer_without_action`: `{"answer": …}`
   ohne `action`, #1381); der Lauf selbst zählt als `final_answer`
@@ -613,7 +615,7 @@ AGENT_RESPONSE_TRUNCATION=2000
 # final_answer …) — vorher hing die an einem eigenen 1500er-Literal.
 AGENT_DEFAULT_NUM_PREDICT=2048
 
-# Agent Router Timeout (Sekunden)
+# Agent Router Timeout (Sekunden) — der Chat-Weg ruft den Router seit Stufe 5 nicht mehr
 AGENT_ROUTER_TIMEOUT=30.0
 ```
 
@@ -638,7 +640,8 @@ AGENT_ROUTER_MODEL=                        # leer => OLLAMA_INTENT_MODEL, sonst 
 AGENT_PRESELECT_TIMEOUT=10.0               # Werkzeug-Vorauswahl (1–60 s)
 AGENT_BUDGET_THRESHOLD=0.85                # Anteil des Token-Budgets, ab dem gekürzt wird (0,5–0,99)
 
-# Cross-MCP-Orchestrator (opt-in): zerlegt eine Anfrage über mehrere Domänen
+# Cross-MCP-Orchestrator (opt-in): führt einen Plan aus, den ein Plugin liefert
+# (`pre_orchestration`). Der Modell-Planer davor läuft seit Stufe 5 nicht mehr.
 AGENT_ORCHESTRATOR_ENABLED=false
 AGENT_ORCHESTRATOR_PARALLEL=true           # Teil-Agenten parallel
 ORCHESTRATOR_SYNTHESIS_TIMEOUT=30.0        # Zusammenführungs-Aufruf (5–300 s)
@@ -784,7 +787,10 @@ konfiguriert aus und tat nichts.
 
 #### `AGENT_ROUTER_URL` — der Router folgt den Tier-Flags NICHT
 
-Die Rollen-Klassifikation (`agent_router.classify`, läuft bei **jedem** Turn) umgeht
+**Seit Stufe 5 ruft der Chat-Weg die Rollen-Klassifikation nicht mehr** (`AgentRouter.settled_role`
+legt die Rolle ohne Modell fest); der Abschnitt beschreibt den verbliebenen Code.
+
+Die Rollen-Klassifikation (`agent_router.classify`) umgeht
 `use_openai_for_tier` absichtlich und wählt ihren Client so:
 
 ```
@@ -795,8 +801,15 @@ Ohne gesetzte URL landet sie damit auf dem Hauptmodell. `LLM_OPENAI_FOR_INTENT` 
 sie **nicht** — der Hebel ist:
 
 ```bash
-AGENT_ROUTER_URL=http://ollama:11434   # klassifiziert mit OLLAMA_INTENT_MODEL
+AGENT_ROUTER_URL=http://gpu-server.local:8081/v1   # Haushalt seit 2026-12 (D1): der Hauptserver
+AGENT_ROUTER_MODEL=qwen3.6
 ```
+
+Bis 2026-12 stand hier `http://ollama:11434` (qwen3:8b), um dem Hauptserver einen Platz zu sparen.
+Der Gesprächsprüfstand (`docs/design/agent-optimization-loop.md`, Durchgang D1) zeigte: bei 12 Rollen
+schickte qwen3:8b Folgezüge („Sorry, ich meinte im Esszimmer") an die werkzeuglose Rolle
+`conversation`, auch mit Rolle und Werkzeugen des Vorzugs vor Augen. qwen3.6 entschied richtig und
+schneller (Median Router 0,59 s gegen 1,46 s).
 
 Das Protokoll folgt der URL, wie bei `OLLAMA_VISION_URL` (eine Stelle:
 `llm_client.client_for_endpoint`): eine URL mit `/v1` (llama-server) bekommt den
@@ -1139,6 +1152,12 @@ TELEPHONY_GATEWAY_ALERT_AFTER_SECONDS=300   # 60–86400; so lange ohne Gateway 
 TELEPHONY_OUTBOUND_ENABLED=false
 TELEPHONY_CALL_PER_HOUR=5          # 1–30 Anrufe je Nutzer und Stunde (Bestätigungsanrufe eingeschlossen)
 TELEPHONY_CALL_MAX_CHARS=400       # 50–1000 Zeichen gesprochene Nachricht
+# Anrufliste für den Agenten: internal.list_calls beantwortet „wer hat gestern angerufen?“ mit den ECKDATEN der
+# eingehenden Anrufe (Anrufer, angerufene Nummer, Zeit, Dauer, Ausgang, Mailbox-Nachricht ja/nein). Renfield
+# fragt das Gateway bei jeder Frage ab (GET /v1/calls, Asterisks Gesprächsdatensätze) und speichert nichts.
+# Nie ein Wort des Anrufers. Braucht TELEPHONY_ENABLED + AUTH_ENABLED und ein Gateway, das /v1/calls anbietet
+# (dort: cdr.conf und calls.cdr_file). Aus = kein Werkzeug.
+TELEPHONY_CALL_LIST_ENABLED=false
 # Renfield nimmt an (#1696, Phase 5): das Gateway bietet Anrufe auf seinen Agent-Leitungen live an (agent_offer);
 # Renfield nimmt an, indem es je Anruf eine eigene Audio-Verbindung öffnet. Mehrere Anrufe laufen parallel.
 # Aus (oder voll, Fehler, Deploy) = der Anrufer landet auf dem Anrufbeantworter. Kein Nutzer, keine Werkzeuge,

@@ -36,6 +36,8 @@ REDACTED = "Kunde [REDACTED], IBAN [REDACTED]"
 class _FakeAgent:
     """Stands in for AgentService: one thinking step, then the raw answer."""
 
+    chosen_area = None  # a settled role: the open loop chose no area
+
     def __init__(self, *_a, **_kw):
         pass
 
@@ -79,7 +81,7 @@ def client(monkeypatch, seen, own_session_to_test_db):
 
     role = AgentRole(name="jira", description={"de": "Jira"}, route_layer="semantic")
     router = SimpleNamespace(
-        classify_with_context=AsyncMock(return_value=role),
+        role_for_turn=AsyncMock(return_value=(role, None)),
         role_for_intent=lambda _i: None,
         roles={"jira": role},
     )

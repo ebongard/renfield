@@ -30,9 +30,13 @@ from utils.log_safety import error_text_without_content
 # rules stay valid without a coordinated rename.
 KNOWLEDGE_TOOL: dict = {
     "internal.knowledge_search": {
+        # "device manuals": the knowledge base holds them, and without the
+        # word the agent answered "Wie entkalke ich unsere Kaffeemaschine?"
+        # from model knowledge with this tool on offer (6 of 6 direct answers
+        # in the probe, 2026-12-23); with it, 6 of 6 searched first.
         "description": (
             "Search the user's local knowledge base (uploaded documents, "
-            "invoices, contracts) by semantic similarity. Returns matching "
+            "invoices, contracts, device manuals) by semantic similarity. Returns matching "
             "text passages AND precise extracted facts (Steuernummer, IBAN, "
             "issuer, obligations/Fristen) with source document info."
         ),
@@ -160,7 +164,9 @@ async def _visible_document_meta(
     }
 
 
-async def knowledge_search(params: dict, *, user_id: int | None = None) -> dict:
+async def knowledge_search(
+    params: dict, *, user_id: int | None = None, knowledge_base_id: int | None = None,
+) -> dict:
     """Search the local knowledge base (RAG) by semantic similarity.
 
     Pure platform operation — hits `services.rag_service.RAGService`
@@ -172,6 +178,10 @@ async def knowledge_search(params: dict, *, user_id: int | None = None) -> dict:
     ``params``: those are LLM-built, and a model that named a user id there
     would search as that user. ``None`` = auth-off (circle filter bypassed)
     or an unidentified turn (public tier only while auth is on).
+
+    ``knowledge_base_id`` is the knowledge base the user picked next to the
+    knowledge switch of the chat input; the dispatcher sets it, the model
+    cannot. It narrows the passage search inside the asker's circle reach.
     """
     query = (params.get("query") or "").strip()
     if not query:
@@ -194,7 +204,9 @@ async def knowledge_search(params: dict, *, user_id: int | None = None) -> dict:
 
         async with AsyncSessionLocal() as db:
             rag = RAGService(db)
-            results = await rag.search(query=query, top_k=top_k, user_id=user_id)
+            results = await rag.search(
+                query=query, top_k=top_k, user_id=user_id, knowledge_base_id=knowledge_base_id,
+            )
 
             # Schicht A document facts — precise extracted values (Steuernummer,
             # IBAN, issuer, obligation Fristen) that the chunk path can't answer

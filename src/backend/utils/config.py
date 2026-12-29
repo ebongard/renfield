@@ -440,11 +440,11 @@ class Settings(BaseSettings):
     agent_preselect_timeout: float = Field(default=10.0, ge=1.0, le=60.0)
     """Timeout for tool pre-selection LLM call in agent_service.py:_preselect_tools.
     Short JSON-only response, deterministic — keep low to fail fast."""
-    agent_preselect_prompt_dump: bool = False
     # Binds the tool preselect's answer to a JSON schema (root array, `enum`
     # over the offered names). Dark: the `false` path is byte-identical to the
     # old one, and the prompt is the same either way.
     agent_preselect_typed: bool = False
+    agent_preselect_prompt_dump: bool = False
     """Logs the COMPLETE preselect prompt at INFO. Dark.
 
     🛑 The prompt contains the user's message UNTRUNCATED -- the regular line
@@ -2182,6 +2182,12 @@ class Settings(BaseSettings):
     telephony_outbound_enabled: bool = False
     telephony_call_per_hour: int = Field(default=5, ge=1, le=30)   # calls per user (incl. code calls)
     telephony_call_max_chars: int = Field(default=400, ge=50, le=1000)  # spoken message length
+    # Call list: the agent can read who called which line, when and for how long
+    # (internal.list_calls, "wer hat gestern angerufen?"). Asked from the gateway
+    # on demand (GET /v1/calls, Asterisk's call detail records); nothing is stored
+    # here. Numbers and times only, never a word a caller said. Needs
+    # TELEPHONY_ENABLED + auth on and a gateway that serves /v1/calls. Off = no tool.
+    telephony_call_list_enabled: bool = False
     # Inbound agent (#1696, Telefonie Phase 5): Renfield answers calls the gateway
     # offers (agent_offer) on its agent lines and takes a message. Several calls run
     # in parallel, each its own session; over TELEPHONY_AGENT_MAX_CALLS the offer is
