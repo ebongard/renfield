@@ -9,6 +9,7 @@ Implements a Reason + Act loop where the LLM iteratively:
 Uses structured JSON protocol for robustness with local models.
 """
 import asyncio
+import dataclasses
 import hashlib
 import json
 import re
@@ -24,6 +25,7 @@ from services.agent_prompt_dump import maybe_dump as _maybe_dump_prompt
 from services.agent_tools import AgentToolRegistry, unsanitize_tool_name
 from services.conversation_thread import answer_of, last_exchange, role_of, tools_of, with_tool_data
 from services.prompt_manager import prompt_manager
+from services.room_default import offered_parameters, with_room_default
 from services.scanner_jobs import SCAN_START_TOOL
 from utils.circuit_breaker import agent_circuit_breaker
 from utils.config import settings
@@ -2400,9 +2402,42 @@ class AgentService:
     #: The asker's stored corrections for this turn's message, looked up by
     #: the handler before the area question; None = not looked up, the prompt
     #: builder asks itself.
+    #: The room the turn's device stands in, for `with_room_default`.
+    _room_name: str | None = None
     _known_corrections: list[dict] | None = None
     #: The tools the nearest of them names (`tools_a_stored_correction_names`).
     _corrected_tools: dict = {}  # replaced as a whole, never mutated
+
+    def _room_filled_at_execution(self) -> bool:
+        """Whether this turn's prompt follows the room-default contract
+        (services/room_default.py): the room is not named in the prompt, the
+        offered tools say what a call without a room means, and a room
+        parameter left open is filled when the call is executed. Not under
+        native function calling, which offers the tools by their own schema."""
+        if getattr(self.role, "native_function_calling", False):
+            return False
+        return self._prompt_key in (prompt_manager.get_config("agent", "room_default_prompts") or ())
+
+    def _offered_under_the_room_contract(self, tools: dict | None, lang: str) -> dict:
+        """The turn's tools as the prompt lists them under the contract."""
+        note = prompt_manager.get("agent", "room_default_note", lang=lang).strip()
+        whole_house = prompt_manager.get("agent", "room_default_whole_house_note", lang=lang).strip()
+        return {
+            name: dataclasses.replace(
+                tool, parameters=offered_parameters(name, tool.parameters, note, whole_house),
+            )
+            for name, tool in (tools if tools is not None else self.tool_registry._tools).items()
+        }
+
+    def _as_executed(self, tool: str, parameters: dict | None) -> dict:
+        """A tool call's parameters with the room default applied, on a turn
+        whose prompt follows that contract; otherwise unchanged."""
+        if not self._room_filled_at_execution():
+            return parameters if parameters is not None else {}
+        definition = self.tool_registry._tools.get(tool)
+        return with_room_default(
+            tool, parameters, definition.parameters if definition else None, self._room_name,
+        )
 
     def knows_corrections(self, corrections: list[dict], tools: dict | None = None) -> None:
         """Hand over the stored corrections the handler found for this turn.
@@ -2466,17 +2501,21 @@ class AgentService:
             # Whose corrections, tool warnings and learned skills the prompt
             # may carry is a narrower question than who executes the tools.
             user_id = self._prompt_asker[0]
+        room_name = (room_context or {}).get("room_name")
+        room_withheld = bool(room_name) and self._room_filled_at_execution()
         tools_prompt = self.tool_registry.build_tools_prompt(
-            tools=self._preselected_tools
+            tools=(
+                self._offered_under_the_room_contract(self._preselected_tools, lang)
+                if room_withheld else self._preselected_tools
+            )
         )
         history_prompt = context.build_history_prompt(lang=lang)
 
         # Build room context string for the prompt
         room_context_str = ""
-        if room_context and room_context.get("room_name"):
+        if room_name and not room_withheld:
             room_context_str = prompt_manager.get(
-                "agent", "room_context_template", lang=lang,
-                room_name=room_context["room_name"]
+                "agent", "room_context_template", lang=lang, room_name=room_name,
             )
 
         # Conversation context prefix: context vars + summary before raw history.
@@ -2973,6 +3012,7 @@ class AgentService:
         role_label = self.role.name if self.role else "default"
         logger.info(f"🤖 Agent [{role_label}] using Ollama: {resolved_url} / {agent_model}")
 
+        self._room_name = (room_context or {}).get("room_name") or None
         corrected_intent = self._correction_for_turn(corrected_intent)
 
         # Pre-select tools if many available (>6), otherwise use all
@@ -3404,7 +3444,7 @@ class AgentService:
                     if act["skip"]:
                         logger.info(f"🤖 Agent step {step_num}: '{tool}' is started once per turn — not executed again")
                     act["hook_parameters"], act["resolved"], act["display"] = _prepare_tool_call(
-                        tool, act["parameters"], context)
+                        tool, self._as_executed(tool, act["parameters"]), context)
                     call_step = AgentStep(
                         step_number=step_num,
                         step_type="tool_call",
@@ -3696,7 +3736,9 @@ class AgentService:
                 continue
             # E-mail attachments attached, $blob: references resolved; the
             # display copy carries no base64 content.
-            parameters, resolved_parameters, display_params = _prepare_tool_call(action, parameters, context)
+            parameters, resolved_parameters, display_params = _prepare_tool_call(
+                action, self._as_executed(action, parameters), context,
+            )
             tool_call_step = AgentStep(
                 step_number=step_num,
                 step_type="tool_call",

@@ -815,6 +815,11 @@ Siehe [OUTPUT_ROUTING.md](OUTPUT_ROUTING.md) für Details.
 - **IP-basiert**: Stationäre Geräte werden anhand der IP-Adresse erkannt
 - **Kontext-Weitergabe**: Raum-Kontext wird an LLM übergeben
 - **Implizite Befehle**: "Schalte das Licht ein" funktioniert ohne Raum-Angabe
+- **Raum-Vorgabewert bei Smart-Home-Zügen**: Der Prompt nennt den Raum des Geräts nicht. Nennt der Befehl
+  keinen Raum, lässt der Agent den Raum im Werkzeugaufruf offen, und beim Ausführen wird der Raum des Geräts
+  eingesetzt. Ein Folgezug ("Und wieder aus.") bleibt damit im Raum des vorherigen Zugs, auch wenn der ein anderer
+  ist als der des Geräts; "im ganzen Haus" gibt der Agent über einen eigenen Parameter an, dann wird kein Raum
+  eingesetzt. Medien- und Routine-Züge bekommen den Raum weiterhin im Prompt genannt.
 
 ### Frontend-Verbindungsarchitektur
 

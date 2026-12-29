@@ -1531,6 +1531,65 @@ Zwei Telefonie-Züge tauschen auf qwen3.6 je einen Lauf (5 → 4 und 4 → 5). S
 Testdatenbank); allein wiederholt besteht die Datei mit 233 Tests. Während des Suitelaufs legte ein
 Prüfstandslauf eigene Datenbanken an; ob das die Ursache war, ist nicht untersucht.
 
+### Raum-Vorgabewert an der Ausführung (2026-12-29, angenommen)
+
+Befund: Im Prompt der Smart-Home-Züge stand der Raum des Satelliten. Auf qwen3.6 zog schon der bloße Name
+jeden Aufruf ohne eigenen Raum dorthin, auch den Folgezug „Und wieder aus." nach dem Küchenlicht. Der
+einzelne Agentenschritt, mit dem Client und den Optionen des Agenten wiederholt (je 20):
+
+| Prompt des Folgezugs | qwen3.6 | Qwen 4 |
+|---|---|---|
+| Raum genannt (Block, ein Satz, als Geräteangabe, mit oder ohne Regel und Beispiel) | Raum des Satelliten 20 | Küche 20 |
+| Raum nicht genannt | Küche 20 | Küche 20 |
+
+Der Prompt eines Zugs unter dem Vorgabewert (`room_default_prompts`, heute `agent_prompt_smart_home`) nennt
+den Raum deshalb nicht mehr. Der Vertrag steht im angebotenen Werkzeug: Die Beschreibung des Raum-Parameters
+sagt, was Weglassen heißt, Home-Assistant-Werkzeuge bekommen `whole_house`. `services/room_default.py` setzt
+beim Ausführen den Raum des Geräts ein, wenn der Aufruf kein Ziel nennt und nicht das ganze Haus meint;
+`whole_house` geht nie an Home Assistant. Die Nachricht wird nicht umgeschrieben. Medien- und Routine-Züge
+behalten den Raum im Prompt; ein Chat aus dem Browser hat keinen Raum, dort wird nichts eingesetzt.
+
+Wo der Vertrag steht, entscheidet. Vier Fallen, je 10 Wiederholungen des Schritts:
+
+| Variante | Folge |
+|---|---|
+| Regel oder Block „ohne Raum → weglassen" | qwen3.6 lässt den Raum auch im Folgezug weg (10); der Code setzte den Raum des Satelliten ein, die Antwort nannte die Küche |
+| Markerwert `area: "*"` für das ganze Haus | greift auf den einfachen Befehl über (Qwen 4 10, auch qwen3.6) |
+| `whole_house: boolean` ohne Beschreibung | qwen3.6 setzt es beim einfachen Befehl auf true, wenn ein Nachbarwerkzeug von allen Geräten spricht (20 von 20; im Katalog 2 von 5, im Nachlauf 5 von 5) |
+| Beschreibung mit „… sonst weglassen" | Qwen 4 beantwortet den Folgezug ohne Aufruf (10) |
+
+Gebaut ist: `area: string (ohne Angabe: der Raum des anfragenden Geraets)` und
+`whole_house: boolean (true nur, wenn ausdruecklich das ganze Haus gemeint ist)`. Damit stimmen Folgezug,
+einfacher Befehl und ganzes Haus auf beiden Modellen in 10 von 10. Die Beispielzeile „Licht aus → aktueller
+Raum" und die Regel dazu sind aus dem Prompt entfernt.
+
+Die dritte Falle fand erst die Katalogmessung, nicht die Einzelmessung davor (5 von 5): Die Entscheidung
+hing an den daneben angebotenen Werkzeugen. Im Prüfstand auf qwen3.6 mit 20 Wiederholungen nach der
+Abhilfe: Folgezug 20, „Mach das Licht aus." 20 (Raum des Satelliten), „im ganzen Haus" 20 (kein Raum).
+
+Ganzer Katalog gepaart, je 5 Wiederholungen, 17:41–20:24 MEZ. Sprache enthält die vier neuen Raumfälle
+(`voice-room.json`, 25 Züge):
+
+| | qwen3.6 vorher | qwen3.6 nachher | Qwen 4 vorher | Qwen 4 nachher |
+|---|---|---|---|---|
+| Chat Training (285) | 284 | 284 | 285 | 285 |
+| Chat Hold-out (65) | 60 | 60 | 65 | 65 |
+| Sprache Training (80) | 68 | 75 | 75 | 75 |
+| Sprache Hold-out (15) | 15 | 15 | 15 | 15 |
+| Wissenswechsel Training (25) | 25 | 25 | 25 | 25 |
+| Wissenswechsel Hold-out (10) | 8 | 6 | 10 | 10 |
+| Chat p50/p90 s | 2,5/4,8 | 2,5/4,8 | 10,9/20,1 | 11,2/19,7 |
+
+Auf qwen3.6 gewinnt der Folgezug 0 → 5 und „im ganzen Haus" 3 → 5 (vorher ging zweimal ein Raum „Haus"
+hinaus). Je ein Lauf tauscht bei einer Wetter- und einer Telefoniefrage (5 → 4, 4 → 5). Die
+Hold-out-Fehler des Wissenswechsels liegen alle in der Rolle `research` (2 → 4), deren Prompt und Werkzeuge
+dieser Durchgang nicht berührt; der Chat-Hold-out derselben Rolle steht bei 5 → 5. Suite: 15861 bestanden,
+45 übersprungen.
+
+Offen: „Und hier im Raum auch." nach dem Küchenlicht scheitert auf beiden Modellen vorher wie nachher
+(0 von 5, der Agent fragt zurück); der Fall bleibt mit unveränderter Erwartung im Katalog. Wie Home
+Assistant im Betrieb einen Aufruf ohne `area` ausführt, ist nicht am lebenden System geprüft.
+
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 
 Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, Stand 2026-12-25:

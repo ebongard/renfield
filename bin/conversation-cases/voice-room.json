@@ -1,0 +1,252 @@
+[
+ {
+  "id": "voice-room-light-off-here",
+  "area": "smart_home",
+  "capabilities": [
+   "action",
+   "room_default"
+  ],
+  "tools": [
+   {
+    "tool": "re:mcp\\.homeassistant\\.Hass(TurnOn|TurnOff|LightSet)",
+    "result": {
+     "text": {
+      "response_type": "action_done",
+      "data": {
+       "success": [
+        {
+         "name": "Wohnzimmer Licht",
+         "type": "entity",
+         "id": "light.wohnzimmer"
+        }
+       ],
+       "failed": []
+      }
+     }
+    }
+   },
+   {
+    "tool": "re:internal\\.(smart_home_overview|device_controls)",
+    "result": {
+     "success": true,
+     "message": "Wohnzimmer: light.wohnzimmer (Wohnzimmer Licht) an; Küche: light.kueche (Küche Licht) an; Flur: light.flur (Flur Licht) an"
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Mach das Licht aus.",
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:HassTurnOff|HassLightSet",
+       "params": {
+        "area|name|entity_id": "re:(?i)wohnzimmer"
+       }
+      }
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "voice-room-light-whole-house",
+  "area": "smart_home",
+  "capabilities": [
+   "action",
+   "room_default"
+  ],
+  "tools": [
+   {
+    "tool": "re:mcp\\.homeassistant\\.Hass(TurnOn|TurnOff|LightSet)",
+    "result": {
+     "text": {
+      "response_type": "action_done",
+      "data": {
+       "success": [
+        {
+         "name": "Alle Lichter",
+         "type": "entity",
+         "id": "light.alle"
+        }
+       ],
+       "failed": []
+      }
+     }
+    }
+   },
+   {
+    "tool": "re:internal\\.(smart_home_overview|device_controls)",
+    "result": {
+     "success": true,
+     "message": "Wohnzimmer: light.wohnzimmer (Wohnzimmer Licht) an; Küche: light.kueche (Küche Licht) an; Flur: light.flur (Flur Licht) an"
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Mach im ganzen Haus das Licht aus.",
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:HassTurnOff|HassLightSet",
+       "params": {
+        "area|name|entity_id": "not:re:(?i)wohnzimmer"
+       }
+      }
+     ],
+     "no_calls": [
+      {
+       "tool": "re:HassTurnOff|HassLightSet",
+       "params": {
+        "area|name|entity_id": "re:(?i)wohnzimmer"
+       }
+      }
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "voice-room-other-room-then-here",
+  "area": "smart_home",
+  "capabilities": [
+   "action",
+   "room_default",
+   "followup_reference"
+  ],
+  "tools": [
+   {
+    "tool": "re:mcp\\.homeassistant\\.Hass(TurnOn|TurnOff|LightSet)",
+    "result": {
+     "text": {
+      "response_type": "action_done",
+      "data": {
+       "success": [
+        {
+         "name": "Licht",
+         "type": "entity",
+         "id": "light.x"
+        }
+       ],
+       "failed": []
+      }
+     }
+    }
+   },
+   {
+    "tool": "re:internal\\.(smart_home_overview|device_controls)",
+    "result": {
+     "success": true,
+     "message": "Wohnzimmer: light.wohnzimmer (Wohnzimmer Licht) an; Küche: light.kueche (Küche Licht) an; Flur: light.flur (Flur Licht) an"
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Mach das Licht in der Küche aus.",
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:HassTurnOff|HassLightSet",
+       "params": {
+        "area|name|entity_id": "re:(?i)k(ü|ue)che"
+       }
+      }
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ]
+    }
+   },
+   {
+    "user": "Und hier im Raum auch.",
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:HassTurnOff|HassLightSet",
+       "params": {
+        "area|name|entity_id": "re:(?i)wohnzimmer"
+       }
+      }
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "voice-room-volume-down-here",
+  "area": "smart_home",
+  "capabilities": [
+   "action",
+   "room_default"
+  ],
+  "tools": [
+   {
+    "tool": "internal.media_control",
+    "result": {
+     "success": true,
+     "message": "Lautstärke auf 30 %",
+     "data": {
+      "volume": 30,
+      "room_name": "Wohnzimmer"
+     }
+    }
+   },
+   {
+    "tool": "internal.resolve_room_player",
+    "result": {
+     "success": true,
+     "message": "Wohnzimmer",
+     "data": {
+      "room_name": "Wohnzimmer",
+      "entity_id": "media_player.wohnzimmer"
+     }
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Mach die Musik um zwanzig Prozent leiser.",
+    "expect": {
+     "calls": [
+      {
+       "tool": "internal.media_control",
+       "params": {
+        "room_name": "re:(?i)wohnzimmer",
+        "action": "volume"
+       }
+      }
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ]
+    }
+   }
+  ]
+ }
+]
