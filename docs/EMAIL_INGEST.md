@@ -97,6 +97,11 @@ excerpt of the mail text and of the PDF's text layer) as `invoice`, `credit_note
 | `trial` (and any other value) | listed on `/brain/review`, nothing imported | listed | hashes only |
 | `live` | filed like any other mail attachment | held on `/brain/review` until the owner decides | hashes only |
 
+- `"companies": ["Example GmbH"]` in the routing entry limits filing to invoices and credit
+  notes addressed to one of these names. The model only reads out the recipient; code
+  compares it (case, spaces and punctuation do not matter) and also requires the name in the
+  attachment's own text. Everything else, private invoices included, is held on
+  `/brain/review` as `not_company`. An empty or malformed list holds every invoice.
 - Each attachment is judged once (`email_triage_items`, unique per mailbox + message + content).
 - The push answers `triaged` for a judged attachment that was not filed. An unreachable
   model answers 503, so the watcher retries instead of piling up `unsure`.

@@ -7,7 +7,7 @@ import { keys, STALE } from '../keys';
 // Invoice triage of a general mailbox: the local model judges each attachment.
 // Held ones are decided here; on trial the list only shows the verdicts.
 
-export type TriageVerdict = 'invoice' | 'credit_note' | 'unsure';
+export type TriageVerdict = 'invoice' | 'credit_note' | 'unsure' | 'not_company';
 export type TriageStatus = 'trial' | 'pending' | 'importing' | 'failed';
 
 export interface TriageItem {

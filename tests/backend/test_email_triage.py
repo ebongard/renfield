@@ -208,6 +208,70 @@ async def test_only_listed_answers_count(monkeypatch, answer, expected):
     assert got == expected
 
 
+def _llm(answer):
+    client = MagicMock()
+    client.chat = AsyncMock(return_value=MagicMock(message=MagicMock(content=json.dumps(answer))))
+    return client
+
+
+@pytest.mark.parametrize("recipient,text,companies,expected", [
+    ("Example Systems GmbH", "Rechnung an Example  Systems GmbH, Weg 1", ("Example Systems GmbH",), "invoice"),
+    ("EXAMPLE-SYSTEMS GMBH, z. Hd. A. Muster", "example-systems gmbh", ("Example Systems GmbH",), "invoice"),
+    ("Alex Muster", "Rechnung an Alex Muster", ("Example Systems GmbH",), "not_company"),
+    # Named in the attachment, but not as the recipient.
+    ("Alex Muster", "Example Systems GmbH stellt Alex Muster in Rechnung", ("Example Systems GmbH",), "not_company"),
+    # The model's word alone is not enough.
+    ("Example Systems GmbH", "Rechnung an Alex Muster", ("Example Systems GmbH",), "not_company"),
+    ("", "Rechnung", ("Example Systems GmbH",), "not_company"),
+    (None, "Rechnung", ("Example Systems GmbH",), "not_company"),
+    ("Example Systems GmbH", "Example Systems GmbH", (), "not_company"),
+    ("Example Systems GmbH", "Example Systems GmbH", ("--",), "not_company"),
+    ("Alex Muster", "Rechnung an Alex Muster", None, "invoice"),
+])
+async def test_only_the_companys_invoices_pass(monkeypatch, recipient, text, companies, expected):
+    monkeypatch.setattr(svc.settings, "ollama_chat_model", "m")
+    monkeypatch.setattr(svc, "_pdf_text", MagicMock(return_value=text))
+    client = _llm({"class": "invoice", "recipient": recipient})
+    got = await svc.classify_attachment(PDF, filename="r.pdf", companies=companies, llm_client=client)
+    assert got == expected
+    asked = "recipient" in client.chat.await_args.kwargs["messages"][0]["content"]
+    assert asked is (companies is not None)
+
+
+async def test_the_company_check_leaves_other_answers_alone(monkeypatch):
+    monkeypatch.setattr(svc.settings, "ollama_chat_model", "m")
+    monkeypatch.setattr(svc, "_pdf_text", MagicMock(return_value="Angebot"))
+    for verdict in ("other", "unsure"):
+        client = _llm({"class": verdict, "recipient": ""})
+        assert await svc.classify_attachment(PDF, filename="r.pdf", companies=("X",), llm_client=client) == verdict
+
+
+async def test_the_model_cannot_answer_not_company_itself(monkeypatch):
+    monkeypatch.setattr(svc.settings, "ollama_chat_model", "m")
+    monkeypatch.setattr(svc, "_pdf_text", MagicMock(return_value="Text"))
+    assert await svc.classify_attachment(PDF, filename="r.pdf", llm_client=_llm({"class": "not_company"})) == "unsure"
+
+
+@pytest.mark.parametrize("value,expected", [
+    (["Example GmbH", " ", 3], ("Example GmbH",)), ([], ()), ("Example GmbH", ()), (None, ()),
+])
+async def test_an_unusable_company_list_matches_nothing(monkeypatch, value, expected):
+    assert _boxes(monkeypatch, companies=value).companies == expected
+    assert _boxes(monkeypatch).companies is None
+
+
+async def test_a_private_invoice_is_held_not_filed(db_session, monkeypatch, world):
+    world.classify.return_value = "not_company"
+    out = await _push(db_session, _boxes(monkeypatch, companies=["Example GmbH"]))
+    assert out.status == "triaged"
+    assert world.classify.await_args.kwargs["companies"] == ("Example GmbH",)
+    world.ingest.assert_not_awaited()
+    (row,) = await _rows(db_session)
+    assert (row.status, row.verdict) == ("pending", "not_company")
+    assert await svc.approve(db_session, row.id, None) == "ok"
+    world.ingest.assert_awaited_once()
+
+
 async def test_scan_without_text_is_never_dropped(monkeypatch):
     monkeypatch.setattr(svc, "_pdf_text", MagicMock(return_value=""))
     client = _client('{"class": "other"}')

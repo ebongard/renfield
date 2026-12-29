@@ -2933,7 +2933,8 @@
     "verdict": {
       "invoice": "Facture",
       "credit_note": "Avoir",
-      "unsure": "Incertain"
+      "unsure": "Incertain",
+      "not_company": "Non adressé à l'entreprise"
     },
     "status": {
       "trial": "Essai",

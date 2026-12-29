@@ -2908,7 +2908,8 @@
     "verdict": {
       "invoice": "Rechnung",
       "credit_note": "Gutschrift",
-      "unsure": "Unsicher"
+      "unsure": "Unsicher",
+      "not_company": "Nicht an die Firma gerichtet"
     },
     "status": {
       "trial": "Probelauf",

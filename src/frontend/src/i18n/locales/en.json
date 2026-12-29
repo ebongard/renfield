@@ -2908,7 +2908,8 @@
     "verdict": {
       "invoice": "Invoice",
       "credit_note": "Credit note",
-      "unsure": "Unsure"
+      "unsure": "Unsure",
+      "not_company": "Not addressed to the company"
     },
     "status": {
       "trial": "Trial run",

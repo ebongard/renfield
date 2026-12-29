@@ -66,6 +66,8 @@ class MailboxTarget:
     kb_name: str
     #: None = file every attachment; "trial" / "live" = services/email_triage.py
     triage: str | None = None
+    #: Triage files only what is addressed to one of these; None = no such check.
+    companies: tuple[str, ...] | None = None
 
 
 def _triage_mode(entry: dict) -> str | None:
@@ -73,6 +75,16 @@ def _triage_mode(entry: dict) -> str | None:
     if "triage" not in entry:
         return None
     return "live" if entry["triage"] == "live" else "trial"
+
+
+def _companies(entry: dict) -> tuple[str, ...] | None:
+    """A present but unusable list matches nothing: a typo holds everything."""
+    if "companies" not in entry:
+        return None
+    names = entry["companies"]
+    if not isinstance(names, list):
+        return ()
+    return tuple(n.strip() for n in names if isinstance(n, str) and n.strip())
 
 
 def resolve_mailbox_target(mailbox_id: str) -> MailboxTarget | None:
@@ -98,6 +110,7 @@ def resolve_mailbox_target(mailbox_id: str) -> MailboxTarget | None:
                 tier=tier,
                 kb_name=str(entry.get("kb") or "").strip() or "Eingang",
                 triage=_triage_mode(entry),
+                companies=_companies(entry),
             )
         except (ValueError, TypeError, AttributeError) as exc:
             logger.warning(
