@@ -327,7 +327,7 @@ async def start_transfer(db: AsyncSession, doc: Document, user_id: int, peer_id:
         await db.rollback()
         raise TransferError("already_moving")
     row = DocumentTransfer(
-        document_id=doc.id, user_id=user_id, peer_user_id=peer.id,
+        document_id=doc.id, user_id=user_id, ingest_owner_id=doc.ingest_owner_id, peer_user_id=peer.id,
         sha256=doc.file_hash, status=TRANSFER_QUEUED,
     )
     db.add(row)

@@ -32,7 +32,7 @@ from typing import Any
 
 import aiofiles
 from loguru import logger
-from sqlalchemy import select, text
+from sqlalchemy import or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.database import (
@@ -257,7 +257,8 @@ async def moved_away(db: AsyncSession, file_hash: str, owner_user_id: int | None
         return False
     return await db.scalar(
         select(DocumentTransfer.id).where(
-            DocumentTransfer.user_id == owner_user_id, DocumentTransfer.sha256 == file_hash,
+            or_(DocumentTransfer.user_id == owner_user_id, DocumentTransfer.ingest_owner_id == owner_user_id),
+            DocumentTransfer.sha256 == file_hash,
             DocumentTransfer.status == TRANSFER_DONE,
         ).limit(1)
     ) is not None

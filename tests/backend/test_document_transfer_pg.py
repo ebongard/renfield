@@ -248,6 +248,22 @@ async def test_a_second_source_of_an_edge_is_recorded(world):
         assert (edge.source_session_id, edge.other_sources) == ("doc:1", expected)
 
 
+@pytest.mark.parametrize("answer,complete", [
+    ('{"entities": [], "relations": []}', True), ("{}", True), ("", False), ('{"entities": [{"na', False)])
+async def test_an_unreadable_graph_answer_is_not_complete(world, monkeypatch, answer, complete):
+    from unittest.mock import AsyncMock, MagicMock
+
+    from services import post_ingest_chain as chain
+    from services.knowledge_graph_service import KnowledgeGraphService
+    kg = KnowledgeGraphService(world.db)
+    client = MagicMock(chat=AsyncMock(return_value=MagicMock(message=MagicMock(content=answer))))
+    monkeypatch.setattr(kg, "_get_chat_client", AsyncMock(return_value=client))
+    parts = set()
+    chain._incomplete.set(parts)
+    await kg.extract_from_chunks(["Some text"], user_id=world.sender, source_ref="doc:1")
+    assert parts == (set() if complete else {"knowledge_graph"})
+
+
 async def test_a_reindexed_document_takes_only_what_it_linked(world):
     w, db = world, world.db
     doc = await db.get(Document, w.doc_id)
@@ -364,6 +380,12 @@ async def test_a_busy_or_full_receiver_is_asked_again(world, monkeypatch):
 async def test_a_moved_document_is_not_brought_back_by_the_watcher(world):
     from services.folder_ingest import MOVED_AWAY, IngestMeta, ingest_document
     w = world
+    mailbox = User(username="mailbox", password_hash="x", role_id=(await w.db.get(User, w.sender)).role_id)
+    w.db.add(mailbox)
+    await w.db.flush()
+    mailbox_id = mailbox.id
+    (await w.db.get(Document, w.doc_id)).ingest_owner_id = mailbox_id  # the addressee rule gave it to the sender
+    await w.db.commit()
     tid = await _start(w)
     await _step(w, tid)
     await _finish_remote(w)
@@ -373,8 +395,9 @@ async def test_a_moved_document_is_not_brought_back_by_the_watcher(world):
         return await ingest_document(DATA, IngestMeta(filename="f.pdf"), db=w.db, kb_id=None, owner_user_id=owner,
                                      default_tier=0, source=source)
 
-    again = await push(w.sender, "email_ingest")
-    assert (again.status.value, again.document_id, again.detail) == ("duplicate", None, MOVED_AWAY)
+    for owner in (w.sender, mailbox_id):
+        again = await push(owner, "email_ingest")
+        assert (again.status.value, again.document_id, again.detail) == ("duplicate", None, MOVED_AWAY)
     assert (await push(w.other, "email_ingest")).status.value == "ingested"
     assert (await push(w.sender, "peer_transfer")).status.value != "failed"  # moved back
 

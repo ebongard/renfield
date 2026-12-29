@@ -1219,6 +1219,8 @@ class DocumentTransfer(Base):
     id = Column(Integer, primary_key=True)
     document_id = Column(Integer, ForeignKey("documents.id", ondelete="SET NULL"), nullable=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    #: Whose inbox it had come in through, if the addressee rule gave it to user_id.
+    ingest_owner_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     #: Instead of a document: an attachment held by the mail triage, never filed here.
     triage_item_id = Column(Integer, ForeignKey("email_triage_items.id", ondelete="SET NULL"), nullable=True)
     peer_user_id = Column(Integer, ForeignKey("peer_users.id", ondelete="SET NULL"), nullable=True)

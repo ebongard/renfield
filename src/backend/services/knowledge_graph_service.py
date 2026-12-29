@@ -1468,6 +1468,8 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
             return [], []
 
         extracted = self._parse_extraction_response(raw_text)
+        if extracted is None:  # empty or cut off; "nothing found" is a valid {}
+            note_incomplete("knowledge_graph")
         if not extracted:
             return [], []
 
