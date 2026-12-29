@@ -1590,6 +1590,37 @@ Offen: „Und hier im Raum auch." nach dem Küchenlicht scheitert auf beiden Mod
 (0 von 5, der Agent fragt zurück); der Fall bleibt mit unveränderter Erwartung im Katalog. Wie Home
 Assistant im Betrieb einen Aufruf ohne `area` ausführt, ist nicht am lebenden System geprüft.
 
+### Sprecherfälle im Sprachkatalog (2026-12-29, nur Messung)
+
+Der Sprachkatalog maß bisher nur einen erkannten Sprecher (Erkennung 0,9, alle Rechte). Ein Zug des
+Prüfstands nennt jetzt seinen Sprecher (`speaker` am Gespräch oder am Zug): `null` ist eine Stimme, in der
+niemand erkannt wurde; `{"confidence": 0.5}` der Prüfstandsnutzer unter der Identitätsschwelle 0,7;
+`{"name": "second"}` eine zweite Person des Haushalts. Das Gerätekonto des Prüfstands hatte keine Rechte
+und trägt jetzt die der ausgelieferten Gast-Rolle.
+
+`voice-speakers.json`, sieben Gespräche mit Folgezug (14 Züge), je 5 Wiederholungen, 21:17–21:29 MEZ:
+
+| Lage | Folgezug | qwen3.6 | Qwen 4 |
+|---|---|---|---|
+| erkannt (Kontrolle) | Wetter übermorgen | 5 | 5 |
+| unerkannt | Wetter übermorgen | 5 | 5 |
+| Erkennung 0,5 | Wetter übermorgen | 5 | 5 |
+| zweiter Sprecher im Folgezug | Wetter übermorgen | 5 | 5 |
+| bekannte Stimme nach unerkannter | Wetter übermorgen | 5 | 5 |
+| Erkennung 0,5 | Küchenlicht wieder aus | 5 | 5 |
+| zweiter Sprecher im Folgezug | Küchenlicht wieder aus | 5 | 5 |
+
+Alle 70 Züge je Modell bestehen; der bisherige Sprachkatalog bleibt bei 55 von 55 und 15 von 15, die
+Raumfälle bei 20 von 25 (der offene Fall „Und hier im Raum auch."). Der Folgezug trägt in jeder Lage über
+den Antworttext des Vorzugs im Raumverlauf; Werkzeugdaten speichert der Sprachweg nicht, das Wetter wird
+im Folgezug neu abgerufen.
+
+Grenze: Die Fälle messen Raumverlauf und Agentenverhalten, nicht die Rechte. Der Prüfstand ersetzt die
+Werkzeugausführung durch vorgegebene Ergebnisse, die Rechteprüfung der Ausführung läuft dabei nicht.
+Darum gibt es keinen Lichtfall für die unerkannte Stimme. Die erste Auswertung zeigte 45 von 70: Meine
+Wortprüfung verlangte „Schnee" und ließ „schneien" durchfallen; berichtigt und an den Aufzeichnungen neu
+bewertet.
+
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 
 Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, Stand 2026-12-25:

@@ -76,6 +76,11 @@ BENCH_USER_ID = 1
 BENCH_SPEAKER_ID = 9101
 BENCH_SPEAKER = "bench-voice"
 BENCH_DEVICE_ID = 9102
+BENCH_SECOND_USER_ID = 9103
+BENCH_SECOND_SPEAKER_ID = 9104
+BENCH_SECOND_SPEAKER = "bench-voice-2"
+#: The speaker of a turn that names none: the bench user, recognised.
+RECOGNISED = {"confidence": 0.9}
 BENCH_SATELLITE = "bench-sat"
 
 DEFAULT_NOW = "2026-12-22T10:00:00"
@@ -388,8 +393,19 @@ async def bench_user(db_session):
         from utils.config import settings
 
         user.speaker_id = (await ensure_speaker(db_session, BENCH_SPEAKER_ID, BENCH_SPEAKER)).id
+        # A second person of the household, for a turn spoken by somebody else.
+        second = await ensure_user(db_session, BENCH_SECOND_USER_ID, username="bench-2",
+                                   role_name="bench-admin")
+        second.speaker_id = (await ensure_speaker(
+            db_session, BENCH_SECOND_SPEAKER_ID, BENCH_SECOND_SPEAKER)).id
+        # An unrecognised voice acts as the device account, with the rights of
+        # the shipped guest role.
+        from models.permissions import DEFAULT_ROLES
+
+        guest = next(r for r in DEFAULT_ROLES if r["name"] == "Gast")
         device = await ensure_user(db_session, BENCH_DEVICE_ID,
-                                   username=settings.satellite_device_account or "bench-device")
+                                   username=settings.satellite_device_account or "bench-device",
+                                   role_name="bench-device", permissions=list(guest["permissions"]))
         device.is_device_account = True
     await db_session.commit()
 
@@ -548,11 +564,10 @@ def _satellite_edges(monkeypatch, rec) -> dict:
     monkeypatch.setattr("services.whisper_prompt_builder.resolve_first_speaker_from_room",
                         AsyncMock(return_value=None))
 
-    spoken: dict = {"text": None, "answers": []}
+    spoken: dict = {"text": None, "answers": [], "speaker": RECOGNISED}
 
     async def _transcribe(*_a, **_kw):
-        return {"text": spoken["text"], "speaker_name": BENCH_SPEAKER,
-                "speaker_alias": None, "speaker_confidence": 0.9}
+        return {"text": spoken["text"], "speaker_alias": None, **recognition(spoken["speaker"])}
 
     whisper = MagicMock()
     whisper.load_model = lambda: None
@@ -567,6 +582,17 @@ def _satellite_edges(monkeypatch, rec) -> dict:
     piper.synthesize_to_bytes = AsyncMock(side_effect=_synthesize)
     monkeypatch.setattr("services.piper_service.get_piper_service", lambda: piper)
     return {"handler": handler, "spoken": spoken}
+
+
+def recognition(speaker: dict | None) -> dict:
+    """What speaker recognition reports for a turn's ``speaker`` entry:
+    ``None`` is a voice nobody was recognised in; ``{"confidence": c}`` the
+    bench user at that confidence; ``{"name": "second"}`` the household's
+    second person."""
+    if speaker is None:
+        return {"speaker_name": None, "speaker_confidence": 0.0}
+    name = BENCH_SECOND_SPEAKER if speaker.get("name") == "second" else BENCH_SPEAKER
+    return {"speaker_name": name, "speaker_confidence": float(speaker.get("confidence", 0.9))}
 
 
 def _run_satellite_turn(ws, text: str, n: int, spoken: dict) -> dict:
@@ -763,6 +789,8 @@ def test_conversation(bench, conversation, rep):
             stacks = None
             try:
                 if mode == "satellite":
+                    satellite["spoken"]["speaker"] = turn.get(
+                        "speaker", conversation.get("speaker", RECOGNISED))
                     result = _run_satellite_turn(ws, turn["user"], index, satellite["spoken"])
                 elif mode == "reconnect":
                     with client.websocket_connect("/ws") as fresh:
