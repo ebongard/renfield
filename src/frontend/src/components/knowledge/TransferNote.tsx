@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { isMoving, type DocumentTransfer } from '../../api/resources/documentTransfer';
 
 // Reasons the user can do something about; every other code reads as "failed".
-const KNOWN = ['not_accepting', 'refused', 'unpaired', 'certificate_changed', 'unreachable'];
+const KNOWN = ['not_accepting', 'refused', 'unpaired', 'certificate_changed', 'unreachable', 'remote_incomplete'];
 
 /** Where a document's move to a connected instance stands. */
 export default function TransferNote({ transfer }: { transfer: DocumentTransfer }) {

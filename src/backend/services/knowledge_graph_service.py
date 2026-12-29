@@ -45,6 +45,7 @@ from services.kg_validator import load_heuristics as load_kg_heuristics
 from services.kg_validator import validate_relation as validate_kg_relation
 from services.kg_validity_sql import live_conditions
 from services.merge_guard import is_already_merged
+from services.post_ingest_chain import note_incomplete
 from utils.config import settings
 from utils.llm_client import get_default_client, get_embed_client
 from utils.log_safety import error_text_without_content, logged_content
@@ -941,6 +942,8 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
         if existing:
             # Update confidence (take the max)
             existing.confidence = max(existing.confidence or 0, confidence)
+            if existing.source_session_id != source_session_id:
+                existing.other_sources = True
             if tier_cap is not None:
                 existing.tier_cap = lowered_cap(existing.tier_cap, tier_cap)
                 lowered = min(int(existing.circle_tier or 0), existing.tier_cap)
@@ -978,6 +981,7 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
             object_id=object_id,
             confidence=confidence,
             source_session_id=source_session_id,
+            other_sources=False,
             stated_by_user_id=stated_by_user_id,
             source_message_id=source_message_id,
             atom_id=atom_id,
@@ -1460,6 +1464,7 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
             raw_text = extract_response_content(response)
         except Exception as e:
             logger.warning(f"KG document extraction LLM call failed: {e}")
+            note_incomplete("knowledge_graph")
             return [], []
 
         extracted = self._parse_extraction_response(raw_text)
@@ -1596,6 +1601,7 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
                 all_relations.extend(relations)
             except Exception as e:
                 logger.warning(f"KG: Chunk {i} extraction failed: {error_text_without_content(e)}")
+                note_incomplete("knowledge_graph")
 
         if all_entities or all_relations:
             logger.info(
@@ -2347,3 +2353,4 @@ async def kg_post_document_ingest_hook(
                 await _reconcile_document_edges(db, document_id)
     except Exception as e:
         logger.warning(f"KG post_document_ingest hook failed: {error_text_without_content(e)}")
+        note_incomplete("knowledge_graph")

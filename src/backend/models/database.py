@@ -730,6 +730,9 @@ class Document(Base):
     # and is picked up by the document worker's catch-up sweep. Migration
     # pc20261220_post_ingest_marker (backfilled for documents processed before).
     post_ingest_completed_at = Column(DateTime, nullable=True)
+    # Runs of the chain in a row that could not build all facts or graph parts
+    # (model server down, ...). NULL = the last run was complete, or predates this.
+    post_ingest_failures = Column(Integer, nullable=True)
     # The owner the addressee rule last gave this document (#1850,
     # services/document_addressee.py). NULL = the rule never ran. When the
     # effective owner later differs from this value, somebody moved the document
@@ -1237,6 +1240,8 @@ DOC_STATUS_FAILED = "failed"
 # Schicht-A hook that GATES on it share one constant — a rename can't silently
 # re-open fact-mining on meeting small talk.
 MEETING_TRANSCRIPT_SOURCE = "meeting_transcript"
+#: Moved here from a paired instance (services/document_transfer.py).
+PEER_TRANSFER_SOURCE = "peer_transfer"
 
 DOC_STATUSES = [
     DOC_STATUS_PENDING,
@@ -2667,6 +2672,9 @@ class KGRelation(Base):
     object_id = Column(Integer, ForeignKey("kg_entities.id"), nullable=False, index=True)
     confidence = Column(Float, default=0.8)
     source_session_id = Column(String(255), nullable=True)
+    # source_session_id names the FIRST source only. True = another one asserted
+    # the edge too; NULL = created before this was recorded.
+    other_sources = Column(Boolean, nullable=True)
     created_at = Column(DateTime, default=_utcnow)
     is_active = Column(Boolean, default=True, index=True)
 

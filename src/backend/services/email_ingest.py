@@ -34,6 +34,7 @@ from models.database import (
     KnowledgeBase,
 )
 from services.folder_ingest import (
+    MOVED_AWAY,
     IngestMeta,
     IngestResult,
     IngestStatus,
@@ -248,7 +249,7 @@ async def ingest_email_document(
     # Record provenance + idempotency keyed by the CONTENT hash (matches
     # ingest_document's dedup key). Skip transient RETRY: a re-push that later
     # succeeds would otherwise leave an orphan row keyed by a stale hash.
-    if result.status is not IngestStatus.RETRY:
+    if result.status is not IngestStatus.RETRY and result.detail != MOVED_AWAY:
         await _record_ledger(
             db,
             mailbox_id=target.mailbox_id,

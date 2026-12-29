@@ -2903,8 +2903,8 @@
   "documentTransfer": {
     "heading": "Connected instance",
     "confirmTitle": "Move to {{instance}}",
-    "confirm_one": "The document is handed to {{instance}} and read in again there. It is then deleted here with everything derived from it: facts, knowledge graph and Paperless.",
-    "confirm_other": "{{count}} documents are handed to {{instance}} and read in again there. They are then deleted here with everything derived from them: facts, knowledge graph and Paperless.",
+    "confirm_one": "The document is handed to {{instance}} and read in again there. It is then deleted here with everything derived from it: facts, knowledge graph and Paperless. A Paperless entry stays if it was there before or is still needed.",
+    "confirm_other": "{{count}} documents are handed to {{instance}} and read in again there. They are then deleted here with everything derived from them: facts, knowledge graph and Paperless. A Paperless entry stays if it was there before or is still needed.",
     "startFailed": "The move could not be started.",
     "status": {
       "queued": "Being handed over",
@@ -2912,6 +2912,7 @@
       "failed": "Move failed, the document is still here."
     },
     "reason": {
+      "remote_incomplete": "The other instance could not read it in completely. Please move it again later.",
       "not_accepting": "The other instance does not accept documents.",
       "refused": "The other instance refused.",
       "unpaired": "The pairing no longer exists.",

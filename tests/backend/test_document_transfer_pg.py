@@ -198,6 +198,247 @@ async def test_the_graph_forgets_what_only_this_document_knew(world):
     assert (item.subject, item.filename, item.document_id, item.attachment_sha256) == (None, None, None, SHA)
 
 
+async def test_an_edge_another_source_stated_too_stays(world):
+    w, db = world, world.db
+    other = Document(filename="o.pdf", file_path="/o.pdf", status="completed")
+    db.add(other)
+    await db.flush()
+    from models.database import Atom
+    db.add(Atom(atom_id="a" * 36, atom_type="kb_document", source_table="documents", source_id=str(other.id),
+                owner_user_id=w.sender, policy={"tier": 0}))
+    await db.flush()
+    other.atom_id = "a" * 36
+    db.add(DocumentChunk(document_id=other.id, content="Old Shop ships from Old Town", chunk_index=0))
+    e = {n: KGEntity(user_id=w.sender, name=n, entity_type="thing", first_seen_at=T0 - timedelta(days=9), last_seen_at=T0)
+         for n in ("Old Shop", "Old Town", "Alone", "Twice", "Merged")}
+    db.add_all(e.values())
+    await db.flush()
+    src = f"doc:{w.doc_id}"
+
+    def edge(a, b, predicate="in", source=src, **more):
+        db.add(KGRelation(user_id=w.sender, subject_id=e[a].id, object_id=e[b].id, predicate=predicate,
+                          source_session_id=source, **more))
+
+    edge("Old Shop", "Old Town")  # before other sources were recorded: another document names both
+    edge("Alone", "Old Town")  # likewise, but nothing else names both
+    edge("Twice", "Old Town", other_sources=True)
+    edge("Old Shop", "Old Town", "only_here", other_sources=False)  # recorded: nobody else
+    edge("Merged", "Old Town", other_sources=False)
+    edge("Merged", "Old Town", source="chat", is_active=False)  # folded into the one above by a merge
+    await db.commit()
+    await svc._erase_graph(db, await db.get(Document, w.doc_id))
+    await db.commit()
+    left = (await db.execute(
+        select(KGEntity.name, KGRelation.predicate, KGRelation.source_session_id)
+        .join(KGEntity, KGEntity.id == KGRelation.subject_id).where(KGRelation.is_active)
+    )).all()
+    assert sorted((n, p) for n, p, _ in left) == [("Merged", "in"), ("Old Shop", "in"), ("Twice", "in")]
+    assert {s for _, _, s in left} == {None}
+
+
+async def test_a_second_source_of_an_edge_is_recorded(world):
+    from services.knowledge_graph_service import KnowledgeGraphService
+    w = world
+    a, b = (KGEntity(user_id=w.sender, name=n, entity_type="thing") for n in ("A", "B"))
+    w.db.add_all([a, b])
+    await w.db.flush()
+    kg = KnowledgeGraphService(w.db)
+    for source, expected in (("doc:1", False), ("doc:1", False), ("doc:2", True), ("doc:1", True)):
+        edge = await kg.save_relation(a.id, "knows", b.id, user_id=w.sender, source_session_id=source)
+        assert (edge.source_session_id, edge.other_sources) == ("doc:1", expected)
+
+
+async def test_a_reindexed_document_takes_only_what_it_linked(world):
+    w, db = world, world.db
+    doc = await db.get(Document, w.doc_id)
+    doc.post_ingest_completed_at = T0 + timedelta(days=90)
+    at = T0 + timedelta(days=30)
+    db.add(DocumentChunk(document_id=w.doc_id, content="Loose Name and Own Shop", chunk_index=0))
+    loose, own, town = (KGEntity(user_id=w.sender, name=n, entity_type="thing", first_seen_at=at, last_seen_at=at)
+                        for n in ("Loose Name", "Own Shop", "Town"))
+    db.add_all([loose, own, town])
+    await db.flush()
+    db.add(KGRelation(user_id=w.sender, subject_id=own.id, predicate="in", object_id=town.id,
+                      source_session_id=f"doc:{w.doc_id}", other_sources=False))
+    await db.commit()
+    await svc._erase_graph(db, doc)
+    assert (await db.execute(select(KGEntity.name))).scalars().all() == ["Loose Name"]
+
+
+async def test_done_means_the_far_side_built_everything(world, monkeypatch):
+    """The model server is down there: no erase; the chain runs again; then a clear reason."""
+    from contextlib import asynccontextmanager
+
+    from services import post_ingest_chain as chain
+    w = world
+
+    @asynccontextmanager
+    async def _session():
+        yield w.db
+
+    monkeypatch.setattr("services.database.AsyncSessionLocal", _session)
+    broken = [True]
+
+    async def hooks(event, **kwargs):
+        if broken[0]:
+            chain.note_incomplete("facts")
+
+    monkeypatch.setattr("utils.hooks.run_hooks", hooks)
+    tid = await _start(w)
+    await _step(w, tid)
+    (there,) = await _remote(w)
+    there.status, there.processed_at = "completed", T0
+    await w.db.commit()
+    for run in range(1, chain.MAX_INCOMPLETE_RUNS + 1):
+        await chain.schedule(there.id, T0)
+        await w.db.refresh(there)
+        assert there.post_ingest_failures == run
+        assert (there.post_ingest_completed_at is None) is (run < chain.MAX_INCOMPLETE_RUNS)
+        assert await _step(w, tid) == ("sent" if run < chain.MAX_INCOMPLETE_RUNS else "failed")
+    assert (await w.db.get(DocumentTransfer, tid)).error == "remote_incomplete"
+    # Moved again: the far side takes it up again, and now it works.
+    tid = await _start(w)
+    assert await _step(w, tid) == "sent"
+    await w.db.refresh(there)
+    assert (there.post_ingest_failures, there.post_ingest_completed_at) == (None, None)
+    broken[0] = False
+    await chain.schedule(there.id, T0)
+    await w.db.refresh(there)
+    assert there.post_ingest_failures is None and there.post_ingest_completed_at is not None
+    assert await _step(w, tid) == "done"
+
+
+async def test_an_ordinary_document_is_marked_finished_as_before(world, monkeypatch):
+    from contextlib import asynccontextmanager
+
+    from services import post_ingest_chain as chain
+
+    @asynccontextmanager
+    async def _session():
+        yield world.db
+
+    monkeypatch.setattr("services.database.AsyncSessionLocal", _session)
+    doc = await world.db.get(Document, world.doc_id)
+    doc.post_ingest_completed_at = None
+    await world.db.commit()
+    assert await chain.mark_done(doc.id, doc.processed_at, incomplete=True)
+    await world.db.refresh(doc)
+    assert doc.post_ingest_completed_at is not None and doc.post_ingest_failures == 1
+
+
+async def test_both_sides_moving_the_same_file_keeps_one(world):
+    w = world
+    there = await _start(w)
+    await _step(w, there)
+    await _finish_remote(w)
+    (remote,) = await _remote(w)
+    w.db.add(DocumentTransfer(document_id=remote.id, user_id=w.receiver, peer_user_id=w.back, sha256=SHA, status="queued"))
+    await w.db.commit()
+    assert await _step(w, there) == "failed"
+    assert (await w.db.get(DocumentTransfer, there)).error == "remote_moving"
+    assert await w.db.get(Document, w.doc_id) is not None
+
+
+async def test_a_busy_or_full_receiver_is_asked_again(world, monkeypatch):
+    from services import federation_rate_limits as limits
+    from services import folder_ingest
+
+    limits.reset_for_tests()
+    w = world
+    tid = await _start(w)
+    monkeypatch.setattr(svc.settings, "federation_document_rate_per_minute", 1)
+    real = folder_ingest._persist_bytes
+
+    async def full(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(folder_ingest, "_persist_bytes", full)
+    assert await _step(w, tid) == "queued"  # stored nothing, so nothing is promised
+    monkeypatch.setattr(folder_ingest, "_persist_bytes", real)
+    assert await _step(w, tid) == "queued"  # budget spent
+    limits.reset_for_tests()
+    assert await _step(w, tid) == "sent"
+    limits.reset_for_tests()
+
+
+async def test_a_moved_document_is_not_brought_back_by_the_watcher(world):
+    from services.folder_ingest import MOVED_AWAY, IngestMeta, ingest_document
+    w = world
+    tid = await _start(w)
+    await _step(w, tid)
+    await _finish_remote(w)
+    assert await _step(w, tid) == "done"
+
+    async def push(owner, source):
+        return await ingest_document(DATA, IngestMeta(filename="f.pdf"), db=w.db, kb_id=None, owner_user_id=owner,
+                                     default_tier=0, source=source)
+
+    again = await push(w.sender, "email_ingest")
+    assert (again.status.value, again.document_id, again.detail) == ("duplicate", None, MOVED_AWAY)
+    assert (await push(w.other, "email_ingest")).status.value == "ingested"
+    assert (await push(w.sender, "peer_transfer")).status.value != "failed"  # moved back
+
+
+async def test_a_moved_document_is_not_split_again(world, monkeypatch):
+    from services import pdf_splitter
+    monkeypatch.setattr(pdf_splitter.settings, "pdf_split_enabled", True)
+    seen = []
+
+    async def _plan(db, doc_id):
+        seen.append(doc_id)
+        raise RuntimeError("asked")
+
+    monkeypatch.setattr(pdf_splitter, "_load_stored_plan", _plan)
+    doc = await world.db.get(Document, world.doc_id)
+    with pytest.raises(RuntimeError):
+        await pdf_splitter.maybe_split_at_ingest(world.db, doc.id)
+    doc.source = "peer_transfer"
+    await world.db.commit()
+    assert await pdf_splitter.maybe_split_at_ingest(world.db, doc.id) is False
+    assert seen == [doc.id]
+
+
+async def test_a_stop_right_after_the_deletion_counts_as_done(world):
+    w = world
+    tid = await _start(w)
+    await w.db.delete(await w.db.get(Document, w.doc_id))
+    row = await w.db.get(DocumentTransfer, tid)
+    row.status, row.error = "sent", svc._ERASING
+    await w.db.commit()
+    w.db.expire_all()
+    assert await _step(w, tid) == "done"
+
+
+async def test_waiting_moves_do_not_block_newer_ones(world, monkeypatch):
+    from contextlib import asynccontextmanager
+    w = world
+
+    @asynccontextmanager
+    async def _session():
+        yield w.db
+
+    monkeypatch.setattr("services.database.AsyncSessionLocal", _session)
+    w.db.add_all([DocumentTransfer(user_id=w.sender, sha256=SHA, status="sent", updated_at=T0) for _ in range(25)])
+    await w.db.commit()
+    done = []
+
+    async def _advance(db, tid):
+        done.append(tid)
+        raise RuntimeError("stuck")
+
+    monkeypatch.setattr(svc, "advance", _advance)
+    await svc.run_transfers()
+    await svc.run_transfers()
+    assert len(set(done)) == 25
+
+
+async def test_a_paperless_copy_without_a_known_number_is_reported_as_kept(world):
+    doc = await world.db.get(Document, world.doc_id)
+    assert await svc._delete_from_paperless(world.db, doc) is True
+    doc.paperless_state = "done"
+    assert await svc._delete_from_paperless(world.db, doc) is False
+
+
 async def test_an_outage_loses_nothing(world):
     w = world
     tid = await _start(w)
@@ -489,7 +730,8 @@ async def test_migration_builds_what_the_model_declares(db_session):
         def shape():
             i = inspect(conn)
             return ({c["name"]: (str(c["type"]), c["nullable"]) for c in i.get_columns(mig.TABLE)},
-                    {x["name"] for x in i.get_indexes(mig.TABLE)})
+                    {x["name"] for x in i.get_indexes(mig.TABLE)},
+                    [c["name"] for t, n, _ in mig.COLUMNS for c in i.get_columns(t) if c["name"] == n])
         want = shape()
         with Operations.context(MigrationContext.configure(conn)):
             mig.downgrade()

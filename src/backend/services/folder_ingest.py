@@ -44,8 +44,11 @@ from models.database import (
     PAPERLESS_STATE_DONE,
     PAPERLESS_STATE_FAILED,
     PAPERLESS_STATE_PENDING,
+    PEER_TRANSFER_SOURCE,
     SETTING_FOLDER_INGEST_TOKEN,
+    TRANSFER_DONE,
     Document,
+    DocumentTransfer,
     KnowledgeBase,
 )
 from models.permissions import Permission
@@ -74,6 +77,9 @@ from utils.log_safety import error_text_without_content, logged_content
 # WARN. Mirror of auth/provider_contract.py::PROVIDER_RESULT_CONTRACT_VERSION.
 # Bump on ANY change to the request/response shape or the IngestStatus names.
 FOLDER_INGEST_CONTRACT_VERSION = "1"
+
+
+MOVED_AWAY = "moved_away"
 
 
 class IngestStatus(str, Enum):
@@ -244,6 +250,19 @@ async def _persist_bytes(file_bytes: bytes, filename: str) -> str:
     return str(file_path)
 
 
+async def moved_away(db: AsyncSession, file_hash: str, owner_user_id: int | None) -> bool:
+    """Whether its owner moved it to another instance: a watcher re-sending the
+    same mail or file must not bring it back."""
+    if owner_user_id is None:
+        return False
+    return await db.scalar(
+        select(DocumentTransfer.id).where(
+            DocumentTransfer.user_id == owner_user_id, DocumentTransfer.sha256 == file_hash,
+            DocumentTransfer.status == TRANSFER_DONE,
+        ).limit(1)
+    ) is not None
+
+
 async def ingest_document(
     file_bytes: bytes,
     meta: IngestMeta,
@@ -338,6 +357,9 @@ async def ingest_document(
             return IngestResult(
                 IngestStatus.DUPLICATE, document_id=moved, detail="already_ingested"
             )
+
+    if decision is _Decision.CREATE and source != PEER_TRANSFER_SOURCE and await moved_away(db, file_hash, owner_user_id):
+        return IngestResult(IngestStatus.DUPLICATE, detail=MOVED_AWAY)
 
     if decision is _Decision.DUPLICATE:
         # Self-heal a completed-but-unstamped row: a filing-wanted doc that

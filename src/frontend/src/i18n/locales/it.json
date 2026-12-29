@@ -2584,9 +2584,9 @@
   "documentTransfer": {
     "heading": "Istanza collegata",
     "confirmTitle": "Sposta in {{instance}}",
-    "confirm_one": "Il documento viene trasferito a {{instance}} e lì analizzato di nuovo. Poi viene eliminato qui con tutto ciò che ne è derivato: fatti, grafo della conoscenza e Paperless.",
-    "confirm_many": "{{count}} documenti vengono trasferiti a {{instance}} e lì analizzati di nuovo. Poi vengono eliminati qui con tutto ciò che ne è derivato: fatti, grafo della conoscenza e Paperless.",
-    "confirm_other": "{{count}} documenti vengono trasferiti a {{instance}} e lì analizzati di nuovo. Poi vengono eliminati qui con tutto ciò che ne è derivato: fatti, grafo della conoscenza e Paperless.",
+    "confirm_one": "Il documento viene trasferito a {{instance}} e lì analizzato di nuovo. Poi viene eliminato qui con tutto ciò che ne è derivato: fatti, grafo della conoscenza e Paperless. Una voce Paperless resta se c'era già prima o se serve ancora.",
+    "confirm_many": "{{count}} documenti vengono trasferiti a {{instance}} e lì analizzati di nuovo. Poi vengono eliminati qui con tutto ciò che ne è derivato: fatti, grafo della conoscenza e Paperless. Una voce Paperless resta se c'era già prima o se serve ancora.",
+    "confirm_other": "{{count}} documenti vengono trasferiti a {{instance}} e lì analizzati di nuovo. Poi vengono eliminati qui con tutto ciò che ne è derivato: fatti, grafo della conoscenza e Paperless. Una voce Paperless resta se c'era già prima o se serve ancora.",
     "startFailed": "Impossibile avviare lo spostamento.",
     "status": {
       "queued": "Trasferimento in corso",
@@ -2594,6 +2594,7 @@
       "failed": "Spostamento non riuscito, il documento è ancora qui."
     },
     "reason": {
+      "remote_incomplete": "L'altra istanza non ha potuto analizzarlo completamente. Riprova più tardi.",
       "not_accepting": "L'altra istanza non accetta documenti.",
       "refused": "L'altra istanza ha rifiutato.",
       "unpaired": "L'associazione non esiste più.",

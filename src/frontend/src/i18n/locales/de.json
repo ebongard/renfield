@@ -2903,8 +2903,8 @@
   "documentTransfer": {
     "heading": "Verbundene Instanz",
     "confirmTitle": "An {{instance}} verschieben",
-    "confirm_one": "Das Dokument wird an {{instance}} übergeben und dort neu eingelesen. Danach wird es hier mit allem gelöscht, was daraus entstanden ist: Fakten, Wissensgraph und Paperless.",
-    "confirm_other": "{{count}} Dokumente werden an {{instance}} übergeben und dort neu eingelesen. Danach werden sie hier mit allem gelöscht, was daraus entstanden ist: Fakten, Wissensgraph und Paperless.",
+    "confirm_one": "Das Dokument wird an {{instance}} übergeben und dort neu eingelesen. Danach wird es hier mit allem gelöscht, was daraus entstanden ist: Fakten, Wissensgraph und Paperless. Ein Paperless-Eintrag bleibt, wenn er schon vorher da war oder noch gebraucht wird.",
+    "confirm_other": "{{count}} Dokumente werden an {{instance}} übergeben und dort neu eingelesen. Danach werden sie hier mit allem gelöscht, was daraus entstanden ist: Fakten, Wissensgraph und Paperless. Ein Paperless-Eintrag bleibt, wenn er schon vorher da war oder noch gebraucht wird.",
     "startFailed": "Das Verschieben konnte nicht gestartet werden.",
     "status": {
       "queued": "Wird übergeben",
@@ -2912,6 +2912,7 @@
       "failed": "Verschieben fehlgeschlagen, das Dokument ist noch hier."
     },
     "reason": {
+      "remote_incomplete": "Die andere Instanz konnte es nicht vollständig auswerten. Bitte später erneut verschieben.",
       "not_accepting": "Die andere Instanz nimmt keine Dokumente an.",
       "refused": "Die andere Instanz hat abgelehnt.",
       "unpaired": "Die Kopplung besteht nicht mehr.",

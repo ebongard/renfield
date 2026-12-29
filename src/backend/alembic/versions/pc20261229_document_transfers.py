@@ -1,6 +1,6 @@
 """document_transfers: documents moving to a paired instance.
 
-One new table, no backfill. Idempotent: a fresh install's baseline builds the
+One new table and two nullable columns, no backfill. Idempotent: a fresh install's baseline builds the
 current models. Fully transactional; nothing references the table.
 
 Revision ID: pc20261229_document_transfers
@@ -15,13 +15,21 @@ branch_labels = None
 depends_on = None
 
 TABLE = "document_transfers"
+COLUMNS = (("documents", "post_ingest_failures", sa.Integer), ("kg_relations", "other_sources", sa.Boolean))
 
 
 def _exists() -> bool:
     return TABLE in sa.inspect(op.get_bind()).get_table_names()
 
 
+def _has(table: str, column: str) -> bool:
+    return column in {c["name"] for c in sa.inspect(op.get_bind()).get_columns(table)}
+
+
 def upgrade() -> None:
+    for table, column, kind in COLUMNS:
+        if not _has(table, column):
+            op.add_column(table, sa.Column(column, kind(), nullable=True))
     if _exists():
         return
     op.create_table(
@@ -47,3 +55,6 @@ def upgrade() -> None:
 def downgrade() -> None:
     if _exists():
         op.drop_table(TABLE)
+    for table, column, _ in COLUMNS:
+        if _has(table, column):
+            op.drop_column(table, column)

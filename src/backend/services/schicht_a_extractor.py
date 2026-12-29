@@ -1995,6 +1995,7 @@ async def schicht_a_post_document_ingest_hook(
     from services.atom_purge_service import AtomPurgeService
     from services.atom_service import AtomService
     from services.database import AsyncSessionLocal
+    from services.post_ingest_chain import note_incomplete
 
     try:
         # Read what the extraction needs and give the connection back BEFORE the
@@ -2018,6 +2019,8 @@ async def schicht_a_post_document_ingest_hook(
         lang = lang or settings.default_language
 
         result = await SchichtAExtractor().extract(field_text, lang=lang, pages=field_pages)
+        if result.error:
+            note_incomplete("facts")
 
         # A fresh session for the storage; the document may have been deleted
         # while the model read it (its facts would then reference nothing).
@@ -2274,3 +2277,4 @@ async def schicht_a_post_document_ingest_hook(
                 await contact_points_post_extraction(document_id, field_text)
     except Exception as e:
         logger.warning(f"Schicht A post_document_ingest hook failed: {error_text_without_content(e)}")
+        note_incomplete("facts")

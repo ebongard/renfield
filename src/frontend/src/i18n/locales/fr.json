@@ -2927,9 +2927,9 @@
   "documentTransfer": {
     "heading": "Instance connectée",
     "confirmTitle": "Déplacer vers {{instance}}",
-    "confirm_one": "Le document est transmis à {{instance}} et y est de nouveau analysé. Il est ensuite supprimé ici avec tout ce qui en a été tiré : faits, graphe de connaissances et Paperless.",
-    "confirm_many": "{{count}} documents sont transmis à {{instance}} et y sont de nouveau analysés. Ils sont ensuite supprimés ici avec tout ce qui en a été tiré : faits, graphe de connaissances et Paperless.",
-    "confirm_other": "{{count}} documents sont transmis à {{instance}} et y sont de nouveau analysés. Ils sont ensuite supprimés ici avec tout ce qui en a été tiré : faits, graphe de connaissances et Paperless.",
+    "confirm_one": "Le document est transmis à {{instance}} et y est de nouveau analysé. Il est ensuite supprimé ici avec tout ce qui en a été tiré : faits, graphe de connaissances et Paperless. Une entrée Paperless est conservée si elle existait déjà ou sert encore.",
+    "confirm_many": "{{count}} documents sont transmis à {{instance}} et y sont de nouveau analysés. Ils sont ensuite supprimés ici avec tout ce qui en a été tiré : faits, graphe de connaissances et Paperless. Une entrée Paperless est conservée si elle existait déjà ou sert encore.",
+    "confirm_other": "{{count}} documents sont transmis à {{instance}} et y sont de nouveau analysés. Ils sont ensuite supprimés ici avec tout ce qui en a été tiré : faits, graphe de connaissances et Paperless. Une entrée Paperless est conservée si elle existait déjà ou sert encore.",
     "startFailed": "Le déplacement n'a pas pu démarrer.",
     "status": {
       "queued": "Transfert en cours",
@@ -2937,6 +2937,7 @@
       "failed": "Échec du déplacement, le document est toujours ici."
     },
     "reason": {
+      "remote_incomplete": "L'autre instance n'a pas pu l'analyser entièrement. Veuillez réessayer plus tard.",
       "not_accepting": "L'autre instance n'accepte pas de documents.",
       "refused": "L'autre instance a refusé.",
       "unpaired": "L'appairage n'existe plus.",

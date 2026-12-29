@@ -52,9 +52,14 @@ _responder_inbound: dict[str, TokenBucketRateLimiter] = {}
 _ping_outbound: dict[str, TokenBucketRateLimiter] = {}
 _ping_inbound: dict[str, TokenBucketRateLimiter] = {}
 
+# Moving documents: every move asks for its status twice a minute, which must not
+# starve the queries.
+_document_inbound: dict[str, TokenBucketRateLimiter] = {}
+
 # Guards registry mutation on first-acquire (two concurrent initiates
 # for a new peer could race and create two limiters, losing one).
 _asker_lock = asyncio.Lock()
+_document_lock = asyncio.Lock()
 _responder_lock = asyncio.Lock()
 _ping_lock = asyncio.Lock()
 
@@ -94,6 +99,15 @@ async def acquire_responder_token(asker_pubkey: str) -> bool:
     return await bucket.acquire()
 
 
+async def acquire_document_token(sender_pubkey: str) -> bool:
+    """One inbound document or status call from `sender_pubkey`."""
+    async with _document_lock:
+        bucket = _document_inbound.setdefault(
+            sender_pubkey, TokenBucketRateLimiter(rate_per_minute=settings.federation_document_rate_per_minute),
+        )
+    return await bucket.acquire()
+
+
 async def _acquire_ping(registry: dict[str, TokenBucketRateLimiter], key: str) -> bool:
     bucket = registry.get(key)
     if bucket is None:
@@ -123,3 +137,4 @@ def reset_for_tests() -> None:
     _responder_inbound.clear()
     _ping_outbound.clear()
     _ping_inbound.clear()
+    _document_inbound.clear()

@@ -221,12 +221,14 @@ async def peer_ping(request: Request, db: AsyncSession = Depends(get_db)):
 def _document_call(handler) -> Callable[[Request, AsyncSession], Coroutine[Any, Any, Response]]:
     """The switch and the uniform refusal, once for both document routes."""
     async def route(request: Request, db: AsyncSession = Depends(get_db)) -> Response:
-        from services.document_transfer import TransferRefused, answer_json
+        from services.document_transfer import TransferBusy, TransferRefused, answer_json
 
         if not settings.federation_document_receive_enabled:
             raise HTTPException(status_code=404, detail="Not Found")
         try:
             return JSONResponse(content=answer_json(await handler(request, db)))
+        except TransferBusy:
+            raise HTTPException(status_code=429, detail="Try again later", headers={"Retry-After": "30"}) from None
         except TransferRefused as e:
             logger.warning(f"Federation document call rejected: {error_text_without_content(e)}")
             raise HTTPException(status_code=400, detail=_UNIFORM_REFUSAL) from None

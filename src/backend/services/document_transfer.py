@@ -21,7 +21,7 @@ import re
 import secrets
 import time
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -39,12 +39,14 @@ from models.database import (
     EMAIL_TRIAGE_PENDING,
     PAPERLESS_STATE_DONE,
     PAPERLESS_STATE_FAILED,
+    PEER_TRANSFER_SOURCE,
     TRANSFER_DONE,
     TRANSFER_FAILED,
     TRANSFER_QUEUED,
     TRANSFER_RECEIVED,
     TRANSFER_SENT,
     Atom,
+    Conversation,
     Document,
     DocumentChunk,
     DocumentTransfer,
@@ -53,6 +55,7 @@ from models.database import (
     KGEntity,
     KGEntityContactPoint,
     KGRelation,
+    Message,
     PaperlessAuditResult,
     PaperlessUploadTracking,
     PeerUser,
@@ -62,7 +65,9 @@ from utils.config import settings
 from utils.log_safety import error_text_without_content
 
 HEADER = "X-Renfield-Document"
-SOURCE = "peer_transfer"
+SOURCE = PEER_TRANSFER_SOURCE
+#: On a sent row: the far side is done, this side is being deleted.
+_ERASING = "erasing"
 KIND_SEND, KIND_STATUS, KIND_ANSWER = (
     "renfield.document.v1", "renfield.document-status.v1", "renfield.document-answer.v1",
 )
@@ -73,6 +78,10 @@ _ANSWERS = (PROCESSING, DONE, FAILED, UNKNOWN)
 _HEADER_MAX = 8192
 _ANSWER_MAX = 4096
 _SEND_TIMEOUT_S = 120.0
+
+
+class TransferBusy(Exception):
+    """Nothing wrong with the request; the sender tries again."""
 
 
 class TransferRefused(Exception):
@@ -130,7 +139,12 @@ async def _admit(db: AsyncSession, header: str | None, kind: str) -> tuple[Envel
         FederationQueryResponder,
         _admit_paired_envelope,
     )
-    from services.federation_rate_limits import acquire_responder_token
+    from services.federation_rate_limits import acquire_document_token
+
+    async def token(key: str) -> bool:
+        if not await acquire_document_token(key):
+            raise TransferBusy
+        return True
 
     if not header or len(header) > _HEADER_MAX:
         raise TransferRefused("envelope missing or too large")
@@ -149,7 +163,7 @@ async def _admit(db: AsyncSession, header: str | None, kind: str) -> tuple[Envel
         peer = await FederationQueryResponder(db)._lookup_peer(env.sender_pubkey)
         await _admit_paired_envelope(
             asker_pubkey=env.sender_pubkey, nonce=env.nonce, now=now,
-            acquire_token=acquire_responder_token,
+            acquire_token=token,
             replay_error="nonce already seen", rate_error="rate limit exceeded",
         )
     except FederationQueryError as exc:
@@ -193,6 +207,14 @@ async def receive_document(
     )
     if result.status is IngestStatus.FAILED:
         return _answer(env, FAILED, result.detail or "")
+    if result.document_id is None:
+        raise TransferBusy  # not stored (disk full, ...): the sender tries again
+    if result.status is IngestStatus.DUPLICATE:
+        # Here already, but its last run could not build everything: once more.
+        await db.execute(
+            update(Document).where(Document.id == result.document_id, Document.post_ingest_failures.is_not(None))
+            .values(post_ingest_failures=None, post_ingest_completed_at=None)
+        )
     # The record that THIS peer delivered it: the status route answers from here.
     peer_id = peer.id
     receipt = await _receipt(db, peer_id, env.sha256)
@@ -225,8 +247,17 @@ async def document_status(db: AsyncSession, header: str | None) -> Answer:
         return _answer(env, UNKNOWN)
     if doc.status == DOC_STATUS_FAILED:
         return _answer(env, FAILED, "processing")
+    if await db.scalar(
+        select(DocumentTransfer.id).where(
+            DocumentTransfer.document_id == doc.id, DocumentTransfer.status.in_((TRANSFER_QUEUED, TRANSFER_SENT)),
+        ).limit(1)
+    ):
+        # On its way out of here: if both sides said "done", both would delete.
+        return _answer(env, FAILED, "moving")
     if doc.status != DOC_STATUS_COMPLETED or doc.post_ingest_completed_at is None:
         return _answer(env, PROCESSING)
+    if doc.post_ingest_failures:
+        return _answer(env, FAILED, "incomplete")
     if doc.paperless_state in (None, PAPERLESS_STATE_DONE):
         return _answer(env, DONE)
     if doc.paperless_state == PAPERLESS_STATE_FAILED:
@@ -402,6 +433,8 @@ async def advance(db: AsyncSession, transfer_id: int, client: httpx.AsyncClient 
     doc = await db.get(Document, row.document_id) if row.document_id else None
     peer = await db.get(PeerUser, row.peer_user_id) if row.peer_user_id else None
     item = await db.get(EmailTriageItem, row.triage_item_id) if row.triage_item_id else None
+    if item is None and doc is None and row.error == _ERASING:
+        return await _settle(db, row, TRANSFER_DONE, None)  # stopped right after the deletion
     if item is None and (doc is None or doc.file_hash != row.sha256):
         return await _settle(db, row, TRANSFER_FAILED, "document_gone")
     if peer is None or peer.revoked_at is not None or peer.circle_owner_id != row.user_id:
@@ -444,6 +477,7 @@ async def advance(db: AsyncSession, transfer_id: int, client: httpx.AsyncClient 
     paperless = await _delete_from_paperless(db, doc)
     if paperless is None:
         return await _settle(db, row, TRANSFER_SENT, "paperless_delete")
+    await _settle(db, row, TRANSFER_SENT, _ERASING)
     await erase_document(db, doc)
     return await _settle(db, row, TRANSFER_DONE, None if paperless else "paperless_kept")
 
@@ -476,7 +510,7 @@ async def run_transfers() -> str | None:
             await db.execute(
                 select(DocumentTransfer.id)
                 .where(DocumentTransfer.status.in_((TRANSFER_QUEUED, TRANSFER_SENT)))
-                .order_by(DocumentTransfer.id).limit(20)
+                .order_by(DocumentTransfer.updated_at, DocumentTransfer.id).limit(20)
             )
         ).scalars().all()
     for transfer_id in ids:
@@ -485,6 +519,12 @@ async def run_transfers() -> str | None:
                 await advance(db, transfer_id)
         except Exception as exc:
             logger.error(f"document transfer {transfer_id} failed: {error_text_without_content(exc)}")
+            async with AsyncSessionLocal() as db:  # to the back of the queue
+                await db.execute(
+                    update(DocumentTransfer).where(DocumentTransfer.id == transfer_id)
+                    .values(updated_at=datetime.now(UTC).replace(tzinfo=None))
+                )
+                await db.commit()
     return f"{len(ids)} open" if ids else None
 
 
@@ -502,7 +542,7 @@ async def _delete_from_paperless(
     this document (filing a duplicate links the existing entry, which is not ours)."""
     pid = doc.paperless_document_id
     if not pid:
-        return True
+        return doc.paperless_state != PAPERLESS_STATE_DONE  # filed, but nobody knows under which number
     shared = await db.scalar(
         select(func.count()).select_from(Document)
         .where(Document.paperless_document_id == pid, Document.id != doc.id)
@@ -565,13 +605,66 @@ async def erase_document(db: AsyncSession, doc: Document) -> None:
     await RAGService(db).delete_document(doc.id)
 
 
+async def _known_elsewhere(db: AsyncSession, doc: Document, owner_id: int | None, names: list[str]) -> bool:
+    """Whether one other document or chat of the owner mentions all ``names``."""
+    def mentions(column, name: str):
+        return column.icontains(name, autoescape=True)
+
+    others = select(Document.id).join(Atom, Atom.atom_id == Document.atom_id).where(
+        Atom.owner_user_id == owner_id, Document.id != doc.id,
+        *(
+            select(DocumentChunk.id)
+            .where(DocumentChunk.document_id == Document.id, mentions(DocumentChunk.content, n)).exists()
+            for n in names
+        ),
+    )
+    chats = select(Conversation.id).where(
+        Conversation.user_id == owner_id,
+        *(
+            select(Message.id).where(Message.conversation_id == Conversation.id, mentions(Message.content, n)).exists()
+            for n in names
+        ),
+    )
+    return bool(await db.scalar(others.limit(1)) or await db.scalar(chats.limit(1)))
+
+
+async def _asserted_elsewhere(db: AsyncSession, doc: Document, owner_id: int | None, edge: KGRelation) -> bool:
+    """Whether another source stated this edge too. It names its first one only."""
+    if edge.other_sources:
+        return True
+    # Merging two entities folds equal edges into one and leaves the others inactive.
+    if await db.scalar(
+        select(KGRelation.id).where(
+            KGRelation.id != edge.id, KGRelation.subject_id == edge.subject_id,
+            KGRelation.predicate == edge.predicate, KGRelation.object_id == edge.object_id,
+            KGRelation.source_session_id.is_distinct_from(edge.source_session_id),
+        ).limit(1)
+    ):
+        return True
+    if edge.other_sources is False:
+        return False
+    # Older than the record of other sources: when in doubt it stays.
+    names = (
+        await db.execute(select(KGEntity.name).where(KGEntity.id.in_((edge.subject_id, edge.object_id))))
+    ).scalars().all()
+    return await _known_elsewhere(db, doc, owner_id, [n for n in names if n])
+
+
 async def _erase_graph(db: AsyncSession, doc: Document) -> None:
     from services.atom_purge_service import AtomPurgeService
     from services.kg_edge_tier import document_source_ref
 
-    edges = (
+    owner_id = await _owner_of(db, doc)
+    found = (
         await db.execute(select(KGRelation).where(KGRelation.source_session_id == document_source_ref(doc.id)))
     ).scalars().all()
+    edges = []
+    for edge in found:
+        if await _asserted_elsewhere(db, doc, owner_id, edge):
+            edge.source_session_id = None
+        else:
+            edges.append(edge)
+    await db.flush()
     ids = [e.id for e in edges]
     linked = {e.subject_id for e in edges} | {e.object_id for e in edges}
     if ids:
@@ -598,9 +691,11 @@ async def _erase_graph(db: AsyncSession, doc: Document) -> None:
     # Entities only this document knew: first AND last seen while it was being
     # processed, named in its text (or linked by it), and in no remaining edge.
     end = doc.post_ingest_completed_at or doc.processed_at
-    owner_id = await _owner_of(db, doc)
     if doc.created_at is None or end is None or owner_id is None:
         return
+    # Reindexed later on: the time span says little, so only what it linked goes,
+    # and only if nothing else mentions it.
+    reprocessed = end - doc.created_at > timedelta(days=1)
     text = " ".join(
         (await db.execute(select(DocumentChunk.content).where(DocumentChunk.document_id == doc.id))).scalars()
     ).casefold()
@@ -619,6 +714,10 @@ async def _erase_graph(db: AsyncSession, doc: Document) -> None:
     ).all()
     for entity_id, name, atom_id in alone:
         words = (name or "").casefold().strip()
+        if reprocessed and (
+            entity_id not in linked or not words or await _known_elsewhere(db, doc, owner_id, [name])
+        ):
+            continue
         if entity_id not in linked and not (words and re.search(rf"(?<!\w){re.escape(words)}(?!\w)", text)):
             continue
         await db.execute(delete(KGEntity).where(KGEntity.id == entity_id))
