@@ -214,62 +214,70 @@ def _llm(answer):
     return client
 
 
-@pytest.mark.parametrize("recipient,text,companies,expected", [
-    ("Example Systems GmbH", "Rechnung an Example  Systems GmbH, Weg 1", ("Example Systems GmbH",), "invoice"),
-    ("EXAMPLE-SYSTEMS GMBH, z. Hd. A. Muster", "example-systems gmbh", ("Example Systems GmbH",), "invoice"),
-    ("Alex Muster", "Rechnung an Alex Muster", ("Example Systems GmbH",), "not_company"),
-    # Named in the attachment, but not as the recipient.
-    ("Alex Muster", "Example Systems GmbH stellt Alex Muster in Rechnung", ("Example Systems GmbH",), "not_company"),
-    # The model's word alone is not enough.
-    ("Example Systems GmbH", "Rechnung an Alex Muster", ("Example Systems GmbH",), "not_company"),
-    ("", "Rechnung", ("Example Systems GmbH",), "not_company"),
-    (None, "Rechnung", ("Example Systems GmbH",), "not_company"),
-    ("Example Systems GmbH", "Example Systems GmbH", (), "not_company"),
-    ("Example Systems GmbH", "Example Systems GmbH", ("--",), "not_company"),
-    ("Alex Muster", "Rechnung an Alex Muster", None, "invoice"),
+def _llm(*answers):
+    client = MagicMock()
+    client.chat = AsyncMock(side_effect=[MagicMock(message=MagicMock(content=json.dumps(a))) for a in answers])
+    return client
+
+
+INV = {"class": "invoice"}
+
+
+@pytest.mark.parametrize("answer,text,expected", [
+    ({"issuer": "Shop", "recipient": "Example GmbH, z. Hd. A. Muster", "recipient_type": "company"},
+     "Shop Example GmbH  z. Hd. A. Muster", "invoice"),
+    ({"issuer": "Shop", "recipient": "Alex Muster", "recipient_type": "person"}, "Shop an Alex  Muster", "private"),
+    ({"issuer": "Shop", "recipient": "", "recipient_type": "unclear"}, "Shop Bon", "no_recipient"),
+    # Made up, or the issuer taken for the recipient: nobody can tell.
+    ({"issuer": "Shop", "recipient": "Alex Muster", "recipient_type": "person"}, "Shop Bon", "no_recipient"),
+    ({"issuer": "Shop GmbH", "recipient": "Shop GmbH", "recipient_type": "company"}, "Shop GmbH Bon", "no_recipient"),
+    ({"recipient": "Alex Muster", "recipient_type": "alien"}, "an Alex Muster", "no_recipient"),
+    (["nonsense"], "an Alex Muster", "no_recipient"),
 ])
-async def test_only_the_companys_invoices_pass(monkeypatch, recipient, text, companies, expected):
+async def test_the_recipient_decides(monkeypatch, answer, text, expected):
     monkeypatch.setattr(svc.settings, "ollama_chat_model", "m")
     monkeypatch.setattr(svc, "_pdf_text", MagicMock(return_value=text))
-    client = _llm({"class": "invoice", "recipient": recipient})
-    got = await svc.classify_attachment(PDF, filename="r.pdf", companies=companies, llm_client=client)
+    client = _llm(INV, answer)
+    got = await svc.classify_attachment(PDF, filename="r.pdf", body="for Example GmbH", by_recipient=True, llm_client=client)
     assert got == expected
-    asked = "recipient" in client.chat.await_args.kwargs["messages"][0]["content"]
-    assert asked is (companies is not None)
+    asked = client.chat.await_args.kwargs["messages"][1]["content"]
+    assert "for Example GmbH" not in asked and text in asked  # the attachment only
 
 
-async def test_the_company_check_leaves_other_answers_alone(monkeypatch):
-    monkeypatch.setattr(svc.settings, "ollama_chat_model", "m")
-    monkeypatch.setattr(svc, "_pdf_text", MagicMock(return_value="Angebot"))
-    for verdict in ("other", "unsure"):
-        client = _llm({"class": verdict, "recipient": ""})
-        assert await svc.classify_attachment(PDF, filename="r.pdf", companies=("X",), llm_client=client) == verdict
-
-
-async def test_the_model_cannot_answer_not_company_itself(monkeypatch):
+async def test_the_recipient_is_asked_only_where_it_matters(monkeypatch):
     monkeypatch.setattr(svc.settings, "ollama_chat_model", "m")
     monkeypatch.setattr(svc, "_pdf_text", MagicMock(return_value="Text"))
-    assert await svc.classify_attachment(PDF, filename="r.pdf", llm_client=_llm({"class": "not_company"})) == "unsure"
+    for verdict, by_recipient in (("other", True), ("unsure", True), ("invoice", False)):
+        client = _llm({"class": verdict})
+        assert await svc.classify_attachment(
+            PDF, filename="r.pdf", by_recipient=by_recipient, llm_client=client) == verdict
+    # The first question cannot give the second one's answer.
+    assert await svc.classify_attachment(PDF, filename="r.pdf", llm_client=_llm({"class": "private"})) == "unsure"
 
 
-@pytest.mark.parametrize("value,expected", [
-    (["Example GmbH", " ", 3], ("Example GmbH",)), ([], ()), ("Example GmbH", ()), (None, ()),
+@pytest.mark.parametrize("value,mode", [("move", "move"), ("hold", "hold"), ("Move", "hold"), (None, "hold")])
+async def test_only_an_exact_move_sends(monkeypatch, value, mode):
+    assert _boxes(monkeypatch, private=value).private == mode
+    assert _boxes(monkeypatch).private is None
+
+
+@pytest.mark.parametrize("peers,mode,verdict,status", [
+    ([4], "move", "private", "moving"), ([], "move", "private", "pending"), ([4, 5], "move", "private", "pending"),
+    ([4], "hold", "private", "pending"), ([4], "move", "no_recipient", "pending"),
 ])
-async def test_an_unusable_company_list_matches_nothing(monkeypatch, value, expected):
-    assert _boxes(monkeypatch, companies=value).companies == expected
-    assert _boxes(monkeypatch).companies is None
+async def test_a_private_invoice_is_never_filed_here(db_session, monkeypatch, world, peers, mode, verdict, status):
+    import services.document_transfer as transfer
 
-
-async def test_a_private_invoice_is_held_not_filed(db_session, monkeypatch, world):
-    world.classify.return_value = "not_company"
-    out = await _push(db_session, _boxes(monkeypatch, companies=["Example GmbH"]))
-    assert out.status == "triaged"
-    assert world.classify.await_args.kwargs["companies"] == ("Example GmbH",)
+    queued = AsyncMock()
+    monkeypatch.setattr(transfer, "own_peer_ids", AsyncMock(return_value=peers))
+    monkeypatch.setattr(transfer, "queue_triage_item", queued)
+    world.classify.return_value = verdict
+    assert (await _push(db_session, _boxes(monkeypatch, private=mode))).status == "triaged"
+    assert world.classify.await_args.kwargs["by_recipient"] is True
     world.ingest.assert_not_awaited()
     (row,) = await _rows(db_session)
-    assert (row.status, row.verdict) == ("pending", "not_company")
-    assert await svc.approve(db_session, row.id, None) == "ok"
-    world.ingest.assert_awaited_once()
+    assert (row.status, row.verdict) == (status, verdict)
+    assert queued.await_count == (status == "moving")
 
 
 async def test_scan_without_text_is_never_dropped(monkeypatch):
@@ -392,6 +400,7 @@ async def test_migration_builds_what_the_model_declares(db_session):
 
     def round_trip(conn):
         declared = shape(conn)
+        conn.execute(sa.text("DROP TABLE document_transfers"))  # a later table that refers to it
         with Operations.context(MigrationContext.configure(conn)):
             migration.upgrade()  # the table exists: must be a no-op
             migration.downgrade()

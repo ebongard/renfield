@@ -53,6 +53,7 @@ from models.database import (
     PAPERLESS_STATE_PENDING,
     PDF_SPLIT_CHILD_SOURCE,
     PDF_SPLIT_PROPOSAL_APPROVED,
+    PEER_TRANSFER_SOURCE,
     Atom,
     Document,
     DocumentChunk,
@@ -584,7 +585,8 @@ async def maybe_split_at_ingest(
     if doc.status in (DOC_STATUS_SPLIT_ARCHIVED, DOC_STATUS_SPLIT_REVIEW):
         # Parked states (done / awaiting owner review) — ack the entry.
         return True
-    if doc.split_from_document_id is not None:
+    if doc.split_from_document_id is not None or doc.source == PEER_TRANSFER_SOURCE:
+        # A moved document arrives as its sender had it: split already, or kept whole.
         return False
     if not (doc.filename or doc.file_path or "").lower().endswith(".pdf"):
         return False

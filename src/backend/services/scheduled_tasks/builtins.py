@@ -44,6 +44,13 @@ class TaskSeed:
 # Handlers
 # ---------------------------------------------------------------------------
 
+async def _document_transfers_handler(app: FastAPI, params: dict) -> str | None:
+    """Advance documents a user is moving to a connected instance."""
+    from services.document_transfer import run_transfers
+
+    return await run_transfers()
+
+
 async def _paperless_dedupe_handler(app: FastAPI, params: dict) -> str | None:
     """Autonomously drain the Paperless duplicate backlog by calling
     ``mcp.paperless.dedupe_documents`` (recoverable trash, keep-lowest-id). The
@@ -667,6 +674,7 @@ def register_builtin_handlers() -> None:
     register_handler("paperless_ui_edit_sweep", _paperless_ui_edit_sweep_handler)
     register_handler("paperless_abandoned_confirm_sweep", _paperless_abandoned_confirm_sweep_handler)
     register_handler("placeholder_atom_reaper", _placeholder_atom_reaper_handler)
+    register_handler("document_transfers", _document_transfers_handler)
 
 
 def builtin_task_seeds() -> list[TaskSeed]:
@@ -699,6 +707,12 @@ def builtin_task_seeds() -> list[TaskSeed]:
             cron_expr="0 2 * * *",
             # Self-gates on PAPERLESS_AUDIT_ENABLED via the service (H4). Not
             # run_at_boot: a rollout must not start an hours-long LLM pass.
+            enabled=True,
+        ),
+        TaskSeed(
+            name="Dokumente an verbundene Instanzen übergeben",
+            handler_key="document_transfers",
+            interval_seconds=30,
             enabled=True,
         ),
         TaskSeed(

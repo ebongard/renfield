@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from models.database import DOC_SPLIT_OWNED_STATUSES, Document, KnowledgeBase, User
+from models.database import DOC_SPLIT_OWNED_STATUSES, TRANSFER_RECEIVED, Document, DocumentTransfer, KnowledgeBase, User
 from models.database import Atom as AtomModel
 from models.permissions import Permission, has_permission, holds_no_rung_above
 from services.atom_service import AtomService
@@ -89,6 +89,8 @@ async def _augment_with_progress(
 from .knowledge_schemas import (
     BulkSetDocumentTierRequest,
     DocumentResponse,
+    DocumentTransferRequest,
+    DocumentTransferResponse,
     KBPermissionCreate,
     KBPermissionResponse,
     KnowledgeBaseCreate,
@@ -951,6 +953,57 @@ async def delete_document(
         raise HTTPException(status_code=404, detail="Dokument nicht gefunden")
 
     return {"message": "Dokument erfolgreich gelöscht", "id": document_id}
+
+
+def _transfer_view(row) -> DocumentTransferResponse:
+    return DocumentTransferResponse(
+        id=row.id, document_id=row.document_id, peer_id=row.peer_user_id,
+        status=row.status, error=row.error,
+        created_at=row.created_at.isoformat() if row.created_at else None,
+    )
+
+
+@router.post("/documents/{document_id}/transfer", response_model=DocumentTransferResponse, status_code=202)
+async def transfer_document(
+    document_id: int,
+    request: DocumentTransferRequest,
+    rag: RAGService = Depends(get_rag_service),
+    user: User | None = Depends(get_optional_user),
+    db: AsyncSession = Depends(get_db)
+):
+    """Move a document, with everything derived from it, to one of the caller's
+    paired instances. It is deleted here once that instance has finished it."""
+    from services.document_transfer import TransferError, start_transfer
+
+    if not user:  # a pairing belongs to a person; without one there is none
+        raise HTTPException(status_code=401, detail="Authentication required")
+    doc = await rag.get_document(document_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Dokument nicht gefunden")
+    for right in ("read", "delete"):  # it leaves for elsewhere, and leaves here
+        if not await check_document_access(doc, user, right, db):
+            raise HTTPException(status_code=403, detail=f"No {right} access to this document")
+    try:
+        return _transfer_view(await start_transfer(db, doc, user.id, request.peer_id))
+    except TransferError as e:
+        raise HTTPException(
+            status_code={"unknown_peer": 404, "not_owner": 403}.get(e.args[0], 409), detail={"reason": e.args[0]},
+        ) from None
+
+
+@router.get("/transfers", response_model=list[DocumentTransferResponse])
+async def list_transfers(
+    user: User | None = Depends(get_optional_user), db: AsyncSession = Depends(get_db)
+):
+    """The caller's own moves, newest first."""
+    if not user:
+        return []
+    rows = await db.execute(
+        select(DocumentTransfer)
+        .where(DocumentTransfer.user_id == user.id, DocumentTransfer.status != TRANSFER_RECEIVED)
+        .order_by(DocumentTransfer.id.desc()).limit(50)
+    )
+    return [_transfer_view(r) for r in rows.scalars()]
 
 
 @router.post("/documents/{document_id}/reindex", response_model=DocumentResponse)

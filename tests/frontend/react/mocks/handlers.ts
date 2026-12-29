@@ -352,6 +352,9 @@ const mockPermissions: MockPermission[] = [
 ];
 
 export const handlers: HttpHandler[] = [
+  // The knowledge page asks for these on every render; a test that cares overrides them.
+  http.get(`${BASE_URL}/api/federation/peers`, () => HttpResponse.json({ peers: [] })),
+  http.get(`${BASE_URL}/api/knowledge/transfers`, () => HttpResponse.json([])),
   // Frontend-visible feature-flag allowlist (api/routes/config.py).
   http.get(`${BASE_URL}/api/config/features`, () => {
     return HttpResponse.json({

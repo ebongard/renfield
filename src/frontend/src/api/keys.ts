@@ -75,6 +75,7 @@ export const keys = {
     // the wrong shape.
     document: (id: number) => ['knowledge', 'document', id] as const,
     documents: (kbId: number) => ['knowledge', kbId, 'documents'] as const,
+    transfers: () => ['knowledge', 'transfers'] as const,
     permissions: (kbId: number) => ['knowledge', kbId, 'permissions'] as const,
   },
   settings: {

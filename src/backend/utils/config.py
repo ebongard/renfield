@@ -1583,6 +1583,13 @@ class Settings(BaseSettings):
     # one of reachable / unreachable / pin_mismatch / refused / unsupported /
     # invalid_response / no_endpoint. See `services/federation_reachability.py`.
     federation_reachability_enabled: bool = False
+    # Accept documents a paired instance moves here (services/document_transfer.py).
+    # They land in the inbox of the user who paired with it. Off: 404, as if the
+    # route did not exist. Sending needs no switch: it is a user's own action.
+    federation_document_receive_enabled: bool = False
+    federation_document_kb_name: str = "Eingang"
+    federation_document_to_paperless: bool = True
+    federation_document_rate_per_minute: int = Field(default=120, ge=1, le=600)
     # Pings per minute per paired peer, enforced on BOTH sides with buckets of
     # their own -- a ping never spends a query token and a query never a ping
     # token.

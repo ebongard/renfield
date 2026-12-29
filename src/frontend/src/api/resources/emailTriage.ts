@@ -7,8 +7,8 @@ import { keys, STALE } from '../keys';
 // Invoice triage of a general mailbox: the local model judges each attachment.
 // Held ones are decided here; on trial the list only shows the verdicts.
 
-export type TriageVerdict = 'invoice' | 'credit_note' | 'unsure' | 'not_company';
-export type TriageStatus = 'trial' | 'pending' | 'importing' | 'failed';
+export type TriageVerdict = 'invoice' | 'credit_note' | 'unsure' | 'private' | 'no_recipient';
+export type TriageStatus = 'trial' | 'pending' | 'importing' | 'moving' | 'failed';
 
 export interface TriageItem {
   id: number;
@@ -19,6 +19,8 @@ export interface TriageItem {
   subject: string | null;
   filename: string | null;
   created_at: string | null;
+  /** Only the owner may hand it to a connected instance; admins merely see it. */
+  can_move: boolean;
 }
 
 export interface TriageList {
@@ -39,12 +41,15 @@ export function useEmailTriageQuery(enabled = true) {
   );
 }
 
+export type TriageChoice = { action: 'import' | 'reject' } | { action: 'move'; peerId: number };
+
 export function useResolveEmailTriage() {
   const queryClient = useQueryClient();
   return useApiMutation(
     {
-      mutationFn: async ({ id, action }: { id: number; action: 'import' | 'reject' }): Promise<void> => {
-        await apiClient.post(`/api/email-triage/${id}/${action}`);
+      mutationFn: async ({ id, ...choice }: { id: number } & TriageChoice): Promise<void> => {
+        const body = choice.action === 'move' ? { peer_id: choice.peerId } : undefined;
+        await apiClient.post(`/api/email-triage/${id}/${choice.action}`, body);
       },
       onSettled: () => queryClient.invalidateQueries({ queryKey: keys.emailTriage.all }),
     },

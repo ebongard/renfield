@@ -16,6 +16,10 @@ vi.mock('../../../../src/frontend/src/api/resources/emailTriage', () => ({
   useResolveEmailTriage: () => ({ mutate, isPending: false, errorMessage: null }),
 }));
 
+vi.mock('../../../../src/frontend/src/api/resources/documentTransfer', () => ({
+  useMoveTargets: () => [{ id: 3, label: 'Home · alex' }],
+}));
+
 import EmailTriageSection from '../../../../src/frontend/src/components/EmailTriageSection';
 
 function item(over: Partial<TriageItem> = {}): TriageItem {
@@ -28,6 +32,7 @@ function item(over: Partial<TriageItem> = {}): TriageItem {
     subject: 'Ihr Beleg',
     filename: 'beleg.pdf',
     created_at: '2026-12-28T09:00:00',
+    can_move: true,
     ...over,
   };
 }
@@ -57,11 +62,19 @@ describe('EmailTriageSection', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
+  it("does not offer to move somebody else's attachment", () => {
+    data.items = [item({ can_move: false })];
+    renderWithRouter(<EmailTriageSection enabled />);
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Importieren', 'Verwerfen']);
+  });
+
   it('imports or discards a held attachment', () => {
     data.items = [item()];
     renderWithRouter(<EmailTriageSection enabled />);
     fireEvent.click(screen.getByRole('button', { name: 'Importieren' }));
     expect(mutate).toHaveBeenCalledWith({ id: 5, action: 'import' });
+    fireEvent.click(screen.getByRole('button', { name: 'An Home · alex' }));
+    expect(mutate).toHaveBeenCalledWith({ id: 5, action: 'move', peerId: 3 });
     fireEvent.click(screen.getByRole('button', { name: 'Verwerfen' }));
     expect(mutate).toHaveBeenCalledWith({ id: 5, action: 'reject' });
   });

@@ -65,6 +65,10 @@ import {
 import { keys } from '../api/keys';
 import { useFeatureFlags } from '../api/resources/brain';
 import SimbaSendModal from '../components/simba/SimbaSendModal';
+import TransferNote from '../components/knowledge/TransferNote';
+import {
+  isMoving, useDocumentTransfersQuery, useMoveTargets, useTransferDocument, type MoveTarget,
+} from '../api/resources/documentTransfer';
 import TierControlPopover from '../components/knowledge/TierControlPopover';
 import TierChangeToast, { TIER_UNDO_WINDOW_MS } from '../components/knowledge/TierChangeToast';
 import type { CircleTier } from '../components/TierBadge';
@@ -92,6 +96,20 @@ export default function KnowledgePage() {
   const { t, i18n } = useTranslation();
   const { confirm, ConfirmDialogComponent } = useConfirmDialog();
   const queryClient = useQueryClient();
+  const moveTargets = useMoveTargets();
+  const transferMutation = useTransferDocument();
+  const { data: transfers } = useDocumentTransfersQuery();
+  // Newest first, so the first hit is the document's latest move.
+  const transferOf = (id: number) => transfers?.find((row) => row.document_id === id);
+  // A finished move removed its document on the server: drop the row here too.
+  const movingCount = transfers?.filter(isMoving).length ?? 0;
+  const lastMovingCount = useRef(0);
+  useEffect(() => {
+    if (movingCount < lastMovingCount.current) {
+      void queryClient.invalidateQueries({ queryKey: keys.knowledge.all });
+    }
+    lastMovingCount.current = movingCount;
+  }, [movingCount, queryClient]);
   // Embedded as the Documents lens: the workspace omnisearch (?q=) is the single
   // search input (D9). We hide our own input and run the chunk search off ?q=.
   const { embedded } = useLensContext();
@@ -406,6 +424,24 @@ export default function KnowledgePage() {
     }
   };
 
+  const handleTransferDocuments = async (ids: number[], target: MoveTarget) => {
+    const confirmed = await confirm({
+      title: t('documentTransfer.confirmTitle', { instance: target.label }),
+      message: t('documentTransfer.confirm', { count: ids.length, instance: target.label }),
+      variant: 'danger',
+    });
+    if (!confirmed) return;
+    let failed = 0;
+    for (const documentId of ids) {
+      try {
+        await transferMutation.mutateAsync({ documentId, peerId: target.id });
+      } catch {
+        failed += 1;
+      }
+    }
+    if (failed) alert(t('documentTransfer.startFailed'));
+  };
+
   // Reindex document — async (#async-reindex): the endpoint enqueues a
   // user_reindex task and returns 202 with the doc in `pending`. Track it for
   // polling so the row updates pending → processing → completed; onResolved
@@ -581,13 +617,15 @@ export default function KnowledgePage() {
   // KB selector dropdown for move
   const MoveKbDropdown = ({ docIds, onClose }: { docIds: number[]; onClose: () => void }) => {
     const targetBases = knowledgeBases.filter((kb) => kb.id !== selectedKnowledgeBase);
-    if (targetBases.length === 0) return null;
+    if (targetBases.length === 0 && moveTargets.length === 0) return null;
 
     return (
       <div className="absolute right-0 top-full mt-1 z-20 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded-lg shadow-lg py-1 min-w-48">
-        <div className="px-3 py-1.5 text-xs font-medium text-gray-500 dark:text-gray-400">
-          {t('knowledge.selectTargetKb')}
-        </div>
+        {targetBases.length > 0 && (
+          <div className="px-3 py-1.5 text-xs font-medium text-gray-500 dark:text-gray-400">
+            {t('knowledge.selectTargetKb')}
+          </div>
+        )}
         {targetBases.map(kb => (
           <button
             key={kb.id}
@@ -595,6 +633,20 @@ export default function KnowledgePage() {
             className="w-full text-left px-3 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
           >
             {kb.name}
+          </button>
+        ))}
+        {moveTargets.length > 0 && (
+          <div className="px-3 py-1.5 text-xs font-medium text-gray-500 dark:text-gray-400">
+            {t('documentTransfer.heading')}
+          </div>
+        )}
+        {moveTargets.map((target) => (
+          <button
+            key={`peer-${target.id}`}
+            onClick={() => { void handleTransferDocuments(docIds, target); onClose(); }}
+            className="w-full text-left px-3 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+          >
+            {target.label}
           </button>
         ))}
       </div>
@@ -1140,8 +1192,9 @@ export default function KnowledgePage() {
                       )}
                     </div>
                     <StatusBadge doc={doc} filename={doc.filename} />
+                    {transferOf(doc.id) && <TransferNote transfer={transferOf(doc.id)!} />}
                     <div className="flex items-center gap-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-                      {knowledgeBases.length > 0 && (
+                      {(knowledgeBases.length > 0 || moveTargets.length > 0) && (
                         <div className="relative">
                           <button
                             onClick={() => setShowMoveDropdown(showMoveDropdown === doc.id ? null : doc.id)}

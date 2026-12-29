@@ -1,11 +1,48 @@
 import { useTranslation } from 'react-i18next';
 import { Receipt } from 'lucide-react';
 import Alert from './Alert';
-import { useEmailTriageQuery, useResolveEmailTriage } from '../api/resources/emailTriage';
+import { useMoveTargets } from '../api/resources/documentTransfer';
+import { useEmailTriageQuery, useResolveEmailTriage, type TriageChoice } from '../api/resources/emailTriage';
 
 interface Props {
   /** From the `email_triage_enabled` feature flag. */
   enabled: boolean;
+}
+
+interface ChoicesProps {
+  canMove: boolean;
+  disabled: boolean;
+  onChoose: (choice: TriageChoice) => void;
+}
+
+/** File it here, hand it to a connected instance, or drop it. */
+function Choices({ canMove, disabled, onChoose }: ChoicesProps) {
+  const { t } = useTranslation();
+  const targets = useMoveTargets();
+  return (
+    <div className="flex flex-wrap gap-2">
+      <button
+        type="button" className="btn-primary text-sm" disabled={disabled}
+        onClick={() => onChoose({ action: 'import' })}
+      >
+        {t('emailTriage.import')}
+      </button>
+      {canMove && targets.map((target) => (
+        <button
+          key={target.id} type="button" className="btn-secondary text-sm" disabled={disabled}
+          onClick={() => onChoose({ action: 'move', peerId: target.id })}
+        >
+          {t('emailTriage.moveTo', { instance: target.label })}
+        </button>
+      ))}
+      <button
+        type="button" className="btn-secondary text-sm" disabled={disabled}
+        onClick={() => onChoose({ action: 'reject' })}
+      >
+        {t('emailTriage.reject')}
+      </button>
+    </div>
+  );
 }
 
 /**
@@ -51,24 +88,11 @@ export default function EmailTriageSection({ enabled }: Props) {
               {item.created_at ? ` · ${new Date(`${item.created_at}Z`).toLocaleString(i18n.language)}` : ''}
             </p>
             {item.status === 'pending' && (
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  className="btn-primary text-sm"
-                  disabled={resolve.isPending}
-                  onClick={() => resolve.mutate({ id: item.id, action: 'import' })}
-                >
-                  {t('emailTriage.import')}
-                </button>
-                <button
-                  type="button"
-                  className="btn-secondary text-sm"
-                  disabled={resolve.isPending}
-                  onClick={() => resolve.mutate({ id: item.id, action: 'reject' })}
-                >
-                  {t('emailTriage.reject')}
-                </button>
-              </div>
+              <Choices
+                canMove={item.can_move}
+                disabled={resolve.isPending}
+                onChoose={(choice) => resolve.mutate({ id: item.id, ...choice })}
+              />
             )}
           </li>
         ))}

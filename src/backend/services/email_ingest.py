@@ -34,6 +34,7 @@ from models.database import (
     KnowledgeBase,
 )
 from services.folder_ingest import (
+    MOVED_AWAY,
     IngestMeta,
     IngestResult,
     IngestStatus,
@@ -66,8 +67,9 @@ class MailboxTarget:
     kb_name: str
     #: None = file every attachment; "trial" / "live" = services/email_triage.py
     triage: str | None = None
-    #: Triage files only what is addressed to one of these; None = no such check.
-    companies: tuple[str, ...] | None = None
+    #: What triage does with an invoice addressed to a private person: None = file
+    #: it like any other, "hold" for the owner, "move" to the paired instance.
+    private: str | None = None
 
 
 def _triage_mode(entry: dict) -> str | None:
@@ -77,14 +79,11 @@ def _triage_mode(entry: dict) -> str | None:
     return "live" if entry["triage"] == "live" else "trial"
 
 
-def _companies(entry: dict) -> tuple[str, ...] | None:
-    """A present but unusable list matches nothing: a typo holds everything."""
-    if "companies" not in entry:
+def _private_mode(entry: dict) -> str | None:
+    """Only an exact "move" may send; anything else that is present holds."""
+    if "private" not in entry:
         return None
-    names = entry["companies"]
-    if not isinstance(names, list):
-        return ()
-    return tuple(n.strip() for n in names if isinstance(n, str) and n.strip())
+    return "move" if entry["private"] == "move" else "hold"
 
 
 def resolve_mailbox_target(mailbox_id: str) -> MailboxTarget | None:
@@ -110,7 +109,7 @@ def resolve_mailbox_target(mailbox_id: str) -> MailboxTarget | None:
                 tier=tier,
                 kb_name=str(entry.get("kb") or "").strip() or "Eingang",
                 triage=_triage_mode(entry),
-                companies=_companies(entry),
+                private=_private_mode(entry),
             )
         except (ValueError, TypeError, AttributeError) as exc:
             logger.warning(
@@ -250,7 +249,7 @@ async def ingest_email_document(
     # Record provenance + idempotency keyed by the CONTENT hash (matches
     # ingest_document's dedup key). Skip transient RETRY: a re-push that later
     # succeeds would otherwise leave an orphan row keyed by a stale hash.
-    if result.status is not IngestStatus.RETRY:
+    if result.status is not IngestStatus.RETRY and result.detail != MOVED_AWAY:
         await _record_ledger(
             db,
             mailbox_id=target.mailbox_id,
