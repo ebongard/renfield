@@ -2590,7 +2590,8 @@
     "verdict": {
       "invoice": "Fattura",
       "credit_note": "Nota di credito",
-      "unsure": "Incerto"
+      "unsure": "Incerto",
+      "not_company": "Non intestato all'azienda"
     },
     "status": {
       "trial": "Prova",
