@@ -135,7 +135,11 @@ def _build_assistant_metadata(
         metadata[TOOLS_USED_KEY] = list(tools_used)
     if rooms_acted:
         # Room NAMES only: the next turn learns whether it continues in
-        # another room than the device's. Stripped for a different asker too.
+        # another room than the device's. The database load strips them for a
+        # different asker. 🛑 This list in memory is reloaded on a CHANGE of
+        # caller only (`refresh_room_history`): two unrecognised voices in a
+        # row share it, tool names and rooms included, until the connection
+        # is renewed.
         metadata[ROOMS_ACTED_KEY] = list(rooms_acted)
     return metadata
 
@@ -1794,8 +1798,8 @@ Gib eine kurze, natürliche Antwort. KEIN JSON, nur Text."""
                     # never reaches the LLM, only the agent prompt builder and the DB.
                     assistant_metadata = _build_assistant_metadata(
                         intent, action_result,
-                        voice_turn.tools_used if voice_turn is not None else (),
-                        voice_turn.rooms_acted if voice_turn is not None else (),
+                        tools_used=voice_turn.tools_used if voice_turn is not None else (),
+                        rooms_acted=voice_turn.rooms_acted if voice_turn is not None else (),
                     )
                     # The asker is the recognised PERSON, never the device
                     # account; no speaker, no key (#1568).

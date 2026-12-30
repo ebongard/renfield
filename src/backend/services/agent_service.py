@@ -25,7 +25,7 @@ from services.agent_prompt_dump import maybe_dump as _maybe_dump_prompt
 from services.agent_tools import AgentToolRegistry, unsanitize_tool_name
 from services.conversation_thread import answer_of, last_exchange, role_of, rooms_of, tools_of, with_tool_data
 from services.prompt_manager import prompt_manager
-from services.room_default import offered_parameters, room_acted_in, with_room_default
+from services.room_default import offered_parameters, room_acted_in, same_room, with_room_default
 from services.scanner_jobs import SCAN_START_TOOL
 from utils.circuit_breaker import agent_circuit_breaker
 from utils.config import settings
@@ -2447,7 +2447,10 @@ class AgentService:
     def _as_executed(self, tool: str, parameters: dict | None) -> dict:
         """A tool call's parameters with the room default applied, on a turn
         whose prompt follows that contract; otherwise unchanged. The room the
-        call is aimed at is noted for the turn's record (`rooms_acted`)."""
+        call is aimed at is noted for the turn's record (`rooms_acted`) --
+        before it runs, so also for a call that then fails or is refused:
+        the record says where the turn was aimed, and a failed turn carries
+        its own marker in the history."""
         definition = self.tool_registry._tools.get(tool)
         declared = definition.parameters if definition else None
         if self._room_filled_at_execution():
@@ -2473,8 +2476,7 @@ class AgentService:
             return ""
         exchange = last_exchange(conversation_history)
         rooms = rooms_of(exchange[1]) if exchange else []
-        here = self._room_name.strip().casefold()
-        if not rooms or any(room.strip().casefold() == here for room in rooms):
+        if not rooms or any(same_room(room, self._room_name) for room in rooms):
             return ""
         return prompt_manager.get("agent", "previous_turn_other_room", lang=lang)
 

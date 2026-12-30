@@ -164,3 +164,15 @@ def room_acted_in(tool: str, executed: dict | None, declared: dict | None) -> st
     room = _room_parameter(tool, declared)
     value = (executed or {}).get(room) if room else None
     return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+_FOLDED = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"})
+
+
+def same_room(one: str, other: str) -> bool:
+    """Whether two room names mean the same room, however a model spelled
+    them: case, surrounding blanks and written-out umlauts ("Kueche") are not
+    a difference."""
+    def folded(name: str) -> str:
+        return name.strip().casefold().translate(_FOLDED)
+    return folded(one) == folded(other)

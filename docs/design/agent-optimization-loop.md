@@ -1676,8 +1676,13 @@ Ebenfalls offen auf qwen3.6: „Schalter hier" (5 von 5 in diesem Lauf).
 
 Suite: 16034 bestanden, 45 übersprungen.
 
-Grenzen: Die Zeile gibt es nur, wenn die fragende Person erkannt ist, sonst entfernt das Tor die Räume des
-Vorzugs. Der Chat-Weg eines Raumgeräts (Wandtafel) speichert die Räume noch nicht; dort stehen die Werkzeugdaten
+Grenzen: Beim Laden aus der Datenbank entfernt das Tor die Räume des Vorzugs für jede andere Person und für
+eine nicht erkannte Stimme. Die Liste im Speicher der Verbindung wird aber nur bei einem WECHSEL der Person neu
+geladen: Zwei nicht erkannte Stimmen nacheinander teilen sie, mit Werkzeugnamen und Räumen, bis die Verbindung
+erneuert wird (Review 2026-12-30; für die Werkzeugnamen galt das schon vorher). Das entspricht dem Entscheid des
+Eigentümers vom 2026-12-29 (unbekannte Stimmen teilen das Raumwissen), ist aber nicht dauerhaft gebaut. Die
+Räume werden notiert, bevor der Aufruf läuft, also auch für einen fehlgeschlagenen. Raumnamen gelten unabhängig
+von Schreibweise und ausgeschriebenen Umlauten als gleich. Der Chat-Weg eines Raumgeräts (Wandtafel) speichert die Räume noch nicht; dort stehen die Werkzeugdaten
 des Vorzugs im Prompt. Beides gehört zum zurückgestellten Durchgang „Werkzeugdaten auf dem Sprachweg".
 
 ### Sprecherfälle im Sprachkatalog (2026-12-29, nur Messung)

@@ -16,7 +16,7 @@ from services.agent_service import AgentContext
 from services.agent_tools import ToolDefinition
 from services.conversation_thread import ROOMS_ACTED_KEY
 from services.prompt_manager import prompt_manager
-from services.room_default import WHOLE_HOUSE, offered_parameters, room_acted_in, with_room_default
+from services.room_default import WHOLE_HOUSE, offered_parameters, room_acted_in, same_room, with_room_default
 from tests.backend import test_agent_steps_last as steps
 
 pytestmark = pytest.mark.unit
@@ -284,6 +284,31 @@ def test_the_agent_notes_each_room_once_named_or_filled():
     agent._as_executed(_HA, {"area": "Küche"})
 
     assert agent.rooms_acted == ["Küche", "Wohnzimmer"]
+
+
+def test_a_named_room_is_noted_outside_the_contract_too():
+    # The media prompt names the room itself; a call that names one is still a record.
+    agent = _agent("agent_prompt_media")
+
+    agent._as_executed(_HA, {"area": "Küche"})
+    agent._as_executed(_HA, {"domain": ["light"]})         # nothing filled here
+
+    assert agent.rooms_acted == ["Küche"]
+
+
+@pytest.mark.parametrize("one, other", [("Küche", "kueche"), (" Wohnzimmer", "WOHNZIMMER"), ("Straße", "strasse")])
+def test_a_room_spelled_differently_is_the_same_room(one, other):
+    assert same_room(one, other)
+
+
+def test_two_rooms_are_two_rooms():
+    assert not same_room("Küche", "Kuche") and not same_room("Bad", "Bad oben")
+
+
+def test_no_line_when_the_previous_turn_spelled_this_room_out():
+    agent = _agent("agent_prompt_smart_home", room="Küche")
+
+    assert agent._previous_turn_elsewhere(_after(["Kueche"]), "de") == ""
 
 
 def test_the_rooms_of_one_agent_do_not_reach_another():
