@@ -21,6 +21,7 @@ survives the MCP having moved the source file.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import os
 import uuid
@@ -57,6 +58,7 @@ from models.permissions import Permission
 # was filed/duplicate (done) or terminally rejected for a non-duplicate reason
 # (failed). Both stop the D2 matrix re-running the leg; only None/unset retries.
 _PAPERLESS_SETTLED = (PAPERLESS_STATE_DONE, PAPERLESS_STATE_FAILED)
+from services.e_invoice import is_xml_name, refusal_reason
 from services.ingest_common import (
     generate_ingest_token,
     get_ingest_token,
@@ -235,7 +237,7 @@ PaperlessLeg = Callable[
 
 def _ext_ok(filename: str) -> bool:
     ext = Path(filename).suffix.lstrip(".").lower()
-    return bool(ext) and ext in settings.allowed_extensions_list
+    return bool(ext) and ext in settings.ingest_extensions_list
 
 
 async def _persist_bytes(file_bytes: bytes, filename: str) -> str:
@@ -336,6 +338,16 @@ async def ingest_document(
             f"{settings.max_file_size_mb} MB ceiling"
         )
         return IngestResult(IngestStatus.FAILED, detail="file_too_large")
+
+    if settings.e_invoice_enabled and is_xml_name(meta.filename):
+        reason = await asyncio.to_thread(refusal_reason, file_bytes)
+        if reason is not None:
+            logger.warning(f"folder-ingest: {logged_content(meta.filename)} refused: {reason}")
+            return IngestResult(IngestStatus.FAILED, detail=reason)
+        # Paperless has no parser for XML and rejects the upload ("File type ... not
+        # supported"). The document is therefore not marked for filing at all: the
+        # original stays here, nothing is retried, nothing counts as failed.
+        file_to_paperless = False
 
     file_hash = hashlib.sha256(file_bytes).hexdigest()
     if meta.sha256 and meta.sha256.lower() != file_hash:

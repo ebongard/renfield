@@ -234,7 +234,7 @@ async def health(
         to_paperless=settings.email_ingest_to_paperless,
         token_ok=True,
         max_file_size_mb=settings.max_file_size_mb,
-        allowed_extensions=settings.allowed_extensions_list,
+        allowed_extensions=settings.ingest_extensions_list,
     )
 
 

@@ -112,6 +112,11 @@ excerpt of the mail text and of the PDF's text layer) as `invoice`, `credit_note
 - The list is visible to the mailbox's owner and to admins.
 - Filed PDFs get a Simba proposal where `FOLDER_INGEST_SIMBA_ENABLED` is on; the upload
   still needs the owner's confirmation.
+- An e-invoice as XML (`E_INVOICE_ENABLED`, [FOLDER_INGEST.md](FOLDER_INGEST.md#e-invoices-as-xml-e_invoice_enabled-dark))
+  is not judged by the model: its type code says `invoice` or `credit_note`; any other code (a
+  pro-forma invoice) is `unsure`. A recipient with a VAT id of its own is a company; without one,
+  the recipient question is asked on the readable text. Other XML answers `failed` with an
+  `xml_*` reason and leaves no row.
 - Going from `trial` to `live` does not import what the trial judged.
 - Exchange mailboxes need watcher v0.2.0 (`provider: ews`, read-only).
 
@@ -227,6 +232,7 @@ See `docs/design/mcp-self-detection.md`.
 | Watcher logs `401`/`403` on every push | token missing / wrong | re-mint via `POST /api/email-ingest/token`, update the watcher secret |
 | Push gets `503 feature_disabled` | `EMAIL_INGEST_ENABLED=false` | enable the flag + restart the backend |
 | Push gets `503 worker_unavailable` | document worker pod down | check the worker; the email stays UNSEEN and is re-pushed when it recovers |
+| An `.xml` attachment is refused | `extension_not_allowed` (flag off) or an `xml_*` reason | see FOLDER_INGEST.md → *E-invoices as XML*, also for the rollout order |
 | Email lands in `Fehler` | a real document failed / all attachments gate-rejected | check `ALLOWED_EXTENSIONS` + `MAX_FILE_SIZE_MB`; inspect the attachment |
 | Push answers `failed` / `no_owner` | auth is on, the mailbox's `owner` is empty and the addressee rule is off, or no admin account exists (#1850) | set `INGEST_ADDRESSEE_OWNERSHIP_ENABLED=true` (or the owner in `EMAIL_INGEST_MAILBOXES_JSON`) + restart; mark the mails unread to re-push |
 | Push answers `failed` / `unknown_owner` | the mailbox's `owner` names no user (#1832: fail closed — nothing is filed, never under the admin) | fix the owner in `EMAIL_INGEST_MAILBOXES_JSON` + restart the backend; mark the mails unread to re-push |

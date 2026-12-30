@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic bank statement: the negative case, never an invoice. -->
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08">
+  <BkToCstmrStmt>
+    <GrpHdr><MsgId>TEST</MsgId><CreDtTm>2026-03-01T00:00:00</CreDtTm></GrpHdr>
+    <Stmt><Id>TEST-1</Id><Ntry><Amt Ccy="EUR">119.00</Amt><CdtDbtInd>DBIT</CdtDbtInd>
+      <NtryDtls><TxDtls><RmtInf><Ustrd>Rechnung TEST-2026-0001</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry></Stmt>
+  </BkToCstmrStmt>
+</Document>

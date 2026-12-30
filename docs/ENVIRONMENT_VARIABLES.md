@@ -2527,6 +2527,25 @@ sonst Status quo (Einzeldokument, lautes Log). Fail-Safe der Lane ist immer die
 
 ---
 
+### E-Rechnungen als XML (XRechnung)
+
+```bash
+E_INVOICE_ENABLED=false   # reine XML-Rechnungen auf den Auto-Ingest-Wegen annehmen
+```
+
+- Gilt für Ordner, Mail und Übergabe von einer gekoppelten Instanz: eine `.xml` wird angenommen,
+  wenn ihr **Inhalt** eine E-Rechnung ist (UBL Invoice, UBL CreditNote, UN/CEFACT CII). Anderes
+  XML, auch ein CAMT-Kontoauszug, endet als `failed` mit eigenem Grund
+  ([FOLDER_INGEST.md](FOLDER_INGEST.md#e-invoices-as-xml-e_invoice_enabled-dark)).
+- `xml` **nicht** in `ALLOWED_EXTENSIONS` eintragen: die Upload-Routen (Wissensbasis, Chat) prüfen nur
+  die Endung und nehmen XML weiterhin nicht an.
+- Fakten kommen aus dem XML, nicht vom Modell. Paperless nimmt kein XML an; das Original bleibt
+  unverändert in Renfield.
+- Default `false`, aus = byte-identisch. Backend **und** Document-Worker brauchen denselben Wert.
+  Reihenfolge beim Einschalten: siehe FOLDER_INGEST.md, die Endungslisten der Watcher zuletzt.
+- Nach dem Ausschalten lässt sich eine schon aufgenommene XML-Rechnung nicht neu indizieren; ihre
+  Textabschnitte und Fakten bleiben erhalten.
+
 ### Email Auto-Ingest (Watch-Mailbox → KB + Paperless)
 
 Der dedizierte `renfield-mcp-email-ingest`-Watcher überwacht IMAP-Postfächer per

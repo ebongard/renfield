@@ -17,8 +17,8 @@ addressee rule `docs/CIRCLES.md` → *Addressee ownership*.
   mounts, no polling**; SMB/IMAP credentials live in the dedicated MCP deployments, never in the backend.
 - Everything converges on the `folder_ingest.ingest_document` bridge (dedup / owner+tier / Paperless / enqueue),
   also the scanner, PDF-split children, fax and meeting transcripts — never add a second ingest path.
-- 🛑 A pushed file's name is content: log it only via `logged_content`, an exception only via
-  `error_text_without_content` (#1835).
+- 🛑 XML (`E_INVOICE_ENABLED`): only by CONTENT (`e_invoice.py`), never via `ALLOWED_EXTENSIONS`, never to Paperless.
+- 🛑 A pushed file's name is content: `logged_content`; exceptions: `error_text_without_content` (#1835).
 - A stale `pending` row (lost enqueue) is re-enqueued on RETRY: Redis claim + `FOR UPDATE` re-check (#1836).
 
 ## Paperless filing is decoupled (Design Z)

@@ -486,7 +486,7 @@ async def test_list_unfiled_all_filed(monkeypatch):
 async def test_list_unfiled_query_reports_filed_doc(monkeypatch):
     # query mode: ONE rows query; a done+linked doc → in_paperless True
     cm, _ = _session([
-        _all_result([(44, "Rechnung Taxon", "done", 50)]),
+        _all_result([(44, "Rechnung Taxon", "done", 50, "pdf")]),
     ])
     monkeypatch.setattr(kb, "AsyncSessionLocal", cm)
 
@@ -501,7 +501,7 @@ async def test_list_unfiled_query_reports_filed_doc(monkeypatch):
 @pytest.mark.asyncio
 async def test_list_unfiled_query_reports_failed_doc(monkeypatch):
     cm, _ = _session([
-        _all_result([(60, "Rechnung X", "failed", None)]),
+        _all_result([(60, "Rechnung X", "failed", None, "pdf")]),
     ])
     monkeypatch.setattr(kb, "AsyncSessionLocal", cm)
 
@@ -515,7 +515,7 @@ async def test_list_unfiled_query_reports_failed_doc(monkeypatch):
 async def test_list_unfiled_query_done_unlinked_is_in_paperless(monkeypatch):
     # done but no linked id = Paperless accepted it as a duplicate → still "in Paperless"
     cm, _ = _session([
-        _all_result([(45, "Rechnung Dup", "done", None)]),
+        _all_result([(45, "Rechnung Dup", "done", None, "pdf")]),
     ])
     monkeypatch.setattr(kb, "AsyncSessionLocal", cm)
 
@@ -663,7 +663,7 @@ async def test_list_unfiled_withholds_the_paperless_id_without_the_permission(
     for a caller with mcp.paperless.read. The filing status stays."""
     from utils.config import settings
     monkeypatch.setattr(settings, "auth_enabled", True)
-    cm, _ = _session([_all_result([(44, "Rechnung Taxon", "done", 50)])])
+    cm, _ = _session([_all_result([(44, "Rechnung Taxon", "done", 50, "pdf")])])
     monkeypatch.setattr(kb, "AsyncSessionLocal", cm)
 
     out = await kb.list_unfiled_documents(
@@ -682,7 +682,7 @@ async def test_list_unfiled_withholds_the_paperless_id_without_the_permission(
 async def test_list_unfiled_shows_the_paperless_id_with_the_permission(monkeypatch, permissions):
     from utils.config import settings
     monkeypatch.setattr(settings, "auth_enabled", True)
-    cm, _ = _session([_all_result([(44, "Rechnung Taxon", "done", 50)])])
+    cm, _ = _session([_all_result([(44, "Rechnung Taxon", "done", 50, "pdf")])])
     monkeypatch.setattr(kb, "AsyncSessionLocal", cm)
 
     out = await kb.list_unfiled_documents(

@@ -911,7 +911,9 @@ async def list_chunkless_documents(
 _UNFILED_STATES = ("failed", "pending")
 
 
-def _filing_status(state: str | None, pid: int | None, *, show_id: bool) -> tuple[str, bool]:
+def _filing_status(
+    state: str | None, pid: int | None, *, show_id: bool, file_type: str | None = None,
+) -> tuple[str, bool]:
     """(human label, is_in_paperless) for a document's Paperless filing state.
 
     The label names the Paperless id only with ``show_id``
@@ -928,6 +930,9 @@ def _filing_status(state: str | None, pid: int | None, *, show_id: bool) -> tupl
         return ("Ablage FEHLGESCHLAGEN — nicht in Paperless", False)
     if state == "pending":
         return ("Ablage läuft noch (ausstehend)", False)
+    if file_type == "xml":
+        # An auto-ingested e-invoice: folder_ingest never marks it for filing.
+        return ("nicht in Paperless — Paperless nimmt XML nicht an, das Original liegt in Renfield", False)
     # NULL → interactive/normal upload, never routed to Paperless by design.
     return ("nicht für Paperless vorgesehen (interner Upload)", False)
 
@@ -1003,6 +1008,7 @@ async def list_unfiled_documents(
                                 display_name,
                                 Document.paperless_state,
                                 Document.paperless_document_id,
+                                Document.file_type,
                             ).where(
                                 Document.status == DOC_STATUS_COMPLETED,
                                 or_(
@@ -1030,8 +1036,10 @@ async def list_unfiled_documents(
 
                 documents = []
                 lines = []
-                for _id, name, state, pid in rows:
-                    label, in_pl = _filing_status(state, pid, show_id=show_paperless_id)
+                for _id, name, state, pid, file_type in rows:
+                    label, in_pl = _filing_status(
+                        state, pid, show_id=show_paperless_id, file_type=file_type,
+                    )
                     documents.append(
                         {
                             "id": _id,

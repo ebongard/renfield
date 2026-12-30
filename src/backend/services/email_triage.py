@@ -43,6 +43,7 @@ from models.database import (
     EMAIL_TRIAGE_TRIAL,
     EmailTriageItem,
 )
+from services import e_invoice
 from services.email_ingest import MailboxTarget, ingest_email_document, resolve_mailbox_target
 from services.folder_ingest import IngestResult, IngestStatus
 from services.ingest_common import UnknownOwnerError, resolve_ingest_owner
@@ -217,7 +218,18 @@ async def classify_attachment(
     llm_client=None,
 ) -> str:
     """One of VERDICTS, or PRIVATE / NO_RECIPIENT with ``by_recipient``. Raises :class:`TriageUnavailable` when the model cannot
-    be asked -- an outage must not turn into a pile of ``unsure``."""
+    be asked -- an outage must not turn into a pile of ``unsure``.
+
+    An e-invoice says itself what it is, so the first question is not asked, and
+    the second only where the XML does not settle it. Raises
+    :class:`e_invoice.EInvoiceError` for any other XML."""
+    if settings.e_invoice_enabled and e_invoice.is_xml_name(filename):
+        invoice = await asyncio.to_thread(e_invoice.parse_e_invoice, file_bytes)
+        if invoice.kind is None:
+            return UNSURE  # e.g. a pro-forma invoice: the owner decides
+        if by_recipient and not invoice.recipient_is_company:
+            return await _by_recipient(invoice.kind, e_invoice.render_text(invoice), llm_client)
+        return invoice.kind
     is_pdf = filename.lower().endswith(".pdf")
     text = await asyncio.to_thread(_pdf_text, file_bytes) if is_pdf else ""
     mail = (
@@ -231,10 +243,16 @@ async def classify_attachment(
     if verdict == OTHER and is_pdf and not text:
         return UNSURE
     if by_recipient and verdict in (INVOICE, CREDIT_NOTE):
-        answer = await _ask(_RECIPIENT_SYSTEM, "doc", text[:_MAX_ATTACHMENT_CHARS], llm_client) if text else ""
-        kind = _parse_recipient(answer, text)
-        if kind != "company":
-            return PRIVATE if kind == "person" else NO_RECIPIENT
+        return await _by_recipient(verdict, text, llm_client)
+    return verdict
+
+
+async def _by_recipient(verdict: str, text: str, llm_client=None) -> str:
+    """``verdict`` for a company, else PRIVATE / NO_RECIPIENT."""
+    answer = await _ask(_RECIPIENT_SYSTEM, "doc", text[:_MAX_ATTACHMENT_CHARS], llm_client) if text else ""
+    kind = _parse_recipient(answer, text)
+    if kind != "company":
+        return PRIVATE if kind == "person" else NO_RECIPIENT
     return verdict
 
 
@@ -309,10 +327,14 @@ async def triage_email_document(
     key = message_key(message_id)
     item = await _find(db, target.mailbox_id, key, sha)
     if item is None:
-        verdict = await classify_attachment(
-            file_bytes, filename=filename, sender=sender or "", subject=subject or "", body=body or "",
-            by_recipient=target.private is not None,
-        )
+        try:
+            verdict = await classify_attachment(
+                file_bytes, filename=filename, sender=sender or "", subject=subject or "", body=body or "",
+                by_recipient=target.private is not None,
+            )
+        except e_invoice.EInvoiceError as refused:
+            # Refused by its content like a wrong extension: no row, no model.
+            return TriageOutcome(IngestStatus.FAILED.value, detail=refused.reason)
         if verdict == OTHER:
             status = EMAIL_TRIAGE_SKIPPED
         elif target.triage != "live":

@@ -54,6 +54,7 @@ Loaded when the ingest pipeline or the document worker is read. Long form: `docs
   in one short session, one session per document, and `rerun_post_ingest` commits before parsing.
 - Migration `pc20261220_post_ingest_marker` backfilled the marker for every document already `completed`: which of
   them lost a chain cannot be told from the data, and a NULL backfill would re-parse the whole corpus.
+- `structured_facts` (an e-invoice's XML) must reach the chain in BOTH callers, ingest/reindex and `rerun_post_ingest`.
 
 ## Logs
 - No chunk text in a log line: `logged_content(...)` for previews, `error_text_without_content(e)` for errors (#1835).

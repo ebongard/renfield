@@ -272,7 +272,7 @@ async def health(
         kb_resolved=await _target_kb_resolved(db),
         token_ok=True,  # reaching here means the presented token matched
         max_file_size_mb=settings.max_file_size_mb,
-        allowed_extensions=settings.allowed_extensions_list,
+        allowed_extensions=settings.ingest_extensions_list,
     )
 
 

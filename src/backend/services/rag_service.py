@@ -808,6 +808,7 @@ class RAGService(AtomOwnerResolverMixin):
                         field_text=field_text,
                         field_pages=field_pages,
                         user_id=user_id,
+                        structured_facts=result.get("structured_facts"),
                     )
 
                     logger.info(
@@ -868,6 +869,7 @@ class RAGService(AtomOwnerResolverMixin):
         field_text: str,
         field_pages: list[str] | None,
         user_id: int | None,
+        structured_facts: list | None = None,
     ) -> None:
         """Start the ``post_document_ingest`` chain for a completed document.
 
@@ -906,6 +908,9 @@ class RAGService(AtomOwnerResolverMixin):
             # Ingest provenance (§2 D14): lets the Schicht-A hook skip meeting
             # transcripts. KG hook ignores it via **kwargs.
             source=doc.source,
+            # Facts the processor read itself (an e-invoice's XML): Schicht A
+            # stores them instead of asking the model. Absent otherwise.
+            **({} if structured_facts is None else {"structured_facts": structured_facts}),
         )
 
     async def _mark_post_ingest_done(self, doc: Document) -> None:
@@ -960,6 +965,7 @@ class RAGService(AtomOwnerResolverMixin):
             field_text=result.get("field_text", ""),
             field_pages=result.get("field_pages"),
             user_id=None,
+            structured_facts=result.get("structured_facts"),
         )
         return True
 

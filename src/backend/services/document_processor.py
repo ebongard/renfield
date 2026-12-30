@@ -25,6 +25,8 @@ from services.docling_conversion import (
     ConversionTimeout,
     run_in_thread,
 )
+from services.e_invoice import EInvoiceError, is_xml_name, parse_e_invoice, render_text
+from services.e_invoice import title as e_invoice_title
 from services.schicht_a_windowing import TEXT_LAYER_MARKER
 from utils.config import settings
 from utils.log_safety import error_text_without_content, logged_content
@@ -340,6 +342,9 @@ class DocumentProcessor:
             }
         """
         try:
+            if settings.e_invoice_enabled and is_xml_name(file_path):
+                return await self._process_e_invoice(Path(file_path))
+
             # Lazy initialization
             self._ensure_initialized()
 
@@ -637,6 +642,40 @@ class DocumentProcessor:
                 "status": "failed",
                 "error": str(e)
             }
+
+    async def _process_e_invoice(self, path: Path) -> dict[str, Any]:
+        """A structured e-invoice: read from its fields, without Docling or OCR.
+
+        ``structured_facts`` carries the facts of the XML to the Schicht-A hook,
+        which then asks no model. A reindex and the post-ingest catch-up come
+        through here as well, so both get the same facts."""
+        from services.e_invoice_facts import e_invoice_facts
+
+        if not path.exists():
+            return {"metadata": {}, "chunks": [], "status": "failed", "error": f"file not found: {path}"}
+        data = await asyncio.to_thread(path.read_bytes)
+        try:
+            invoice = await asyncio.to_thread(parse_e_invoice, data)
+        except EInvoiceError as refused:
+            logger.warning(f"{logged_content(path.name)} is no readable e-invoice: {refused.reason}")
+            return {"metadata": {}, "chunks": [], "status": "failed", "error": refused.reason}
+        text = render_text(invoice)
+        return {
+            "metadata": {
+                "filename": path.name,
+                "file_type": "xml",
+                "file_size": len(data),
+                "processed_at": datetime.now(UTC).replace(tzinfo=None).isoformat(),
+                "title": e_invoice_title(invoice)[:255],
+            },
+            "chunks": self._simple_chunk(text),
+            "status": "completed",
+            "ocr_engine": "e_invoice_xml",
+            "chunks_dropped_low_quality": 0,
+            "field_text": text,
+            "field_pages": [text],
+            "structured_facts": e_invoice_facts(invoice),
+        }
 
     _IMAGE_EXTS = ("png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp")
 
@@ -1222,6 +1261,14 @@ class DocumentProcessor:
                 async with aiofiles.open(file_path, encoding='utf-8', errors='replace') as f:
                     text = await f.read(max_chars)
                 return text
+
+            if settings.e_invoice_enabled and is_xml_name(file_path):
+                data = await asyncio.to_thread(path.read_bytes)
+                try:
+                    return render_text(await asyncio.to_thread(parse_e_invoice, data))[:max_chars]
+                except EInvoiceError as refused:
+                    logger.warning(f"{logged_content(path.name)} is no readable e-invoice: {refused.reason}")
+                    return None
 
             # Other formats: use Docling converter
             self._ensure_initialized()
