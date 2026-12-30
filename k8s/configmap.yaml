@@ -677,6 +677,9 @@ data:
   TELEPHONY_ENABLED: "true"
   TELEPHONY_LINE_ALERTS_ENABLED: "true"   # #1680: Admin-Meldung bei abgemeldeter Nummer / fehlendem Gateway
   TELEPHONY_OUTBOUND_ENABLED: "true"   # #1683: Renfield ruft die eigene, per Code-Anruf bestaetigte Nummer an
+  # Anrufliste im Chat ("Wer hat gestern angerufen?"): internal.list_calls liest nur
+  # Eckdaten vom Gateway (Nummer, Leitung, Zeit, Dauer, Ausgang), keine Worte eines Anrufers.
+  TELEPHONY_CALL_LIST_ENABLED: "true"
   # Renfield nimmt an (#1696): Angebote des Gateways annehmen und eine Nachricht aufnehmen. Welche Nummern
   # Angebote bekommen, entscheidet das Gateway (agent.lines + Dialplan-Global); die Leitungen, auf denen
   # Renfield sofort annimmt (TELEPHONY_AGENT_ANSWER_LINES), stehen im Secret renfield-env-private.
