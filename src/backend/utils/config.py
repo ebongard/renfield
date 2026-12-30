@@ -371,6 +371,14 @@ class Settings(BaseSettings):
     # otherwise 400 EVERY call on enum-validating providers across all tiers
     # riding the endpoint.
     llm_openai_reasoning_effort: Literal["minimal", "low", "medium", "high", "none"] | None = None
+    # A model server that takes a response schema only with an object at its
+    # root (Basalt 0.12.0 answers 400 to a root union or root array; llama-server
+    # enforces any root). On: the client names the type of a union and sends any
+    # other root inside an object, taking it out of the reply again. Off (the
+    # default) the schema goes out as the caller built it -- on llama-server the
+    # wrapped form moved qwen3.6's area choice (measured 2026-12-30, chat
+    # catalog 343 -> 329 of 350), so it is sent only where the server needs it.
+    llm_openai_schema_object_root: bool = False
     # Per-tier opt-in: when True, that tier uses llm_openai_base_url instead of Ollama.
     # `agent` defaults to True if llm_openai_base_url is set; chat/rag/intent default
     # to following the agent setting unless explicitly overridden.

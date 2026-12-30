@@ -6,6 +6,7 @@ Tests:
 - Factory: client creation, URL-based caching, cache clearing
 - Agent client: URL priority resolution (role → fallback → default)
 """
+import json
 import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -936,6 +937,103 @@ class TestOpenAICompatibleClientOptionsMapping:
         kwargs = adapter._client.chat.completions.create.call_args.kwargs
         assert kwargs["tools"] == [tool_schema]
         assert kwargs["tool_choice"] == "auto"
+
+
+class TestResponseSchemaHasAnObjectRoot:
+    """Not every OpenAI-compatible server takes a response schema with a union
+    or an array at its root (Basalt 0.12.0 answers 400, measured 2026-12-30).
+    The client sends an object root to every server and hands the caller the
+    reply in the shape the caller's schema asked for."""
+
+    _STEP = {"anyOf": [
+        {"type": "object", "properties": {"action": {"const": "final_answer"}}, "required": ["action"]},
+        {"type": "object", "properties": {"action": {"type": "string"}}, "required": ["action"]},
+    ]}
+    _AREAS = {"type": "array", "items": {"type": "string", "enum": ["smart_home", "media"]}, "maxItems": 2}
+
+    @pytest.fixture(autouse=True)
+    def _server_needs_an_object_root(self, monkeypatch):
+        monkeypatch.setattr("utils.llm_client.settings.llm_openai_schema_object_root", True)
+
+    async def _sent_schema(self, monkeypatch, fmt, reply="{}"):
+        adapter = _make_openai_compat(monkeypatch)
+        adapter._client.chat.completions.create.return_value = _stub_openai_response(content=reply)
+        response = await adapter.chat(messages=[{"role": "user", "content": "x"}], format=fmt)
+        sent = adapter._client.chat.completions.create.call_args.kwargs["response_format"]
+        return sent["json_schema"]["schema"], response.message.content
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("fmt", [_STEP, _AREAS])
+    async def test_without_the_setting_the_schema_goes_out_as_the_caller_built_it(self, monkeypatch, fmt):
+        """llama-server takes any root, and the wrapped form is not neutral
+        there: it moved a model's choice in the catalog."""
+        monkeypatch.setattr("utils.llm_client.settings.llm_openai_schema_object_root", False)
+
+        sent, content = await self._sent_schema(monkeypatch, fmt, reply='["media"]')
+
+        assert sent == fmt
+        assert content == '["media"]'
+
+    def test_the_setting_is_off_unless_an_operator_sets_it(self):
+        from utils.config import Settings
+
+        assert Settings.model_fields["llm_openai_schema_object_root"].default is False
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_an_object_schema_goes_out_and_comes_back_untouched(self, monkeypatch):
+        fmt = {"type": "object", "properties": {"value": {"type": "string"}}, "required": ["value"]}
+
+        sent, content = await self._sent_schema(monkeypatch, fmt, reply='{"value": "x"}')
+
+        assert sent == fmt
+        assert content == '{"value": "x"}'  # a caller's own key named like the wrapper stays
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_a_union_of_objects_only_gets_its_type_named(self, monkeypatch):
+        sent, content = await self._sent_schema(monkeypatch, self._STEP, reply='{"action": "final_answer"}')
+
+        assert sent == {"type": "object", **self._STEP}
+        assert content == '{"action": "final_answer"}'
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_an_array_is_sent_inside_an_object_and_handed_back_as_the_array(self, monkeypatch):
+        sent, content = await self._sent_schema(monkeypatch, self._AREAS, reply='{"value": ["media", "Küche"]}')
+
+        assert sent["type"] == "object" and sent["required"] == ["value"]
+        assert sent["properties"] == {"value": self._AREAS}
+        assert sent["additionalProperties"] is False
+        assert json.loads(content) == ["media", "Küche"] and "Küche" in content
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("reply", ['{"value": ["media"', "", '["media"]', '{"value": [], "more": 1}'])
+    async def test_a_reply_that_is_not_the_wrapper_reaches_the_caller_as_it_came(self, monkeypatch, reply):
+        """Cut short, empty, or from a server that ignored the schema: the
+        caller's parser decides, nothing is guessed here."""
+        _sent, content = await self._sent_schema(monkeypatch, self._AREAS, reply=reply)
+
+        assert content == reply
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_a_wrapped_schema_cannot_be_streamed(self, monkeypatch):
+        adapter = _make_openai_compat(monkeypatch)
+
+        with pytest.raises(ValueError, match="cannot be streamed"):
+            await adapter.chat(messages=[{"role": "user", "content": "x"}], format=self._AREAS, stream=True)
+        adapter._client.chat.completions.create.assert_not_called()
+
+    @pytest.mark.unit
+    def test_the_schemas_the_agent_sends_all_arrive_with_an_object_root(self):
+        from services.agent_service import _build_agent_step_schema, _build_preselect_schema
+        from utils.llm_client import _object_rooted
+
+        for schema in (_build_agent_step_schema(["a.b"], 3), _build_preselect_schema(["a.b"])):
+            assert _object_rooted(schema)[0]["type"] == "object"
 
 
 class TestOpenAICompatibleClientEmbeddings:

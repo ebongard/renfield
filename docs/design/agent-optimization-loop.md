@@ -1685,6 +1685,40 @@ Räume werden notiert, bevor der Aufruf läuft, also auch für einen fehlgeschla
 von Schreibweise und ausgeschriebenen Umlauten als gleich. Der Chat-Weg eines Raumgeräts (Wandtafel) speichert die Räume noch nicht; dort stehen die Werkzeugdaten
 des Vorzugs im Prompt. Beides gehört zum zurückgestellten Durchgang „Werkzeugdaten auf dem Sprachweg".
 
+#### Antwortschema mit Objekt an der Wurzel, nur für Server, die es verlangen (2026-12-30)
+
+Anlass: Testlauf von Qwen 4 auf der Engine Basalt 0.12.0. Basalt nimmt ein `response_format`-Schema nur mit
+`type: object` an der Wurzel und antwortet sonst mit 400. Betroffen sind das Schritt-Schema (Auswahl aus drei
+Objektformen an der Wurzel) sowie Bereichsfrage und Werkzeug-Vorauswahl (Liste an der Wurzel). Der erste
+Kataloglauf scheiterte daran fast vollständig (Chat 20 von 350) und sagt nichts über das Modell.
+
+Lösung im Client (`utils/llm_client.py`): eine Auswahl bekommt nur ihren Typ benannt; jede andere Wurzel geht
+als einzige Eigenschaft `value` eines Objekts hinaus, und die Antwort kommt ohne die Hülle beim Aufrufer an.
+Prompt und Auswertung der Aufrufer bleiben unverändert.
+
+Gemessen, paarweise im selben Zeitfenster, qwen3.6 auf llama-server, je 5 Wiederholungen:
+
+| Katalog | ohne Hülle | mit Hülle |
+|---|---|---|
+| Chat (350) | 343 | 329 |
+| Sprache (185) | 178 | 175 |
+| Wissensschalter (35) | 34 | 33 |
+
+Die Hülle ist auf llama-server also nicht neutral: die Bereichsfrage wählte mit ihr in einem Fall 5 von 5
+Mal einen anderen Bereich, obwohl der Prompt derselbe ist. Deshalb geht sie nur hinaus, wenn der Betreiber
+den Server so ausweist (`LLM_OPENAI_SCHEMA_OBJECT_ROOT`, Vorgabe aus); der Weg über llama-server bleibt
+unverändert. Das ist eine Eigenschaft des angeschlossenen Servers, kein Schalter für ein Verhalten.
+
+Qwen 4 auf Basalt mit Hülle (vier Läufe gleichzeitig, 262.144 Token je Gespräch): Chat 339 von 350, Sprache
+165 von 165, Wissensschalter 35 von 35; Antwortzeit Mitte/90 % im Chat 2,2/3,1 s. Vergleich llama-server mit
+demselben Modell (Q4_K_XL, ohne Hülle, vier Plätze): 350, 159, 35 bei 6,5/12,8 s. Zehn der elf Chat-Fehler
+auf Basalt liegen in einem Fall (die Frage nach Nachrichten auf der „Mailbox", vgl. D39); die Bereichswahl
+ist dort richtig, der Schritt ruft die Anrufliste nicht auf.
+
+Offen: Bereichsfrage und Vorauswahl mit einem Schema, das von sich aus ein Objekt ist und dessen Prompt
+dazu passt, gemessen auf beiden Modellen. Erst das macht die Vorgabe überflüssig.
+
+
 ### Sprecherfälle im Sprachkatalog (2026-12-29, nur Messung)
 
 Der Sprachkatalog maß bisher nur einen erkannten Sprecher (Erkennung 0,9, alle Rechte). Ein Zug des

@@ -260,6 +260,9 @@ kommt ABGESCHNITTEN zurueck — unparsbar wie vorher. Ohne diesen Schluessel ver
 🛑 **Die Quote aendert sich nicht** (90/95 beidseits). Wer hier Genauigkeit erwartet, misst das Falsche;
 die Grammatikfrage sitzt im `tool_preselect_prompt`, und jede Aenderung daran geht durch
 `bin/measure-preselect.py` — vier Review-Runden am Hinweistext ohne Messung kosteten acht Messrunden.
+🛑 **Ein Schema ohne Objekt an der Wurzel nimmt nicht jeder Server.** llama-server erzwingt jede Wurzel,
+Basalt antwortet mit 400. `LLM_OPENAI_SCHEMA_OBJECT_ROOT` laesst den Client verpacken und auspacken — nur
+fuer solche Server setzen: auf llama-server verschob die Huelle die Bereichswahl von qwen3.6 (343 → 329).
 🛑 **`{}` heißt KEIN Werkzeug, `None` heißt ALLE** (#1599, `AGENT_PRESELECT_EMPTY_MEANS_NONE`). Beide sind
 falsy — `_preselected_tools` nie per Wahrheitswert lesen, nur `is not None` / `isinstance(…, dict)`; ein AST-Test
 hält die Klasse. Eine leere Liste läuft weiter durch die Korrektur-Festnagelung: sie ist der Ausweg aus einem falschen `[]`.
