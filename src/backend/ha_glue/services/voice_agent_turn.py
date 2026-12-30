@@ -147,9 +147,10 @@ async def run_voice_turn_on_loop(
         _note_agent_step,
     )
     from services.action_executor import ActionExecutor
-    from services.agent_service import AgentService
+    from services.agent_service import AgentService, tools_a_stored_correction_names
     from services.agent_tools import AgentToolRegistry
     from services.conversation_thread import tools_used
+    from services.intent_feedback_service import similar_tool_corrections
     from services.output_gate import apply_check_output_gate
     from utils.hooks import run_hooks
 
@@ -162,6 +163,9 @@ async def run_voice_turn_on_loop(
         except Exception as e:
             logger.debug(f"Entity resolution skipped: {error_text_without_content(e)}")
 
+        # Corrections are personal: only those of the person the handler
+        # vouches for, like everything else personal in the prompt.
+        stored_corrections = await similar_tool_corrections(text, prompt_user_id)
         role, chosen_areas = await agent_router.role_for_turn(
             text, resolved, lang=lang, role_hint=None,
             conversation_history=conversation_history or None, known_context="",
@@ -179,6 +183,12 @@ async def run_voice_turn_on_loop(
 
         agent = AgentService(registry, role=role, chosen_areas=chosen_areas)
         agent.set_prompt_asker(prompt_user_id)
+        agent.knows_corrections(
+            stored_corrections,
+            await tools_a_stored_correction_names(
+                stored_corrections, role, agent_router.get_role("general"), mcp_manager, text,
+            ) if role.route_layer == "area" else None,
+        )
         agent.answer_is_spoken()
         executor = _RefusalNotingExecutor(
             ActionExecutor(mcp_manager=mcp_manager, session_id=session_id)

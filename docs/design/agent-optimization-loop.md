@@ -1288,6 +1288,421 @@ Identitätsanspruch (0,7) gilt nur für Prompt-Kontext und Lernen. Vor der Schle
 eine klassifizierte Absicht begrenzt, jetzt erreicht er das Register der Rolle. Der Chat-Weg verlangt
 für denselben Anspruch die höhere Schwelle.
 
+### Raum im Folgezug und Ort der Wetterfrage (2026-12-28)
+
+Zwei Durchgänge, gemeinsam gemessen (Stand nach dem Review gegen beide Durchgänge, derselbe Katalog auf
+beiden Seiten, je 5 Wiederholungen, 16:46–18:29 MEZ). Der Katalog hat zwei neue Chat-Gespräche
+(Wetter ohne Ort; Wetter „dort" nach einer Frage zu einer Stadt), und der Sprachfall „Wetter morgen"
+lässt einen erfundenen Ort nicht mehr gelten.
+
+| | qwen3.6 vorher | qwen3.6 nachher | Qwen 4 vorher | Qwen 4 nachher |
+|---|---|---|---|---|
+| Chat Training (265) | 260 | 265 | 260 | 262 |
+| Chat Hold-out (65) | 56 | 56 | 65 | 65 |
+| Sprache Training (55) | 45 | 50 | 45 | 55 |
+| Sprache Hold-out (15) | 15 | 15 | 15 | 15 |
+| Chat p50/p90 s | 3,3/8,0 | 3,5/8,1 | 10,9/19,2 | 11,6/21,8 |
+| Sprache p50/p90 s | 2,2/3,6 | 2,2/3,6 | 8,9/14,0 | 9,0/14,2 |
+
+Je Fall (bestandene von 5):
+
+| Fall | qwen3.6 | Qwen 4 |
+|---|---|---|
+| Wetter ohne Ort, Chat | 0 → 5 | 0 → 5 |
+| Wetter ohne Ort, Sprache | 0 → 5 | 0 → 5 |
+| Wetter „dort" nach der Stadtfrage | 5 → 5 | 5 → 5 |
+| „Und wieder aus." (Sprache, Folgezug) | 0 → 0 | 0 → 5 |
+| „Was hat sie geschrieben?" (Chat, Folgezug) | 5 → 5 | 5 → 2 |
+
+- **Wetter:** trägt auf beiden Modellen. Vorher erfand qwen3.6 einen Ort; Qwen 4 fragte nach, was ohne
+  Ort der Installation richtig war. Der Betrieb braucht `HOME_LOCATION` (oder das vorhandene
+  `KIOSK_WEATHER_LOCATION`) in der Konfiguration der Instanz, sonst fragt das Werkzeug nach dem Ort.
+- **Raum im Folgezug:** trägt auf Qwen 4. qwen3.6 schaltet weiter im Raum des Geräts statt im Raum des
+  Vorzugs (5 von 5); der Text allein reicht dort nicht. Offen.
+- **Rückschritt auf Qwen 4, Ursache belegt:** die Bereichsfrage des Folgezugs hängt am Wortlaut der
+  VORHERIGEN Antwort. Nachgemessen mit je 10 Wiederholungen und Prompt-Mitschnitt: der Text der
+  Bereichsfrage ist auf beiden Seiten gleich, nur die Vorantwort unterscheidet sich. Mit einem
+  bestimmten Wortlaut der Vorantwort (er nennt „Übersetzungen") wählt Qwen 4 in 5 von 5 Fällen den
+  Bereich der eigenen Unterlagen, die Websuche des Vorzugs ist dann nicht im Angebot. Dieser Wortlaut
+  kam auf dem alten Stand in 15 Läufen nicht vor, auf dem neuen in 5 von 15: die geänderte Wetterregel
+  steht im Prompt des ersten Zugs und verschiebt dessen Formulierung. Die Schwäche liegt in der
+  Bereichsfrage (ein fortgesetzter Zug behält den Bereich des Vorzugs nicht), nicht in der Wetterregel;
+  sie bekommt einen eigenen Durchgang.
+
+Volle Backend-Suite auf dem Stand beider Durchgänge: 15801 bestanden, 45 übersprungen.
+
+### Bereichsfrage kennt den Bereich des Vorzugs (2026-12-28, angenommen)
+
+Anlass ist der Rückschritt aus dem vorigen Abschnitt. Die Bereichsfrage trug den Block der Werkzeugstufe
+zum vorherigen Zug: die genutzten Werkzeuge und eine Regel, die von Werkzeugen spricht. Welcher BEREICH
+der Vorzug war, stand nirgends. Jetzt hat sie einen eigenen Block (`tool_area_thread`): der Code leitet
+aus den genutzten Werkzeugen den Bereich ab, die Regel sagt, dass eine Fortsetzung oder Korrektur diesen
+Bereich behält und ein neues Thema nicht. Die Werkzeugstufe behält ihren Block unverändert.
+
+Gepaart, je 5 Wiederholungen, 19:07–20:58 MEZ:
+
+| | qwen3.6 vorher | qwen3.6 nachher | Qwen 4 vorher | Qwen 4 nachher |
+|---|---|---|---|---|
+| Chat Training (265) | 265 | 264 | 264 | 265 |
+| Chat Hold-out (65) | 59 | 57 | 65 | 65 |
+| Sprache Training (55) | 50 | 50 | 55 | 55 |
+| Sprache Hold-out (15) | 15 | 15 | 15 | 15 |
+| Wissenswechsel Training (25) | 25 | 25 | 25 | 25 |
+| Wissenswechsel Hold-out (10) | 10 | 10 | 10 | 10 |
+| Chat p50/p90 s | 2,4/4,2 | 2,4/4,4 | 11,2/19,8 | 10,8/20,1 |
+| Sprache p50/p90 s | 1,6/1,9 | 1,6/2,0 | 9,3/14,3 | 9,7/14,2 |
+
+Bei 5 Wiederholungen war das nicht zu entscheiden (ein Zug gewonnen, einer verloren). Die zwei
+betroffenen Gespräche deshalb einzeln mit je 20 Wiederholungen, Folgezug bestanden von 20:
+
+| Folgezug | qwen3.6 vorher | qwen3.6 nachher | Qwen 4 vorher | Qwen 4 nachher |
+|---|---|---|---|---|
+| „Was hat sie geschrieben?" nach einer Websuche | 20 | 20 | 11 | 20 |
+| „Was sagt die von heute früh?" nach der Anrufliste | 20 | 20 | 1 | 20 |
+
+Der auf qwen3.6 verlorene Zug der Hauptmessung (5 → 4) war eine Antwortformulierung bei richtigem
+Werkzeug und wiederholt sich in 20 Läufen nicht. Die Hold-out-Fehler von qwen3.6 sind auf beiden Seiten
+nur Antwortformulierungen (6 und 8). Nicht geklärt: der zweite Folgezug bestand auf Qwen 4 mit dem alten
+Stand im ganzen Katalog 5 von 5, einzeln gemessen 1 von 20.
+
+Volle Backend-Suite: 15809 bestanden, 45 übersprungen.
+
+### Agent fordert Werkzeuge nach (2026-12-28, verworfen)
+
+Idee: Ein Zug in einem Bereich sieht in seiner Werkzeugliste einen zusätzlichen Eintrag, mit dem er
+selbst weitere Werkzeuge anfordert (höchstens zweimal je Zug). Die Anforderung beschreibt den Bedarf in
+einem Satz; die Werkzeugstufe wählt daraus über das Verzeichnis der offenen Rolle und erweitert das
+Angebot. Erwartet war, dass sich der Agent bei einer falschen Bereichswahl selbst hilft.
+
+Gepaart gegen den Stand des vorigen Abschnitts, je 5 Wiederholungen, 21:47–23:49 MEZ:
+
+| | qwen3.6 vorher | qwen3.6 nachher | Qwen 4 vorher | Qwen 4 nachher |
+|---|---|---|---|---|
+| Chat Training (265) | 260 | 259 | 265 | 247 |
+| Chat Hold-out (65) | 54 | 56 | 65 | 65 |
+| Sprache Training (55) | 50 | 50 | 55 | 55 |
+| Sprache Hold-out (15) | 15 | 15 | 15 | 15 |
+| Wissenswechsel Training (25) | 25 | 25 | 25 | 25 |
+| Wissenswechsel Hold-out (10) | 9 | 5 | 10 | 10 |
+| Chat p50/p90 s | 3,4/6,5 | 3,5/6,5 | 11,9/19,9 | 12,6/22,0 |
+| Züge mit Anforderung (Chat, von 330) | – | 2 | – | 19 |
+
+Die 18 auf Qwen 4 verlorenen Züge haben zwei Ursachen, beide in den Aufzeichnungen belegt:
+
+1. **Die bloße Anwesenheit des Eintrags ändert die Entscheidung.** Die Anleitungsfrage an die
+   Wissensbasis (beide Züge, 10 von 10 verloren): gleicher Bereich, gleiches Angebot aus drei Werkzeugen,
+   keine Anforderung — aber der Agent ruft gar kein Werkzeug mehr und antwortet aus Modellwissen.
+2. **Die Anforderung ersetzt das ehrliche Nein.** Der Folgezug nach dem Inhalt einer Nachricht auf dem
+   Anrufbeantworter (8 von 10 verloren): Der Inhalt ist absichtlich nicht einsehbar, die erwartete
+   Antwort sagt das. Stattdessen fordert der Agent Werkzeuge nach, bekommt zum Wortlaut seines Bedarfs
+   Nachrichten- und Suchwerkzeuge und ruft Schlagzeilen ab.
+
+Gegenprobe auf dem Stand OHNE die Korrektur der Bereichsfrage, Qwen 4, je 20 Wiederholungen,
+23:49–00:15 MEZ, Folgezug bestanden von 20:
+
+| Folgezug | ohne Eintrag | mit Eintrag | Anforderungen |
+|---|---|---|---|
+| „Was hat sie geschrieben?" nach einer Websuche | 10 | 20 | 0 |
+| „Was sagt die von heute früh?" nach der Anrufliste | 20 | 0 | 20 |
+
+Die falsche Bereichswahl, die der Eintrag hätte auffangen sollen, trat in diesem Lauf auf keiner Seite
+auf (Bereich in allen 80 Zügen richtig). Ob sich der Agent bei falschem Bereich selbst hilft, ist damit
+NICHT gemessen. Der Gewinn im ersten Folgezug kommt ohne eine einzige Anforderung zustande (mit Eintrag
+ruft der Agent die Websuche in 20 von 20, ohne in 10 von 20) — wieder Ursache 1, hier mit günstigem
+Vorzeichen. Der zweite Folgezug bestätigt Ursache 2 in 20 von 20.
+
+Auf qwen3.6 bleibt der Katalog gleich; der Eintrag wird zweimal benutzt. Der Hold-out des
+Wissenswechsels fällt von 9 auf 5, ohne Anforderung (nur Summe, nicht untersucht).
+
+Entscheidung: verworfen. Kein gemessener geretteter Fall, 18 verlorene Züge auf Qwen 4, und der Eintrag
+untergräbt eine Grenze, die ein Bereich absichtlich zieht. Der Code liegt ungemergt auf dem Zweig
+`loop/agent-requests-tools`. Was eine neue Variante vorher lösen müsste: Die Anforderung darf nicht über
+die Grenze des Bereichs hinaus wählen, wenn der Bereich das Gefragte bewusst nicht anbietet, und der
+Eintrag darf die Werkzeugwahl im Normalfall nicht verschieben. Dazu zwei Befunde der
+Sicherheitsprüfung des geparkten Commits: Die nachgeforderten Werkzeuge laufen nicht durch den Filter
+der Rolle des Zugs (`filter_agent_tools` wird nur für die offene Rolle gerufen), und eine Anforderung
+nach einem Werkzeugergebnis lässt fremden Text aus diesem Ergebnis den Zugriff erweitern. Beides müsste
+eine neue Variante schließen, bevor sie gemessen wird.
+
+Volle Backend-Suite auf dem verworfenen Stand: 15824 bestanden, 45 übersprungen, 1 Fehler
+(`test_federation_retrieve_deadline_pg`, eine Fristprüfung; allein wiederholt 5 von 5 bestanden, in den
+Suiteläufen der beiden vorigen Abschnitte grün).
+
+### Gespeicherte Korrektur wirkt im späteren Chat (2026-12-29, angenommen)
+
+Befund im Code, vor jeder Messung: Der einzige Korrektur-Knopf des Chats speichert den Typ `intent`
+(Original `agent.<rolle>`, Korrektur = ein Werkzeug des gewählten Servers als Platzhalter, oder
+`knowledge.ask` / `general.conversation`). Der Agent las ausschließlich den Typ `agent_tool`, den kein
+Code schreibt. Eine gespeicherte Korrektur erreichte damit keinen späteren Agent-Zug; nur das sofortige
+„Korrigieren & neu beantworten" wirkte (Rollenhinweis und Vorzug auf der Nachricht selbst).
+
+Der Prüfstand legt Korrekturen jetzt über denselben Speicherweg an wie das Menü
+(`POST /api/feedback/correction`, Schlüssel `corrections` eines Gesprächs). Vier Fälle in
+`bin/conversation-cases/corrections.json`: gleiche Frage in einem späteren Chat, ähnlicher Wortlaut, eine
+andere Frage (Kontrolle: die Korrektur bleibt bei ihrer Frage), keine Korrektur (Kontrolle: altes
+Verhalten).
+
+Zwei Varianten, je 5 Wiederholungen, bestanden von 10 über die beiden Korrekturfälle:
+
+| Variante | qwen3.6 | Qwen 4 |
+|---|---|---|
+| Ausgangsstand | 0 | 0 |
+| A: Die Bereichsfrage bekommt einen Hinweis auf den Bereich der Korrektur | 10 | 0 |
+| B: Die Werkzeuge der Korrektur kommen ins Angebot des Zugs | 10 | 10 |
+
+Variante A ist verworfen: Auf Qwen 4 blieb die Bereichsfrage trotz Hinweis beim alten Bereich, dessen
+Verzeichnis den korrigierten Server nicht enthält; der Vorzug fand nichts. Variante B lässt die
+Bereichsfrage unberührt. Der Zug schlägt einmal die ähnlichen Korrekturen des Fragenden nach (beide
+Typen); die nächstliegende benennt einen Server, dessen Werkzeuge aus dem Verzeichnis der offenen Rolle
+ins Angebot kommen, nachdem der Rechtefilter der Rolle DES ZUGS darüber gelaufen ist. Die Zeile im Prompt
+nennt die Wahl als „ein Werkzeug von mcp.<server>", weil das gespeicherte Werkzeug nur ein Platzhalter
+ist. Welches Werkzeug er ruft, entscheidet der Agent. Eine ausdrückliche Korrektur auf der Nachricht hat
+Vorrang; dann wird nichts nachgeschlagen.
+
+Ganzer Katalog gepaart gegen den Stand des vorvorigen Abschnitts, je 5 Wiederholungen,
+08:32–10:30 MEZ:
+
+| | qwen3.6 vorher | qwen3.6 nachher | Qwen 4 vorher | Qwen 4 nachher |
+|---|---|---|---|---|
+| Chat Training (285, davon 20 neu) | 274 | 285 | 272 | 285 |
+| Chat Hold-out (65) | 59 | 60 | 65 | 65 |
+| Sprache Training (55) | 50 | 50 | 55 | 55 |
+| Sprache Hold-out (15) | 15 | 15 | 15 | 15 |
+| Wissenswechsel Training (25) | 25 | 25 | 25 | 25 |
+| Wissenswechsel Hold-out (10) | 6 | 7 | 10 | 10 |
+| Chat p50/p90 s | 2,7/7,6 | 2,7/7,1 | 11,1/18,4 | 11,3/21,6 |
+
+Von den Gewinnen im Chat-Training entfallen je 10 auf die beiden Korrekturfälle. Die übrigen (qwen3.6
+einer, Qwen 4 drei, alle in zwei Telefonie-Fällen) liegen in Zügen ohne gespeicherte Korrektur und sind
+dem Durchgang nicht zugeordnet. Kein Fall verliert. Die beiden Kontrollfälle bestehen auf beiden Seiten
+in 5 von 5; im Fall ohne Korrektur steht keine Korrekturzeile im Prompt.
+
+Nach der Messung ist der Schritt in eine eigene Methode ausgelagert worden; die vier Korrekturfälle auf
+dem endgültigen Stand: 20 von 20 auf beiden Modellen. Suite: 15827 bestanden, 45 übersprungen.
+
+Beobachtet, nicht geändert:
+
+- Das Menü lädt die Server-Einträge nur für Admins. Alle anderen speichern nur die beiden
+  Kern-Einträge, die kein Werkzeug benennen; dort bleibt es bei der Zeile im Prompt.
+- Eine Korrektur auf den Kalender führt im SOFORTIGEN Weg in die Rolle der Routinen (Gute Nacht, Guten Morgen), weil nur sie
+  den Kalender-Server nennt. Der Kalender hat keinen eigenen Bereich.
+- Bereits gespeicherte Korrekturen einer Instanz beginnen mit dem Ausrollen zu wirken. Die Zeilen der
+  laufenden Instanzen sind nicht eingesehen worden.
+- Der Knopf selbst ist nicht im Browser geprüft worden.
+
+### Folgezug nennt den Bereich, in dem der Vorzug lief (2026-12-29, angenommen)
+
+Befund in den Aufzeichnungen: Der Block der Bereichsfrage nannte als „Bereich des vorherigen Zugs" jeden
+Bereich, der die benutzten Werkzeuge führt. Ein Lichtschalter aus dem Bereich Smart Home las sich als
+„smart_home, routine", die Regel „der Bereich des vorherigen Zugs gehört IMMER dazu" behielt beide, und
+zwei Bereiche sind kein Bereich: Der Folgezug „Und wieder aus." fiel in die offene Rolle und schaltete
+in der Katalogmessung des vorigen Abschnitts in 5 von 5 Läufen den Fernseher aus.
+
+Der Block nennt jetzt den Bereich, den der Zug selbst festgehalten hat (`agent_role` im Chat, der
+Intent `agent.<name>` am Satelliten, der kein `agent_role` speichert). Nur wenn das kein Bereich ist,
+bleibt die Ableitung aus den Werkzeugen.
+
+Gepaart, qwen3.6, der Folgezug mit 20 Wiederholungen, 13:16–13:18 MEZ:
+
+| | vorher | nachher |
+|---|---|---|
+| Folgezug läuft im Bereich Smart Home | 0 | 20 |
+| Folgezug läuft in der offenen Rolle | 20 | 0 |
+| Folgezug bestanden | 5 | 0 |
+
+Die Bereichswahl ist damit in 20 von 20 richtig. Bestanden wird der Fall trotzdem seltener: Im Prompt
+des Bereichs greift der Raumfehler des nächsten Abschnitts (Aufruf im Raum des Satelliten statt im Raum
+des Vorzugs, 13 von 20; kein Aufruf, 7 von 20). In der offenen Rolle traf der Agent den Raum in 5 von 20.
+
+Ganzer Katalog gepaart, je 5 Wiederholungen, 13:18–15:18 MEZ:
+
+| | qwen3.6 vorher | qwen3.6 nachher | Qwen 4 vorher | Qwen 4 nachher |
+|---|---|---|---|---|
+| Chat Training (285) | 284 | 284 | 285 | 285 |
+| Chat Hold-out (65) | 57 | 58 | 65 | 65 |
+| Sprache Training (55) | 50 | 50 | 55 | 55 |
+| Sprache Hold-out (15) | 15 | 15 | 15 | 15 |
+| Wissenswechsel Training (25) | 25 | 25 | 25 | 25 |
+| Wissenswechsel Hold-out (10) | 10 | 10 | 10 | 10 |
+| Chat p50/p90 s | 2,4/4,8 | 2,4/4,8 | 11,6/22,1 | 11,6/19,3 |
+
+Zwei Telefonie-Züge tauschen auf qwen3.6 je einen Lauf (5 → 4 und 4 → 5). Suite: 15835 bestanden,
+45 übersprungen, 1 fehlgeschlagen (`test_run_backend_tests_script`, der Lebenslauf einer eigenen
+Testdatenbank); allein wiederholt besteht die Datei mit 233 Tests. Während des Suitelaufs legte ein
+Prüfstandslauf eigene Datenbanken an; ob das die Ursache war, ist nicht untersucht.
+
+### Raum-Vorgabewert an der Ausführung (2026-12-29, angenommen)
+
+Befund: Im Prompt der Smart-Home-Züge stand der Raum des Satelliten. Auf qwen3.6 zog schon der bloße Name
+jeden Aufruf ohne eigenen Raum dorthin, auch den Folgezug „Und wieder aus." nach dem Küchenlicht. Der
+einzelne Agentenschritt, mit dem Client und den Optionen des Agenten wiederholt (je 20):
+
+| Prompt des Folgezugs | qwen3.6 | Qwen 4 |
+|---|---|---|
+| Raum genannt (Block, ein Satz, als Geräteangabe, mit oder ohne Regel und Beispiel) | Raum des Satelliten 20 | Küche 20 |
+| Raum nicht genannt | Küche 20 | Küche 20 |
+
+Der Prompt eines Zugs unter dem Vorgabewert (`room_default_prompts`, heute `agent_prompt_smart_home`) nennt
+den Raum deshalb nicht mehr. Der Vertrag steht im angebotenen Werkzeug: Die Beschreibung des Raum-Parameters
+sagt, was Weglassen heißt, Home-Assistant-Werkzeuge bekommen `whole_house`. `services/room_default.py` setzt
+beim Ausführen den Raum des Geräts ein, wenn der Aufruf kein Ziel nennt und nicht das ganze Haus meint;
+`whole_house` geht nie an Home Assistant. Die Nachricht wird nicht umgeschrieben. Medien- und Routine-Züge
+behalten den Raum im Prompt; ein Chat aus dem Browser hat keinen Raum, dort wird nichts eingesetzt.
+
+Wo der Vertrag steht, entscheidet. Vier Fallen, je 10 Wiederholungen des Schritts:
+
+| Variante | Folge |
+|---|---|
+| Regel oder Block „ohne Raum → weglassen" | qwen3.6 lässt den Raum auch im Folgezug weg (10); der Code setzte den Raum des Satelliten ein, die Antwort nannte die Küche |
+| Markerwert `area: "*"` für das ganze Haus | greift auf den einfachen Befehl über (Qwen 4 10, auch qwen3.6) |
+| `whole_house: boolean` ohne Beschreibung | qwen3.6 setzt es beim einfachen Befehl auf true, wenn ein Nachbarwerkzeug von allen Geräten spricht (20 von 20; im Katalog 2 von 5, im Nachlauf 5 von 5) |
+| Beschreibung mit „… sonst weglassen" | Qwen 4 beantwortet den Folgezug ohne Aufruf (10) |
+
+Gebaut ist: `area: string (ohne Angabe: der Raum des anfragenden Geraets)` und
+`whole_house: boolean (true nur, wenn ausdruecklich das ganze Haus gemeint ist)`. Damit stimmen Folgezug,
+einfacher Befehl und ganzes Haus auf beiden Modellen in 10 von 10. Die Beispielzeile „Licht aus → aktueller
+Raum" und die Regel dazu sind aus dem Prompt entfernt.
+
+Die dritte Falle fand erst die Katalogmessung, nicht die Einzelmessung davor (5 von 5): Die Entscheidung
+hing an den daneben angebotenen Werkzeugen. Im Prüfstand auf qwen3.6 mit 20 Wiederholungen nach der
+Abhilfe: Folgezug 20, „Mach das Licht aus." 20 (Raum des Satelliten), „im ganzen Haus" 20 (kein Raum).
+
+Ganzer Katalog gepaart, je 5 Wiederholungen, 17:41–20:24 MEZ. Sprache enthält die vier neuen Raumfälle
+(`voice-room.json`, 25 Züge):
+
+| | qwen3.6 vorher | qwen3.6 nachher | Qwen 4 vorher | Qwen 4 nachher |
+|---|---|---|---|---|
+| Chat Training (285) | 284 | 284 | 285 | 285 |
+| Chat Hold-out (65) | 60 | 60 | 65 | 65 |
+| Sprache Training (80) | 68 | 75 | 75 | 75 |
+| Sprache Hold-out (15) | 15 | 15 | 15 | 15 |
+| Wissenswechsel Training (25) | 25 | 25 | 25 | 25 |
+| Wissenswechsel Hold-out (10) | 8 | 6 | 10 | 10 |
+| Chat p50/p90 s | 2,5/4,8 | 2,5/4,8 | 10,9/20,1 | 11,2/19,7 |
+
+Auf qwen3.6 gewinnt der Folgezug 0 → 5 und „im ganzen Haus" 3 → 5 (vorher ging zweimal ein Raum „Haus"
+hinaus). Je ein Lauf tauscht bei einer Wetter- und einer Telefoniefrage (5 → 4, 4 → 5). Die
+Hold-out-Fehler des Wissenswechsels liegen alle in der Rolle `research` (2 → 4), deren Prompt und Werkzeuge
+dieser Durchgang nicht berührt; der Chat-Hold-out derselben Rolle steht bei 5 → 5. Suite: 15861 bestanden,
+45 übersprungen.
+
+Offen: „Und hier im Raum auch." nach dem Küchenlicht scheitert auf beiden Modellen vorher wie nachher
+(0 von 5, der Agent fragt zurück); der Fall bleibt mit unveränderter Erwartung im Katalog. Wie Home
+Assistant im Betrieb einen Aufruf ohne `area` ausführt, ist nicht am lebenden System geprüft.
+
+#### Nachtrag aus dem Review (2026-12-30): Fragen nach „hier", Schalter-Anzeige, Hausschalter als Text
+
+Ein unabhängiger Review des Stapels fand drei Punkte an der Raum-Vorgabe. Der Katalog hatte für keinen einen Fall;
+vier sind ergänzt (`voice-room.json`: Temperatur hier, Schalter hier, Schalter im ganzen Haus, „Ist noch irgendwo
+Licht an?").
+
+- **Rückschritt, gemessen.** Weil der Prompt den Raum nicht mehr nennt, las das Modell bei „Wie warm ist es hier?"
+  alle Räume vor, und „Zeig mir die Schalter hier im Raum." zeigte alle Schalter: beide Fälle auf beiden Modellen
+  von 10 auf 0 von 10 (Stand vor dem Durchgang gegen Stand danach).
+- **`whole_house` als Text.** Das Schrittschema typisiert die Parameter eines Werkzeugs nicht. `"false"` als Text
+  galt als gesetzt, ein Raumbefehl hätte das Haus geschaltet. Jetzt zählt nur ein ausdrückliches true.
+- **Zustandsabfrage mit Raum gefüllt.** „Ist noch irgendwo Licht an?" über `GetLiveContext` bekam den Raum des
+  Geräts eingesetzt und wurde nur für ihn beantwortet (qwen3.6, 4 von 5).
+
+Abhilfe, in dieser Reihenfolge gemessen:
+
+1. Die Schalter-Anzeige (`internal.device_controls`) steht unter der Raum-Vorgabe, mit `whole_house`, weil ihr
+   Aufruf ohne Raum alle Räume zeigt.
+2. Den Raum erfährt das Modell beim SCHREIBEN der Antwort (`final_answer_room`, angehängt an
+   `final_answer_write`). Der Antwortschritt wählt keinen Aufruf mehr, der Name kann also keinen ziehen. Der erste
+   Wortlaut („Das anfragende Gerät steht im Raum …") half qwen3.6 in 6 von 10 und Qwen 4 in 0 von 10; der
+   zweite sagt, wofür der Raum gilt, und trägt auf beiden in 10 von 10.
+3. `GetLiveContext` bekommt keinen Raum eingesetzt und kein `whole_house`: ohne Bereich liefert es alle Räume,
+   das kostet nichts, und der Antwortschritt kennt den Raum.
+
+Raumfälle (8 Fälle, 90 Züge bei 10 Wiederholungen), nicht bestandene Züge:
+
+| Stand | qwen3.6 | Qwen 4 |
+|---|---|---|
+| vor dem Durchgang | 17 | 10 |
+| Durchgang wie gepusht | 30 | 30 |
+| mit Nachtrag | 13 | 10 |
+
+Der Rest ist auf beiden Modellen der offene Fall „Und hier im Raum auch." (10 von 10), auf qwen3.6 zusätzlich
+„Schalter hier" in 3 von 10: Es schreibt dort das Wort der Frage als Raum in den Parameter. Vor dem Durchgang
+scheiterte qwen3.6 an „irgendwo Licht an?" in 6 von 10 und am Temperaturfall in 1 von 10.
+
+Ganzer Sprachkatalog mit den neuen Fällen (185 Züge), Durchgang wie gepusht gegen Abhilfe 1 und 2: Qwen 4
+170 → 180, qwen3.6 164 → 169. Abhilfe 3 danach nur an den Raumfällen gemessen (Tabelle). Chat-Züge ohne Raum
+sind unverändert: Ohne Raum wird weder etwas angeboten noch angehängt. Suite auf dem Stand mit Abhilfe 1 und 2:
+16011 bestanden, 45 übersprungen.
+
+Aus dem Review zurückgestellt, jeweils eigener Durchgang:
+
+- Der Text einer gespeicherten Korrektur geht ungeprüft in den Prompt. Mit Anmeldung sind es nur die eigenen
+  Zeilen der Person; sinnvoll wäre, nur bekannte Werkzeug- und Servernamen durchzulassen.
+- Der REST-Chat (`api/routes/chat.py`) und der Orchestrator nennen gespeicherte Korrekturen im Prompt, bieten
+  deren Werkzeuge aber nicht an (`knows_corrections` fehlt dort).
+
+### Sprecherfälle im Sprachkatalog (2026-12-29, nur Messung)
+
+Der Sprachkatalog maß bisher nur einen erkannten Sprecher (Erkennung 0,9, alle Rechte). Ein Zug des
+Prüfstands nennt jetzt seinen Sprecher (`speaker` am Gespräch oder am Zug): `null` ist eine Stimme, in der
+niemand erkannt wurde; `{"confidence": 0.5}` der Prüfstandsnutzer unter der Identitätsschwelle 0,7;
+`{"name": "second"}` eine zweite Person des Haushalts. Das Gerätekonto des Prüfstands hatte keine Rechte
+und trägt jetzt die der ausgelieferten Gast-Rolle.
+
+`voice-speakers.json`, sieben Gespräche mit Folgezug (14 Züge), je 5 Wiederholungen, 21:17–21:29 MEZ:
+
+| Lage | Folgezug | qwen3.6 | Qwen 4 |
+|---|---|---|---|
+| erkannt (Kontrolle) | Wetter übermorgen | 5 | 5 |
+| unerkannt | Wetter übermorgen | 5 | 5 |
+| Erkennung 0,5 | Wetter übermorgen | 5 | 5 |
+| zweiter Sprecher im Folgezug | Wetter übermorgen | 5 | 5 |
+| bekannte Stimme nach unerkannter | Wetter übermorgen | 5 | 5 |
+| Erkennung 0,5 | Küchenlicht wieder aus | 5 | 5 |
+| zweiter Sprecher im Folgezug | Küchenlicht wieder aus | 5 | 5 |
+
+Alle 70 Züge je Modell bestehen; der bisherige Sprachkatalog bleibt bei 55 von 55 und 15 von 15, die
+Raumfälle bei 20 von 25 (der offene Fall „Und hier im Raum auch."). Der Folgezug trägt in jeder Lage über
+den Antworttext des Vorzugs im Raumverlauf; Werkzeugdaten speichert der Sprachweg nicht, das Wetter wird
+im Folgezug neu abgerufen.
+
+Grenze: Die Fälle messen Raumverlauf und Agentenverhalten, nicht die Rechte. Der Prüfstand ersetzt die
+Werkzeugausführung durch vorgegebene Ergebnisse, die Rechteprüfung der Ausführung läuft dabei nicht.
+Darum gibt es keinen Lichtfall für die unerkannte Stimme. Die erste Auswertung zeigte 45 von 70: Meine
+Wortprüfung verlangte „Schnee" und ließ „schneien" durchfallen; berichtigt und an den Aufzeichnungen neu
+bewertet.
+
+### Begründung zuerst im Schrittschema (2026-12-30, gemessen, verworfen)
+
+Anlass: Der offene Sprachfall „Und hier im Raum auch." (nach einem Zug in einem anderen Raum). Beide Modelle
+wählen dort im ersten Schritt die fertige Antwort und behaupten die Aktion. Mit einem Raum im Satz
+(„Und im Flur auch.") rufen beide richtig auf. Vier Parameterformulierungen und drei Kontexthinweise änderten
+auf qwen3.6 nichts (0 von 10 je Variante, Wiedergabe des aufgezeichneten Schritts).
+
+Variante: `reason` steht im Schrittschema als erstes Feld und ist in allen drei Zweigen Pflicht (einzelner
+Aufruf, parallele Aufrufe, fertige Antwort). Das Modell schreibt also die Begründung, bevor es die Aktion wählt.
+
+Ganzer Katalog nebeneinander, je 5 Wiederholungen. Die Nachtmessung auf qwen3.6 war ab 23 Uhr durch eine
+hängende Weiterleitung zum Einbettungsdienst gestört (Züge mit rund 90 Sekunden Wartezeit); gezählt sind dort
+nur ungestörte, zeitgleich gelaufene Züge. Qwen 4 wurde am Folgetag ungestört wiederholt.
+
+| Katalog | qwen3.6 bisher | qwen3.6 Variante | Qwen 4 bisher | Qwen 4 Variante |
+|---|---|---|---|---|
+| Chat | 245 von 250 | 224 | 345 von 350 | 340 |
+| Sprache (165) | 159 | 148 | 160 | 160 |
+| Wissensbasis-Schalter (35) | nicht verwertbar | nicht verwertbar | 35 | 35 |
+
+- **Qwen 4 gewinnt** den offenen Raumfall (0 → 5 von 5; Aufruf ohne Bereich, der Raum wird beim Ausführen
+  eingesetzt) und die Frage zum Anrufbeantworter (0 → 5).
+- **Qwen 4 verliert** die Anleitungsfrage in Chat und Sprache (je 5 → 0): Es antwortet aus eigenem Wissen,
+  ohne `internal.knowledge_search` aufzurufen.
+- **qwen3.6 verliert breit**: Rollläden (9 Züge), Rückruf (5), Wetter-Folgefrage in den Sprecherfällen (12).
+  Den Raumfall löst es nicht; in der Wiedergabe ruft es den Raum des Vorzugs auf (10 von 10) und schreibt den
+  Bereich in 7 von 10 ohne Umlaut.
+- Antwortzeit auf Qwen 4 unverändert (Chat Mitte 12,8 → 13,1 s auf der Testkarte).
+
+Entscheid: verworfen. Die Variante tauscht auf Qwen 4 einen Fall gegen einen anderen und kostet qwen3.6
+über zwanzig Züge. Offen als eigener Durchgang: den Gewinn beim Raumfall holen, ohne dass die Wissenssuche
+bei Anleitungsfragen ausfällt.
+
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 
 Der Review prüft `main` auf `23fd86e` und kennt die Schleife nicht. Abgleich, Stand 2026-12-25:

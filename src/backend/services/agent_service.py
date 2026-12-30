@@ -9,6 +9,7 @@ Implements a Reason + Act loop where the LLM iteratively:
 Uses structured JSON protocol for robustness with local models.
 """
 import asyncio
+import dataclasses
 import hashlib
 import json
 import re
@@ -22,8 +23,9 @@ from loguru import logger
 
 from services.agent_prompt_dump import maybe_dump as _maybe_dump_prompt
 from services.agent_tools import AgentToolRegistry, unsanitize_tool_name
-from services.conversation_thread import answer_of, last_exchange, tools_of, with_tool_data
+from services.conversation_thread import answer_of, last_exchange, role_of, tools_of, with_tool_data
 from services.prompt_manager import prompt_manager
+from services.room_default import offered_parameters, with_room_default
 from services.scanner_jobs import SCAN_START_TOOL
 from utils.circuit_breaker import agent_circuit_breaker
 from utils.config import settings
@@ -1136,6 +1138,41 @@ def _preselect_thread(conversation_history: list[dict] | None, lang: str) -> str
     )
 
 
+def _area_thread(conversation_history: list[dict] | None, lang: str) -> str:
+    """The previous exchange for the AREA question: message, answer, the
+    tools the answer used and the areas those tools belong to.
+
+    The area question used to carry the tool stage's block, whose rule speaks
+    of tools; nothing told it which AREA the previous turn ran in. A follow-up
+    ("Was hat sie geschrieben?") was then placed by the wording of the
+    previous answer alone, and the tool the continuation needed was outside
+    the offer (conversation bench 2026-12-28). Empty without a previous
+    exchange."""
+    from services.tool_areas import areas
+
+    exchange = last_exchange(conversation_history)
+    if exchange is None:
+        return ""
+    user_text, answer_entry = exchange
+    used = tools_of(answer_entry)
+    # The area the turn RAN in, when it recorded one. Deriving it from the
+    # tools names every area that lists them: a light switched in
+    # `smart_home` read "smart_home, routine", the rule below then kept both,
+    # and two areas are no area (conversation bench 2026-12-29).
+    ran_in = role_of(answer_entry)
+    previous_areas = (
+        [ran_in] if any(a.name == ran_in for a in areas())
+        else [a.name for a in areas() if any(a.lists(t) for t in used)]
+    )
+    return prompt_manager.get(
+        "agent", "tool_area_thread", lang=lang,
+        previous_message=user_text[:_PRESELECT_THREAD_ANSWER_CHARS],
+        previous_answer=answer_of(answer_entry)[:_PRESELECT_THREAD_ANSWER_CHARS],
+        previous_tools=", ".join(used) or "-",
+        previous_areas=", ".join(previous_areas) or "-",
+    )
+
+
 def _looks_like_json(text: str) -> bool:
     """Whether an unparsable reply was MEANT as the JSON protocol (a missing
     brace, trailing prose after an object) rather than a plain-prose answer."""
@@ -1325,7 +1362,7 @@ async def choose_areas(
     ) + f"\n- {none_name}: {none_line}"
     prompt = prompt_manager.get(
         "agent", "tool_area_prompt", lang=lang, message=message,
-        thread=_preselect_thread(conversation_history, lang) + (
+        thread=_area_thread(conversation_history, lang) + (
             # What the turn already knows about the user (memories, graph,
             # plugin facts) stands before the choice.
             prompt_manager.get("agent", "tool_area_known", lang=lang, known=known_context.strip())
@@ -1390,6 +1427,35 @@ def internal_filter_for_turn(role, knowledge_requested: bool) -> list[str] | Non
     if not knowledge_requested or tools is None or KNOWLEDGE_SEARCH_TOOL in tools:
         return tools
     return [*tools, KNOWLEDGE_SEARCH_TOOL]
+
+
+async def tools_a_stored_correction_names(
+    corrections: list[dict], role, open_role, mcp_manager, message: str,
+) -> dict:
+    """The tools the nearest stored correction names, taken from the unscoped
+    role's registry: `{name: definition}`, empty when it names no tool.
+
+    A turn runs in the area the area question chose, and the tools a
+    correction names may sit outside it -- that the turn landed elsewhere is
+    what the user corrected. The area question is not told: measured
+    2026-12-29, one model followed such a hint and the other kept its area in
+    10 of 10. The tools are handed to the agent instead, whatever the area.
+    The registry passes the plugin filter of the TURN's role like every other
+    registry of the turn; permissions are checked at execution as always.
+    """
+    if not corrections or open_role is None:
+        return {}
+    from utils.hooks import run_hooks
+
+    registry = await AgentToolRegistry.create(
+        mcp_manager=mcp_manager,
+        server_filter=open_role.mcp_servers,
+        federation=open_role.federation,
+        internal_filter=open_role.internal_tools,
+    )
+    await run_hooks("filter_agent_tools", registry=registry, role=role, message=message)
+    names = _tools_pinned_by_correction(corrections[0].get("corrected_value"), registry._tools)
+    return {name: registry._tools[name] for name in names}
 
 
 def _tools_pinned_by_correction(
@@ -2333,6 +2399,88 @@ class AgentService:
             logger.info("Tool pre-selection: knowledge base requested, search tool pinned")
         return offer
 
+    #: The asker's stored corrections for this turn's message, looked up by
+    #: the handler before the area question; None = not looked up, the prompt
+    #: builder asks itself.
+    #: The room the turn's device stands in, for `with_room_default`.
+    _room_name: str | None = None
+    _known_corrections: list[dict] | None = None
+    #: The tools the nearest of them names (`tools_a_stored_correction_names`).
+    _corrected_tools: dict = {}  # replaced as a whole, never mutated
+
+    def _room_filled_at_execution(self) -> bool:
+        """Whether this turn's prompt follows the room-default contract
+        (services/room_default.py): the room is not named in the prompt, the
+        offered tools say what a call without a room means, and a room
+        parameter left open is filled when the call is executed. Not under
+        native function calling, which offers the tools by their own schema."""
+        if getattr(self.role, "native_function_calling", False):
+            return False
+        return self._prompt_key in (prompt_manager.get_config("agent", "room_default_prompts") or ())
+
+    def _offered_under_the_room_contract(self, tools: dict | None, lang: str) -> dict:
+        """The turn's tools as the prompt lists them under the contract."""
+        note = prompt_manager.get("agent", "room_default_note", lang=lang).strip()
+        whole_house = prompt_manager.get("agent", "room_default_whole_house_note", lang=lang).strip()
+        return {
+            name: dataclasses.replace(
+                tool, parameters=offered_parameters(name, tool.parameters, note, whole_house),
+            )
+            for name, tool in (tools if tools is not None else self.tool_registry._tools).items()
+        }
+
+    def _answer_instruction(self, lang: str) -> str:
+        """The instruction the final answer is written under. On a turn whose
+        prompt withholds the room, this is where the model learns it: a
+        question about "here" is answered from a result that covers every
+        room, and the answer step can no longer choose a call."""
+        instruction = prompt_manager.get("agent", "final_answer_write", lang=lang)
+        if self._room_name and self._room_filled_at_execution():
+            instruction += prompt_manager.get(
+                "agent", "final_answer_room", lang=lang, room_name=self._room_name,
+            )
+        return instruction
+
+    def _as_executed(self, tool: str, parameters: dict | None) -> dict:
+        """A tool call's parameters with the room default applied, on a turn
+        whose prompt follows that contract; otherwise unchanged."""
+        if not self._room_filled_at_execution():
+            return parameters if parameters is not None else {}
+        definition = self.tool_registry._tools.get(tool)
+        return with_room_default(
+            tool, parameters, definition.parameters if definition else None, self._room_name,
+        )
+
+    def knows_corrections(self, corrections: list[dict], tools: dict | None = None) -> None:
+        """Hand over the stored corrections the handler found for this turn.
+
+        The agent prompt names them, and the nearest one puts its *tools* on
+        offer the way an explicit correction of this very message does --
+        also when they sit outside the turn's area, and unless the message
+        carries a correction of its own. Which tool the turn uses stays the
+        agent's decision.
+        """
+        self._known_corrections = list(corrections)
+        self._corrected_tools = dict(tools or {})
+
+    def _correction_for_turn(self, explicit: str | None) -> str | None:
+        """The correction the tool stage pins: the explicit one of this
+        message, else the nearest stored one -- whose tools join the turn's
+        registry first, so the offer can carry them in any area."""
+        if explicit is not None or not self._known_corrections:
+            return explicit
+        stored = self._known_corrections[0].get("corrected_value")
+        beyond = [n for n in self._corrected_tools if n not in self.tool_registry._tools]
+        for name in beyond:
+            self.tool_registry._tools[name] = self._corrected_tools[name]
+        # One line, always: without it "my correction did nothing" has no
+        # trace to start from (see `_pin_correction`).
+        logger.info(
+            "Stored correction applies: {!r}, {} tool(s) from outside the area",
+            stored, len(beyond),
+        )
+        return stored
+
     def set_prompt_asker(self, user_id: int | None) -> None:
         """Whose personal context the PROMPT may draw on (corrections, tool
         health, learned skills) -- when that differs from who runs the tools.
@@ -2365,17 +2513,21 @@ class AgentService:
             # Whose corrections, tool warnings and learned skills the prompt
             # may carry is a narrower question than who executes the tools.
             user_id = self._prompt_asker[0]
+        room_name = (room_context or {}).get("room_name")
+        room_withheld = bool(room_name) and self._room_filled_at_execution()
         tools_prompt = self.tool_registry.build_tools_prompt(
-            tools=self._preselected_tools
+            tools=(
+                self._offered_under_the_room_contract(self._preselected_tools, lang)
+                if room_withheld else self._preselected_tools
+            )
         )
         history_prompt = context.build_history_prompt(lang=lang)
 
         # Build room context string for the prompt
         room_context_str = ""
-        if room_context and room_context.get("room_name"):
+        if room_name and not room_withheld:
             room_context_str = prompt_manager.get(
-                "agent", "room_context_template", lang=lang,
-                room_name=room_context["room_name"]
+                "agent", "room_context_template", lang=lang, room_name=room_name,
             )
 
         # Conversation context prefix: context vars + summary before raw history.
@@ -2453,15 +2605,24 @@ class AgentService:
         # kept, so a later step of the turn asks again.
         if context._tool_corrections_cache is not None:
             tool_corrections = context._tool_corrections_cache
+        elif self._known_corrections is not None:
+            from services.intent_feedback_service import IntentFeedbackService
+            tool_corrections = IntentFeedbackService(None).format_agent_corrections(
+                self._known_corrections, lang=lang,
+            )
+            context._tool_corrections_cache = tool_corrections
         else:
             tool_corrections = ""
             try:
                 from services.database import AsyncSessionLocal
-                from services.intent_feedback_service import IntentFeedbackService
+                from services.intent_feedback_service import (
+                    TOOL_CORRECTION_TYPES,
+                    IntentFeedbackService,
+                )
                 async with AsyncSessionLocal() as feedback_db:
                     service = IntentFeedbackService(feedback_db)
                     similar = await service.find_similar_corrections(
-                        message, feedback_type="agent_tool", user_id=user_id,
+                        message, feedback_type=TOOL_CORRECTION_TYPES, user_id=user_id,
                     )
                     if similar:
                         tool_corrections = service.format_agent_corrections(similar, lang=lang)
@@ -2862,6 +3023,9 @@ class AgentService:
         agent_client, resolved_url = get_agent_client(role_url, settings.agent_ollama_url)
         role_label = self.role.name if self.role else "default"
         logger.info(f"🤖 Agent [{role_label}] using Ollama: {resolved_url} / {agent_model}")
+
+        self._room_name = (room_context or {}).get("room_name") or None
+        corrected_intent = self._correction_for_turn(corrected_intent)
 
         # Pre-select tools if many available (>6), otherwise use all
         total_tools = len(self.tool_registry.get_tool_names())
@@ -3292,7 +3456,7 @@ class AgentService:
                     if act["skip"]:
                         logger.info(f"🤖 Agent step {step_num}: '{tool}' is started once per turn — not executed again")
                     act["hook_parameters"], act["resolved"], act["display"] = _prepare_tool_call(
-                        tool, act["parameters"], context)
+                        tool, self._as_executed(tool, act["parameters"]), context)
                     call_step = AgentStep(
                         step_number=step_num,
                         step_type="tool_call",
@@ -3584,7 +3748,9 @@ class AgentService:
                 continue
             # E-mail attachments attached, $blob: references resolved; the
             # display copy carries no base64 content.
-            parameters, resolved_parameters, display_params = _prepare_tool_call(action, parameters, context)
+            parameters, resolved_parameters, display_params = _prepare_tool_call(
+                action, self._as_executed(action, parameters), context,
+            )
             tool_call_step = AgentStep(
                 step_number=step_num,
                 step_type="tool_call",
@@ -3769,7 +3935,7 @@ class AgentService:
         call["messages"] = [
             *step_call["messages"],
             {"role": "assistant", "content": decision},
-            {"role": "user", "content": prompt_manager.get("agent", "final_answer_write", lang=lang)},
+            {"role": "user", "content": self._answer_instruction(lang)},
         ]
         agent_model = step_call.get("model", "")
         await _maybe_dump_prompt(

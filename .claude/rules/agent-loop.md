@@ -104,6 +104,27 @@ Loaded only when `agent_service.py`, `prompts/agent.yaml` or the chat handler is
   `prompt_manager.supplement()` (Familie = Anfang des Modellnamens), angehängt an GENAU zwei Stellen: Bereichsfrage
   (`tool_area`) und Werkzeugstufe (`tool_preselect`). 🛑 Ein Modell ohne Eintrag bekommt den gemeinsamen Prompt
   byte-gleich; ein Zusatz kommt nur hinein, wenn eine gepaarte Messung den Unterschied zwischen den Modellen zeigt.
+- Raum-Kontext (`room_context_template`): Rangfolge genannter Raum → Raum des FORTGESETZTEN vorherigen Zugs → Raum des
+  Geräts. Als die zweite Stufe fehlte, schaltete „und wieder aus" den Raum des Satelliten statt den des Vorzugs.
+- 🛑 **Ein Prompt unter dem Raum-Vorgabewert nennt den Raum NICHT** (`room_default_prompts` in `agent.yaml`, heute
+  `agent_prompt_smart_home`; `services/room_default.py`). Der bloße Name des Geräteraums zog auf qwen3.6 jeden
+  Aufruf ohne Raum dorthin, auch den Folgezug eines Vorzugs in einem anderen Raum (20 von 20, mit jeder Regel).
+  Stattdessen steht der Vertrag im ANGEBOTENEN WERKZEUG: die Beschreibung des Raum-Parameters sagt, was Weglassen
+  heißt (`room_default_note`); ein Werkzeug, dessen Aufruf ohne Raum ALLE Räume meint (Home Assistant,
+  `internal.device_controls`), bekommt `whole_house`. Gefüllt wird beim Ausführen (`AgentService._as_executed`);
+  `whole_house` geht nie an das Werkzeug, und nur ein ausdrückliches true zählt (`"false"` als Text hätte sonst
+  das Haus geschaltet). 🛑 Den Raum erfährt das Modell erst beim SCHREIBEN der Antwort (`final_answer_room`):
+  ohne ihn lasen beide Modelle bei „Wie warm ist es hier?" alle Räume vor (10 von 10); dort wählt es keinen
+  Aufruf mehr. Vier gemessene Fallen:
+  `whole_house` OHNE eigene Beschreibung (`room_default_whole_house_note`) setzte qwen3.6 beim einfachen Befehl
+  auf true (20 von 20 — ein Raumbefehl haette das Haus geschaltet), eine laengere Beschreibung brach Qwen 4; derselbe Satz als Regel oder Block ließ qwen3.6 den Raum im Folgezug weg; ein Markerwert (`area: "*"`) griff auf
+  Qwen 4 auf den einfachen Befehl über; ein Beispiel „Licht aus → …" gehört nicht in einen solchen Prompt. Ein
+  weiterer Prompt kommt nur nach gepaarter Messung in die Liste, ein weiteres internes Werkzeug nur namentlich in
+  `_INTERNAL_ROOM` (ein `room_name` ist anderswo eine FRAGE nach einem Raum).
+- Die Bereichsfrage hat ihren EIGENEN Block zum Vorzug (`tool_area_thread`, `_area_thread`): er nennt den Bereich, den
+  der Vorzug selbst festgehalten hat (`role_of`), und nur ersatzweise die Bereiche der dort genutzten Werkzeuge —
+  ein Werkzeug, das zwei Bereiche führen, nannte sonst beide, und zwei Bereiche sind die offene Rolle. Mit dem Block der Werkzeugstufe ordnete Qwen 4 einen Folgezug nach dem Wortlaut der
+  Vorantwort ein (11 von 20 statt 20 von 20). Die beiden Blöcke nicht wieder zusammenlegen.
 - `_preselect_tools` ist eine eigene LLM-Schicht VOR dem Agenten. Fällt ein Werkzeug dort heraus, kann der Agent
   es nicht rufen, egal wie gut seine Beschreibung ist. Am 2026-10-26 fiel `scan_document` auf „scanne nach xidra"
   heraus (3 von 33) und der Agent griff `mcp.paperless.search_documents` — er suchte statt zu scannen.
@@ -143,6 +164,14 @@ Loaded only when `agent_service.py`, `prompts/agent.yaml` or the chat handler is
   🛑 Festnageln heißt ANBIETEN, nicht benutzen: der Agent sieht das Werkzeug, wählt aber weiter selbst. Eine
   Zeile sagt immer, was die Korrektur bewirkt hat (`pinned N, M newly added`) — fünf verschiedene Fälle sahen
   vorher gleich aus, nämlich still.
+  🛑 **Eine GESPEICHERTE Korrektur wirkt im späteren Chat über denselben Weg.** Der Handler sucht sie vor der
+  Bereichsfrage (`similar_tool_corrections`, Typen `intent` UND `agent_tool` — das Chat-Menü schreibt `intent`,
+  der Agent las bis 2026-12-29 nur `agent_tool`, also nichts) und reicht sie dem Agenten (`knows_corrections`).
+  Ihre Werkzeuge kommen aus dem Verzeichnis der offenen Rolle, durch den Plugin-Filter der Rolle DES ZUGS
+  (`tools_a_stored_correction_names`), und treten dem Verzeichnis des Zugs bei, bevor die Werkzeugstufe
+  festnagelt. Die Bereichsfrage erfährt NICHTS davon: gemessen folgte ein Modell einem solchen Hinweis, das
+  andere blieb in 10 von 10 beim alten Bereich. Sie setzt auch keine Rolle fest (anders als die Korrektur DIESER
+  Nachricht): Ähnlichkeit ist kein Beleg, dass dasselbe gefragt ist.
 - 🛑 `AGENT_PRESELECT_PROMPT_DUMP` (dunkel) gibt den VOLLEN Prompt aus — eigener Schalter, nicht `LOG_LEVEL=DEBUG`:
   die Senke ist global und einstufig, ein DEBUG-Lauf schriebe auch gespeicherte Nachrichten mit. Der Prompt trägt
   die Nachricht ungekürzt.

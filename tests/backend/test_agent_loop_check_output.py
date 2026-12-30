@@ -41,6 +41,9 @@ class _FakeAgent:
     def __init__(self, *_a, **_kw):
         pass
 
+    def knows_corrections(self, _corrections, _tools=None):
+        pass
+
     async def run(self, **_kw):
         yield AgentStep(step_number=1, step_type="thinking", content="…")
         yield AgentStep(step_number=2, step_type="final_answer", content=RAW)

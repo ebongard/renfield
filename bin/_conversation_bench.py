@@ -271,6 +271,9 @@ def load_conversations(paths: list[str], only: str | None = None,
         for entry in c.get("tools", []) + [e for t in c["turns"] for e in t.get("tools", [])]:
             if "tool" not in entry or "result" not in entry:
                 raise ValueError(f"{c['id']}: tool script entry without tool/result")
+        for entry in c.get("corrections", []):
+            if not all(entry.get(k) for k in ("message", "original", "corrected")):
+                raise ValueError(f"{c['id']}: correction without message/original/corrected")
     # A hold-out sentence that is also a training sentence measures nothing
     # held out: prompts are tuned on the training turns.
     trained = {t["user"].strip().lower() for c in conversations if not c.get("holdout")

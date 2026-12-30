@@ -112,6 +112,21 @@ def last_exchange(history: list[dict] | None) -> tuple[str, dict] | None:
     return None
 
 
+def role_of(entry: dict) -> str | None:
+    """The role or area an assistant turn ran in, as the turn itself recorded
+    it: ``agent_role`` on the chat path, the ``agent.<name>`` intent on the
+    satellite path, which stores no ``agent_role``. None for a turn that
+    recorded neither (a shortcut path, an old row)."""
+    metadata = _metadata(entry)
+    role = metadata.get("agent_role")
+    if isinstance(role, str) and role:
+        return role
+    intent = metadata.get("intent")
+    if isinstance(intent, str) and intent.startswith("agent."):
+        return intent.removeprefix("agent.") or None
+    return None
+
+
 def tools_of(entry: dict) -> list[str]:
     """The full names of the tools an assistant turn called (as offered to
     the agent, e.g. ``mcp.homeassistant.HassTurnOff``)."""

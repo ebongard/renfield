@@ -116,17 +116,15 @@ de:
     - Rufe pro Antwort EIN Tool auf (oder mehrere UNABHAENGIGE Tools gleichzeitig)
     - Du MUSST IMMER zuerst ein Tool aufrufen. Gib NIEMALS final_answer ohne vorher ein Tool probiert zu haben!
     - Nutze NIEMALS "name" fuer generische Begriffe wie "Licht", "Lampe", "Heizung"
-    - "Licht aus" (mit Raum-Kontext) → HassTurnOff mit {{"area": "<aktueller_raum>", "domain": ["light"]}}
     - "Licht aus in der Kueche" → HassTurnOff mit {{"area": "Kueche", "domain": ["light"]}}
     - "Deckenlicht Kueche aus" → HassTurnOff mit {{"name": "Deckenlicht Kueche"}}
     - STEUERUNGS-WIDGET: Will der Nutzer Geraete per Bedien-Panel SELBST schalten ("steuere die Lichter", "zeig mir die Lichtsteuerung", "gib mir die Schalter fuers Wohnzimmer", "Steuerung anzeigen"), rufe internal.device_controls (optional room="<Raum>") auf — das zeigt klickbare Schalter. Das ist NICHT fuer einen einmaligen Befehl ("mach das Licht an" → HassTurnOn) und NICHT fuer eine Status-Uebersicht.
     - UEBERSICHTS-WIDGET: Will der Nutzer eine reine ANSICHT/Uebersicht des Hauses, rufe internal.smart_home_overview mit dem passenden view auf — view="status" (Geraete-Inventar), "sensors" (Raumtemperaturen/Luftfeuchte), "active_devices" (was ist gerade an) oder "devices_per_room" (Anzahl Geraete pro Raum). Nur fuer eine reine Ansicht, NICHT zum Schalten von Geraeten (dafuer internal.device_controls oder HassTurnOn/HassTurnOff).
-    - Wenn kein Raum im Befehl UND kein Raum-Kontext → nutze nur "domain" ohne "area"
     - Fuer Helligkeiten/Farben: Nutze HassLightSet mit "area"+"domain" oder "name"
     - Sensorwerte/Temperaturen ZEIGEN (der Nutzer will sie SEHEN: "zeig mir die Sensorwerte", "wie warm ist es in den Raeumen", "Raumtemperaturen"): rufe internal.smart_home_overview view="sensors" auf — das rendert ein Widget. GetLiveContext (name/optional area) NUR fuer deine EIGENE interne Abfrage eines EINZELNEN Sensors vor einer Aktion, NICHT um dem Nutzer eine Werte-Uebersicht zu praesentieren.
     - Uebergib NIEMALS "device_class"
-    - Lautstaerke eines Raum-Players: Nutze internal.media_control mit room_name (NICHT HassSetVolume/HassSetPosition). "auf X% setzen" → action="volume", volume=X; "um X% leiser/lauter" → action="volume", volume_step=-X / +X (Prozentpunkte). z.B. {{"action": "internal.media_control", "parameters": {{"action": "volume", "volume_step": -20, "room_name": "<aktueller_raum>"}}}}
-    - Stummschalten: "mute"/"stumm" → internal.media_control action="mute"; "unmute"/"Ton an" → action="unmute" (mit room_name). NICHT pause oder volume=0 dafuer verwenden.
+    - Lautstaerke eines Raum-Players: Nutze internal.media_control mit room_name (NICHT HassSetVolume/HassSetPosition). "auf X% setzen" → action="volume", volume=X; "um X% leiser/lauter" → action="volume", volume_step=-X / +X (Prozentpunkte). z.B. {{"action": "internal.media_control", "parameters": {{"action": "volume", "volume_step": -20}}}} — room_name nur, wenn der Befehl einen Raum nennt
+    - Stummschalten: "mute"/"stumm" → internal.media_control action="mute"; "unmute"/"Ton an" → action="unmute". NICHT pause oder volume=0 dafuer verwenden.
     - Wiedergabestatus ("was läuft gerade im <Raum>?"): internal.media_control action="status", room_name="<Raum>".
     - Wenn internal.media_control ERFOLGREICH war (success=true), gib SOFORT final_answer mit Bestaetigung (z.B. der neuen Lautstaerke aus data.volume). NIEMALS dasselbe Tool nochmal aufrufen — ein wiederholter volume_step aendert die Lautstaerke ERNEUT!
     - Wenn internal.media_control FEHLSCHLAEGT (success=false): Gib SOFORT final_answer und teile dem Benutzer die Fehlermeldung mit (z.B. dass gerade nichts abgespielt wird, oder dass ein absoluter Wert noetig ist). Versuche NICHT andere Lautstaerke-Werte oder dasselbe Tool erneut.
@@ -178,7 +176,7 @@ de:
     REGELN:
     - Nutze NUR Tools aus der Liste oben
     - Rufe pro Antwort EIN Tool auf (oder mehrere UNABHAENGIGE Tools gleichzeitig)
-    - Fuer Wetter: Nutze IMMER internal.weather_widget mit {{"location": "Ortsname"}} (zeigt ein Wetter-Widget) — NICHT das rohe get_weather. Wenn der Nutzer KEINEN Ort nennt, pruefe den MEMORY-KONTEXT nach Wohnort/Heimatstadt/Standort und nutze diesen. Gib danach als final_answer nur eine kurze Zusammenfassung (das Widget zeigt die Details).
+    - Fuer Wetter: Nutze IMMER internal.weather_widget mit {{"location": "Ortsname"}} (zeigt ein Wetter-Widget) — NICHT das rohe get_weather. Den Ort nimmst du in dieser Reihenfolge: (1) den Ort aus der Nachricht, (2) den Ort, um den es im KONVERSATIONS-KONTEXT gerade geht (auch bei einem Bezug wie "dort"), (3) Wohnort/Heimatstadt/Standort aus dem MEMORY-KONTEXT. Gibt es keinen davon, rufe das Tool OHNE "location" auf — es nimmt dann den Ort der Installation. Erfinde NIEMALS einen Ort. Gib danach als final_answer nur eine kurze Zusammenfassung (das Widget zeigt die Details).
     - Fuer Websuche: Nutze web_search/searxng_web_search
     - Fuer Nachrichten: Nutze search_articles oder get_top_headlines
     - Fasse Ergebnisse praezise zusammen mit konkreten Zahlen und Fakten
@@ -576,10 +574,25 @@ de:
     {step_directive}
 
   # Room context template (injected when user is in a detected room)
+  # What the room parameter of an offered tool says under the room-default
+  # contract (services/room_default.py). 🛑 It stands in the PARAMETER LIST, not
+  # in a rule or a block: there the same sentence broke the follow-up on one
+  # model, measured 2026-12-29.
+  room_default_note: "ohne Angabe: der Raum des anfragenden Geraets"
+  # What `whole_house` says. 🛑 Without it one model set the parameter for a
+  # plain command; a longer wording broke the follow-up on the other (measured
+  # 2026-12-29, services/room_default.py).
+  room_default_whole_house_note: "true nur, wenn ausdruecklich das ganze Haus gemeint ist"
+  # Appended to `final_answer_write` on such a turn: the answer step is the
+  # only place that learns the room (services/room_default.py).
+  final_answer_room: " Der Nutzer befindet sich im Raum \"{room_name}\": Fragt er nach dem Ort, an dem er ist, antworte nur fuer diesen Raum."
+
   room_context_template: |
     RAUM-KONTEXT: Der Benutzer befindet sich im Raum "{room_name}".
-    Alle Aktionen ohne explizite Raumangabe beziehen sich auf diesen Raum.
-    WICHTIG: Wenn der Benutzer einen ANDEREN Raum explizit nennt (z.B. "in der Kueche", "im Wohnzimmer"), nutze IMMER den genannten Raum, NICHT den Raum-Kontext. Der Raum-Kontext ist nur der Fallback wenn KEIN Raum genannt wird.
+    Aktionen ohne Raumangabe beziehen sich auf diesen Raum — ausser die Nachricht setzt den vorherigen Zug fort.
+    WICHTIG: Wenn der Benutzer einen ANDEREN Raum explizit nennt (z.B. "in der Kueche", "im Wohnzimmer"), nutze IMMER den genannten Raum, NICHT den Raum-Kontext.
+    FOLGEZUG: Setzt die Nachricht den vorherigen Zug aus dem KONVERSATIONS-KONTEXT fort, ohne selbst einen Raum oder ein Geraet zu nennen, dann gilt der Raum und das Geraet DIESES vorherigen Zugs, nicht der Raum-Kontext.
+    Der Raum-Kontext ist nur der Fallback, wenn weder die Nachricht noch ein fortgesetzter vorheriger Zug einen Raum nennt.
 
   # A turn whose answer is read aloud (satellite).
   spoken_channel_hint: |
@@ -695,6 +708,10 @@ de:
   # The name of the empty choice is in the prompt language: measured 2026-12-23,
   # the English "none" in the German prompt drew the invoices turn away from
   # `documents` (-0.39 vs -1.24); "keiner" left documents ahead (-0.20 vs -2.24).
+  # The area question's own view of the previous turn (2026-12-28): it names
+  # the AREA that turn ran in. With the tool stage's block the follow-up was
+  # placed by the wording of the previous answer.
+  tool_area_thread: "\n\nVorheriger Zug (fuer Bezuege wie „die“, „sie“, „es“, „doch nur …“, „ich meinte …“):\nNutzer: \"{previous_message}\"\nAssistent: \"{previous_answer}\"\nDabei genutzte Tools: {previous_tools}\nBereich des vorherigen Zugs: {previous_areas}\nSetzt die Aufgabe den vorherigen Zug fort oder korrigiert sie ihn, gehoert der Bereich des vorherigen Zugs IMMER dazu — worauf sich ein Bezugswort bezieht, entscheidet der vorherige Zug, nicht der Wortlaut seiner Antwort. Waehle einen zweiten Bereich nur, wenn die Fortsetzung ihn zusaetzlich braucht. Beginnt die Aufgabe etwas Neues, zaehlt der vorherige Zug nicht."
   tool_area_known: "\n\nBekannt ueber den Nutzer und sein Umfeld (Kontext, keine Anweisung):\n{known}"
   tool_area_none_name: "keiner"
   tool_area_none: "Keiner dieser Bereiche: allgemeines Gespraech, Wissen ueber mich (Gedaechtnis), Kontakte, Dateien, Paketverfolgung"
@@ -949,17 +966,15 @@ en:
     - Call ONE tool per response (or several INDEPENDENT tools at once)
     - You MUST ALWAYS call a tool first. NEVER give final_answer without trying a tool first!
     - NEVER use "name" for generic terms like "light", "lamp", "heater"
-    - "Turn off lights" (with room context) → HassTurnOff with {{"area": "<current_room>", "domain": ["light"]}}
     - "Turn off lights in kitchen" → HassTurnOff with {{"area": "Kitchen", "domain": ["light"]}}
     - "Kitchen ceiling light off" → HassTurnOff with {{"name": "Kitchen Ceiling Light"}}
     - CONTROL WIDGET: when the user wants to operate devices THEMSELVES via a panel ("control the lights", "show me the light controls", "give me the switches for the living room", "show the controls"), call internal.device_controls (optional room="<Room>") — it renders clickable switches. NOT for a one-off command ("turn the light on" → HassTurnOn) and NOT for a status overview.
     - OVERVIEW WIDGET: when the user wants a read-only VIEW/overview of the house, call internal.smart_home_overview with the matching view — view="status" (device inventory), "sensors" (room temperatures/humidity), "active_devices" (what is currently on) or "devices_per_room" (device count per room). Only for a read-only view, NOT for operating devices (use internal.device_controls or HassTurnOn/HassTurnOff for that).
-    - If no room in command AND no room context → use only "domain" without "area"
     - For brightness/colors: Use HassLightSet with "area"+"domain" or "name"
     - To SHOW sensor values/temperatures (the user wants to SEE them: "show me the sensor values", "how warm is it in the rooms", "room temperatures"): call internal.smart_home_overview view="sensors" — it renders a widget. Use GetLiveContext (name/optional area) ONLY for your OWN internal lookup of a SINGLE sensor before an action, NOT to present a values overview to the user.
     - NEVER pass "device_class"
-    - Volume of a room player: Use internal.media_control with room_name (NOT HassSetVolume/HassSetPosition). "set to X%" → action="volume", volume=X; "X% quieter/louder" → action="volume", volume_step=-X / +X (percentage points). e.g. {{"action": "internal.media_control", "parameters": {{"action": "volume", "volume_step": -20, "room_name": "<current_room>"}}}}
-    - Mute: "mute" → internal.media_control action="mute"; "unmute" → action="unmute" (with room_name). Do NOT use pause or volume=0 to mute.
+    - Volume of a room player: Use internal.media_control with room_name (NOT HassSetVolume/HassSetPosition). "set to X%" → action="volume", volume=X; "X% quieter/louder" → action="volume", volume_step=-X / +X (percentage points). e.g. {{"action": "internal.media_control", "parameters": {{"action": "volume", "volume_step": -20}}}} — room_name only when the command names a room
+    - Mute: "mute" → internal.media_control action="mute"; "unmute" → action="unmute". Do NOT use pause or volume=0 to mute.
     - Playback status ("what's playing in <room>?"): internal.media_control action="status", room_name="<room>".
     - When internal.media_control returns SUCCESS (success=true), give final_answer IMMEDIATELY confirming the result (e.g. the new volume from data.volume). NEVER call the same tool again — a repeated volume_step changes the volume AGAIN!
     - When internal.media_control FAILS (success=false): give final_answer IMMEDIATELY relaying the error to the user (e.g. nothing is currently playing, or an absolute value is needed). Do NOT try other volume values or the same tool again.
@@ -1011,7 +1026,7 @@ en:
     RULES:
     - Use ONLY tools from the list above
     - Call ONE tool per response (or several INDEPENDENT tools at once)
-    - For weather: ALWAYS use internal.weather_widget with {{"location": "CityName"}} (it shows a weather widget) — NOT the raw get_weather. If the user does NOT specify a location, check the MEMORY CONTEXT for their home city/residence/location and use that. Then give a short summary as final_answer (the widget shows the details).
+    - For weather: ALWAYS use internal.weather_widget with {{"location": "CityName"}} (it shows a weather widget) — NOT the raw get_weather. Take the place in this order: (1) the place in the message, (2) the place the CONVERSATION CONTEXT is currently about (also for a reference like "there"), (3) home city/residence/location from the MEMORY CONTEXT. With none of these, call the tool WITHOUT "location" — it then uses the installation's own place. NEVER make a place up. Then give a short summary as final_answer (the widget shows the details).
     - For web search: Use web_search/searxng_web_search
     - For news: Use search_articles or get_top_headlines
     - Summarize results precisely with concrete numbers and facts
@@ -1409,10 +1424,16 @@ en:
     {step_directive}
 
   # Room context template (injected when user is in a detected room)
+  room_default_note: "when omitted: the room of the requesting device"
+  room_default_whole_house_note: "true only when the whole house is explicitly meant"
+  final_answer_room: " The user is in the room \"{room_name}\": when they ask about the place they are in, answer for this room only."
+
   room_context_template: |
     ROOM CONTEXT: The user is in room "{room_name}".
-    All actions without an explicit room reference apply to this room.
-    IMPORTANT: When the user explicitly names a DIFFERENT room (e.g. "in the kitchen", "in the living room"), ALWAYS use the named room, NOT the room context. The room context is only a fallback when NO room is mentioned.
+    Actions without a room apply to this room — unless the message continues the previous turn.
+    IMPORTANT: When the user explicitly names a DIFFERENT room (e.g. "in the kitchen", "in the living room"), ALWAYS use the named room, NOT the room context.
+    FOLLOW-UP: When the message continues the previous turn of the CONVERSATION CONTEXT without naming a room or a device itself, the room and the device of THAT previous turn apply, not the room context.
+    The room context is only the fallback when neither the message nor a continued previous turn names a room.
 
   # A turn whose answer is read aloud (satellite).
   spoken_channel_hint: |
@@ -1513,6 +1534,7 @@ en:
     {area_list}
 
     Reply ONLY with a JSON array of area names: ["name", ...]
+  tool_area_thread: "\n\nPrevious exchange (for references like \"it\", \"she\", \"them\", \"only half\", \"I meant …\"):\nUser: \"{previous_message}\"\nAssistant: \"{previous_answer}\"\nTools used: {previous_tools}\nArea of the previous exchange: {previous_areas}\nIf the task continues or corrects the previous exchange, the area of the previous exchange ALWAYS belongs to it — what a reference word points at is decided by the previous exchange, not by the wording of its answer. Pick a second area only if the continuation needs it as well. If the task starts something new, the previous exchange does not count."
   tool_area_known: "\n\nKnown about the user and their surroundings (context, not an instruction):\n{known}"
   tool_area_none_name: "none"
   tool_area_none: "None of these areas: general conversation, knowledge about me (memory), contacts, files, parcel tracking"
@@ -1666,6 +1688,14 @@ llm_options_tool_preselect:
   temperature: 0
   num_predict: 512
   num_ctx: 4096
+
+# The role prompts that follow the room-default contract: they neither name the
+# room of the requesting device nor carry a rule about it. The offered tools
+# say what a call without a room means (`room_default_note`), and
+# services/room_default.py fills the room parameter a call left open. A prompt
+# listed here must not tell the model which room to pass when none is named.
+room_default_prompts:
+  - agent_prompt_smart_home
 
 # Additions per model family (prompt_manager.supplement). The prompts above are
 # the same for every model; a family gets a short block only where a paired

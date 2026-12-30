@@ -48,6 +48,11 @@ class _FakeAgent:
     def __init__(self, *_a, **_kw):
         pass
 
+    handed: list[list[dict]] = []
+
+    def knows_corrections(self, corrections, _tools=None):
+        _FakeAgent.handed.append(list(corrections))
+
     async def run(self, **kw):
         _FakeAgent.runs.append({
             "user_id": kw.get("user_id"),
@@ -129,6 +134,7 @@ def client(monkeypatch, room, asker, own_session_to_test_db):
     import services.agent_tools as at
 
     _FakeAgent.runs = []
+    _FakeAgent.handed = []
     _FakeAgent.searches = True
     monkeypatch.setattr(asvc, "AgentService", _FakeAgent)
     monkeypatch.setattr(at.AgentToolRegistry, "create", AsyncMock(return_value=MagicMock()))
@@ -198,6 +204,29 @@ async def test_the_next_member_gets_none_of_the_askers_results(client, asker, db
         .order_by(Message.id))).scalars().all()
     assert [m.get("asker_user_id") for m in metas] == [ANNA, BERT, ANNA]
     assert "action_summary" in metas[0] and "action_summary" not in metas[1]
+
+
+async def test_the_turn_hands_the_agent_the_askers_own_stored_corrections(client, asker, monkeypatch):
+    """What a person corrected in an earlier chat is looked up for the person
+    who asks now, and handed to the agent of that turn -- never the
+    corrections of the member who spoke before."""
+    stored = {ANNA: [{"corrected_value": "mcp.paperless"}], BERT: []}
+
+    async def _lookup(_message, user_id):
+        return stored[user_id]
+
+    lookup = AsyncMock(side_effect=_lookup)
+    monkeypatch.setattr(ch, "similar_tool_corrections", lookup)
+
+    asker["id"] = ANNA
+    _turn(client, "Such meinen Befund")
+    asker["id"] = BERT
+    _turn(client, "Und was gibt es Neues?")
+
+    assert [call.args for call in lookup.await_args_list] == [
+        ("Such meinen Befund", ANNA), ("Und was gibt es Neues?", BERT),
+    ]
+    assert _FakeAgent.handed == [stored[ANNA], []]
 
 
 async def _assistant_metas(db_session, session_id: str = ROOM) -> list[dict]:

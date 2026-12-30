@@ -21,6 +21,51 @@ from utils.config import settings
 from utils.llm_client import get_embed_client
 from utils.log_safety import logged_content
 
+#: The types a correction of a chat answer is stored under. The chat menu has
+#: always written "intent"; "agent_tool" is what the agent used to read alone,
+#: so a correction made in the chat never reached a later agent turn.
+TOOL_CORRECTION_TYPES = ("intent", "agent_tool")
+
+_NO_TOOL_CHOICES = {
+    "knowledge.ask": {"de": "die Suche in der Wissensbasis", "en": "the knowledge base search"},
+    "general.conversation": {"de": "eine Antwort ohne Werkzeug", "en": "an answer without a tool"},
+}
+
+
+def corrected_choice(corrected_value: str, lang: str = "de") -> str:
+    """What a stored correction names, in words the agent can act on.
+
+    The menu groups the MCP tools by server and submits the server's FIRST
+    tool as a stand-in (see `_tools_pinned_by_correction`), so an MCP value
+    means the server, not that one tool. The two fixed entries of the menu
+    name no tool at all.
+    """
+    if corrected_value in _NO_TOOL_CHOICES:
+        return _NO_TOOL_CHOICES[corrected_value].get(lang) or _NO_TOOL_CHOICES[corrected_value]["de"]
+    parts = corrected_value.split(".")
+    if parts[0] == "mcp" and len(parts) >= 3:
+        return (f"a tool of mcp.{parts[1]}" if lang == "en" else f"ein Werkzeug von mcp.{parts[1]}")
+    return corrected_value
+
+
+async def similar_tool_corrections(message: str, user_id: int | None) -> list[dict]:
+    """The asker's stored corrections for a similar message, on its own session.
+
+    Looked up once per turn, before the area question, and handed to the
+    agent. Never raises: a turn must not fail because a correction could not
+    be read.
+    """
+    try:
+        from services.database import AsyncSessionLocal
+
+        async with AsyncSessionLocal() as db:
+            return await IntentFeedbackService(db).find_similar_corrections(
+                message, feedback_type=TOOL_CORRECTION_TYPES, user_id=user_id,
+            )
+    except Exception as e:
+        logger.warning(f"⚠️ Correction lookup failed: {type(e).__name__}")
+        return []
+
 
 class IntentFeedbackService:
     """
@@ -128,7 +173,7 @@ class IntentFeedbackService:
     async def find_similar_corrections(
         self,
         message: str,
-        feedback_type: str,
+        feedback_type: str | tuple[str, ...],
         limit: int = 3,
         threshold: float | None = None,
         user_id: int | None = None,
@@ -138,7 +183,7 @@ class IntentFeedbackService:
 
         Args:
             message: Current user message to match against
-            feedback_type: Filter by correction type
+            feedback_type: Filter by correction type; several types as a tuple
             limit: Max number of results
             threshold: Minimum cosine similarity (0-1)
             user_id: The asking user. With auth on only this user's own
@@ -169,7 +214,8 @@ class IntentFeedbackService:
             owner_params["user_id"] = asker
 
         # Early exit if no corrections exist
-        if not await self._has_corrections(feedback_type):
+        types = [feedback_type] if isinstance(feedback_type, str) else list(feedback_type)
+        if not any([await self._has_corrections(t) for t in types]):
             return []
 
         try:
@@ -189,7 +235,7 @@ class IntentFeedbackService:
                 context,
                 1 - (embedding <=> CAST(:embedding AS vector)) as similarity
             FROM intent_corrections
-            WHERE feedback_type = :feedback_type
+            WHERE feedback_type = ANY(:feedback_types)
               AND embedding IS NOT NULL
               {owner_clause}
             ORDER BY embedding::halfvec({EMBEDDING_DIMENSION}) <=> CAST(:embedding AS halfvec({EMBEDDING_DIMENSION}))
@@ -198,7 +244,7 @@ class IntentFeedbackService:
 
         result = await self.db.execute(sql, {
             "embedding": embedding_str,
-            "feedback_type": feedback_type,
+            "feedback_types": types,
             "limit": limit,
             **owner_params,
         })
@@ -260,18 +306,23 @@ class IntentFeedbackService:
 
         if lang == "en":
             header = "TOOL CORRECTIONS from previous queries (avoid these mistakes):"
-            template = '- For "{msg}": Use {corr} instead of {orig}'
+            template, instead = '- For "{msg}": the right choice was {corr}', " instead of {orig}"
         else:
             header = "TOOL-KORREKTUREN aus früheren Anfragen (vermeide diese Fehler):"
-            template = '- Bei "{msg}": Verwende {corr} statt {orig}'
+            template, instead = '- Bei "{msg}": Richtig war {corr}', " statt {orig}"
 
         lines = [header]
         for c in corrections:
-            lines.append(template.format(
+            line = template.format(
                 msg=c["message_text"][:80],
-                orig=c["original_value"],
-                corr=c["corrected_value"],
-            ))
+                corr=corrected_choice(c["corrected_value"], lang),
+            )
+            # What the chat stores as the wrong choice is the ROLE of the turn
+            # ("agent.<role>"), which is no tool the agent could avoid.
+            original = c.get("original_value") or ""
+            if original.startswith(("mcp.", "internal.")):
+                line += instead.format(orig=original)
+            lines.append(line)
 
         return "\n".join(lines)
 

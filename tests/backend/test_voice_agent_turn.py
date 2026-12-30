@@ -50,6 +50,10 @@ class _FakeAgent:
     def set_prompt_asker(self, user_id):
         type(self).seen["prompt_asker"] = user_id
 
+    def knows_corrections(self, corrections, tools=None):
+        type(self).seen["corrections"] = corrections
+        type(self).seen["corrected_tools"] = tools
+
     async def run(self, **kwargs):
         from utils.voice_context import voice_originated
         type(self).seen["run"] = kwargs
@@ -85,12 +89,16 @@ def loop(monkeypatch):
 
     _FakeAgent.steps, _FakeAgent.executor_results, _FakeAgent.seen = [], [], {}
 
+    stored = AsyncMock(return_value=[])
+    monkeypatch.setattr("services.intent_feedback_service.similar_tool_corrections", stored)
+
     def script(steps, executor_results=()):
         _FakeAgent.steps = list(steps)
         _FakeAgent.executor_results = list(executor_results)
         results[:] = list(executor_results)
 
-    return SimpleNamespace(app=app, router=router, role=role, create=create, gate=gate, script=script)
+    return SimpleNamespace(app=app, router=router, role=role, create=create, gate=gate, script=script,
+                           stored=stored)
 
 
 async def _turn(loop, **over):
@@ -103,6 +111,45 @@ async def _turn(loop, **over):
     )
     kwargs.update(over)
     return await vat.run_voice_turn_on_loop(**kwargs)
+
+
+class TestStoredCorrections:
+    """A correction is personal: looked up for the person the handler vouches
+    for, and handed to the agent."""
+
+    @pytest.mark.parametrize("vouched", [7, None])
+    async def test_they_are_looked_up_for_the_vouched_person(self, loop, vouched):
+        found = [{"message_text": "m", "corrected_value": "internal.device_controls"}]
+        loop.stored.return_value = found
+        loop.script([AgentStep(step_number=1, step_type="final_answer", content="Ok.")])
+
+        await _turn(loop, user_id=3, prompt_user_id=vouched)
+
+        loop.stored.assert_awaited_once_with("Mach das Licht an.", vouched)
+        assert _FakeAgent.seen["corrections"] == found
+
+    async def test_a_turn_in_an_area_gets_the_corrected_tools_from_beyond_it(self, loop, monkeypatch):
+        found = [{"message_text": "m", "corrected_value": "mcp.calendar.list_events"}]
+        loop.stored.return_value = found
+        loop.role.route_layer = "area"
+        beyond = AsyncMock(return_value={"mcp.calendar.list_events": object()})
+        monkeypatch.setattr("services.agent_service.tools_a_stored_correction_names", beyond)
+        loop.script([AgentStep(step_number=1, step_type="final_answer", content="Ok.")])
+
+        await _turn(loop, prompt_user_id=7)
+
+        assert beyond.await_args.args[:2] == (found, loop.role)
+        assert list(_FakeAgent.seen["corrected_tools"]) == ["mcp.calendar.list_events"]
+
+    async def test_the_unscoped_role_needs_none(self, loop):
+        # It already holds every tool.
+        loop.stored.return_value = [{"message_text": "m", "corrected_value": "mcp.calendar.list_events"}]
+        assert loop.role.route_layer != "area", "the fixture role became an area: the test checks nothing"
+        loop.script([AgentStep(step_number=1, step_type="final_answer", content="Ok.")])
+
+        await _turn(loop, prompt_user_id=7)
+
+        assert _FakeAgent.seen["corrected_tools"] is None
 
 
 class TestNoLoop:

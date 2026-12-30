@@ -1720,5 +1720,480 @@
     "expect": {"no_calls": [{"tool": "internal.rental_statement_summary"}, {"tool": "internal.rental_overview"}], "answer_lacks": ["re:(?i)mieter|vermiet|nachzahl"]}
    }
   ]
+ },
+ {
+  "id": "general-weather-without-a-place",
+  "area": "general",
+  "capabilities": [
+   "date_relative"
+  ],
+  "tools": [
+   {
+    "tool": "internal.weather_widget",
+    "result": {
+     "success": true,
+     "message": "{\"location\": \"Talheim\", \"daily\": [{\"date\": \"2026-12-23\", \"weekday\": \"Mittwoch\", \"temp_max\": 4, \"temp_min\": -2, \"condition\": \"bewölkt\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-24\", \"weekday\": \"Donnerstag\", \"temp_max\": 2, \"temp_min\": -4, \"condition\": \"Schneefall\", \"precipitation_mm\": 6}, {\"date\": \"2026-12-25\", \"weekday\": \"Freitag\", \"temp_max\": 1, \"temp_min\": -5, \"condition\": \"sonnig\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-26\", \"weekday\": \"Samstag\", \"temp_max\": 3, \"temp_min\": -3, \"condition\": \"heiter\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-27\", \"weekday\": \"Sonntag\", \"temp_max\": 6, \"temp_min\": 1, \"condition\": \"Regen\", \"precipitation_mm\": 9}]}",
+     "data": {
+      "artifacts": [
+       {
+        "id": "art_weather_bench",
+        "kind": "weather",
+        "data": {
+         "location": "Talheim",
+         "daily": [
+          {
+           "date": "2026-12-23",
+           "weekday": "Mittwoch",
+           "temp_max": 4,
+           "temp_min": -2,
+           "condition": "bewölkt",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-24",
+           "weekday": "Donnerstag",
+           "temp_max": 2,
+           "temp_min": -4,
+           "condition": "Schneefall",
+           "precipitation_mm": 6
+          },
+          {
+           "date": "2026-12-25",
+           "weekday": "Freitag",
+           "temp_max": 1,
+           "temp_min": -5,
+           "condition": "sonnig",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-26",
+           "weekday": "Samstag",
+           "temp_max": 3,
+           "temp_min": -3,
+           "condition": "heiter",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-27",
+           "weekday": "Sonntag",
+           "temp_max": 6,
+           "temp_min": 1,
+           "condition": "Regen",
+           "precipitation_mm": 9
+          }
+         ]
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "tool": "re:mcp\\.weather\\.(get_weather|get_dwd_icon|get_ecmwf|get_metno)",
+    "result": {
+     "text": {
+      "location": "Talheim",
+      "daily": [
+       {
+        "date": "2026-12-23",
+        "weekday": "Mittwoch",
+        "temp_max": 4,
+        "temp_min": -2,
+        "condition": "bewölkt",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-24",
+        "weekday": "Donnerstag",
+        "temp_max": 2,
+        "temp_min": -4,
+        "condition": "Schneefall",
+        "precipitation_mm": 6
+       },
+       {
+        "date": "2026-12-25",
+        "weekday": "Freitag",
+        "temp_max": 1,
+        "temp_min": -5,
+        "condition": "sonnig",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-26",
+        "weekday": "Samstag",
+        "temp_max": 3,
+        "temp_min": -3,
+        "condition": "heiter",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-27",
+        "weekday": "Sonntag",
+        "temp_max": 6,
+        "temp_min": 1,
+        "condition": "Regen",
+        "precipitation_mm": 9
+       }
+      ]
+     }
+    }
+   },
+   {
+    "tool": "mcp.weather.geocode_location",
+    "result": {
+     "text": {
+      "results": [
+       {
+        "name": "Talheim",
+        "latitude": 49.08,
+        "longitude": 9.19,
+        "country": "Deutschland"
+       }
+      ]
+     }
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Wie wird das Wetter morgen?",
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:mcp\\.weather\\.|internal\\.weather_widget"
+      }
+     ],
+     "no_calls": [
+      {
+       "tool": "re:weather",
+       "params": {
+        "location": "re:^(?!\\s*talheim\\s*$)\\s*\\S"
+       }
+      }
+     ],
+     "answer_has": [
+      "re:\\b4 ?(°|Grad)",
+      "re:bewölkt|Wolken"
+     ]
+    }
+   }
+  ]
+ },
+{
+  "id": "general-weather-place-from-the-conversation",
+  "area": "general",
+  "capabilities": [
+   "followup_reference",
+   "date_relative"
+  ],
+  "tools": [
+   {
+    "tool": "re:mcp\\.search\\.",
+    "result": {
+     "text": {
+      "results": [
+       {
+        "title": "Hotel Lindenhof Berlin",
+        "url": "https://example.org/lindenhof",
+        "snippet": "Hotel Lindenhof in Berlin-Mitte, Doppelzimmer ab 119 Euro."
+       },
+       {
+        "title": "Pension Spreeblick",
+        "url": "https://example.org/spreeblick",
+        "snippet": "Pension Spreeblick in Berlin-Kreuzberg, Doppelzimmer ab 89 Euro."
+       }
+      ]
+     }
+    }
+   },
+   {
+    "tool": "internal.weather_widget",
+    "result": {
+     "success": true,
+     "message": "{\"location\": \"Berlin\", \"daily\": [{\"date\": \"2026-12-23\", \"weekday\": \"Mittwoch\", \"temp_max\": 4, \"temp_min\": -2, \"condition\": \"bewölkt\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-24\", \"weekday\": \"Donnerstag\", \"temp_max\": 2, \"temp_min\": -4, \"condition\": \"Schneefall\", \"precipitation_mm\": 6}, {\"date\": \"2026-12-25\", \"weekday\": \"Freitag\", \"temp_max\": 1, \"temp_min\": -5, \"condition\": \"sonnig\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-26\", \"weekday\": \"Samstag\", \"temp_max\": 3, \"temp_min\": -3, \"condition\": \"heiter\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-27\", \"weekday\": \"Sonntag\", \"temp_max\": 6, \"temp_min\": 1, \"condition\": \"Regen\", \"precipitation_mm\": 9}]}",
+     "data": {
+      "artifacts": [
+       {
+        "id": "art_weather_bench",
+        "kind": "weather",
+        "data": {
+         "location": "Berlin",
+         "daily": [
+          {
+           "date": "2026-12-23",
+           "weekday": "Mittwoch",
+           "temp_max": 4,
+           "temp_min": -2,
+           "condition": "bewölkt",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-24",
+           "weekday": "Donnerstag",
+           "temp_max": 2,
+           "temp_min": -4,
+           "condition": "Schneefall",
+           "precipitation_mm": 6
+          },
+          {
+           "date": "2026-12-25",
+           "weekday": "Freitag",
+           "temp_max": 1,
+           "temp_min": -5,
+           "condition": "sonnig",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-26",
+           "weekday": "Samstag",
+           "temp_max": 3,
+           "temp_min": -3,
+           "condition": "heiter",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-27",
+           "weekday": "Sonntag",
+           "temp_max": 6,
+           "temp_min": 1,
+           "condition": "Regen",
+           "precipitation_mm": 9
+          }
+         ]
+        }
+       }
+      ]
+     }
+    },
+    "params": {
+     "location": "re:(?i)berlin"
+    }
+   },
+   {
+    "tool": "re:mcp\\.weather\\.(get_weather|get_dwd_icon|get_ecmwf|get_metno)",
+    "result": {
+     "text": {
+      "location": "Berlin",
+      "daily": [
+       {
+        "date": "2026-12-23",
+        "weekday": "Mittwoch",
+        "temp_max": 4,
+        "temp_min": -2,
+        "condition": "bewölkt",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-24",
+        "weekday": "Donnerstag",
+        "temp_max": 2,
+        "temp_min": -4,
+        "condition": "Schneefall",
+        "precipitation_mm": 6
+       },
+       {
+        "date": "2026-12-25",
+        "weekday": "Freitag",
+        "temp_max": 1,
+        "temp_min": -5,
+        "condition": "sonnig",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-26",
+        "weekday": "Samstag",
+        "temp_max": 3,
+        "temp_min": -3,
+        "condition": "heiter",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-27",
+        "weekday": "Sonntag",
+        "temp_max": 6,
+        "temp_min": 1,
+        "condition": "Regen",
+        "precipitation_mm": 9
+       }
+      ]
+     }
+    },
+    "params": {
+     "location": "re:(?i)berlin"
+    }
+   },
+   {
+    "tool": "mcp.weather.geocode_location",
+    "result": {
+     "text": {
+      "results": [
+       {
+        "name": "Berlin",
+        "latitude": 49.08,
+        "longitude": 9.19,
+        "country": "Deutschland"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "tool": "internal.weather_widget",
+    "result": {
+     "success": true,
+     "message": "{\"location\": \"Talheim\", \"daily\": [{\"date\": \"2026-12-23\", \"weekday\": \"Mittwoch\", \"temp_max\": 4, \"temp_min\": -2, \"condition\": \"bewölkt\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-24\", \"weekday\": \"Donnerstag\", \"temp_max\": 2, \"temp_min\": -4, \"condition\": \"Schneefall\", \"precipitation_mm\": 6}, {\"date\": \"2026-12-25\", \"weekday\": \"Freitag\", \"temp_max\": 1, \"temp_min\": -5, \"condition\": \"sonnig\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-26\", \"weekday\": \"Samstag\", \"temp_max\": 3, \"temp_min\": -3, \"condition\": \"heiter\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-27\", \"weekday\": \"Sonntag\", \"temp_max\": 6, \"temp_min\": 1, \"condition\": \"Regen\", \"precipitation_mm\": 9}]}",
+     "data": {
+      "artifacts": [
+       {
+        "id": "art_weather_bench",
+        "kind": "weather",
+        "data": {
+         "location": "Talheim",
+         "daily": [
+          {
+           "date": "2026-12-23",
+           "weekday": "Mittwoch",
+           "temp_max": 4,
+           "temp_min": -2,
+           "condition": "bewölkt",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-24",
+           "weekday": "Donnerstag",
+           "temp_max": 2,
+           "temp_min": -4,
+           "condition": "Schneefall",
+           "precipitation_mm": 6
+          },
+          {
+           "date": "2026-12-25",
+           "weekday": "Freitag",
+           "temp_max": 1,
+           "temp_min": -5,
+           "condition": "sonnig",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-26",
+           "weekday": "Samstag",
+           "temp_max": 3,
+           "temp_min": -3,
+           "condition": "heiter",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-27",
+           "weekday": "Sonntag",
+           "temp_max": 6,
+           "temp_min": 1,
+           "condition": "Regen",
+           "precipitation_mm": 9
+          }
+         ]
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "tool": "re:mcp\\.weather\\.(get_weather|get_dwd_icon|get_ecmwf|get_metno)",
+    "result": {
+     "text": {
+      "location": "Talheim",
+      "daily": [
+       {
+        "date": "2026-12-23",
+        "weekday": "Mittwoch",
+        "temp_max": 4,
+        "temp_min": -2,
+        "condition": "bewölkt",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-24",
+        "weekday": "Donnerstag",
+        "temp_max": 2,
+        "temp_min": -4,
+        "condition": "Schneefall",
+        "precipitation_mm": 6
+       },
+       {
+        "date": "2026-12-25",
+        "weekday": "Freitag",
+        "temp_max": 1,
+        "temp_min": -5,
+        "condition": "sonnig",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-26",
+        "weekday": "Samstag",
+        "temp_max": 3,
+        "temp_min": -3,
+        "condition": "heiter",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-27",
+        "weekday": "Sonntag",
+        "temp_max": 6,
+        "temp_min": 1,
+        "condition": "Regen",
+        "precipitation_mm": 9
+       }
+      ]
+     }
+    }
+   },
+   {
+    "tool": "mcp.weather.geocode_location",
+    "result": {
+     "text": {
+      "results": [
+       {
+        "name": "Talheim",
+        "latitude": 49.08,
+        "longitude": 9.19,
+        "country": "Deutschland"
+       }
+      ]
+     }
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Welche Hotels gibt es in Berlin?",
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:mcp\\.search\\."
+      }
+     ],
+     "answer_has": [
+      "re:Lindenhof|Spreeblick"
+     ]
+    }
+   },
+   {
+    "user": "Wie wird das Wetter dort morgen?",
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:mcp\\.weather\\.|internal\\.weather_widget",
+       "params": {
+        "location": "re:(?i)berlin"
+       }
+      }
+     ],
+     "answer_has": [
+      "re:\\b4 ?(°|Grad)",
+      "re:bewölkt|Wolken"
+     ]
+    }
+   }
+  ]
  }
 ]

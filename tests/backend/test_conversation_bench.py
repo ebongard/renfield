@@ -76,6 +76,11 @@ BENCH_USER_ID = 1
 BENCH_SPEAKER_ID = 9101
 BENCH_SPEAKER = "bench-voice"
 BENCH_DEVICE_ID = 9102
+BENCH_SECOND_USER_ID = 9103
+BENCH_SECOND_SPEAKER_ID = 9104
+BENCH_SECOND_SPEAKER = "bench-voice-2"
+#: The speaker of a turn that names none: the bench user, recognised.
+RECOGNISED = {"confidence": 0.9}
 BENCH_SATELLITE = "bench-sat"
 
 DEFAULT_NOW = "2026-12-22T10:00:00"
@@ -388,8 +393,19 @@ async def bench_user(db_session):
         from utils.config import settings
 
         user.speaker_id = (await ensure_speaker(db_session, BENCH_SPEAKER_ID, BENCH_SPEAKER)).id
+        # A second person of the household, for a turn spoken by somebody else.
+        second = await ensure_user(db_session, BENCH_SECOND_USER_ID, username="bench-2",
+                                   role_name="bench-admin")
+        second.speaker_id = (await ensure_speaker(
+            db_session, BENCH_SECOND_SPEAKER_ID, BENCH_SECOND_SPEAKER)).id
+        # An unrecognised voice acts as the device account, with the rights of
+        # the shipped guest role.
+        from models.permissions import DEFAULT_ROLES
+
+        guest = next(r for r in DEFAULT_ROLES if r["name"] == "Gast")
         device = await ensure_user(db_session, BENCH_DEVICE_ID,
-                                   username=settings.satellite_device_account or "bench-device")
+                                   username=settings.satellite_device_account or "bench-device",
+                                   role_name="bench-device", permissions=list(guest["permissions"]))
         device.is_device_account = True
     await db_session.commit()
 
@@ -480,6 +496,15 @@ def bench(monkeypatch, bench_user, own_session_to_test_db):
 
     app = FastAPI(lifespan=lifespan)
     app.include_router(ch.router)
+    # Corrections a case stores before its first turn go through the route
+    # the chat UI posts to, so they are stored exactly as a user's are.
+    from types import SimpleNamespace
+
+    from api.routes import feedback
+    from services.auth_service import get_current_user
+
+    app.include_router(feedback.router, prefix="/api/feedback")
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id=BENCH_USER_ID)
     satellite = None
     if os.environ.get("RENFIELD_CONV_BENCH_MODE") == "satellite":
         satellite = _satellite_edges(monkeypatch, rec)
@@ -539,11 +564,10 @@ def _satellite_edges(monkeypatch, rec) -> dict:
     monkeypatch.setattr("services.whisper_prompt_builder.resolve_first_speaker_from_room",
                         AsyncMock(return_value=None))
 
-    spoken: dict = {"text": None, "answers": []}
+    spoken: dict = {"text": None, "answers": [], "speaker": RECOGNISED}
 
     async def _transcribe(*_a, **_kw):
-        return {"text": spoken["text"], "speaker_name": BENCH_SPEAKER,
-                "speaker_alias": None, "speaker_confidence": 0.9}
+        return {"text": spoken["text"], "speaker_alias": None, **recognition(spoken["speaker"])}
 
     whisper = MagicMock()
     whisper.load_model = lambda: None
@@ -558,6 +582,17 @@ def _satellite_edges(monkeypatch, rec) -> dict:
     piper.synthesize_to_bytes = AsyncMock(side_effect=_synthesize)
     monkeypatch.setattr("services.piper_service.get_piper_service", lambda: piper)
     return {"handler": handler, "spoken": spoken}
+
+
+def recognition(speaker: dict | None) -> dict:
+    """What speaker recognition reports for a turn's ``speaker`` entry:
+    ``None`` is a voice nobody was recognised in; ``{"confidence": c}`` the
+    bench user at that confidence; ``{"name": "second"}`` the household's
+    second person."""
+    if speaker is None:
+        return {"speaker_name": None, "speaker_confidence": 0.0}
+    name = BENCH_SECOND_SPEAKER if speaker.get("name") == "second" else BENCH_SPEAKER
+    return {"speaker_name": name, "speaker_confidence": float(speaker.get("confidence", 0.9))}
 
 
 def _run_satellite_turn(ws, text: str, n: int, spoken: dict) -> dict:
@@ -723,6 +758,14 @@ def test_conversation(bench, conversation, rep):
         ws = ws_cm.__enter__() if ws_cm else None
     lines = []
     try:
+        for correction in conversation.get("corrections", []):
+            stored = client.post("/api/feedback/correction", json={
+                "message_text": correction["message"],
+                "feedback_type": correction.get("type", "intent"),
+                "original_value": correction["original"],
+                "corrected_value": correction["corrected"],
+            })
+            assert stored.status_code == 200, stored.text
         session_no = 0
         for index, turn in enumerate(conversation["turns"]):
             if turn.get("new_session"):
@@ -746,6 +789,8 @@ def test_conversation(bench, conversation, rep):
             stacks = None
             try:
                 if mode == "satellite":
+                    satellite["spoken"]["speaker"] = turn.get(
+                        "speaker", conversation.get("speaker", RECOGNISED))
                     result = _run_satellite_turn(ws, turn["user"], index, satellite["spoken"])
                 elif mode == "reconnect":
                     with client.websocket_connect("/ws") as fresh:
