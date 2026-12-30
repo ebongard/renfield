@@ -23,9 +23,9 @@ from loguru import logger
 
 from services.agent_prompt_dump import maybe_dump as _maybe_dump_prompt
 from services.agent_tools import AgentToolRegistry, unsanitize_tool_name
-from services.conversation_thread import answer_of, last_exchange, role_of, tools_of, with_tool_data
+from services.conversation_thread import answer_of, last_exchange, role_of, rooms_of, tools_of, with_tool_data
 from services.prompt_manager import prompt_manager
-from services.room_default import offered_parameters, with_room_default
+from services.room_default import offered_parameters, room_acted_in, with_room_default
 from services.scanner_jobs import SCAN_START_TOOL
 from utils.circuit_breaker import agent_circuit_breaker
 from utils.config import settings
@@ -2404,6 +2404,9 @@ class AgentService:
     #: builder asks itself.
     #: The room the turn's device stands in, for `with_room_default`.
     _room_name: str | None = None
+    #: The rooms this turn's calls were aimed at, in first-call order; the
+    #: handler stores them with the turn. Replaced as a whole, never mutated.
+    rooms_acted: list[str] = []
     _known_corrections: list[dict] | None = None
     #: The tools the nearest of them names (`tools_a_stored_correction_names`).
     _corrected_tools: dict = {}  # replaced as a whole, never mutated
@@ -2443,13 +2446,37 @@ class AgentService:
 
     def _as_executed(self, tool: str, parameters: dict | None) -> dict:
         """A tool call's parameters with the room default applied, on a turn
-        whose prompt follows that contract; otherwise unchanged."""
-        if not self._room_filled_at_execution():
-            return parameters if parameters is not None else {}
+        whose prompt follows that contract; otherwise unchanged. The room the
+        call is aimed at is noted for the turn's record (`rooms_acted`)."""
         definition = self.tool_registry._tools.get(tool)
-        return with_room_default(
-            tool, parameters, definition.parameters if definition else None, self._room_name,
-        )
+        declared = definition.parameters if definition else None
+        if self._room_filled_at_execution():
+            executed = with_room_default(tool, parameters, declared, self._room_name)
+        else:
+            executed = parameters if parameters is not None else {}
+        room = room_acted_in(tool, executed, declared)
+        if room and room not in self.rooms_acted:
+            self.rooms_acted = [*self.rooms_acted, room]
+        return executed
+
+    def _previous_turn_elsewhere(self, conversation_history: list[dict] | None, lang: str) -> str:
+        """One line of fact for a turn from a room device whose prompt
+        withholds the room: the previous turn acted in a room that is not the
+        device's. Empty in every other case.
+
+        Without it a follow-up that asks for the same "here" was answered as
+        done, with no call: the model had no way to know that "here" is not
+        where the previous turn acted (both models, 10 of 10). The device's
+        room stays unnamed -- its name in the prompt draws calls
+        (services/room_default.py)."""
+        if not self._room_name or not self._room_filled_at_execution():
+            return ""
+        exchange = last_exchange(conversation_history)
+        rooms = rooms_of(exchange[1]) if exchange else []
+        here = self._room_name.strip().casefold()
+        if not rooms or any(room.strip().casefold() == here for room in rooms):
+            return ""
+        return prompt_manager.get("agent", "previous_turn_other_room", lang=lang)
 
     def knows_corrections(self, corrections: list[dict], tools: dict | None = None) -> None:
         """Hand over the stored corrections the handler found for this turn.
@@ -2583,6 +2610,9 @@ class AgentService:
                         and (msg.get("metadata") or {}).get("action_success") is False):
                     content = f"[VORHERIGE_FEHLGESCHLAGENE_AKTION] {content}"
                 history_lines.append(f"  {role}: {content}")
+            elsewhere = self._previous_turn_elsewhere(conversation_history, lang)
+            if elsewhere:
+                history_lines.append(elsewhere)
             conv_context = prompt_manager.get(
                 "agent", "conv_context_template", lang=lang,
                 history_lines="\n".join(history_lines)
@@ -3025,6 +3055,7 @@ class AgentService:
         logger.info(f"🤖 Agent [{role_label}] using Ollama: {resolved_url} / {agent_model}")
 
         self._room_name = (room_context or {}).get("room_name") or None
+        self.rooms_acted = []
         corrected_intent = self._correction_for_turn(corrected_intent)
 
         # Pre-select tools if many available (>6), otherwise use all

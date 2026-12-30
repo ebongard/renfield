@@ -154,3 +154,13 @@ def with_room_default(
     if room_name and not whole_house and not any(_is_set(result.get(key)) for key in _targets(tool, room)):
         result[room] = room_name
     return result
+
+
+def room_acted_in(tool: str, executed: dict | None, declared: dict | None) -> str | None:
+    """The room a call was aimed at, read from the parameters it is EXECUTED
+    with: named by the model or filled by the default. None for a tool without
+    a room parameter, for a call that named a device or a floor instead, and
+    for the whole house."""
+    room = _room_parameter(tool, declared)
+    value = (executed or {}).get(room) if room else None
+    return value.strip() if isinstance(value, str) and value.strip() else None

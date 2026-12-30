@@ -14,8 +14,9 @@ import pytest
 
 from services.agent_service import AgentContext
 from services.agent_tools import ToolDefinition
+from services.conversation_thread import ROOMS_ACTED_KEY
 from services.prompt_manager import prompt_manager
-from services.room_default import WHOLE_HOUSE, offered_parameters, with_room_default
+from services.room_default import WHOLE_HOUSE, offered_parameters, room_acted_in, with_room_default
 from tests.backend import test_agent_steps_last as steps
 
 pytestmark = pytest.mark.unit
@@ -256,6 +257,92 @@ async def test_without_a_room_the_tools_are_offered_as_they_are():
 
     assert "area: string," in prompt
     assert WHOLE_HOUSE not in prompt
+
+
+# --- the room a call was aimed at, and what the next turn learns of it ------------
+
+def test_the_room_of_a_call_is_read_from_what_is_executed():
+    assert room_acted_in(_HA, {"area": "Küche", "domain": ["light"]}, _HA_PARAMS) == "Küche"
+    assert room_acted_in(_VOLUME, {"room_name": " Flur "}, _VOLUME_PARAMS) == "Flur"
+
+
+@pytest.mark.parametrize("tool, executed, declared", [
+    (_HA, {"name": "Stehlampe"}, _HA_PARAMS),              # a device, not a room
+    (_HA, {"domain": ["light"]}, _HA_PARAMS),              # the whole house
+    ("internal.announce", {"room_name": "Küche"}, {"room_name": ""}),  # somebody else's room
+    (_HA, {"area": ["Küche"]}, _HA_PARAMS),                # not a name
+])
+def test_a_call_that_names_no_room_to_act_in_has_none(tool, executed, declared):
+    assert room_acted_in(tool, executed, declared) is None
+
+
+def test_the_agent_notes_each_room_once_named_or_filled():
+    agent = _agent("agent_prompt_smart_home")
+
+    agent._as_executed(_HA, {"area": "Küche"})
+    agent._as_executed(_HA, {"domain": ["light"]})         # filled with the device's room
+    agent._as_executed(_HA, {"area": "Küche"})
+
+    assert agent.rooms_acted == ["Küche", "Wohnzimmer"]
+
+
+def test_the_rooms_of_one_agent_do_not_reach_another():
+    first = _agent("agent_prompt_smart_home")
+    first._as_executed(_HA, {"area": "Küche"})
+
+    assert _agent("agent_prompt_smart_home").rooms_acted == []
+
+
+def _after(rooms: list[str] | None) -> list[dict]:
+    metadata = {ROOMS_ACTED_KEY: rooms} if rooms is not None else {}
+    return [
+        {"role": "user", "content": "Mach das Licht in der Küche aus."},
+        {"role": "assistant", "content": "Erledigt.", "metadata": metadata},
+    ]
+
+
+@pytest.mark.parametrize("lang", ["de", "en"])
+def test_a_follow_up_learns_that_the_previous_turn_acted_elsewhere(lang):
+    """Without the line both models answered "the same here too" as done,
+    with no call (10 of 10): nothing told them that "here" is not where the
+    previous turn acted. The device's room stays unnamed."""
+    line = _agent("agent_prompt_smart_home", room="Sonnenzimmer")._previous_turn_elsewhere(_after(["Küche"]), lang)
+
+    assert line == prompt_manager.get("agent", "previous_turn_other_room", lang=lang)
+    assert line.strip() and "Sonnenzimmer" not in line and "Küche" not in line
+
+
+@pytest.mark.parametrize("history", [
+    _after(["Sonnenzimmer"]),          # the previous turn acted here
+    _after(["sonnenzimmer "]),         # the same room, as a model may spell it
+    _after(["Küche", "Sonnenzimmer"]), # here among others
+    _after([]),                        # it named no room
+    _after(None),                      # an old row, or another member's turn
+    [],                                # no previous turn
+])
+def test_no_line_when_the_previous_turn_was_here_or_named_no_room(history):
+    agent = _agent("agent_prompt_smart_home", room="Sonnenzimmer")
+
+    assert agent._previous_turn_elsewhere(history, "de") == ""
+
+
+def test_no_line_without_a_room_or_outside_the_contract():
+    elsewhere = _after(["Küche"])
+
+    assert _agent("agent_prompt_smart_home", room=None)._previous_turn_elsewhere(elsewhere, "de") == ""
+    assert _agent("agent_prompt_media", room="Sonnenzimmer")._previous_turn_elsewhere(elsewhere, "de") == ""
+
+
+async def test_the_line_stands_under_the_previous_exchange_in_the_prompt():
+    agent = _agent("agent_prompt_smart_home", room="Sonnenzimmer")
+    line = prompt_manager.get("agent", "previous_turn_other_room", lang="de")
+
+    prompt = await agent._build_agent_prompt(
+        "Und hier auch.", AgentContext(original_message="Und hier auch."),
+        conversation_history=_after(["Küche"]), room_context={"room_name": "Sonnenzimmer"}, lang="de",
+    )
+
+    assert "Assistant: Erledigt.\n" + line in prompt
 
 
 # --- the shipped prompts keep the contract -------------------------------------

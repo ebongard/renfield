@@ -83,6 +83,8 @@ class VoiceTurn:
     refused: bool
     #: The tools the turn called, for the next turn's pre-selection.
     tools_used: tuple[str, ...] = ()
+    #: The rooms the turn's calls were aimed at, for the next turn's prompt.
+    rooms_acted: tuple[str, ...] = ()
 
 
 class _RefusalNotingExecutor:
@@ -274,4 +276,5 @@ async def run_voice_turn_on_loop(
         tool_results=tool_results,
         refused=refused,
         tools_used=tuple(tools_used(outcomes)),
+        rooms_acted=tuple(agent.rooms_acted),
     )

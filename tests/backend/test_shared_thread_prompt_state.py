@@ -179,6 +179,31 @@ class TestSharedThread:
         assert "paperless" not in await _prompt(db_session, "kueche", BERT)
         assert "paperless.search_documents" in await _prompt(db_session, "kueche", ANNA)
 
+    async def test_the_rooms_a_turn_acted_in_stay_with_the_asker(self, db_session, household):
+        """Where a member's call was aimed is part of what the call was."""
+        await _thread(db_session, "kueche", DEVICE, 2)
+        svc = ConversationService(db_session)
+        await svc.save_message(
+            "kueche", "user", "Mach das Licht aus", user_id=ANNA,
+            enforce_ownership=settings.auth_enabled,
+        )
+        await svc.save_message(
+            "kueche", "assistant", "Erledigt.", user_id=ANNA,
+            metadata={"intent": "agent.smart_home", "action_success": True, ASKER: ANNA,
+                      "rooms_acted": ["Schlafzimmer"]},
+            enforce_ownership=settings.auth_enabled,
+        )
+        await db_session.commit()
+
+        async def rooms(member):
+            history = await svc.load_context(
+                "kueche", user_id=member, enforce_ownership=settings.auth_enabled,
+            )
+            return [(m.get("metadata") or {}).get("rooms_acted") for m in history if m["role"] == "assistant"][-1]
+
+        assert await rooms(ANNA) == ["Schlafzimmer"]
+        assert await rooms(BERT) is None
+
     async def test_one_members_turn_neither_erases_nor_overwrites_anothers(
         self, db_session, household,
     ):

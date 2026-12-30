@@ -821,7 +821,9 @@ Siehe [OUTPUT_ROUTING.md](OUTPUT_ROUTING.md) für Details.
   ist als der des Geräts; "im ganzen Haus" gibt der Agent über einen eigenen Parameter an, dann wird kein Raum
   eingesetzt. Dasselbe gilt für die Schalter-Anzeige ("Zeig mir die Schalter hier."). Eine Frage nach "hier"
   ("Wie warm ist es hier?") beantwortet der Agent für den Raum des Geräts: Den Raum erfährt er beim Schreiben
-  der Antwort. Medien- und Routine-Züge bekommen den Raum weiterhin im Prompt genannt.
+  der Antwort. Lief der vorherige Sprachzug in einem anderen Raum ("Mach in der Küche das Licht aus." – "Und
+  hier im Raum auch."), erfährt der Folgezug das als Tatsache und schaltet den Raum des Geräts.
+  Medien- und Routine-Züge bekommen den Raum weiterhin im Prompt genannt.
 
 ### Frontend-Verbindungsarchitektur
 

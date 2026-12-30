@@ -586,6 +586,11 @@ de:
   # Appended to `final_answer_write` on such a turn: the answer step is the
   # only place that learns the room (services/room_default.py).
   final_answer_room: " Der Nutzer befindet sich im Raum \"{room_name}\": Fragt er nach dem Ort, an dem er ist, antworte nur fuer diesen Raum."
+  # One line under the previous exchange, when that turn acted in a room that
+  # is not the device's (AgentService._previous_turn_elsewhere). 🛑 The wording
+  # is measured: "Der vorherige Zug betraf einen anderen Raum als den des
+  # anfragenden Geraets" changed nothing on Qwen 4 (0 of 10), this one 10 of 10.
+  previous_turn_other_room: "  (Raum des vorherigen Zugs: nicht der Raum des anfragenden Geraets.)"
 
   room_context_template: |
     RAUM-KONTEXT: Der Benutzer befindet sich im Raum "{room_name}".
@@ -1427,6 +1432,7 @@ en:
   room_default_note: "when omitted: the room of the requesting device"
   room_default_whole_house_note: "true only when the whole house is explicitly meant"
   final_answer_room: " The user is in the room \"{room_name}\": when they ask about the place they are in, answer for this room only."
+  previous_turn_other_room: "  (Room of the previous turn: not the room of the requesting device.)"
 
   room_context_template: |
     ROOM CONTEXT: The user is in room "{room_name}".
