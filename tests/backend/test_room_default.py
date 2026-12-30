@@ -57,6 +57,22 @@ def test_whole_house_false_is_a_plain_call():
     assert result == {"domain": ["light"], "area": "Wohnzimmer"}
 
 
+@pytest.mark.parametrize("doubtful", ["false", "False", "nein", "0", 0, 1, [], "yes"])
+def test_only_an_explicit_true_asks_for_the_whole_house(doubtful):
+    """The step schema does not type a tool's parameters. A value that is not
+    plainly true must cost one room at most, never the house."""
+    result = with_room_default(_HA, {WHOLE_HOUSE: doubtful, "domain": ["light"]}, _HA_PARAMS, "Wohnzimmer")
+
+    assert result == {"domain": ["light"], "area": "Wohnzimmer"}
+
+
+@pytest.mark.parametrize("stated", [True, "true", "True", " TRUE "])
+def test_true_as_a_boolean_or_as_text_asks_for_the_whole_house(stated):
+    result = with_room_default(_HA, {WHOLE_HOUSE: stated, "domain": ["light"]}, _HA_PARAMS, "Wohnzimmer")
+
+    assert result == {"domain": ["light"]}
+
+
 def test_the_parameter_is_never_sent_on_even_without_a_room():
     assert with_room_default(_HA, {WHOLE_HOUSE: True}, _HA_PARAMS, None) == {}
 
@@ -80,6 +96,31 @@ def test_an_internal_room_tool_is_offered_no_whole_house():
     assert offered == {"action": "string", "room_name": "string (NOTE)"}
 
 
+_CONTROLS = "internal.device_controls"
+
+
+def test_the_control_widget_shows_this_room_unless_the_whole_house_is_asked_for():
+    """Its call without a room shows every room, so it takes ``whole_house``
+    like Home Assistant's tools; "the switches here" gets the room."""
+    declared = {"room": "string"}
+
+    assert offered_parameters(_CONTROLS, declared, "NOTE", "HOUSE") == {
+        "room": "string (NOTE)", WHOLE_HOUSE: "boolean (HOUSE)",
+    }
+    assert with_room_default(_CONTROLS, {}, declared, "Wohnzimmer") == {"room": "Wohnzimmer"}
+    assert with_room_default(_CONTROLS, {WHOLE_HOUSE: True}, declared, "Wohnzimmer") == {}
+    assert with_room_default(_CONTROLS, {"room": "Küche"}, declared, "Wohnzimmer") == {"room": "Küche"}
+
+
+def test_an_internal_room_tool_does_not_send_a_whole_house_it_was_never_offered():
+    # The control for the test above: the volume tool has no "everywhere".
+    given = {"action": "mute", WHOLE_HOUSE: True}
+
+    assert with_room_default(_VOLUME, given, _VOLUME_PARAMS, "Wohnzimmer") == {
+        "action": "mute", WHOLE_HOUSE: True, "room_name": "Wohnzimmer",
+    }
+
+
 def test_a_tool_without_a_room_parameter_is_offered_as_it_is():
     declared = {"room_name": "string", "text": "string"}
 
@@ -92,6 +133,16 @@ def test_without_a_room_nothing_is_filled():
 
 def test_a_tool_that_declares_no_room_parameter_is_left_alone():
     assert with_room_default("mcp.homeassistant.GetDateTime", {}, {}, "Wohnzimmer") == {}
+
+
+def test_a_state_query_gets_no_room_and_is_offered_as_it_is():
+    """A question is not an action: asked whether a light is on ANYWHERE, a
+    query filled with the device's room answered for that room alone."""
+    query = "mcp.homeassistant.GetLiveContext"
+    declared = {"area": "string", "domain": "array"}
+
+    assert with_room_default(query, {"domain": ["light"]}, declared, "Wohnzimmer") == {"domain": ["light"]}
+    assert offered_parameters(query, declared, "NOTE", "HOUSE") is declared
 
 
 def test_an_internal_room_tool_gets_the_room():
@@ -151,6 +202,25 @@ def test_native_function_calling_is_outside_the_contract():
     agent.role = SimpleNamespace(native_function_calling=True)
 
     assert agent._as_executed(_HA, {"domain": ["light"]}) == {"domain": ["light"]}
+
+
+@pytest.mark.parametrize("lang", ["de", "en"])
+def test_the_answer_is_written_knowing_the_room(lang):
+    """A question about "here" is answered from a result that covers every
+    room; the answer step is where the room is told (measured 2026-12-30:
+    without it both models read out all rooms, 10 of 10)."""
+    plain = prompt_manager.get("agent", "final_answer_write", lang=lang)
+
+    told = _agent("agent_prompt_smart_home", room="Sonnenzimmer")._answer_instruction(lang)
+
+    assert told.startswith(plain) and "Sonnenzimmer" in told[len(plain):]
+
+
+def test_the_answer_instruction_is_unchanged_where_the_prompt_names_the_room_or_there_is_none():
+    plain = prompt_manager.get("agent", "final_answer_write", lang="de")
+
+    assert _agent("agent_prompt_media", room="Sonnenzimmer")._answer_instruction("de") == plain
+    assert _agent("agent_prompt_smart_home", room=None)._answer_instruction("de") == plain
 
 
 async def _prompt(prompt_key: str, lang: str = "de", room: str | None = "Sonnenzimmer") -> str:

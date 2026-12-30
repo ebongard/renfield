@@ -583,6 +583,9 @@ de:
   # plain command; a longer wording broke the follow-up on the other (measured
   # 2026-12-29, services/room_default.py).
   room_default_whole_house_note: "true nur, wenn ausdruecklich das ganze Haus gemeint ist"
+  # Appended to `final_answer_write` on such a turn: the answer step is the
+  # only place that learns the room (services/room_default.py).
+  final_answer_room: " Der Nutzer befindet sich im Raum \"{room_name}\": Fragt er nach dem Ort, an dem er ist, antworte nur fuer diesen Raum."
 
   room_context_template: |
     RAUM-KONTEXT: Der Benutzer befindet sich im Raum "{room_name}".
@@ -1423,6 +1426,7 @@ en:
   # Room context template (injected when user is in a detected room)
   room_default_note: "when omitted: the room of the requesting device"
   room_default_whole_house_note: "true only when the whole house is explicitly meant"
+  final_answer_room: " The user is in the room \"{room_name}\": when they ask about the place they are in, answer for this room only."
 
   room_context_template: |
     ROOM CONTEXT: The user is in room "{room_name}".

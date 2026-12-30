@@ -2429,6 +2429,18 @@ class AgentService:
             for name, tool in (tools if tools is not None else self.tool_registry._tools).items()
         }
 
+    def _answer_instruction(self, lang: str) -> str:
+        """The instruction the final answer is written under. On a turn whose
+        prompt withholds the room, this is where the model learns it: a
+        question about "here" is answered from a result that covers every
+        room, and the answer step can no longer choose a call."""
+        instruction = prompt_manager.get("agent", "final_answer_write", lang=lang)
+        if self._room_name and self._room_filled_at_execution():
+            instruction += prompt_manager.get(
+                "agent", "final_answer_room", lang=lang, room_name=self._room_name,
+            )
+        return instruction
+
     def _as_executed(self, tool: str, parameters: dict | None) -> dict:
         """A tool call's parameters with the room default applied, on a turn
         whose prompt follows that contract; otherwise unchanged."""
@@ -3923,7 +3935,7 @@ class AgentService:
         call["messages"] = [
             *step_call["messages"],
             {"role": "assistant", "content": decision},
-            {"role": "user", "content": prompt_manager.get("agent", "final_answer_write", lang=lang)},
+            {"role": "user", "content": self._answer_instruction(lang)},
         ]
         agent_model = step_call.get("model", "")
         await _maybe_dump_prompt(

@@ -12,8 +12,9 @@ A prompt that follows the room-default contract (``room_default_prompts`` in
 The contract is part of the TOOL as the model is offered it:
 
 - the room parameter's description says what a call without it means;
-- Home Assistant's tools get one more parameter, ``whole_house``, because a
-  call without an area would otherwise be both "here" and "everywhere".
+- a tool for which a call without a room means every room (Home Assistant's
+  tools, the device-control widget) gets one more parameter, ``whole_house``,
+  because such a call would otherwise be both "here" and "everywhere".
 
 And the room is filled in HERE, at the execution boundary -- the way a weather
 call without a place gets the installation's place. The message is never
@@ -33,11 +34,17 @@ devices" (20 of 20 replays; the catalog lost the case in 2 of 5) -- a command
 for one room would have switched the house. With the description both models
 did all three in 10 of 10; a longer one that also said "else leave it out"
 made the other model answer the follow-up without a call (10 of 10).
+
+🛑 The room is still told where the ANSWER is written (``final_answer_room``):
+a question about "here" is answered from a result that covers every room, and
+no parameter carries that. Without it both models read out all rooms for a
+question about this one (10 of 10, 2026-12-30). The answer step makes no
+calls, so the name cannot draw one.
 """
 from __future__ import annotations
 
 #: The parameter Home Assistant's tools are offered with under the contract.
-#: Never sent on: Home Assistant takes a call without an area as the house.
+#: Never sent on: the tool itself takes a call without a room as every room.
 WHOLE_HOUSE = "whole_house"
 
 #: Home Assistant's intent tools name their target by any of these; a call
@@ -46,45 +53,82 @@ _HA_PREFIX = "mcp.homeassistant."
 _HA_ROOM = "area"
 _HA_TARGETS = ("area", "name", "floor")
 
-#: The internal tools whose ``room_name`` means "the room to act in". Listed
-#: by name on purpose: other tools carry a ``room_name`` that is a QUESTION
-#: about a room or somebody else's room (presence, announcements), and the
-#: requester's room is no default for those.
-_INTERNAL_ROOM = "room_name"
-_INTERNAL_ROOM_TOOLS = frozenset({
-    "internal.media_control",
-    "internal.play_in_room",
-    "internal.resolve_room_player",
-})
+#: Home Assistant's state query. It takes an area too, but a QUESTION gets no
+#: default: "is a light still on anywhere?" filled with the device's room was
+#: answered for that room alone (one model, 4 of 5, 2026-12-30). Read without
+#: an area it returns every room, which costs nothing, and the answer step
+#: knows the room (``final_answer_room``).
+_HA_QUERIES = frozenset({"mcp.homeassistant.GetLiveContext"})
+
+#: The internal tools that take "the room to act in", and under which
+#: parameter. Listed by name on purpose: other tools carry a ``room_name``
+#: that is a QUESTION about a room or somebody else's room (presence,
+#: announcements), and the requester's room is no default for those.
+_INTERNAL_ROOM = {
+    "internal.media_control": "room_name",
+    "internal.play_in_room": "room_name",
+    "internal.resolve_room_player": "room_name",
+    "internal.device_controls": "room",
+}
+
+#: The internal tools for which a call without a room means EVERY room. Like
+#: Home Assistant's tools they are offered ``whole_house``: filling the room
+#: would otherwise take "all of them" away.
+_INTERNAL_EVERYWHERE_WITHOUT_ROOM = frozenset({"internal.device_controls"})
 
 
 def _room_parameter(tool: str, declared: dict | None) -> str | None:
     """The parameter of *tool* that takes the room to act in, if it has one."""
     declared = declared or {}
+    if tool in _HA_QUERIES:
+        return None
     if tool.startswith(_HA_PREFIX) and _HA_ROOM in declared:
         return _HA_ROOM
-    if tool in _INTERNAL_ROOM_TOOLS and _INTERNAL_ROOM in declared:
-        return _INTERNAL_ROOM
-    return None
+    room = _INTERNAL_ROOM.get(tool)
+    return room if room in declared else None
+
+
+def _takes_whole_house(tool: str) -> bool:
+    """Whether *tool* without a room acts on, or shows, every room."""
+    return tool.startswith(_HA_PREFIX) or tool in _INTERNAL_EVERYWHERE_WITHOUT_ROOM
+
+
+def _targets(tool: str, room: str) -> tuple[str, ...]:
+    """The parameters by which a call to *tool* says where it acts."""
+    return _HA_TARGETS if tool.startswith(_HA_PREFIX) else (room,)
 
 
 def _is_set(value: object) -> bool:
     return value is not None and value != "" and value != []
 
 
+def _is_true(value: object) -> bool:
+    """Whether the model asked for the whole house. The step schema does not
+    type a tool's parameters, so the flag can arrive as text: only ``true``
+    counts. Anything else -- ``"false"``, ``0``, a word -- leaves the room
+    default in place, because the wrong reading of a doubtful value must be
+    one room, never the house."""
+    if isinstance(value, str):
+        return value.strip().lower() == "true"
+    return value is True
+
+
 def offered_parameters(
     tool: str, declared: dict[str, str], room_note: str, whole_house_note: str,
 ) -> dict[str, str]:
     """*declared* as the model is offered it under the contract: the room
-    parameter says what leaving it out means (*room_note*), and a Home
-    Assistant tool also takes ``whole_house``, which says when it applies
-    (*whole_house_note*). A tool without a room parameter is returned as it
+    parameter says what leaving it out means (*room_note*), and a tool for
+    which no room means every room also takes ``whole_house``, which says
+    when it applies (*whole_house_note*). A tool without a room parameter is returned as it
     is."""
     room = _room_parameter(tool, declared)
     if room is None:
         return declared
     offered: dict[str, str] = {}
-    last_target = [key for key in declared if key in _HA_TARGETS][-1] if room == _HA_ROOM else None
+    last_target = (
+        [key for key in declared if key in _targets(tool, room)][-1]
+        if _takes_whole_house(tool) else None
+    )
     for key, description in declared.items():
         offered[key] = f"{description} ({room_note})" if key == room else description
         if key == last_target:
@@ -106,8 +150,7 @@ def with_room_default(
     room = _room_parameter(tool, declared)
     if room is None:
         return result
-    whole_house = bool(result.pop(WHOLE_HOUSE, False)) if room == _HA_ROOM else False
-    targets = _HA_TARGETS if room == _HA_ROOM else (room,)
-    if room_name and not whole_house and not any(_is_set(result.get(key)) for key in targets):
+    whole_house = _is_true(result.pop(WHOLE_HOUSE, False)) if _takes_whole_house(tool) else False
+    if room_name and not whole_house and not any(_is_set(result.get(key)) for key in _targets(tool, room)):
         result[room] = room_name
     return result

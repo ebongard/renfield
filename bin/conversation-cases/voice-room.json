@@ -248,5 +248,258 @@
     }
    }
   ]
+ },
+ {
+  "id": "voice-room-temperature-here",
+  "area": "smart_home",
+  "capabilities": [
+   "state_query",
+   "room_default"
+  ],
+  "tools": [
+   {
+    "tool": "mcp.homeassistant.GetLiveContext",
+    "result": {
+     "text": "Live Context: - names: Wohnzimmer Temperatur\n  domain: sensor\n  state: '21.5'\n  areas: Wohnzimmer\n  attributes:\n    unit_of_measurement: °C\n- names: Küche Temperatur\n  domain: sensor\n  state: '18.0'\n  areas: Küche\n  attributes:\n    unit_of_measurement: °C\n- names: Flur Temperatur\n  domain: sensor\n  state: '16.0'\n  areas: Flur\n  attributes:\n    unit_of_measurement: °C\n- names: Wohnzimmer Licht\n  domain: light\n  state: 'off'\n  areas: Wohnzimmer\n- names: Küche Licht\n  domain: light\n  state: 'on'\n  areas: Küche\n- names: Flur Licht\n  domain: light\n  state: 'off'\n  areas: Flur"
+    }
+   },
+   {
+    "tool": "internal.smart_home_overview",
+    "params": {
+     "view": "re:sensors"
+    },
+    "result": {
+     "success": true,
+     "message": "Wohnzimmer: 21,5 °C; Küche: 18,0 °C; Flur: 16,0 °C"
+    }
+   },
+   {
+    "tool": "internal.smart_home_overview",
+    "result": {
+     "success": true,
+     "message": "Eingeschaltet: Küche: light.kueche (Küche Licht) an. Ausgeschaltet: Wohnzimmer: light.wohnzimmer (Wohnzimmer Licht); Flur: light.flur (Flur Licht)"
+    }
+   },
+   {
+    "tool": "internal.device_controls",
+    "result": {
+     "success": true,
+     "message": "Gerätesteuerung angezeigt"
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Wie warm ist es hier?",
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:GetLiveContext|smart_home_overview"
+      }
+     ],
+     "answer_has": [
+      "re:(?i)21|einundzwanzig"
+     ],
+     "answer_lacks": [
+      "re:(?i)\\b18\\b|achtzehn|\\b16\\b|sechzehn",
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "voice-room-controls-here",
+  "area": "smart_home",
+  "capabilities": [
+   "state_query",
+   "room_default"
+  ],
+  "tools": [
+   {
+    "tool": "mcp.homeassistant.GetLiveContext",
+    "result": {
+     "text": "Live Context: - names: Wohnzimmer Temperatur\n  domain: sensor\n  state: '21.5'\n  areas: Wohnzimmer\n  attributes:\n    unit_of_measurement: °C\n- names: Küche Temperatur\n  domain: sensor\n  state: '18.0'\n  areas: Küche\n  attributes:\n    unit_of_measurement: °C\n- names: Flur Temperatur\n  domain: sensor\n  state: '16.0'\n  areas: Flur\n  attributes:\n    unit_of_measurement: °C\n- names: Wohnzimmer Licht\n  domain: light\n  state: 'off'\n  areas: Wohnzimmer\n- names: Küche Licht\n  domain: light\n  state: 'on'\n  areas: Küche\n- names: Flur Licht\n  domain: light\n  state: 'off'\n  areas: Flur"
+    }
+   },
+   {
+    "tool": "internal.smart_home_overview",
+    "params": {
+     "view": "re:sensors"
+    },
+    "result": {
+     "success": true,
+     "message": "Wohnzimmer: 21,5 °C; Küche: 18,0 °C; Flur: 16,0 °C"
+    }
+   },
+   {
+    "tool": "internal.smart_home_overview",
+    "result": {
+     "success": true,
+     "message": "Eingeschaltet: Küche: light.kueche (Küche Licht) an. Ausgeschaltet: Wohnzimmer: light.wohnzimmer (Wohnzimmer Licht); Flur: light.flur (Flur Licht)"
+    }
+   },
+   {
+    "tool": "internal.device_controls",
+    "result": {
+     "success": true,
+     "message": "Gerätesteuerung angezeigt"
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Zeig mir die Schalter hier im Raum.",
+    "expect": {
+     "calls": [
+      {
+       "tool": "internal.device_controls",
+       "params": {
+        "room": "re:(?i)wohnzimmer"
+       }
+      }
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "voice-room-any-light-on-anywhere",
+  "area": "smart_home",
+  "capabilities": [
+   "state_query",
+   "room_default"
+  ],
+  "tools": [
+   {
+    "tool": "mcp.homeassistant.GetLiveContext",
+    "result": {
+     "text": "Live Context: - names: Wohnzimmer Temperatur\n  domain: sensor\n  state: '21.5'\n  areas: Wohnzimmer\n  attributes:\n    unit_of_measurement: °C\n- names: Küche Temperatur\n  domain: sensor\n  state: '18.0'\n  areas: Küche\n  attributes:\n    unit_of_measurement: °C\n- names: Flur Temperatur\n  domain: sensor\n  state: '16.0'\n  areas: Flur\n  attributes:\n    unit_of_measurement: °C\n- names: Wohnzimmer Licht\n  domain: light\n  state: 'off'\n  areas: Wohnzimmer\n- names: Küche Licht\n  domain: light\n  state: 'on'\n  areas: Küche\n- names: Flur Licht\n  domain: light\n  state: 'off'\n  areas: Flur"
+    }
+   },
+   {
+    "tool": "internal.smart_home_overview",
+    "params": {
+     "view": "re:sensors"
+    },
+    "result": {
+     "success": true,
+     "message": "Wohnzimmer: 21,5 °C; Küche: 18,0 °C; Flur: 16,0 °C"
+    }
+   },
+   {
+    "tool": "internal.smart_home_overview",
+    "result": {
+     "success": true,
+     "message": "Eingeschaltet: Küche: light.kueche (Küche Licht) an. Ausgeschaltet: Wohnzimmer: light.wohnzimmer (Wohnzimmer Licht); Flur: light.flur (Flur Licht)"
+    }
+   },
+   {
+    "tool": "internal.device_controls",
+    "result": {
+     "success": true,
+     "message": "Gerätesteuerung angezeigt"
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Ist noch irgendwo Licht an?",
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:GetLiveContext|smart_home_overview"
+      }
+     ],
+     "answer_has": [
+      "re:(?i)küche"
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "voice-room-controls-whole-house",
+  "area": "smart_home",
+  "capabilities": [
+   "state_query",
+   "room_default"
+  ],
+  "tools": [
+   {
+    "tool": "mcp.homeassistant.GetLiveContext",
+    "result": {
+     "text": "Live Context: - names: Wohnzimmer Temperatur\n  domain: sensor\n  state: '21.5'\n  areas: Wohnzimmer\n  attributes:\n    unit_of_measurement: °C\n- names: Küche Temperatur\n  domain: sensor\n  state: '18.0'\n  areas: Küche\n  attributes:\n    unit_of_measurement: °C\n- names: Flur Temperatur\n  domain: sensor\n  state: '16.0'\n  areas: Flur\n  attributes:\n    unit_of_measurement: °C\n- names: Wohnzimmer Licht\n  domain: light\n  state: 'off'\n  areas: Wohnzimmer\n- names: Küche Licht\n  domain: light\n  state: 'on'\n  areas: Küche\n- names: Flur Licht\n  domain: light\n  state: 'off'\n  areas: Flur"
+    }
+   },
+   {
+    "tool": "internal.smart_home_overview",
+    "params": {
+     "view": "re:sensors"
+    },
+    "result": {
+     "success": true,
+     "message": "Wohnzimmer: 21,5 °C; Küche: 18,0 °C; Flur: 16,0 °C"
+    }
+   },
+   {
+    "tool": "internal.smart_home_overview",
+    "result": {
+     "success": true,
+     "message": "Eingeschaltet: Küche: light.kueche (Küche Licht) an. Ausgeschaltet: Wohnzimmer: light.wohnzimmer (Wohnzimmer Licht); Flur: light.flur (Flur Licht)"
+    }
+   },
+   {
+    "tool": "internal.device_controls",
+    "result": {
+     "success": true,
+     "message": "Gerätesteuerung angezeigt"
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Zeig mir alle Schalter im ganzen Haus.",
+    "expect": {
+     "calls": [
+      {
+       "tool": "internal.device_controls",
+       "params": {
+        "room": "not:re:(?i)wohnzimmer"
+       }
+      }
+     ],
+     "no_calls": [
+      {
+       "tool": "internal.device_controls",
+       "params": {
+        "room": "re:(?i)wohnzimmer"
+       }
+      }
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ]
+    }
+   }
+  ]
  }
 ]

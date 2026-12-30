@@ -1590,6 +1590,55 @@ Offen: „Und hier im Raum auch." nach dem Küchenlicht scheitert auf beiden Mod
 (0 von 5, der Agent fragt zurück); der Fall bleibt mit unveränderter Erwartung im Katalog. Wie Home
 Assistant im Betrieb einen Aufruf ohne `area` ausführt, ist nicht am lebenden System geprüft.
 
+#### Nachtrag aus dem Review (2026-12-30): Fragen nach „hier", Schalter-Anzeige, Hausschalter als Text
+
+Ein unabhängiger Review des Stapels fand drei Punkte an der Raum-Vorgabe. Der Katalog hatte für keinen einen Fall;
+vier sind ergänzt (`voice-room.json`: Temperatur hier, Schalter hier, Schalter im ganzen Haus, „Ist noch irgendwo
+Licht an?").
+
+- **Rückschritt, gemessen.** Weil der Prompt den Raum nicht mehr nennt, las das Modell bei „Wie warm ist es hier?"
+  alle Räume vor, und „Zeig mir die Schalter hier im Raum." zeigte alle Schalter: beide Fälle auf beiden Modellen
+  von 10 auf 0 von 10 (Stand vor dem Durchgang gegen Stand danach).
+- **`whole_house` als Text.** Das Schrittschema typisiert die Parameter eines Werkzeugs nicht. `"false"` als Text
+  galt als gesetzt, ein Raumbefehl hätte das Haus geschaltet. Jetzt zählt nur ein ausdrückliches true.
+- **Zustandsabfrage mit Raum gefüllt.** „Ist noch irgendwo Licht an?" über `GetLiveContext` bekam den Raum des
+  Geräts eingesetzt und wurde nur für ihn beantwortet (qwen3.6, 4 von 5).
+
+Abhilfe, in dieser Reihenfolge gemessen:
+
+1. Die Schalter-Anzeige (`internal.device_controls`) steht unter der Raum-Vorgabe, mit `whole_house`, weil ihr
+   Aufruf ohne Raum alle Räume zeigt.
+2. Den Raum erfährt das Modell beim SCHREIBEN der Antwort (`final_answer_room`, angehängt an
+   `final_answer_write`). Der Antwortschritt wählt keinen Aufruf mehr, der Name kann also keinen ziehen. Der erste
+   Wortlaut („Das anfragende Gerät steht im Raum …") half qwen3.6 in 6 von 10 und Qwen 4 in 0 von 10; der
+   zweite sagt, wofür der Raum gilt, und trägt auf beiden in 10 von 10.
+3. `GetLiveContext` bekommt keinen Raum eingesetzt und kein `whole_house`: ohne Bereich liefert es alle Räume,
+   das kostet nichts, und der Antwortschritt kennt den Raum.
+
+Raumfälle (8 Fälle, 90 Züge bei 10 Wiederholungen), nicht bestandene Züge:
+
+| Stand | qwen3.6 | Qwen 4 |
+|---|---|---|
+| vor dem Durchgang | 17 | 10 |
+| Durchgang wie gepusht | 30 | 30 |
+| mit Nachtrag | 13 | 10 |
+
+Der Rest ist auf beiden Modellen der offene Fall „Und hier im Raum auch." (10 von 10), auf qwen3.6 zusätzlich
+„Schalter hier" in 3 von 10: Es schreibt dort das Wort der Frage als Raum in den Parameter. Vor dem Durchgang
+scheiterte qwen3.6 an „irgendwo Licht an?" in 6 von 10 und am Temperaturfall in 1 von 10.
+
+Ganzer Sprachkatalog mit den neuen Fällen (185 Züge), Durchgang wie gepusht gegen Abhilfe 1 und 2: Qwen 4
+170 → 180, qwen3.6 164 → 169. Abhilfe 3 danach nur an den Raumfällen gemessen (Tabelle). Chat-Züge ohne Raum
+sind unverändert: Ohne Raum wird weder etwas angeboten noch angehängt. Suite auf dem Stand mit Abhilfe 1 und 2:
+16011 bestanden, 45 übersprungen.
+
+Aus dem Review zurückgestellt, jeweils eigener Durchgang:
+
+- Der Text einer gespeicherten Korrektur geht ungeprüft in den Prompt. Mit Anmeldung sind es nur die eigenen
+  Zeilen der Person; sinnvoll wäre, nur bekannte Werkzeug- und Servernamen durchzulassen.
+- Der REST-Chat (`api/routes/chat.py`) und der Orchestrator nennen gespeicherte Korrekturen im Prompt, bieten
+  deren Werkzeuge aber nicht an (`knows_corrections` fehlt dort).
+
 ### Sprecherfälle im Sprachkatalog (2026-12-29, nur Messung)
 
 Der Sprachkatalog maß bisher nur einen erkannten Sprecher (Erkennung 0,9, alle Rechte). Ein Zug des
@@ -1620,6 +1669,39 @@ Werkzeugausführung durch vorgegebene Ergebnisse, die Rechteprüfung der Ausfüh
 Darum gibt es keinen Lichtfall für die unerkannte Stimme. Die erste Auswertung zeigte 45 von 70: Meine
 Wortprüfung verlangte „Schnee" und ließ „schneien" durchfallen; berichtigt und an den Aufzeichnungen neu
 bewertet.
+
+### Begründung zuerst im Schrittschema (2026-12-30, gemessen, verworfen)
+
+Anlass: Der offene Sprachfall „Und hier im Raum auch." (nach einem Zug in einem anderen Raum). Beide Modelle
+wählen dort im ersten Schritt die fertige Antwort und behaupten die Aktion. Mit einem Raum im Satz
+(„Und im Flur auch.") rufen beide richtig auf. Vier Parameterformulierungen und drei Kontexthinweise änderten
+auf qwen3.6 nichts (0 von 10 je Variante, Wiedergabe des aufgezeichneten Schritts).
+
+Variante: `reason` steht im Schrittschema als erstes Feld und ist in allen drei Zweigen Pflicht (einzelner
+Aufruf, parallele Aufrufe, fertige Antwort). Das Modell schreibt also die Begründung, bevor es die Aktion wählt.
+
+Ganzer Katalog nebeneinander, je 5 Wiederholungen. Die Nachtmessung auf qwen3.6 war ab 23 Uhr durch eine
+hängende Weiterleitung zum Einbettungsdienst gestört (Züge mit rund 90 Sekunden Wartezeit); gezählt sind dort
+nur ungestörte, zeitgleich gelaufene Züge. Qwen 4 wurde am Folgetag ungestört wiederholt.
+
+| Katalog | qwen3.6 bisher | qwen3.6 Variante | Qwen 4 bisher | Qwen 4 Variante |
+|---|---|---|---|---|
+| Chat | 245 von 250 | 224 | 345 von 350 | 340 |
+| Sprache (165) | 159 | 148 | 160 | 160 |
+| Wissensbasis-Schalter (35) | nicht verwertbar | nicht verwertbar | 35 | 35 |
+
+- **Qwen 4 gewinnt** den offenen Raumfall (0 → 5 von 5; Aufruf ohne Bereich, der Raum wird beim Ausführen
+  eingesetzt) und die Frage zum Anrufbeantworter (0 → 5).
+- **Qwen 4 verliert** die Anleitungsfrage in Chat und Sprache (je 5 → 0): Es antwortet aus eigenem Wissen,
+  ohne `internal.knowledge_search` aufzurufen.
+- **qwen3.6 verliert breit**: Rollläden (9 Züge), Rückruf (5), Wetter-Folgefrage in den Sprecherfällen (12).
+  Den Raumfall löst es nicht; in der Wiedergabe ruft es den Raum des Vorzugs auf (10 von 10) und schreibt den
+  Bereich in 7 von 10 ohne Umlaut.
+- Antwortzeit auf Qwen 4 unverändert (Chat Mitte 12,8 → 13,1 s auf der Testkarte).
+
+Entscheid: verworfen. Die Variante tauscht auf Qwen 4 einen Fall gegen einen anderen und kostet qwen3.6
+über zwanzig Züge. Offen als eigener Durchgang: den Gewinn beim Raumfall holen, ohne dass die Wissenssuche
+bei Anleitungsfragen ausfällt.
 
 ### Review der Agent-Architektur (2026-12-24) — was davon eingeplant ist
 

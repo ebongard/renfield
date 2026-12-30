@@ -110,13 +110,17 @@ Loaded only when `agent_service.py`, `prompts/agent.yaml` or the chat handler is
   `agent_prompt_smart_home`; `services/room_default.py`). Der bloße Name des Geräteraums zog auf qwen3.6 jeden
   Aufruf ohne Raum dorthin, auch den Folgezug eines Vorzugs in einem anderen Raum (20 von 20, mit jeder Regel).
   Stattdessen steht der Vertrag im ANGEBOTENEN WERKZEUG: die Beschreibung des Raum-Parameters sagt, was Weglassen
-  heißt (`room_default_note`), Home-Assistant-Werkzeuge bekommen `whole_house`. Gefüllt wird beim Ausführen
-  (`AgentService._as_executed`); `whole_house` geht nie an Home Assistant. Vier gemessene Fallen:
+  heißt (`room_default_note`); ein Werkzeug, dessen Aufruf ohne Raum ALLE Räume meint (Home Assistant,
+  `internal.device_controls`), bekommt `whole_house`. Gefüllt wird beim Ausführen (`AgentService._as_executed`);
+  `whole_house` geht nie an das Werkzeug, und nur ein ausdrückliches true zählt (`"false"` als Text hätte sonst
+  das Haus geschaltet). 🛑 Den Raum erfährt das Modell erst beim SCHREIBEN der Antwort (`final_answer_room`):
+  ohne ihn lasen beide Modelle bei „Wie warm ist es hier?" alle Räume vor (10 von 10); dort wählt es keinen
+  Aufruf mehr. Vier gemessene Fallen:
   `whole_house` OHNE eigene Beschreibung (`room_default_whole_house_note`) setzte qwen3.6 beim einfachen Befehl
   auf true (20 von 20 — ein Raumbefehl haette das Haus geschaltet), eine laengere Beschreibung brach Qwen 4; derselbe Satz als Regel oder Block ließ qwen3.6 den Raum im Folgezug weg; ein Markerwert (`area: "*"`) griff auf
   Qwen 4 auf den einfachen Befehl über; ein Beispiel „Licht aus → …" gehört nicht in einen solchen Prompt. Ein
   weiterer Prompt kommt nur nach gepaarter Messung in die Liste, ein weiteres internes Werkzeug nur namentlich in
-  `_INTERNAL_ROOM_TOOLS` (ein `room_name` ist anderswo eine FRAGE nach einem Raum).
+  `_INTERNAL_ROOM` (ein `room_name` ist anderswo eine FRAGE nach einem Raum).
 - Die Bereichsfrage hat ihren EIGENEN Block zum Vorzug (`tool_area_thread`, `_area_thread`): er nennt den Bereich, den
   der Vorzug selbst festgehalten hat (`role_of`), und nur ersatzweise die Bereiche der dort genutzten Werkzeuge —
   ein Werkzeug, das zwei Bereiche führen, nannte sonst beide, und zwei Bereiche sind die offene Rolle. Mit dem Block der Werkzeugstufe ordnete Qwen 4 einen Folgezug nach dem Wortlaut der

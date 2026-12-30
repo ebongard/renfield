@@ -819,7 +819,9 @@ Siehe [OUTPUT_ROUTING.md](OUTPUT_ROUTING.md) für Details.
   keinen Raum, lässt der Agent den Raum im Werkzeugaufruf offen, und beim Ausführen wird der Raum des Geräts
   eingesetzt. Ein Folgezug ("Und wieder aus.") bleibt damit im Raum des vorherigen Zugs, auch wenn der ein anderer
   ist als der des Geräts; "im ganzen Haus" gibt der Agent über einen eigenen Parameter an, dann wird kein Raum
-  eingesetzt. Medien- und Routine-Züge bekommen den Raum weiterhin im Prompt genannt.
+  eingesetzt. Dasselbe gilt für die Schalter-Anzeige ("Zeig mir die Schalter hier."). Eine Frage nach "hier"
+  ("Wie warm ist es hier?") beantwortet der Agent für den Raum des Geräts: Den Raum erfährt er beim Schreiben
+  der Antwort. Medien- und Routine-Züge bekommen den Raum weiterhin im Prompt genannt.
 
 ### Frontend-Verbindungsarchitektur
 
