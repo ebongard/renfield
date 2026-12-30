@@ -117,3 +117,20 @@ def test_metadata_survives_10_message_trim():
         assert "action_success" in msg["metadata"]
     failed_turns = [m for m in assistants if m["metadata"]["action_success"] is False]
     assert len(failed_turns) >= 1, "failed turn metadata must survive the trim"
+
+
+@pytest.mark.unit
+def test_the_rooms_a_turn_acted_in_are_stored_by_name():
+    md = _build_assistant_metadata(
+        {"intent": "agent.smart_home"}, {"success": True},
+        ("mcp.homeassistant.HassTurnOff",), ("Küche",),
+    )
+
+    assert md["rooms_acted"] == ["Küche"]
+
+
+@pytest.mark.unit
+def test_a_turn_that_acted_in_no_room_stores_no_key():
+    md = _build_assistant_metadata({"intent": "agent.smart_home"}, {"success": True})
+
+    assert "rooms_acted" not in md

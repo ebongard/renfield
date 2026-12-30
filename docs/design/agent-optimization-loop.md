@@ -1639,6 +1639,52 @@ Aus dem Review zurückgestellt, jeweils eigener Durchgang:
 - Der REST-Chat (`api/routes/chat.py`) und der Orchestrator nennen gespeicherte Korrekturen im Prompt, bieten
   deren Werkzeuge aber nicht an (`knows_corrections` fehlt dort).
 
+#### Folgezug erfährt, dass der Vorzug woanders lief (2026-12-30, angenommen)
+
+Der offene Fall „Und hier im Raum auch." nach einem Zug in einem anderen Raum: Beide Modelle wählten im ersten
+Schritt die fertige Antwort und behaupteten die Aktion (10 von 10). Mit einem Raum im Satz riefen beide richtig
+auf. Dem Modell fehlte also nur eine Tatsache: dass „hier" nicht der Raum des Vorzugs ist. Den Raum des Geräts
+darf der Prompt nicht nennen (der Name zieht Aufrufe, siehe oben).
+
+Gebaut:
+
+- Der Agent notiert die Räume, auf die seine Aufrufe zielten, so wie sie AUSGEFÜHRT wurden (genannt oder vom
+  Vorgabewert gefüllt; `room_acted_in`, `AgentService.rooms_acted`). Der Sprachweg speichert sie am Zug
+  (`rooms_acted` in den Metadaten, nur Namen). Für eine andere Person als die fragende entfernt sie dasselbe Tor
+  wie die Werkzeugnamen (#1568).
+- Unter dem vorherigen Wortwechsel steht eine Zeile (`previous_turn_other_room`), wenn der Zug von einem
+  Raumgerät kommt, sein Prompt unter dem Raum-Vorgabewert steht und der Vorzug Räume notiert hat, von denen keiner
+  der des Geräts ist. Die Zeile nennt keinen Raum.
+
+Der Wortlaut ist gemessen (Wiedergabe des aufgezeichneten Schritts, je 10): „Der vorherige Zug betraf einen
+anderen Raum als den des anfragenden Geräts" änderte auf Qwen 4 nichts (0 von 10), „Raum des vorherigen Zugs:
+nicht der Raum des anfragenden Geräts" führte in 10 von 10 zum Aufruf ohne Bereich. qwen3.6 blieb mit beiden
+bei 0 von 10. Der Kontrollfall „Und wieder aus." blieb mit beiden Zeilen auf beiden Modellen im Raum des Vorzugs
+(10 von 10).
+
+Ganzer Sprachkatalog nebeneinander (185 Züge, je 5 Wiederholungen, Stand `main` gegen diesen Durchgang):
+
+| | qwen3.6 | Qwen 4 |
+|---|---|---|
+| bestanden vorher | 174 | 180 |
+| bestanden nachher | 175 | 185 |
+| Antwortzeit Mitte / 90 % nachher | 1,6 s / 1,9 s | 7,9 s / 10,0 s (Testkarte) |
+
+Qwen 4 besteht damit den ganzen Sprachkatalog. Auf qwen3.6 bleibt der Fall offen (5 von 5): Es ruft weiter
+nicht auf und behauptet die Aktion, jetzt mit dem richtigen Raumnamen, weil der Antwortschritt den Raum kennt.
+Ebenfalls offen auf qwen3.6: „Schalter hier" (5 von 5 in diesem Lauf).
+
+Suite: 16034 bestanden, 45 übersprungen.
+
+Grenzen: Beim Laden aus der Datenbank entfernt das Tor die Räume des Vorzugs für jede andere Person und für
+eine nicht erkannte Stimme. Die Liste im Speicher der Verbindung wird aber nur bei einem WECHSEL der Person neu
+geladen: Zwei nicht erkannte Stimmen nacheinander teilen sie, mit Werkzeugnamen und Räumen, bis die Verbindung
+erneuert wird (Review 2026-12-30; für die Werkzeugnamen galt das schon vorher). Das entspricht dem Entscheid des
+Eigentümers vom 2026-12-29 (unbekannte Stimmen teilen das Raumwissen), ist aber nicht dauerhaft gebaut. Die
+Räume werden notiert, bevor der Aufruf läuft, also auch für einen fehlgeschlagenen. Raumnamen gelten unabhängig
+von Schreibweise und ausgeschriebenen Umlauten als gleich. Der Chat-Weg eines Raumgeräts (Wandtafel) speichert die Räume noch nicht; dort stehen die Werkzeugdaten
+des Vorzugs im Prompt. Beides gehört zum zurückgestellten Durchgang „Werkzeugdaten auf dem Sprachweg".
+
 ### Sprecherfälle im Sprachkatalog (2026-12-29, nur Messung)
 
 Der Sprachkatalog maß bisher nur einen erkannten Sprecher (Erkennung 0,9, alle Rechte). Ein Zug des

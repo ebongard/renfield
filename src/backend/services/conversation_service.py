@@ -15,7 +15,7 @@ from sqlalchemy.orm import aliased
 
 from models.database import ATOM_TYPE_CONVERSATION, Conversation, Message
 from services.circle_sql import conversations_circles_filter
-from services.conversation_thread import ACTION_SUMMARY_KEY, TOOLS_USED_KEY
+from services.conversation_thread import ACTION_SUMMARY_KEY, ROOMS_ACTED_KEY, TOOLS_USED_KEY
 from services.fts_languages import build_tsquery_union_sql
 from utils.config import settings
 from utils.log_safety import error_text_without_content
@@ -77,9 +77,10 @@ class ConversationDeletedError(ConversationNotOwnedError):
 #: payload by the history route's allowlist (`CLIENT_METADATA_KEYS`).
 ASKER_METADATA_KEY = "asker_user_id"
 
-#: What a refused asker's turn takes out of the metadata: the tool data AND
-#: the names of the tools it called (the router shows those as `[Rolle; Werkzeuge]`).
-_ASKER_PRIVATE_KEYS = frozenset({ACTION_SUMMARY_KEY, TOOLS_USED_KEY})
+#: What a refused asker's turn takes out of the metadata: the tool data, the
+#: names of the tools it called (the router shows those as `[Rolle; Werkzeuge]`)
+#: and the rooms those calls were aimed at.
+_ASKER_PRIVATE_KEYS = frozenset({ACTION_SUMMARY_KEY, TOOLS_USED_KEY, ROOMS_ACTED_KEY})
 
 
 def record_asker(metadata: dict, asker_user_id: int | None) -> dict:

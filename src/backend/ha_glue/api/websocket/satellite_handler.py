@@ -34,7 +34,7 @@ from ha_glue.services.voice_empty_turn import (
 from ha_glue.utils.config import ha_glue_settings
 from models.websocket_messages import WSErrorCode
 from services.conversation_service import record_asker
-from services.conversation_thread import TOOLS_USED_KEY
+from services.conversation_thread import ROOMS_ACTED_KEY, TOOLS_USED_KEY
 from services.database import AsyncSessionLocal
 from services.intent_registry import intent_registry
 from services.turn_extraction import (
@@ -113,6 +113,7 @@ def _build_assistant_metadata(
     intent: dict | None,
     action_result: dict | None,
     tools_used: tuple[str, ...] = (),
+    rooms_acted: tuple[str, ...] = (),
 ) -> dict:
     """Shape for both in-memory satellite history and DB save.
 
@@ -132,6 +133,14 @@ def _build_assistant_metadata(
         # Tool NAMES only, for the next turn's pre-selection; a different
         # asker does not get them (conversation_service strips the key).
         metadata[TOOLS_USED_KEY] = list(tools_used)
+    if rooms_acted:
+        # Room NAMES only: the next turn learns whether it continues in
+        # another room than the device's. The database load strips them for a
+        # different asker. 🛑 This list in memory is reloaded on a CHANGE of
+        # caller only (`refresh_room_history`): two unrecognised voices in a
+        # row share it, tool names and rooms included, until the connection
+        # is renewed.
+        metadata[ROOMS_ACTED_KEY] = list(rooms_acted)
     return metadata
 
 
@@ -1789,7 +1798,8 @@ Gib eine kurze, natürliche Antwort. KEIN JSON, nur Text."""
                     # never reaches the LLM, only the agent prompt builder and the DB.
                     assistant_metadata = _build_assistant_metadata(
                         intent, action_result,
-                        voice_turn.tools_used if voice_turn is not None else (),
+                        tools_used=voice_turn.tools_used if voice_turn is not None else (),
+                        rooms_acted=voice_turn.rooms_acted if voice_turn is not None else (),
                     )
                     # The asker is the recognised PERSON, never the device
                     # account; no speaker, no key (#1568).

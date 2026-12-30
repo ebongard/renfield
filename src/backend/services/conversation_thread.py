@@ -28,6 +28,10 @@ from __future__ import annotations
 
 ACTION_SUMMARY_KEY = "action_summary"
 TOOLS_USED_KEY = "tools_used"
+#: The rooms a turn's tool calls were aimed at, as executed (after the room
+#: default, services/room_default.py). Names only; kept from another asker
+#: like the tool names.
+ROOMS_ACTED_KEY = "rooms_acted"
 
 # The block head the agent prompt has always carried. Kept byte for byte: the
 # agent's history compression (`agent_service._compress_history_message`) and
@@ -131,3 +135,9 @@ def tools_of(entry: dict) -> list[str]:
     """The full names of the tools an assistant turn called (as offered to
     the agent, e.g. ``mcp.homeassistant.HassTurnOff``)."""
     return [t for t in _metadata(entry).get(TOOLS_USED_KEY) or [] if isinstance(t, str)]
+
+
+def rooms_of(entry: dict) -> list[str]:
+    """The rooms an assistant turn's calls were aimed at; empty for a turn
+    that named none, an old row, or a turn the caller did not ask."""
+    return [r for r in _metadata(entry).get(ROOMS_ACTED_KEY) or [] if isinstance(r, str) and r]

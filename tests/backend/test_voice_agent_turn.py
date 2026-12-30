@@ -39,6 +39,7 @@ class _FakeAgent:
     seen: dict = {}
     steps: list[AgentStep] = []
     executor_results: list[dict] = []
+    rooms_acted: list[str] = []
 
     def __init__(self, registry, role=None, chosen_areas=None):
         type(self).seen = {"role": role, "chosen_areas": chosen_areas, "registry": registry}
@@ -206,6 +207,21 @@ class TestTheTurn:
         await _turn(loop)
 
         assert _FakeAgent.seen["chosen_areas"] == ["smart_home", "reminders"]
+
+    async def test_the_turn_hands_on_the_rooms_its_calls_were_aimed_at(self, loop, monkeypatch):
+        """The next turn's prompt reads them: a follow-up from a room device
+        must know when the previous turn acted somewhere else."""
+        monkeypatch.setattr(_FakeAgent, "rooms_acted", ["Küche"])
+        loop.script([AgentStep(step_number=1, step_type="final_answer", content="ok")])
+
+        turn = await _turn(loop)
+
+        assert turn.rooms_acted == ("Küche",)
+
+    async def test_a_turn_without_a_room_call_hands_on_none(self, loop):
+        loop.script([AgentStep(step_number=1, step_type="final_answer", content="ok")])
+
+        assert (await _turn(loop)).rooms_acted == ()
 
     async def test_a_spoken_turn_brings_no_role_hint_and_no_knowledge_switch(self, loop):
         loop.script([AgentStep(step_number=1, step_type="final_answer", content="ok")])

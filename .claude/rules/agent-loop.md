@@ -115,7 +115,9 @@ Loaded only when `agent_service.py`, `prompts/agent.yaml` or the chat handler is
   `whole_house` geht nie an das Werkzeug, und nur ein ausdrückliches true zählt (`"false"` als Text hätte sonst
   das Haus geschaltet). 🛑 Den Raum erfährt das Modell erst beim SCHREIBEN der Antwort (`final_answer_room`):
   ohne ihn lasen beide Modelle bei „Wie warm ist es hier?" alle Räume vor (10 von 10); dort wählt es keinen
-  Aufruf mehr. Vier gemessene Fallen:
+  Aufruf mehr. Ebenso erfährt ein Folgezug nur als TATSACHE, dass der Vorzug woanders lief
+  (`previous_turn_other_room`, aus `rooms_acted` am gespeicherten Zug; der Wortlaut ist gemessen, ein anderer
+  wirkte auf Qwen 4 in 0 von 10). Vier gemessene Fallen:
   `whole_house` OHNE eigene Beschreibung (`room_default_whole_house_note`) setzte qwen3.6 beim einfachen Befehl
   auf true (20 von 20 — ein Raumbefehl haette das Haus geschaltet), eine laengere Beschreibung brach Qwen 4; derselbe Satz als Regel oder Block ließ qwen3.6 den Raum im Folgezug weg; ein Markerwert (`area: "*"`) griff auf
   Qwen 4 auf den einfachen Befehl über; ein Beispiel „Licht aus → …" gehört nicht in einen solchen Prompt. Ein
