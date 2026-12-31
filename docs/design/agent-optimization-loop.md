@@ -1704,6 +1704,9 @@ Gemessen, paarweise im selben Zeitfenster, qwen3.6 auf llama-server, je 5 Wieder
 | Sprache (185) | 178 | 175 |
 | Wissensschalter (35) | 34 | 33 |
 
+Qwen 4 auf llama-server (V100), dasselbe Paar: Chat 350 → 347, Sprache 185 → 170, Wissensschalter 35 → 35;
+die Verluste liegen dort in der Werkzeug-Vorauswahl von Folgezügen.
+
 Die Hülle ist auf llama-server also nicht neutral: die Bereichsfrage wählte mit ihr in einem Fall 5 von 5
 Mal einen anderen Bereich, obwohl der Prompt derselbe ist. Deshalb geht sie nur hinaus, wenn der Betreiber
 den Server so ausweist (`LLM_OPENAI_SCHEMA_OBJECT_ROOT`, Vorgabe aus); der Weg über llama-server bleibt
