@@ -730,10 +730,15 @@ async def forward_to_simba(
         tool_args["year"] = body.year
 
     try:
-        result = await manager.execute_tool("mcp.simba.upload_documents", tool_args)
+        result = await manager.execute_tool("mcp.simba.upload_documents", tool_args, resend=False)
     except Exception as e:
         logger.error(f"Simba forward failed: {error_text_without_content(e)}")
         raise HTTPException(status_code=502, detail=f"Simba forwarding failed: {error_text_without_content(e)}")
+
+    from services.simba_ingest_review import MAY_HAVE_LANDED, upload_outcome_unknown
+
+    if upload_outcome_unknown(result):
+        raise HTTPException(status_code=502, detail=MAY_HAVE_LANDED)
 
     # Honest outcome: the MCP envelope success only means "didn't throw"; the doc
     # landed only if uebertragen>0. Mirror the agent bridge's parsing.

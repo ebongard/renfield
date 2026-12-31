@@ -260,3 +260,22 @@ async def test_commit_under_auth_is_the_preparers_only(monkeypatch, caller, uplo
     if not uploads:
         assert r["success"] is False and "abgelaufen" in r["message"].lower()
         assert "simba:pending:tok-1" in redis.store, "the preparer can still answer"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", [
+    {"success": False, "message": "Tool-Aufruf Timeout", "outcome_unknown": True},
+    {"success": True, "message": '{"uebertragen":0,"ergebnisse":[{"ok":false,"status":503}]}'},
+])
+async def test_no_answer_is_not_called_a_failure_and_is_sent_once(answer):
+    redis = FakeRedis()
+    _seed(redis)
+    mcp = _mcp(answer)
+    p_isfile, p_open = _fs()
+    with _redis_patch(redis), _db_patch(_upload()), p_isfile, p_open:
+        r = await simba_commit_upload(
+            {"confirm_token": "tok-1", "user_response_text": "ja"}, mcp_manager=mcp, session_id="sess",
+        )
+    assert r["success"] is False and "nicht noch einmal" in r["message"]
+    mcp.execute_tool.assert_awaited_once()
+    assert mcp.execute_tool.await_args.kwargs["resend"] is False

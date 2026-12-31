@@ -732,7 +732,7 @@ async def confirm(
         logger.error(f"simba-ingest confirm: upload error for proposal {proposal_id}: {error_text_without_content(e)}")
         return {"success": False, "message": "outcome_unknown"}
 
-    if _outcome_unknown(result):
+    if upload_outcome_unknown(result):
         logger.warning(f"simba-ingest confirm: proposal {proposal_id} without an answer; {_envelope_shape(result)}")
         return {"success": False, "message": "outcome_unknown"}
 
@@ -833,7 +833,14 @@ def _envelope_shape(result) -> str:
     )
 
 
-def _outcome_unknown(result) -> bool:
+#: Said wherever a person or the assistant would otherwise try again.
+MAY_HAVE_LANDED = (
+    "Simba hat nicht geantwortet. Der Beleg kann trotzdem angekommen sein: nicht noch einmal "
+    "übertragen, sondern erst im Portal unter „Alle Dokumente“ nachsehen."
+)
+
+
+def upload_outcome_unknown(result) -> bool:
     """No usable answer, so the document may have landed: the call timed out or
     broke, or it succeeded with a text that carries no counts. The same goes for
     the MCP's own call to the portal: no connection or a server error (5xx) says
