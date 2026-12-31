@@ -34,6 +34,7 @@ import Alert from '../components/Alert';
 import type { AlertVariant } from '../components/Alert';
 import Badge from '../components/Badge';
 import StatusBadge from '../components/knowledge/StatusBadge';
+import EInvoiceModal from '../components/knowledge/EInvoiceModal';
 import FaktenPanel from '../components/knowledge/FaktenPanel';
 import DuplicateDialog from '../components/knowledge/DuplicateDialog';
 import KbShareDialog from '../components/knowledge/KbShareDialog';
@@ -95,6 +96,7 @@ const TIER_RING_CLASS: Record<number, string> = {
 export default function KnowledgePage() {
   const { t, i18n } = useTranslation();
   const { confirm, ConfirmDialogComponent } = useConfirmDialog();
+  const [eInvoiceDocId, setEInvoiceDocId] = useState<number | null>(null);
   const queryClient = useQueryClient();
   const moveTargets = useMoveTargets();
   const transferMutation = useTransferDocument();
@@ -1140,6 +1142,16 @@ export default function KnowledgePage() {
                         )}
                       </div>
                     )}
+                    {doc.file_type === 'xml' && doc.status === 'completed' && (
+                      <button
+                        type="button"
+                        onClick={() => setEInvoiceDocId(doc.id)}
+                        className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-primary-600 dark:text-primary-400 hover:underline min-h-[44px] sm:min-h-0"
+                      >
+                        <FileText className="w-4 h-4" />
+                        {t('knowledge.eInvoice.show')}
+                      </button>
+                    )}
                     <FaktenPanel
                       documentId={doc.id}
                       status={doc.status}
@@ -1248,6 +1260,9 @@ export default function KnowledgePage() {
       </div>
 
       {ConfirmDialogComponent}
+      {eInvoiceDocId !== null && (
+        <EInvoiceModal documentId={eInvoiceDocId} onClose={() => setEInvoiceDocId(null)} />
+      )}
       {shareKb && (
         <KbShareDialog kb={shareKb} isOpen onClose={() => setShareKb(null)} />
       )}

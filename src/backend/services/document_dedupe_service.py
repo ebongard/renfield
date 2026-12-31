@@ -188,6 +188,11 @@ class DocumentDedupeService:
             conds.append(aa.owner_user_id == user_id)
             conds.append(ab.owner_user_id == user_id)
 
+        if settings.e_invoice_enabled:
+            # An XML e-invoice and another format of it are one invoice, not two
+            # copies: keeping the "better" one would drop the XML.
+            conds.append((func.coalesce(da.file_type, "") == "xml") == (func.coalesce(db_.file_type, "") == "xml"))
+
         return q.where(*conds).order_by(fa.document_id, fb.document_id)
 
     async def find_duplicate_pairs(self, user_id: int | None) -> list[_Pair]:
@@ -252,6 +257,10 @@ class DocumentDedupeService:
             owner_a = "JOIN atoms aa ON aa.atom_id = a.atom_id AND aa.owner_user_id = :uid "
             owner_b = "JOIN atoms ab ON ab.atom_id = b.atom_id AND ab.owner_user_id = :uid "
 
+        same_format = (
+            "AND (COALESCE(a.file_type, '') = 'xml') = (COALESCE(b.file_type, '') = 'xml')"
+            if settings.e_invoice_enabled else ""
+        )
         return f"""
             SELECT a.id AS id_a, nn.id AS id_b, nn.similarity AS similarity
             FROM documents a
@@ -261,7 +270,7 @@ class DocumentDedupeService:
                 FROM documents b
                 {owner_b}
                 WHERE b.id <> a.id
-                  AND {_live('b')}
+                  AND {_live('b')} {same_format}
                 ORDER BY {dist}
                 LIMIT :k
             ) nn
@@ -503,6 +512,7 @@ class DocumentDedupeService:
                 return {"status": "superseded"}
             await self.db.flush()
             deleted = await RAGService(self.db).delete_document(loser)  # commits
+            await self._pair_again(survivor)
             return {
                 "status": "approved",
                 "resolution": DOC_DUP_RESOLUTION_DELETE,
@@ -535,12 +545,20 @@ class DocumentDedupeService:
             await self.db.rollback()
             return {"status": "superseded"}
         await self.db.commit()
+        await self._pair_again(survivor)
         return {
             "status": "approved",
             "resolution": DOC_DUP_RESOLUTION_SUPERSEDE,
             "survivor_id": survivor,
             "loser_id": loser,
         }
+
+    async def _pair_again(self, survivor: int) -> None:
+        """The dropped copy may have been one half of an invoice pair, or the reason
+        why no pair was certain. Best effort: the resolution is already committed."""
+        from services.e_invoice_pairs import e_invoice_pair_post_document_ingest_hook
+
+        await e_invoice_pair_post_document_ingest_hook(document_id=survivor)
 
     async def reject_proposal(
         self, proposal: DocumentDuplicateProposal, *, user_id: int | None

@@ -105,6 +105,18 @@ def register_document_ingest_hooks() -> None:
                 "issuer numbers from documents disabled for this process; ingestion continues."
             )
 
+    # PDF and XML of one invoice as a pair: needs the facts and the final owner.
+    if settings.e_invoice_enabled and settings.schicht_a_extraction_enabled:
+        try:
+            from services.e_invoice_pairs import e_invoice_pair_post_document_ingest_hook
+
+            _maybe_register("e_invoice_pairs", e_invoice_pair_post_document_ingest_hook)
+        except Exception:
+            logger.opt(exception=True).warning(
+                "Failed to register the e-invoice pairing hook — PDF and XML of an "
+                "invoice stay two entries; ingestion continues."
+            )
+
     # Paperless filing runs in the worker (Docling's home) and reuses the same
     # field_text this hook family receives — so the best-quality OCR lands in both
     # the KB and Paperless. Gated on either ingest→Paperless flag.

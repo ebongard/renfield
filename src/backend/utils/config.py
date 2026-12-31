@@ -1153,6 +1153,12 @@ class Settings(BaseSettings):
     upload_dir: str = "/app/data/uploads"
     max_file_size_mb: int = Field(default=50, ge=1, le=500)
     allowed_extensions: str = "pdf,docx,doc,txt,md,html,pptx,xlsx,png,jpg,jpeg"  # Comma-separated
+    # Structured e-invoices (XRechnung: UBL Invoice / CreditNote, CII), see
+    # services/e_invoice.py. On: the auto-ingest paths (folder, email, connected
+    # instance) take a .xml file whose CONTENT is an e-invoice, and its facts come
+    # from the XML instead of the model. Any other XML is refused. Do NOT add `xml`
+    # to allowed_extensions: that list has no content check on the upload routes.
+    e_invoice_enabled: bool = False
     chat_upload_max_context_chars: int = Field(default=50000, ge=1000, le=200000)
     chat_upload_auto_index: bool = True
     chat_upload_default_kb_name: str = "Chat Uploads"
@@ -2479,6 +2485,12 @@ class Settings(BaseSettings):
     def allowed_extensions_list(self) -> list[str]:
         """Returns allowed_extensions as a list"""
         return [ext.strip().lower() for ext in self.allowed_extensions.split(",")]
+
+    @property
+    def ingest_extensions_list(self) -> list[str]:
+        """What the auto-ingest paths take; ``xml`` only for an e-invoice."""
+        extensions = self.allowed_extensions_list
+        return [*extensions, "xml"] if self.e_invoice_enabled and "xml" not in extensions else extensions
 
     @property
     def email_ingest_mailboxes(self) -> list[dict]:

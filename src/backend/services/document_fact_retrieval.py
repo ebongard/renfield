@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.database import OBLIGATION_MILESTONE_CONFIRMED, TIER_PUBLIC
 from services.circle_sql import PeerScope, document_facts_circles_filter
+from services.e_invoice_pairs import led_by_xml_sql
 from services.fts_languages import build_tsquery_union_sql
 from services.lexical_retrieval import _significant_tokens
 from utils.config import settings
@@ -125,7 +126,8 @@ class DocumentFactRetrieval:
     # ------------------------------------------------------------------ #
     @staticmethod
     def _facts_circles_filter(
-        user_id: int | None, peer: PeerScope | None = None
+        user_id: int | None, peer: PeerScope | None = None,
+        *, fact: str = "df", doc: str = "d", kb: str = "kb",
     ) -> tuple[str, dict[str, Any]]:
         """WHERE-fragment + params for circle access on ``document_facts``.
 
@@ -138,8 +140,18 @@ class DocumentFactRetrieval:
         if not settings.auth_enabled and peer is None:
             return ("TRUE", {})
         if user_id is None:
-            return ("df.circle_tier = :asker_id_pub", {"asker_id_pub": TIER_PUBLIC})
-        return document_facts_circles_filter(user_id, peer=peer)
+            return (f"{fact}.circle_tier = :asker_id_pub", {"asker_id_pub": TIER_PUBLIC})
+        return document_facts_circles_filter(
+            user_id, fact_alias=fact, doc_alias=doc, kb_alias=kb, peer=peer,
+        )
+
+    def _led_by_xml(
+        self, user_id: int | None, peer: PeerScope | None = None, *, amounts: bool = False,
+    ) -> str:
+        """Leaves out what the paired XML of an invoice PDF says as well, as far as
+        the asker may see that XML. Same bind names as the main access clause."""
+        visible, _ = self._facts_circles_filter(user_id, peer, fact="exf", doc="ex", kb="exkb")
+        return led_by_xml_sql(amounts=amounts, visible=f"({visible})")
 
     def _is_postgres(self) -> bool:
         return (
@@ -237,6 +249,7 @@ class DocumentFactRetrieval:
               AND d.superseded_by_document_id IS NULL
               AND ({match_clause})
               AND {circles_clause}
+              {self._led_by_xml(asker_id, peer, amounts=True)}
             ORDER BY rank DESC, df.id DESC
             LIMIT :limit
         """)
@@ -370,6 +383,7 @@ class DocumentFactRetrieval:
               AND df.obligation_date IS NOT NULL
               {due_filter}
               AND {circles_clause}
+              {self._led_by_xml(asker_id)}
             ORDER BY df.obligation_date ASC, df.id
             LIMIT :limit OFFSET :offset
         """)

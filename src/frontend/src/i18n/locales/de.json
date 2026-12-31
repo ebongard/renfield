@@ -988,6 +988,15 @@
     "confidence": "Konfidenz"
   },
   "knowledge": {
+    "eInvoice": {
+      "show": "E-Rechnung anzeigen",
+      "title": "E-Rechnung",
+      "failed": "Die E-Rechnung konnte nicht geladen werden.",
+      "pairedWith": "Zählt zusammen mit „{{name}}“ als eine Rechnung. Es gelten die Daten der E-Rechnung.",
+      "separate": "Trennen",
+      "separateConfirm": "PDF und E-Rechnung zählen danach als zwei Rechnungen mit je eigener Frist. Sie werden nicht wieder zusammengeführt.",
+      "separateFailed": "Trennen fehlgeschlagen."
+    },
     "title": "Wissensdatenbank",
     "subtitle": "Dokumente hochladen und für RAG-Anfragen indexieren",
     "newKnowledgeBase": "Neue Knowledge Base",

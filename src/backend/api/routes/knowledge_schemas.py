@@ -98,6 +98,20 @@ class DocumentProgressPages(BaseModel):
     total: int
 
 
+class EInvoicePartner(BaseModel):
+    """The other half of a PDF + XML pair."""
+    document_id: int
+    display_name: str
+    #: True when the partner is the XML, whose data counts.
+    leads: bool
+
+
+class EInvoiceViewResponse(BaseModel):
+    document_id: int
+    text: str | None = None
+    pair: EInvoicePartner | None = None
+
+
 class DocumentResponse(BaseModel):
     id: int
     filename: str

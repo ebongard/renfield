@@ -453,3 +453,46 @@ export function useDocumentQuery(id: number, enabled = true) {
     'common.error',
   );
 }
+
+export interface EInvoiceView {
+  document_id: number;
+  text: string | null;
+  /** The other half of a PDF + XML pair; null when there is none to see. */
+  pair: { document_id: number; display_name: string; leads: boolean } | null;
+}
+
+async function fetchEInvoice(id: number): Promise<EInvoiceView> {
+  const response = await apiClient.get<EInvoiceView>(`/api/knowledge/documents/${id}/e-invoice`);
+  return response.data;
+}
+
+/** An XML e-invoice as readable text. Fetched only while its view is open. */
+export function useEInvoiceQuery(id: number) {
+  return useApiQuery(
+    {
+      queryKey: keys.knowledge.eInvoice(id),
+      queryFn: () => fetchEInvoice(id),
+      staleTime: STALE.DEFAULT,
+      retry: false,
+    },
+    'knowledge.eInvoice.failed',
+  );
+}
+
+/** PDF and XML are two invoices after all. */
+export function useSeparateEInvoicePair() {
+  const queryClient = useQueryClient();
+  return useApiMutation(
+    {
+      mutationFn: async (id: number): Promise<void> => {
+        await apiClient.delete(`/api/knowledge/documents/${id}/e-invoice/pair`);
+      },
+      onSuccess: () => {
+        queryClient.invalidateQueries({ queryKey: keys.knowledge.all });
+        // The deadlines of the PDF count again.
+        queryClient.invalidateQueries({ queryKey: keys.brain.all });
+      },
+    },
+    'knowledge.eInvoice.separateFailed',
+  );
+}

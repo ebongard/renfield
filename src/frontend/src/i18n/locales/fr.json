@@ -992,6 +992,15 @@
     "confidence": "Confiance"
   },
   "knowledge": {
+    "eInvoice": {
+      "show": "Afficher la facture électronique",
+      "title": "Facture électronique",
+      "failed": "La facture électronique n'a pas pu être chargée.",
+      "pairedWith": "Compte avec «\u00a0{{name}}\u00a0» comme une seule facture. Les données de la facture électronique font foi.",
+      "separate": "Séparer",
+      "separateConfirm": "Le PDF et la facture électronique compteront alors comme deux factures, chacune avec son échéance. Ils ne seront plus réunis.",
+      "separateFailed": "La séparation a échoué."
+    },
     "title": "Base de connaissances",
     "subtitle": "Importez des documents et indexez-les pour les requêtes RAG",
     "newKnowledgeBase": "Nouvelle base de connaissances",

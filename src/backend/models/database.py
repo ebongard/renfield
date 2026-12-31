@@ -3047,6 +3047,9 @@ DOC_DUP_PROPOSAL_SUPERSEDED = "superseded"
 DOC_DUP_SIGNAL_SHARED_IDENTIFIER = "shared_identifier"  # same category='identifier' normalized_value (P1)
 DOC_DUP_SIGNAL_TEXT_SIMILARITY = "text_similarity"      # near-identical normalized text (P3)
 DOC_DUP_SIGNAL_METADATA_IDENTITY = "metadata_identity"  # same issuer+date+total+page_count (P3)
+# Not a duplicate: PDF and XML of one invoice (services/e_invoice_pairs.py). Never pending;
+# approved = paired (the XML is suggested_survivor_id), rejected = separated for good.
+DOC_DUP_SIGNAL_E_INVOICE_PAIR = "e_invoice_pair"
 
 # How the owner chose to resolve an approved pair (set at approve time):
 DOC_DUP_RESOLUTION_SUPERSEDE = "supersede"  # recoverable — loser marked superseded_by, kept

@@ -80,7 +80,7 @@ it. **`ingested` means *enqueued*, not OCR'd.** All four are HTTP 200.
 | `ingested`  | new row created + enqueued (+ stamped `paperless_state='pending'`) | move → `processed/`      |
 | `duplicate` | row exists + completed (Paperless filed out of band by the reconciler) | move → `processed/`      |
 | `retry`     | worker down, or row pending/processing (`detail: requeued` when a stale `pending` row was re-enqueued, #1836) | **leave in inbox**, re-push |
-| `failed`    | terminal reject (bad ext, empty, oversize, malformed metadata, `unknown_owner`) | move → `failed/`         |
+| `failed`    | terminal reject (bad ext, empty, oversize, malformed metadata, `unknown_owner`, `xml_*`) | move → `failed/`         |
 
 Transport-level outcomes use status codes the MCP maps separately:
 
@@ -412,6 +412,79 @@ the role descriptions in `config/agent_roles.yaml`.
   grace the script flushes its output and leaves via `os._exit` with the same exit code.
   Without such a thread it exits normally.
 
+## E-invoices as XML (`E_INVOICE_ENABLED`, dark)
+
+An XRechnung is a bare XML file. With the flag on, every auto-ingest path (folder, mail, a
+document handed over by a connected instance) takes a `.xml` whose **content** is an
+e-invoice. The root element decides, never the file name: UBL `Invoice`, UBL `CreditNote`, or
+UN/CEFACT `CrossIndustryInvoice` (CII). Everything else is `failed` with a reason:
+
+| `detail` | meaning |
+|---|---|
+| `xml_not_e_invoice` | well-formed XML of another kind, e.g. a CAMT bank statement |
+| `xml_e_invoice_empty` | the right root element, but none of the fields we read |
+| `xml_malformed` | not readable as XML |
+| `xml_doctype_refused` | carries a DOCTYPE; none is accepted, so no entity or external DTD is ever resolved |
+| `xml_too_large` | too many bytes or elements, or nested too deeply |
+
+- **Text and facts come from the XML.** Neither Docling nor OCR nor the model reads the invoice.
+  The parser (`services/e_invoice.py`) leaves a field it cannot read empty. `services/e_invoice_facts.py`
+  writes the usual fact kinds with `source='deterministic'`, and one `zahlung` obligation per due
+  date, not for a credit note and not when nothing is left to pay. A reindex and the
+  post-ingest catch-up parse the file again and get the same facts. The model may still
+  suggest the document's title.
+- **Not in Paperless.** Paperless-ngx has no parser for XML and rejects the upload. Such a document is
+  never marked for filing (`paperless_state` stays NULL), so nothing is retried or counted as
+  failed; the filing status says why. The original stays in Renfield, byte for byte.
+- **Readable, never as XML.** `GET /api/knowledge/documents/{id}/e-invoice` returns the rendered
+  text as JSON under the read rule of the document; the Knowledge page shows it in a dialog. No route
+  returns the stored file, and it has no page preview.
+- **Uploads are unchanged.** The knowledge-base and chat uploads check only the extension, so
+  `xml` must not go into `ALLOWED_EXTENSIONS`.
+- **PDF and XML of one invoice count as one** (next section).
+- **XML inside a PDF (ZUGFeRD / Factur-X):** an attached CII invoice is read with `pdfdetach`
+  (`services/pdf_e_invoice.py`, first 20 attachments, 10 MB each, 30 s in all) and leads for the facts;
+  the PDF file is not changed. What the XML does not state still comes from the PDF's text, so the small
+  profiles (MINIMUM, BASIC WL) cost no fact. The PDF is processed as usual when the attachment is broken or
+  foreign, when there are several, or when the XML's invoice number is not printed in the PDF. The mail
+  triage still judges such a PDF by its text.
+
+### PDF and XML as a pair
+
+`services/e_invoice_pairs.py` runs at the end of the post-ingest chain of either document, so the
+order and the mail they came in do not matter. It pairs them when the invoice number, the issuer (name
+without legal form, or the same IBAN), the document date and the gross amount agree, both have the same owner and the
+same circle, and there is exactly **one** candidate on each side. Anything else stays unpaired and is
+only logged (ids).
+
+- **Stored** as a settled row of `document_duplicate_proposals` with the signal `e_invoice_pair`:
+  `suggested_survivor_id` = the XML, `approved` = paired, `rejected` = separated. No own table.
+- **The XML leads.** The payment deadline of the PDF is left out of the agenda, the reminders, the weekly digest
+  and the calendar, and amounts the XML states too are left out of the fact search. The filter is part of the
+  query (`led_by_xml_sql`); **nothing is deleted from the PDF**, which stays readable and searchable. Other
+  deadlines of the PDF stay. If the XML has no due date, the PDF's deadline stays.
+- **Undo:** "Separate" in the dialog, or `DELETE /api/knowledge/documents/{id}/e-invoice/pair` (write access to
+  both). Those two are never paired again. Deleting one document ends the pair as well. Either way the other
+  one counts with its own deadline at once.
+- **Confirmed stays confirmed:** acknowledgements are copied to the other side when a pair is made or
+  separated, not when a document is deleted.
+- **Not duplicates:** the duplicate search never proposes an XML together with another format, paired or not.
+- Somebody who may see the PDF but not the XML keeps the PDF's deadline. If the two get different owners, the
+  pair has no effect.
+- Documents already stored are paired when either is processed again.
+
+Rollout order, because each step relies on the one before:
+
+1. Deploy the image to every instance that receives handed-over documents and set the flag
+   there: a receiver without it answers `extension_not_allowed` and the move fails.
+2. Set the flag on the backend **and** the document worker of the sending instance.
+   A worker without it cannot read what the backend took.
+3. Only then add `xml` to the watchers' own extension lists (`FILES_ALLOWED_EXTENSIONS`,
+   `EMAIL_ALLOWED_EXTENSIONS`). A watcher that sends `.xml` earlier gets `failed`.
+
+Switching off goes the other way round. Documents already taken keep their text and facts, but
+cannot be reindexed while the flag is off, and a pair counts as two invoices again.
+
 ## Processed-file rename (#881, `FOLDER_INGEST_RENAME_PROCESSED_ENABLED`, dark)
 
 The MCP moves the source file to `processed/` under its **original** filename at
@@ -442,6 +515,7 @@ file once the title is known.
 | MCP logs `401`/`403` on every push | token missing / wrong | re-mint via `POST /api/folder-ingest/token`, update the MCP secret |
 | Nothing ingests, push gets `503 feature_disabled` | `FOLDER_INGEST_ENABLED=false` | enable the flag + restart the backend |
 | Push gets `503 worker_unavailable` | document worker pod down | check the worker pod; it self-heals when back (the file stays in the inbox) |
+| An `.xml` lands in `failed/` | `extension_not_allowed`: the flag is off; `xml_*`: see *E-invoices as XML* | set `E_INVOICE_ENABLED`, or file it another way |
 | File lands in `failed/` | bad extension / empty / oversize / malformed metadata | check `ALLOWED_EXTENSIONS` + `MAX_FILE_SIZE_MB`; inspect the file |
 | Every file lands in `failed/` with `detail: no_owner` | auth is on, neither the credential nor `FOLDER_INGEST_TARGET_USER` names an owner, and the addressee rule is off (or no admin account exists) (#1850) | set `INGEST_ADDRESSEE_OWNERSHIP_ENABLED=true` (or give the credential an owner), then move the files from `failed/` back into the inbox |
 | Every file lands in `failed/` with `detail: unknown_owner` | the credential owner or `FOLDER_INGEST_TARGET_USER` names no user (typo, renamed/deleted user) | fix the owner, then move the files from `failed/` back into the inbox |

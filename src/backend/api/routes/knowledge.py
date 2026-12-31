@@ -24,6 +24,9 @@ from services.atom_service import AtomService
 from services.auth_service import get_optional_user
 from services.database import get_db
 from services.document_preview import render_page_jpeg
+from services.document_processor import e_invoice_text
+from services.e_invoice import is_xml_name
+from services.e_invoice_pairs import partner_of, separate
 from services.paperless_visibility import paperless_visible_to
 from services.progress import DocumentProgress
 from services.rag_service import (
@@ -91,6 +94,8 @@ from .knowledge_schemas import (
     DocumentResponse,
     DocumentTransferRequest,
     DocumentTransferResponse,
+    EInvoicePartner,
+    EInvoiceViewResponse,
     KBPermissionCreate,
     KBPermissionResponse,
     KnowledgeBaseCreate,
@@ -931,6 +936,71 @@ async def get_document_preview(
     if data is None:
         raise HTTPException(status_code=404, detail="Keine Vorschau")
     return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+async def _e_invoice_document(
+    document_id: int, action: str, rag: RAGService, user: User | None, db: AsyncSession,
+) -> Document:
+    """The document, if the feature is on and the caller may ``action`` it."""
+    document = await rag.get_document(document_id) if settings.e_invoice_enabled else None
+    if not document:
+        raise HTTPException(status_code=404, detail="Dokument nicht gefunden")
+    if settings.auth_enabled:
+        if not user:
+            raise HTTPException(status_code=401, detail="Authentication required")
+        if not await check_document_access(document, user, action, db):
+            raise HTTPException(status_code=403, detail="No access to this document")
+    return document
+
+
+@router.get("/documents/{document_id}/e-invoice", response_model=EInvoiceViewResponse)
+async def get_e_invoice_view(
+    document_id: int,
+    response: Response,
+    rag: RAGService = Depends(get_rag_service),
+    user: User | None = Depends(get_optional_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """An XML e-invoice as readable text, and the other half of its pair.
+
+    Always JSON: the XML itself is never sent. ``text`` is None for a PDF. The
+    partner is named only to a caller who may read that document too.
+    """
+    document = await _e_invoice_document(document_id, "read", rag, user, db)
+    response.headers["Cache-Control"] = "no-store"
+    pair = None
+    found = await partner_of(db, document.id)
+    if found is not None:
+        partner = await rag.get_document(found[0])
+        if partner is not None and await check_document_access(partner, user, "read", db):
+            pair = EInvoicePartner(
+                document_id=partner.id,
+                display_name=partner.generated_title or partner.title or partner.filename,
+                leads=found[1],
+            )
+    file_path = document.file_path
+    await db.commit()  # hand the connection back before the file is read
+    text = await e_invoice_text(file_path) if is_xml_name(file_path) else None
+    if text is None and pair is None:
+        raise HTTPException(status_code=404, detail="Keine E-Rechnung")
+    return EInvoiceViewResponse(document_id=document_id, text=text, pair=pair)
+
+
+@router.delete("/documents/{document_id}/e-invoice/pair", status_code=204)
+async def separate_e_invoice_pair(
+    document_id: int,
+    rag: RAGService = Depends(get_rag_service),
+    user: User | None = Depends(get_optional_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """PDF and XML are not the same invoice after all: both count on their own
+    again and are never paired a second time. Needs write access to BOTH."""
+    document = await _e_invoice_document(document_id, "write", rag, user, db)
+    found = await partner_of(db, document.id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Kein Paar")
+    await _e_invoice_document(found[0], "write", rag, user, db)
+    await separate(db, document_id, user_id=user.id if user else None)
 
 
 @router.delete("/documents/{document_id}")
