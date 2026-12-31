@@ -7,6 +7,8 @@ edited category/type, or reject. See services/simba_ingest_review.py.
 """
 from __future__ import annotations
 
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,6 +20,11 @@ from services.simba_portal_limits import portal_limits
 from utils.config import settings
 
 router = APIRouter()
+
+_OUTCOME_UNKNOWN = (
+    "Simba hat noch nicht geantwortet. Bitte nicht erneut übertragen: "
+    "Renfield sieht im Portal nach und trägt das Ergebnis ein."
+)
 
 
 def _require_user(user) -> None:
@@ -65,8 +72,24 @@ class SimbaProposalOut(BaseModel):
     upload_blocked: SimbaUploadBlocked | None = None
 
 
+class SimbaUndecidedOut(BaseModel):
+    """Sent without an answer and not found in the portal: the owner decides."""
+
+    id: int
+    filename: str
+    description: str = ""
+    sent_at: datetime | None = None
+
+
+class SimbaDecision(BaseModel):
+    in_simba: bool
+
+
 class SimbaProposalsResponse(BaseModel):
     proposals: list[SimbaProposalOut]
+    undecided: list[SimbaUndecidedOut] = []
+    # Sent without an answer; the outcome is being looked up in the portal.
+    outcome_unknown: int = 0
 
 
 class SimbaConfirmRequest(BaseModel):
@@ -83,6 +106,7 @@ class SimbaActionResponse(BaseModel):
     message: str = ""
     proposal_id: int | None = None
     already_in_simba: bool = False
+    outcome_unknown: bool = False
     existing: str | None = None
     # Populated by from-document so the doc-page "send to Simba" overlay can
     # prefill the confirm form (category/type suggestion + Bezeichnung) without a
@@ -121,6 +145,8 @@ async def send_document_to_simba(
             raise HTTPException(status_code=404, detail="Document not found")
         if res["message"] == "too_large":
             raise HTTPException(status_code=422, detail=res["upload_blocked"].as_detail())
+        if res["message"] == "outcome_unknown":
+            raise HTTPException(status_code=409, detail=_OUTCOME_UNKNOWN)
         raise HTTPException(status_code=400, detail=res["message"])
     return SimbaActionResponse(
         success=True, message=res["message"], proposal_id=res.get("proposal_id"),
@@ -156,7 +182,15 @@ async def list_proposals(
                 upload_blocked=_blocked_out(blocked),
             )
             for (p, desc, month, year, blocked) in rows
-        ]
+        ],
+        undecided=[
+            SimbaUndecidedOut(
+                id=p.id, filename=p.filename, description=p.upload_description or "",
+                sent_at=p.upload_started_at,
+            )
+            for p in await review.list_undecided(db, user)
+        ],
+        outcome_unknown=await review.count_unknown(db, user),
     )
 
 
@@ -190,8 +224,26 @@ async def confirm_proposal(
                 success=False, message="already_in_simba", already_in_simba=True,
                 existing=res.get("existing"),
             )
+        if msg == "outcome_unknown":
+            # Not a failure either: the upload may still land. The proposal is locked
+            # until the portal was asked.
+            return SimbaActionResponse(success=False, message=_OUTCOME_UNKNOWN, outcome_unknown=True)
         raise HTTPException(status_code=502, detail=msg)
     return SimbaActionResponse(success=True, message=res["message"])
+
+
+@router.post("/simba-ingest/{proposal_id}/decide", response_model=SimbaActionResponse)
+async def decide_proposal(
+    proposal_id: int,
+    body: SimbaDecision,
+    db: AsyncSession = Depends(get_db),
+    user=Depends(get_optional_user),
+):
+    """Settle an upload the portal lookup could not: nothing is sent here."""
+    _require_user(user)
+    if not await review.decide_unknown(db, proposal_id, user, in_simba=body.in_simba):
+        raise HTTPException(status_code=404, detail="Proposal not found or already resolved")
+    return SimbaActionResponse(success=True)
 
 
 @router.post("/simba-ingest/{proposal_id}/reject", response_model=SimbaActionResponse)

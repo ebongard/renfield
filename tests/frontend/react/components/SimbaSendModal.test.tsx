@@ -232,6 +232,82 @@ describe('SimbaSendModal', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  /** Opens the form with a suggestion and answers each confirm with the next of `answers`. */
+  async function confirmWith(...answers: object[]) {
+    const user = userEvent.setup();
+    mockedPost.mockImplementation(async (url: string) => {
+      if (url.endsWith('/confirm')) return { data: answers.shift() } as never;
+      return {
+        data: {
+          success: true, message: 'created', proposal_id: 42,
+          suggested_category: 'Belege', suggested_type: 'Eingangsrechnung',
+          suggested_description: 'Rechnung Arkadon', upload_blocked: null,
+        },
+      } as never;
+    });
+    renderModal();
+    await user.click(await screen.findByRole('button', { name: /Übertragen/i }));
+    await user.click(screen.getByRole('button', { name: /Ja, übertragen/i }));
+    return user;
+  }
+  const confirms = () => mockedPost.mock.calls.filter(([url]) => url.endsWith('/confirm')).map(([, body]) => body);
+
+  it('sends a document that seems to be in Simba only when asked again', async () => {
+    const user = await confirmWith(
+      { success: false, message: 'already_in_simba', already_in_simba: true, existing: 'Rechnung 03/2026' },
+      { success: true, message: 'Übertragen: 1' },
+    );
+    expect(await screen.findByText(/Rechnung 03\/2026/)).toBeInTheDocument();
+    expect(confirms()).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: i18n.t('simbaReview.forceUpload') }));
+    expect(await screen.findByText(/wurde an die Steuerkanzlei übertragen/i)).toBeInTheDocument();
+    expect(confirms().map((body) => (body as { force: boolean }).force)).toEqual([false, true]);
+  });
+
+  it('says that Simba has not answered, not that it failed', async () => {
+    await confirmWith({ success: false, message: 'x', outcome_unknown: true });
+    expect(await screen.findByText(i18n.t('simbaReview.outcomeUnknown', { count: 1 }))).toBeInTheDocument();
+    expect(screen.queryByText(/wurde an die Steuerkanzlei übertragen/i)).not.toBeInTheDocument();
+  });
+
+  it('sends what was edited, wants a type for a new category, and can be called off', async () => {
+    const user = userEvent.setup();
+    mockedGet.mockResolvedValue({
+      data: { categories: { Belege: ['Eingangsrechnung'], Bank: ['Kontoauszug'] } },
+    } as never);
+    mockedPost.mockImplementation(async (url: string) => ({
+      data: url.endsWith('/confirm')
+        ? { success: false, message: 'Portal sagt nein' }
+        : {
+            success: true, message: 'created', proposal_id: 42, suggested_category: 'Belege',
+            suggested_type: 'Eingangsrechnung', suggested_description: 'Alt', suggested_month: 3, suggested_year: 2020,
+          },
+    }) as never);
+    renderModal();
+    const text = await screen.findByDisplayValue('Alt');
+    await user.clear(text);
+    await user.type(text, 'Neu');
+    await screen.findByRole('option', { name: 'Bank' });
+    const [category, type, month, year] = screen.getAllByRole('combobox');
+    await user.selectOptions(category, 'Bank');
+    await user.click(screen.getByRole('button', { name: /Übertragen/i }));
+    expect(screen.getByText(i18n.t('simbaReview.needCategoryType'))).toBeInTheDocument();
+    await user.selectOptions(type, 'Kontoauszug');
+    await user.selectOptions(month, '7');
+    await user.selectOptions(year, String(new Date().getFullYear()));
+    await user.click(screen.getByRole('button', { name: /Übertragen/i }));
+    await user.click(screen.getAllByRole('button', { name: i18n.t('common.cancel') })[0]);
+    expect(confirms()).toHaveLength(0);
+    await user.click(screen.getByRole('button', { name: /Übertragen/i }));
+    await user.click(screen.getByRole('button', { name: /Ja, übertragen/i }));
+    expect(await screen.findByText('Portal sagt nein')).toBeInTheDocument();
+    expect(confirms()).toEqual([
+      expect.objectContaining({
+        category: 'Bank', type: 'Kontoauszug', description: 'Neu', month: 7, year: new Date().getFullYear(),
+      }),
+    ]);
+  });
+
   it('does not upload when the create step fails', async () => {
     mockedPost.mockResolvedValue({
       data: { success: false, message: 'not_found', proposal_id: null },

@@ -156,6 +156,10 @@ def _period(params: dict) -> dict:
 def _interpret_upload_result(mcp_result: dict) -> dict:
     """Honest outcome of a REAL mcp.simba.upload_documents call — success ONLY if
     at least one file actually transferred, else the concrete failure reason."""
+    from services.simba_ingest_review import MAY_HAVE_LANDED, upload_outcome_unknown
+
+    if upload_outcome_unknown(mcp_result):
+        return {"success": False, "message": MAY_HAVE_LANDED, "action_taken": False}
     if not mcp_result or not mcp_result.get("success"):
         detail = (mcp_result or {}).get("message") or "unbekannter Fehler"
         return {"success": False, "message": f"Simba-Upload fehlgeschlagen: {detail}", "action_taken": False}
@@ -419,7 +423,9 @@ async def simba_commit_upload(
             if record.get(key_) is not None:
                 tool_args[key_] = record[key_]
 
-        mcp_result = await mcp_manager.execute_tool("mcp.simba.upload_documents", tool_args)
+        mcp_result = await mcp_manager.execute_tool(
+            "mcp.simba.upload_documents", tool_args, resend=False
+        )
         await redis.delete(key)  # single-use token
 
         outcome = _interpret_upload_result(mcp_result)

@@ -2987,6 +2987,13 @@
     "year": "Année",
     "dupWarning": "Ce document semble déjà présent dans Simba\u00a0: {{existing}}",
     "forceUpload": "Transmettre quand même",
+    "undecidedHint": "Renfield n'a pas trouvé ces transferts dans le portail. Vérifiez-y sous «\u00a0Alle Dokumente\u00a0», puis choisissez. «\u00a0Pas dans Simba\u00a0» remet le document en attente de vérification\u00a0; rien n'est envoyé.",
+    "inSimba": "Est dans Simba",
+    "notInSimba": "Pas dans Simba",
+    "decideFailed": "Cela n'a pas fonctionné. Veuillez réessayer.",
+    "outcomeUnknown_one": "Simba n'a pas encore répondu pour {{count}} transfert. Renfield vérifie dans le portail et enregistre le résultat. Ne le renvoyez pas.",
+    "outcomeUnknown_many": "Simba n'a pas encore répondu pour {{count}} transferts. Renfield vérifie dans le portail et enregistre le résultat. Ne les renvoyez pas.",
+    "outcomeUnknown_other": "Simba n'a pas encore répondu pour {{count}} transferts. Renfield vérifie dans le portail et enregistre le résultat. Ne les renvoyez pas.",
     "dupUnknown": "entrée existante",
     "confirmUploadInline": "Transmettre définitivement «\u00a0{{filename}}\u00a0» à l'expert-comptable (Simba) — {{category}} · {{type}} · {{period}}\u00a0? Cette action est irréversible.",
     "confirmYes": "Oui, transmettre"
