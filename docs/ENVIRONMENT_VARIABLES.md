@@ -754,6 +754,7 @@ CARD_EMIT_INLINE=false
 - `LLM_OPENAI_MODEL`: `qwen3.6`
 - `LLM_OPENAI_NUM_CTX`: None (Budget gegen `OLLAMA_NUM_CTX`)
 - `LLM_OPENAI_REASONING_EFFORT`: None (kein reasoning_effort im Request)
+- `LLM_OPENAI_SCHEMA_OBJECT_ROOT`: `false`. Auf `true` nur für einen Modellserver, der ein Antwortschema ausschließlich mit einem Objekt an der Wurzel annimmt (Basalt antwortet sonst mit 400). Der Client benennt dann den Typ einer Auswahl und schickt eine Liste in einem Objekt verpackt, die Antwort kommt unverpackt beim Aufrufer an. Für llama-server aus lassen: dort verschob die verpackte Form die Bereichswahl von qwen3.6 (`docs/design/agent-optimization-loop.md`).
 - `LLM_OPENAI_FALLBACK_ENABLED`: `false` (opt-in pro Instanz; braucht ein erreichbares In-Cluster-`OLLAMA_URL`)
 - `LLM_OPENAI_FALLBACK_MODEL`: `""` (=> `OLLAMA_MODEL`, z. B. `qwen3:14b`)
 

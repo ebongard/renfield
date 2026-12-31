@@ -619,6 +619,15 @@ def _build_agent_step_schema(tool_names: list[str], max_parallel: int) -> dict:
     return {"anyOf": [single, parallel, final]}
 
 
+def _build_area_schema(names: list[str]) -> dict[str, Any]:
+    """The answer to the area question: one or two of the offered names."""
+    return {
+        "type": "array",
+        "items": {"type": "string", "enum": names},
+        "minItems": 1, "maxItems": 2,
+    }
+
+
 def _build_preselect_schema(tool_names: list[str]) -> dict:
     """A root-level JSON array of tool names, constrained to the names on offer.
 
@@ -1373,11 +1382,7 @@ async def choose_areas(
     if not prompt:
         return None
     kwargs = get_classification_chat_kwargs(agent_model)
-    kwargs["format"] = {
-        "type": "array",
-        "items": {"type": "string", "enum": [a.name for a in known] + [none_name]},
-        "minItems": 1, "maxItems": 2,
-    }
+    kwargs["format"] = _build_area_schema([a.name for a in known] + [none_name])
     options = _llm_options_or_default(
         "llm_options_tool_preselect", _DEFAULT_LLM_OPTIONS_TOOL_PRESELECT,
     )
