@@ -2959,6 +2959,8 @@
     "year": "Jahr",
     "dupWarning": "Dieses Dokument scheint bereits in Simba zu sein: {{existing}}",
     "forceUpload": "Trotzdem übertragen",
+    "outcomeUnknown_one": "Zu {{count}} Übertragung hat Simba noch nicht geantwortet. Renfield sieht im Portal nach und trägt das Ergebnis ein. Bitte nicht erneut übertragen.",
+    "outcomeUnknown_other": "Zu {{count}} Übertragungen hat Simba noch nicht geantwortet. Renfield sieht im Portal nach und trägt das Ergebnis ein. Bitte nicht erneut übertragen.",
     "dupUnknown": "vorhandener Eintrag",
     "confirmUploadInline": "„{{filename}}“ endgültig an die Steuerkanzlei (Simba) übertragen — {{category}} · {{type}} · {{period}}? Das kann nicht widerrufen werden.",
     "confirmYes": "Ja, übertragen",

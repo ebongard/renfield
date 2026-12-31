@@ -2959,6 +2959,8 @@
     "year": "Year",
     "dupWarning": "This document appears to already be in Simba: {{existing}}",
     "forceUpload": "Transfer anyway",
+    "outcomeUnknown_one": "Simba has not answered {{count}} transfer yet. Renfield is checking the portal and will record the result. Please do not send it again.",
+    "outcomeUnknown_other": "Simba has not answered {{count}} transfers yet. Renfield is checking the portal and will record the results. Please do not send them again.",
     "dupUnknown": "existing entry",
     "confirmUploadInline": "Transfer \"{{filename}}\" to the tax accountant (Simba) for good — {{category}} · {{type}} · {{period}}? This cannot be undone.",
     "confirmYes": "Yes, transfer",

@@ -635,12 +635,20 @@ class TestSimbaIngestRoutes:
             Path(tmp).unlink(missing_ok=True)
 
     @pytest.mark.backend
-    async def test_confirm_upload_error_reverts_to_pending(
-        self, async_client: AsyncClient, db_session: AsyncSession
+    @pytest.mark.parametrize("answer", [
+        RuntimeError("connection lost"),
+        {"success": False, "message": "Tool-Aufruf Timeout", "data": None, "outcome_unknown": True},
+        {"success": True, "message": "abgeschnitten …"},
+    ])
+    async def test_confirm_without_an_answer_stays_locked(
+        self, async_client: AsyncClient, db_session: AsyncSession, monkeypatch, answer
     ):
-        """An upload exception reverts the claim (UPLOADING → PENDING) so the
-        owner can retry — the proposal must not strand in UPLOADING."""
+        """No answer is no failure: the upload may still land, so the proposal stays
+        UPLOADING (nobody can send it again) with what was sent on record."""
         from models.database import Document
+        from utils.config import settings as cfg
+
+        monkeypatch.setattr(cfg, "folder_ingest_simba_enabled", True)
 
         with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as f:
             f.write(b"%PDF-1.4 x")
@@ -657,18 +665,34 @@ class TestSimbaIngestRoutes:
 
             from main import app
             mock = AsyncMock()
-            mock.execute_tool = AsyncMock(side_effect=RuntimeError("portal down"))
+
+            async def _exec(name, args, **kw):
+                if name != "mcp.simba.upload_documents":
+                    return {"success": False, "message": "", "data": None}
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+
+            mock.execute_tool = AsyncMock(side_effect=_exec)
             app.state.mcp_manager = mock
             try:
                 resp = await async_client.post(
                     f"/api/simba-ingest/{p.id}/confirm",
                     json={"category": "Belege", "type": "Ausgangsrechnung"},
                 )
+                listed = (await async_client.get("/api/simba-ingest")).json()
+                again = await async_client.post(f"/api/simba-ingest/from-document/{doc.id}")
             finally:
                 app.state.mcp_manager = None
-            assert resp.status_code == 502
+            assert resp.status_code == 200
+            body = resp.json()
+            assert body["success"] is False and body["outcome_unknown"] is True
+            assert listed["outcome_unknown"] == 1 and listed["proposals"] == []
+            assert again.status_code == 409  # no second proposal, so no second upload
             await db_session.refresh(p)
-            assert p.status == SIMBA_PROPOSAL_PENDING  # claim reverted, retryable
+            assert p.status == "uploading"
+            assert p.upload_started_at is not None and p.upload_description == "e"
+            assert (p.suggested_category, p.suggested_type) == ("Belege", "Ausgangsrechnung")
         finally:
             Path(tmp).unlink(missing_ok=True)
 

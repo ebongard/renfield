@@ -2222,6 +2222,8 @@ class MCPManager:
             "success": False,
             "message": f"Tool-Aufruf Timeout: {namespaced_name}",
             "data": None,
+            # Not a failure: the server may still carry the call out.
+            "outcome_unknown": True,
         }
 
     def _call_app_error(
@@ -2745,6 +2747,7 @@ class MCPManager:
                 "success": False,
                 "message": f"Tool-Aufruf fehlgeschlagen: {last_exc}",
                 "data": None,
+                "outcome_unknown": True,
             }
 
         if access and readable is not None and tool_info.original_name == access.list_tool:

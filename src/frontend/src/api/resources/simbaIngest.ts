@@ -48,16 +48,26 @@ export interface SimbaProposal {
   upload_blocked?: SimbaUploadBlocked | null;
 }
 
+export interface SimbaQueue {
+  proposals: SimbaProposal[];
+  /** Uploads sent without an answer; the backend looks them up in the portal. */
+  outcomeUnknown: number;
+}
+
 const PROPOSALS_KEY = ['simbaIngest', 'proposals'] as const;
 
 export function useSimbaProposalsQuery(enabled = true) {
   return useQuery({
     queryKey: PROPOSALS_KEY,
-    queryFn: async (): Promise<SimbaProposal[]> => {
-      const r = await apiClient.get<{ proposals: SimbaProposal[] }>('/api/simba-ingest');
-      return r.data?.proposals ?? [];
+    queryFn: async (): Promise<SimbaQueue> => {
+      const r = await apiClient.get<{ proposals: SimbaProposal[]; outcome_unknown?: number }>(
+        '/api/simba-ingest',
+      );
+      return { proposals: r.data?.proposals ?? [], outcomeUnknown: r.data?.outcome_unknown ?? 0 };
     },
     enabled,
+    // Settled in the background: the note goes away without a reload.
+    refetchInterval: (query) => (query.state.data?.outcomeUnknown ? 60_000 : false),
     staleTime: 30_000,
   });
 }
@@ -100,6 +110,7 @@ export function useConfirmSimbaProposal() {
         success: boolean;
         message: string;
         already_in_simba?: boolean;
+        outcome_unknown?: boolean;
         existing?: string | null;
       }>(`/api/simba-ingest/${id}/confirm`, { category, type, description, month, year, force });
       return r.data;

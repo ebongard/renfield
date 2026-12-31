@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Landmark, CheckCircle2 } from 'lucide-react';
+import { Landmark, CheckCircle2, Clock } from 'lucide-react';
 
 import {
   useSimbaProposalsQuery,
@@ -26,7 +26,8 @@ export default function SimbaIngestReviewSection({ enabled }: Props) {
   const { t } = useTranslation();
   const proposalsQuery = useSimbaProposalsQuery(enabled);
   const categoriesQuery = useSimbaCategoriesQuery(enabled);
-  const proposals = proposalsQuery.data ?? [];
+  const proposals = proposalsQuery.data?.proposals ?? [];
+  const outcomeUnknown = proposalsQuery.data?.outcomeUnknown ?? 0;
   // Positive confirmation for the irreversible upload: the confirmed row is
   // removed by the query invalidation, so surface success at the section level.
   const [flash, setFlash] = useState<string | null>(null);
@@ -51,7 +52,7 @@ export default function SimbaIngestReviewSection({ enabled }: Props) {
   };
 
   if (!enabled) return null;
-  if (proposalsQuery.isLoading || (proposals.length === 0 && !flash)) return null;
+  if (proposalsQuery.isLoading || (proposals.length === 0 && !flash && !outcomeUnknown)) return null;
 
   return (
     <section className="card p-4">
@@ -69,6 +70,16 @@ export default function SimbaIngestReviewSection({ enabled }: Props) {
           <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
           {t('simbaSend.success', { filename: flash })}
         </div>
+      )}
+
+      {outcomeUnknown > 0 && (
+        <p
+          role="status"
+          className="mb-3 flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-700/60 dark:bg-amber-900/20 dark:text-amber-100"
+        >
+          <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />
+          {t('simbaReview.outcomeUnknown', { count: outcomeUnknown })}
+        </p>
       )}
 
       <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">{t('simbaReview.hint')}</p>

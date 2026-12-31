@@ -299,6 +299,14 @@ def upload_blocked(doc, limits: PortalLimits | None) -> TooLarge | None:
     return too_large(size, limits)
 
 
+async def count_unknown(db, user) -> int:
+    """How many of the user's uploads still wait for their outcome from the portal."""
+    rows = await db.execute(
+        select(SimbaIngestProposal).where(SimbaIngestProposal.status == SIMBA_PROPOSAL_UPLOADING)
+    )
+    return sum(_owns(p, user) for p in rows.scalars())
+
+
 async def list_pending(
     db, user, limits: LimitsLookup | None = None,
 ) -> list[tuple[SimbaIngestProposal, str, int | None, int | None, TooLarge | None]]:
@@ -394,6 +402,17 @@ async def create_proposal_for_document(
         return {"success": False, "message": "document has no filename", "proposal_id": None}
     if not doc.file_path:
         return {"success": False, "message": "document file no longer available", "proposal_id": None}
+
+    # Sent, but without an answer so far: a second proposal would be a second upload.
+    if await db.scalar(
+        select(SimbaIngestProposal.id)
+        .where(
+            SimbaIngestProposal.document_id == document_id,
+            SimbaIngestProposal.status == SIMBA_PROPOSAL_UPLOADING,
+        )
+        .limit(1)
+    ):
+        return {"success": False, "message": "outcome_unknown", "proposal_id": None}
 
     # Idempotency: reuse an existing pending proposal for this document.
     existing = (
@@ -497,33 +516,76 @@ async def reject(db, proposal_id: int, user) -> bool:
     return res.rowcount > 0
 
 
-async def _claim_pending(db, proposal_id: int) -> bool:
+async def _claim_pending(
+    db, proposal_id: int, *, category: str, type_: str, description: str, user,
+) -> bool:
     """Atomically flip PENDING → UPLOADING so exactly one confirm() proceeds to
-    the irreversible upload. Returns True iff this caller won the claim."""
+    the irreversible upload. Returns True iff this caller won the claim. The claim
+    records what is sent: an upload without an answer is settled later from it."""
     res = await db.execute(
         update(SimbaIngestProposal)
         .where(
             SimbaIngestProposal.id == proposal_id,
             SimbaIngestProposal.status == SIMBA_PROPOSAL_PENDING,
         )
-        .values(status=SIMBA_PROPOSAL_UPLOADING)
+        .values(
+            status=SIMBA_PROPOSAL_UPLOADING,
+            suggested_category=category,
+            suggested_type=type_,
+            upload_started_at=_utcnow(),
+            upload_description=description or None,
+            resolved_by_user_id=getattr(user, "id", None),
+        )
     )
     await db.commit()
     return res.rowcount > 0
 
 
 async def _revert_claim(db, proposal_id: int) -> None:
-    """Undo a claim (UPLOADING → PENDING) after a failed upload so the owner can
-    retry. Conditional on UPLOADING so a concurrent resolve can't be clobbered."""
+    """Undo a claim (UPLOADING → PENDING) when the document is NOT in Simba, so the
+    owner can retry. Never on an unknown outcome. Conditional on UPLOADING so a
+    concurrent resolve can't be clobbered."""
     await db.execute(
         update(SimbaIngestProposal)
         .where(
             SimbaIngestProposal.id == proposal_id,
             SimbaIngestProposal.status == SIMBA_PROPOSAL_UPLOADING,
         )
-        .values(status=SIMBA_PROPOSAL_PENDING)
+        .values(
+            status=SIMBA_PROPOSAL_PENDING, upload_started_at=None,
+            upload_description=None, resolved_by_user_id=None,
+        )
     )
     await db.commit()
+
+
+async def mark_uploaded(db, proposal_id: int) -> bool:
+    """UPLOADING → UPLOADED for a document that is in Simba. False if the row left
+    UPLOADING in the meantime."""
+    res = await db.execute(
+        update(SimbaIngestProposal)
+        .where(
+            SimbaIngestProposal.id == proposal_id,
+            SimbaIngestProposal.status == SIMBA_PROPOSAL_UPLOADING,
+        )
+        .values(status=SIMBA_PROPOSAL_UPLOADED, resolved_at=_utcnow())
+    )
+    await db.commit()
+    # Push a content-free documents_changed(simba) so the owner's KB tabs flip the
+    # Simba status icon without a reload; via Redis for one uniform delivery route.
+    # Best-effort.
+    try:
+        from services.redis_client import get_redis
+        from services.user_events import emit_documents_changed
+
+        p = await db.get(SimbaIngestProposal, proposal_id)
+        await emit_documents_changed(
+            get_redis(), reason="simba", owner_user_id=p.user_id, db=db,
+            document=await db.get(Document, p.document_id),
+        )
+    except Exception:
+        pass
+    return res.rowcount > 0
 
 
 async def confirm(
@@ -548,7 +610,10 @@ async def confirm(
     withdrawal, so this MUST NOT double-upload. Pre-conditions are validated
     first, then the row is CLAIMED (PENDING → UPLOADING via a conditional UPDATE)
     BEFORE the upload — two concurrent confirms can't both pass the claim, so
-    only the winner uploads. A claim is reverted on any non-landed outcome.
+    only the winner uploads. A claim is reverted only when the portal or the MCP
+    REFUSED the upload. Without an answer (timeout, broken connection) the document
+    may still land: the row stays UPLOADING and services/simba_upload_outcome.py
+    settles it from the portal.
     """
     p = await db.get(SimbaIngestProposal, proposal_id)
     if p is None or not _owns(p, user):
@@ -598,7 +663,10 @@ async def confirm(
         content_base64 = base64.b64encode(f.read()).decode("ascii")
 
     # Claim BEFORE the irreversible upload — the mutual-exclusion window.
-    if not await _claim_pending(db, proposal_id):
+    if not await _claim_pending(
+        db, proposal_id, category=category.strip(), type_=type_.strip(),
+        description=upload_description, user=user,
+    ):
         return {"success": False, "message": "already_resolved"}
 
     file_entry: dict[str, str] = {"content_base64": content_base64, "filename": doc.filename}
@@ -626,8 +694,11 @@ async def confirm(
         )
     except Exception as e:
         logger.error(f"simba-ingest confirm: upload error for proposal {proposal_id}: {error_text_without_content(e)}")
-        await _revert_claim(db, proposal_id)
-        return {"success": False, "message": f"upload error: {e}"}
+        return {"success": False, "message": "outcome_unknown"}
+
+    if _outcome_unknown(result):
+        logger.warning(f"simba-ingest confirm: proposal {proposal_id} without an answer; {_envelope_shape(result)}")
+        return {"success": False, "message": "outcome_unknown"}
 
     if not _landed(result):
         # The envelope's SHAPE keeps a "landed-but-misparsed" case diagnosable
@@ -639,35 +710,7 @@ async def confirm(
         await _revert_claim(db, proposal_id)
         return {"success": False, "message": _failure_reason(result)}
 
-    res = await db.execute(
-        update(SimbaIngestProposal)
-        .where(
-            SimbaIngestProposal.id == proposal_id,
-            SimbaIngestProposal.status == SIMBA_PROPOSAL_UPLOADING,
-        )
-        .values(
-            status=SIMBA_PROPOSAL_UPLOADED,
-            suggested_category=category.strip(),
-            suggested_type=type_.strip(),
-            resolved_at=_utcnow(),
-            resolved_by_user_id=getattr(user, "id", None),
-        )
-    )
-    await db.commit()
-    # Push a content-free documents_changed(simba) so the owner's KB tabs flip the
-    # Simba status icon without a reload. API-pod path, but publishes to Redis for
-    # one uniform delivery route. Best-effort.
-    try:
-        from services.redis_client import get_redis
-        from services.user_events import emit_documents_changed
-
-        await emit_documents_changed(
-            get_redis(), reason="simba",
-            owner_user_id=getattr(p, "user_id", None), db=db, document=doc,
-        )
-    except Exception:
-        pass
-    if res.rowcount == 0:
+    if not await mark_uploaded(db, proposal_id):
         # The upload LANDED but the row left UPLOADING out from under us — the
         # terminal state is lost. Never a double upload (we held the claim), but
         # surface the inconsistency for reconciliation.
@@ -752,6 +795,16 @@ def _envelope_shape(result) -> str:
         f"keys={sorted(inner)} uebertragen={inner.get('uebertragen')!r} "
         f"fehlgeschlagen={inner.get('fehlgeschlagen')!r} statuses={statuses} errors={len(errors)}"
     )
+
+
+def _outcome_unknown(result) -> bool:
+    """No usable answer, so the document may have landed: the call timed out or
+    broke, or it succeeded with a text that carries no counts."""
+    if not result:
+        return True
+    if not result.get("success"):
+        return bool(result.get("outcome_unknown"))
+    return "uebertragen" not in _inner(result)
 
 
 def _landed(result) -> bool:

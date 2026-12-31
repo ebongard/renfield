@@ -1301,9 +1301,9 @@ EMAIL_INGEST_SOURCE = "email_ingest"
 SIMBA_PROPOSAL_PENDING = "pending"
 # Intermediate in-flight claim: a confirm() has claimed this row and is mid-upload
 # to the tax portal. Prevents a concurrent confirm from re-uploading the same
-# (irreversible) document. Reverts to pending on failure; advances to uploaded on
-# a landed upload. A row stuck here (process died mid-upload) is the fail-SAFE
-# direction — it will not auto-re-upload; recover it manually.
+# (irreversible) document. Reverts to pending when the portal refused it; advances
+# to uploaded on a landed upload. A row left here (timeout, process died mid-upload)
+# has an unknown outcome: services/simba_upload_outcome.py asks the portal.
 SIMBA_PROPOSAL_UPLOADING = "uploading"
 SIMBA_PROPOSAL_UPLOADED = "uploaded"
 SIMBA_PROPOSAL_REJECTED = "rejected"
@@ -3018,6 +3018,10 @@ class SimbaIngestProposal(Base):
     suggested_type = Column(String(100), nullable=True)
     created_at = Column(DateTime, default=_utcnow)
     resolved_at = Column(DateTime, nullable=True)
+    # Set by the claim: when and under which Bezeichnung it was sent, so an upload
+    # without an answer can be found in the portal.
+    upload_started_at = Column(DateTime, nullable=True)
+    upload_description = Column(String(100), nullable=True)
     resolved_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
 
     __table_args__ = (

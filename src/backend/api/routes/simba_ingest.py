@@ -19,6 +19,11 @@ from utils.config import settings
 
 router = APIRouter()
 
+_OUTCOME_UNKNOWN = (
+    "Simba hat noch nicht geantwortet. Bitte nicht erneut übertragen: "
+    "Renfield sieht im Portal nach und trägt das Ergebnis ein."
+)
+
 
 def _require_user(user) -> None:
     """401 an unauthenticated caller when auth is on (the review actions can
@@ -67,6 +72,8 @@ class SimbaProposalOut(BaseModel):
 
 class SimbaProposalsResponse(BaseModel):
     proposals: list[SimbaProposalOut]
+    # Sent without an answer; the outcome is being looked up in the portal.
+    outcome_unknown: int = 0
 
 
 class SimbaConfirmRequest(BaseModel):
@@ -83,6 +90,7 @@ class SimbaActionResponse(BaseModel):
     message: str = ""
     proposal_id: int | None = None
     already_in_simba: bool = False
+    outcome_unknown: bool = False
     existing: str | None = None
     # Populated by from-document so the doc-page "send to Simba" overlay can
     # prefill the confirm form (category/type suggestion + Bezeichnung) without a
@@ -121,6 +129,8 @@ async def send_document_to_simba(
             raise HTTPException(status_code=404, detail="Document not found")
         if res["message"] == "too_large":
             raise HTTPException(status_code=422, detail=res["upload_blocked"].as_detail())
+        if res["message"] == "outcome_unknown":
+            raise HTTPException(status_code=409, detail=_OUTCOME_UNKNOWN)
         raise HTTPException(status_code=400, detail=res["message"])
     return SimbaActionResponse(
         success=True, message=res["message"], proposal_id=res.get("proposal_id"),
@@ -156,7 +166,8 @@ async def list_proposals(
                 upload_blocked=_blocked_out(blocked),
             )
             for (p, desc, month, year, blocked) in rows
-        ]
+        ],
+        outcome_unknown=await review.count_unknown(db, user),
     )
 
 
@@ -190,6 +201,10 @@ async def confirm_proposal(
                 success=False, message="already_in_simba", already_in_simba=True,
                 existing=res.get("existing"),
             )
+        if msg == "outcome_unknown":
+            # Not a failure either: the upload may still land. The proposal is locked
+            # until the portal was asked.
+            return SimbaActionResponse(success=False, message=_OUTCOME_UNKNOWN, outcome_unknown=True)
         raise HTTPException(status_code=502, detail=msg)
     return SimbaActionResponse(success=True, message=res["message"])
 

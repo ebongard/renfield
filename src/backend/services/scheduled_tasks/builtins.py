@@ -51,6 +51,13 @@ async def _document_transfers_handler(app: FastAPI, params: dict) -> str | None:
     return await run_transfers()
 
 
+async def _simba_upload_outcome_handler(app: FastAPI, params: dict) -> str | None:
+    """Look up Simba uploads that got no answer. Gate: the service (H4)."""
+    from services.simba_upload_outcome import settle_unknown_uploads
+
+    return await settle_unknown_uploads(getattr(app.state, "mcp_manager", None))
+
+
 async def _paperless_dedupe_handler(app: FastAPI, params: dict) -> str | None:
     """Autonomously drain the Paperless duplicate backlog by calling
     ``mcp.paperless.dedupe_documents`` (recoverable trash, keep-lowest-id). The
@@ -675,6 +682,7 @@ def register_builtin_handlers() -> None:
     register_handler("paperless_abandoned_confirm_sweep", _paperless_abandoned_confirm_sweep_handler)
     register_handler("placeholder_atom_reaper", _placeholder_atom_reaper_handler)
     register_handler("document_transfers", _document_transfers_handler)
+    register_handler("simba_upload_outcome", _simba_upload_outcome_handler)
 
 
 def builtin_task_seeds() -> list[TaskSeed]:
@@ -713,6 +721,12 @@ def builtin_task_seeds() -> list[TaskSeed]:
             name="Dokumente an verbundene Instanzen übergeben",
             handler_key="document_transfers",
             interval_seconds=30,
+            enabled=True,
+        ),
+        TaskSeed(
+            name="Simba-Übertragungen ohne Antwort klären",
+            handler_key="simba_upload_outcome",
+            interval_seconds=120,
             enabled=True,
         ),
         TaskSeed(

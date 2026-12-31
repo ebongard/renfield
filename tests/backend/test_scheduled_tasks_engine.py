@@ -761,7 +761,8 @@ class TestBatchBCHandlers:
         # for months and nothing ever read the setting.
         # +1: move documents to connected instances (#1873) -- ungated: a queued
         # move must go on after an outage; with nothing queued it is one query.
-        assert len(seeds) == 36
+        # +1: settle Simba uploads that got no answer -- self-gates on the Simba review.
+        assert len(seeds) == 37
         names = [s.name for s in seeds]
         # Names are the ON CONFLICT seed key — a duplicate would silently drop a
         # built-in. Expressed against len(seeds) so adding a built-in updates ONE
