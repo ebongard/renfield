@@ -2987,7 +2987,7 @@
     "year": "Année",
     "dupWarning": "Ce document semble déjà présent dans Simba\u00a0: {{existing}}",
     "forceUpload": "Transmettre quand même",
-    "undecidedHint": "Renfield n'a pas trouvé ces transferts dans le portail. Vérifiez-y sous « Alle Dokumente », puis choisissez. « Pas dans Simba » remet le document en attente de vérification ; rien n'est envoyé.",
+    "undecidedHint": "Renfield n'a pas trouvé ces transferts dans le portail. Vérifiez-y sous «\u00a0Alle Dokumente\u00a0», puis choisissez. «\u00a0Pas dans Simba\u00a0» remet le document en attente de vérification\u00a0; rien n'est envoyé.",
     "inSimba": "Est dans Simba",
     "notInSimba": "Pas dans Simba",
     "decideFailed": "Cela n'a pas fonctionné. Veuillez réessayer.",
