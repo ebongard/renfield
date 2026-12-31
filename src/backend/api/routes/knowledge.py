@@ -957,9 +957,10 @@ async def delete_document(
 
 def _transfer_view(row) -> DocumentTransferResponse:
     return DocumentTransferResponse(
-        id=row.id, document_id=row.document_id, peer_id=row.peer_user_id,
+        id=row.id, document_id=row.document_id, triage_item_id=row.triage_item_id, peer_id=row.peer_user_id,
         status=row.status, error=row.error,
         created_at=row.created_at.isoformat() if row.created_at else None,
+        updated_at=row.updated_at.isoformat() if row.updated_at else None,
     )
 
 

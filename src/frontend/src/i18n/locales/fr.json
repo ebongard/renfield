@@ -2965,6 +2965,8 @@
       "moving": "Transfert en cours",
       "failed": "Échec de l’importation"
     },
+    "handover": "Vers {{instance}} depuis {{started}}, dernière vérification {{checked}}.",
+    "handoverHint": "Une fois confirmée, l'entrée disparaît ici. D'ici là, rien n'est supprimé.",
     "moveTo": "Vers {{instance}}",
     "import": "Importer",
     "reject": "Écarter"

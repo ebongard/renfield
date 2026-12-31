@@ -2622,6 +2622,8 @@
       "moving": "Trasferimento in corso",
       "failed": "Importazione non riuscita"
     },
+    "handover": "A {{instance}} da {{started}}, ultima verifica {{checked}}.",
+    "handoverHint": "Dopo la conferma la voce scompare da qui. Fino ad allora non viene eliminato nulla.",
     "moveTo": "A {{instance}}",
     "import": "Importa",
     "reject": "Scarta"

@@ -2939,6 +2939,8 @@
       "moving": "Wird übergeben",
       "failed": "Import fehlgeschlagen"
     },
+    "handover": "An {{instance}} seit {{started}}, zuletzt geprüft {{checked}}.",
+    "handoverHint": "Nach der Bestätigung verschwindet der Eintrag hier. Bis dahin wird nichts gelöscht.",
     "moveTo": "An {{instance}}",
     "import": "Importieren",
     "reject": "Verwerfen"

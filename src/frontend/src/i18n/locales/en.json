@@ -2939,6 +2939,8 @@
       "moving": "Being handed over",
       "failed": "Import failed"
     },
+    "handover": "To {{instance}} since {{started}}, last checked {{checked}}.",
+    "handoverHint": "Once confirmed, the entry disappears here. Until then nothing is deleted.",
     "moveTo": "To {{instance}}",
     "import": "Import",
     "reject": "Discard"
