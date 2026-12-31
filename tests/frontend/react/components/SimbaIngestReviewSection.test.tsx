@@ -39,6 +39,24 @@ describe('SimbaIngestReviewSection', () => {
     );
   });
 
+  it('says when a decision was not taken', async () => {
+    answer({ proposals: [], outcome_unknown: 1, undecided: [{ id: 7, filename: 'r.pdf', description: '' }] });
+    vi.mocked(apiClient.post).mockRejectedValue(new Error('404'));
+    renderWithProviders(<SimbaIngestReviewSection enabled />);
+    fireEvent.click(await screen.findByRole('button', { name: i18n.t('simbaReview.inSimba') }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('simbaReview.decideFailed'));
+  });
+
+  it('rejects a proposal from the queue without sending it', async () => {
+    answer({ proposals: [{
+      id: 3, document_id: 1, filename: 'r.pdf', suggested_category: 'Belege', suggested_type: 'x', suggested_description: 'R',
+    }] });
+    vi.mocked(apiClient.post).mockResolvedValue({ data: {} } as never);
+    renderWithProviders(<SimbaIngestReviewSection enabled />);
+    fireEvent.click(await screen.findByRole('button', { name: i18n.t('simbaReview.reject') }));
+    await waitFor(() => expect(vi.mocked(apiClient.post).mock.calls).toEqual([['/api/simba-ingest/3/reject']]));
+  });
+
   it('stays hidden with an empty queue, also from an older backend', async () => {
     answer({ proposals: [] });
     const { container } = renderWithProviders(<SimbaIngestReviewSection enabled />);
