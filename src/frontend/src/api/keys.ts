@@ -76,6 +76,7 @@ export const keys = {
     document: (id: number) => ['knowledge', 'document', id] as const,
     documents: (kbId: number) => ['knowledge', kbId, 'documents'] as const,
     transfers: () => ['knowledge', 'transfers'] as const,
+    eInvoice: (id: number) => ['knowledge', 'e-invoice', id] as const,
     permissions: (kbId: number) => ['knowledge', kbId, 'permissions'] as const,
   },
   settings: {

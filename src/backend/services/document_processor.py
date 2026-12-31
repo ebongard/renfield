@@ -27,6 +27,7 @@ from services.docling_conversion import (
 )
 from services.e_invoice import EInvoiceError, is_xml_name, parse_e_invoice, render_text
 from services.e_invoice import title as e_invoice_title
+from services.pdf_e_invoice import embedded_e_invoice
 from services.schicht_a_windowing import TEXT_LAYER_MARKER
 from utils.config import settings
 from utils.log_safety import error_text_without_content, logged_content
@@ -65,6 +66,19 @@ class VlmTranscription:
     @property
     def text(self) -> str:
         return "\n\n".join(t for _, t in self.pages)
+
+
+async def e_invoice_text(file_path: str) -> str | None:
+    """A stored XML e-invoice as readable text; None when it is gone or is none."""
+    path = Path(file_path)
+    try:
+        data = await asyncio.to_thread(path.read_bytes)
+        return render_text(await asyncio.to_thread(parse_e_invoice, data))
+    except EInvoiceError as refused:
+        logger.warning(f"{logged_content(path.name)} is no readable e-invoice: {refused.reason}")
+    except OSError as exc:
+        logger.warning(f"{logged_content(path.name)} could not be read: {type(exc).__name__}")
+    return None
 
 
 class DocumentProcessor:
@@ -608,7 +622,7 @@ class DocumentProcessor:
                 text_layer if (text_layer and tl_usable) else "",
             )
 
-            return {
+            result = {
                 "metadata": metadata,
                 "chunks": chunks,
                 "status": "completed",
@@ -617,6 +631,13 @@ class DocumentProcessor:
                 "field_text": field_text,
                 "field_pages": field_pages,
             }
+            if settings.e_invoice_enabled and path.suffix.lower() == ".pdf":
+                embedded = await asyncio.to_thread(embedded_e_invoice, str(path), field_text)
+                if embedded is not None:
+                    from services.e_invoice_facts import e_invoice_facts
+
+                    result["embedded_facts"] = e_invoice_facts(embedded)
+            return result
 
         except ConversionTimeout as e:
             # A stable code like its siblings: it reaches error_message and the
@@ -1263,12 +1284,8 @@ class DocumentProcessor:
                 return text
 
             if settings.e_invoice_enabled and is_xml_name(file_path):
-                data = await asyncio.to_thread(path.read_bytes)
-                try:
-                    return render_text(await asyncio.to_thread(parse_e_invoice, data))[:max_chars]
-                except EInvoiceError as refused:
-                    logger.warning(f"{logged_content(path.name)} is no readable e-invoice: {refused.reason}")
-                    return None
+                text = await e_invoice_text(file_path)
+                return text[:max_chars] if text is not None else None
 
             # Other formats: use Docling converter
             self._ensure_initialized()

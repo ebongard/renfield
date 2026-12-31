@@ -1952,12 +1952,15 @@ async def schicht_a_post_document_ingest_hook(
     lang: str | None = None,
     field_pages: list[str] | None = None,
     structured_facts: list[ExtractedFact] | None = None,
+    embedded_facts: list[ExtractedFact] | None = None,
     **kwargs: Any,
 ) -> None:
     """Extract Schicht A facts from ``field_text`` and store them as atoms.
     ``field_pages`` (the processor's page texts) gives one window per page.
     ``structured_facts``: the processor read the facts from structured data (an
     e-invoice's XML); they are the complete set and no model is asked for any.
+    ``embedded_facts``: the same from an XML inside a PDF. They win over the text's
+    facts; what the XML does not state still comes from the text.
 
     Registered on ``post_document_ingest`` (api/lifecycle.py). Opt-in via
     ``settings.schicht_a_extraction_enabled``. Best-effort: any failure logs a
@@ -2025,6 +2028,10 @@ async def schicht_a_post_document_ingest_hook(
             result = SchichtAResult(facts=structured_facts)
         else:
             result = await SchichtAExtractor().extract(field_text, lang=lang, pages=field_pages)
+            if embedded_facts:
+                from services.e_invoice_facts import overlay
+
+                result.facts = overlay(embedded_facts, result.facts)
         if result.error:
             note_incomplete("facts")
 

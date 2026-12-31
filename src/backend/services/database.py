@@ -46,7 +46,8 @@ engine = create_async_engine(
 # EXCEPTION, safe by construction — TRANSACTION-scoped locks on the pooled work
 # session: the v2 memory extract (0x4D454D30 "MEM0",
 # conversation_memory_service._acquire_user_lock_xact) and the scanner-job
-# delivery guard (0x534A) use pg_advisory_xact_lock. Those are released by
+# delivery guard (0x534A) use pg_advisory_xact_lock, as does the e-invoice
+# pairing (0x4549). Those are released by
 # COMMIT/ROLLBACK — always before checkin — and pg_advisory_unlock_all()
 # releases only SESSION-level locks, so this sweep can neither drop nor leak
 # them. The memory path is also the feature the 2026-05-14 incident above was

@@ -40,6 +40,7 @@ from models.database import (
     OBLIGATION_MILESTONE_CONFIRMED,
     ObligationDigestLog,
 )
+from services.e_invoice_pairs import led_by_xml_sql
 from services.kg_reconciler_service import _resolve_lock_engine
 from services.notification_service import NotificationService
 from services.obligation_bundles import (
@@ -262,6 +263,7 @@ class ObligationDigest:
                 "FROM document_facts df JOIN atoms a ON a.atom_id = df.atom_id "
                 "JOIN documents d ON d.id = df.document_id "
                 f"WHERE a.owner_user_id = :uid AND {self._OPEN_WHERE} "
+                f"{led_by_xml_sql()}"
                 "ORDER BY df.obligation_date ASC, df.id"
             ),
             {"uid": user_id, "ob": DOC_FACT_CATEGORY_OBLIGATION,

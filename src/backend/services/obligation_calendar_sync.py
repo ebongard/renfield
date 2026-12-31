@@ -58,6 +58,7 @@ from models.database import (
     OBLIGATION_MILESTONE_CONFIRMED,
     ObligationCalendarEvent,
 )
+from services.e_invoice_pairs import led_by_xml_sql
 from services.kg_reconciler_service import _resolve_lock_engine
 from services.obligation_bundles import AUTO_INGEST_PARAMS, AUTO_INGEST_SQL
 from utils.config import settings
@@ -201,6 +202,7 @@ class ObligationCalendarSync:
                 "  AND NOT EXISTS (SELECT 1 FROM obligation_acknowledgements oa "
                 "                  WHERE oa.document_fact_id = df.id AND oa.user_id = :uid "
                 "                    AND oa.milestone = :confirmed) "
+                f"{led_by_xml_sql()}"
                 "ORDER BY df.obligation_date ASC, df.id"
             ),
             {"uid": user_id, "ob": DOC_FACT_CATEGORY_OBLIGATION,

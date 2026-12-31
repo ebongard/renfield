@@ -10,6 +10,7 @@ text the document is searched by.
 """
 from __future__ import annotations
 
+import re
 from decimal import Decimal
 
 from models.database import (
@@ -18,10 +19,67 @@ from models.database import (
     DOC_FACT_CATEGORY_UNIVERSAL,
     DOC_FACT_SOURCE_DETERMINISTIC,
 )
-from services.e_invoice import CREDIT_NOTE, EInvoice, format_amount, format_date
+from services.e_invoice import (
+    CREDIT_NOTE,
+    GROSS_KINDS,
+    PAYMENT_KIND_PARTS,
+    EInvoice,
+    format_amount,
+    format_date,
+)
 from services.schicht_a_extractor import ExtractedFact
 
 _MAX_VALUE = 500  # as the model's facts
+
+#: The model's labels for what the XML says under one fixed kind.
+_SAME_AS = {
+    "aussteller": frozenset({"aussteller", "issuer", "absender", "rechnungssteller"}),
+    "rechnungsnummer": frozenset({"rechnungsnummer", "rechnungsnr", "rechnung_nr", "invoice_number"}),
+    "gutschriftsnummer": frozenset({"gutschriftsnummer", "gutschriftnummer", "credit_note_number"}),
+    "rechnungsdatum": frozenset({"rechnungsdatum", "invoice_date", "ausstellungsdatum", "belegdatum"}),
+    "gutschriftsdatum": frozenset({"gutschriftsdatum", "gutschriftdatum", "ausstellungsdatum", "belegdatum"}),
+    "gesamtbetrag": GROSS_KINDS,
+    "nettobetrag": frozenset({"nettobetrag", "netto", "summe_netto", "gesamtbetrag_netto", "nettosumme"}),
+    "steuerbetrag": frozenset({
+        "steuerbetrag", "umsatzsteuer", "umsatzsteuerbetrag", "mehrwertsteuer", "mwst", "mwst_betrag", "ust",
+    }),
+    "zahlbetrag": frozenset({"zahlbetrag", "zu_zahlen", "zu_zahlender_betrag", "restbetrag", "offener_betrag"}),
+    "dokumenttyp": frozenset({"dokumenttyp", "belegart", "dokumentart", "document_type"}),
+    "verwendungszweck": frozenset({"verwendungszweck"}),
+}
+_RECIPIENT_RE = re.compile(r"^(rechnungs)?(empf|recipient|adressat)")
+
+
+def is_payment(fact: ExtractedFact) -> bool:
+    return (
+        fact.category == DOC_FACT_CATEGORY_OBLIGATION and not fact.legal_gate
+        and any(part in fact.kind for part in PAYMENT_KIND_PARTS)
+    )
+
+
+def overlay(xml: list[ExtractedFact], text: list[ExtractedFact]) -> list[ExtractedFact]:
+    """The facts of a PDF with an embedded e-invoice: the XML's, plus every fact of
+    the text the XML does not state. A field missing in the XML (the small ZUGFeRD
+    profiles have no due date, for one) therefore never costs a fact."""
+    kinds = {f.kind for f in xml}
+    replaced = {label for kind in kinds for label in _SAME_AS.get(kind, ())}
+    ibans = {f.normalized_value for f in xml if f.kind == "iban"}
+    settled = (
+        any(f.category == DOC_FACT_CATEGORY_OBLIGATION for f in xml) or "gutschriftsnummer" in kinds
+        or any(f.kind == "zahlbetrag" and f.amount_value <= 0 for f in xml)
+    )
+
+    def stated(fact: ExtractedFact) -> bool:
+        if fact.category == DOC_FACT_CATEGORY_OBLIGATION:
+            return settled and is_payment(fact)
+        return (
+            fact.kind in replaced
+            or ("empfaenger" in kinds and _RECIPIENT_RE.match(fact.kind) is not None)
+            # A footer may print further accounts: only the same one is stated.
+            or (fact.kind == "iban" and fact.normalized_value in ibans)
+        )
+
+    return [*xml, *(f for f in text if not stated(f))]
 
 
 def e_invoice_facts(invoice: EInvoice) -> list[ExtractedFact]:

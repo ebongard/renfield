@@ -65,6 +65,7 @@ from models.database import (
     ObligationAcknowledgement,
     ObligationPluginReminder,
 )
+from services.e_invoice_pairs import led_by_xml_sql
 from services.kg_reconciler_service import _resolve_lock_engine
 from services.notification_service import NotificationService
 from services.obligation_bundles import (
@@ -302,6 +303,7 @@ class ObligationDeadlineNotifier:
                 "WHERE a.owner_user_id = :uid AND df.category = :ob "
                 "  AND df.obligation_date IS NOT NULL "
                 "  AND df.obligation_date >= :min_date AND df.obligation_date <= :max_date "
+                f"{led_by_xml_sql()}"
                 "ORDER BY df.obligation_date ASC, df.id"
             ),
             {"uid": user_id, "ob": DOC_FACT_CATEGORY_OBLIGATION,

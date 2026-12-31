@@ -78,6 +78,14 @@ _CURRENCY_RE = re.compile(r"[A-Z]{3}")
 _VAT_ID_RE = re.compile(r"[A-Z]{2}[0-9A-Z+*]{2,13}")
 _IBAN_RE = re.compile(r"[A-Z]{2}[0-9]{2}[0-9A-Z]{10,30}")
 
+#: Parts of an obligation kind that mean "pay this invoice" (the kind is a free
+#: label of the model). A discount date ("skonto...") is a date of its own.
+PAYMENT_KIND_PARTS = ("zahl", "faellig", "fällig", "payment", "due", "lastschrift", "abbuchung")
+GROSS_KINDS = frozenset({
+    "gesamtbetrag", "rechnungsbetrag", "bruttobetrag", "gesamtbetrag_brutto", "gesamtsumme", "endbetrag",
+    "rechnungssumme", "summe_brutto", "brutto", "gesamt", "gutschriftsbetrag", "total",
+})
+
 
 class EInvoiceError(ValueError):
     """The bytes are no e-invoice this module reads; ``reason`` says why."""
@@ -122,6 +130,8 @@ class EInvoice:
     direct_debit: bool | None = None
     notes: tuple[str, ...] = ()
     lines: tuple[Line, ...] = ()
+    #: UN/CEFACT CII, the only syntax ZUGFeRD / Factur-X embeds in a PDF.
+    is_cii: bool = False
 
     @property
     def label(self) -> str:
@@ -403,6 +413,7 @@ def _from_cii(root: ET.Element) -> EInvoice:
                     "ram:SpecifiedTradeSettlementLineMonetarySummation/ram:LineTotalAmount")),
             ))
     return EInvoice(
+        is_cii=True,
         kind=_kind(code, None),
         type_code=code,
         number=_text(document, "ram:ID"),

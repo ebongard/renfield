@@ -2539,6 +2539,8 @@ E_INVOICE_ENABLED=false   # reine XML-Rechnungen auf den Auto-Ingest-Wegen anneh
   ([FOLDER_INGEST.md](FOLDER_INGEST.md#e-invoices-as-xml-e_invoice_enabled-dark)).
 - `xml` **nicht** in `ALLOWED_EXTENSIONS` eintragen: die Upload-Routen (Wissensbasis, Chat) prüfen nur
   die Endung und nehmen XML weiterhin nicht an.
+- PDF und XML derselben Rechnung zählen als eine, das XML führt; ein XML im PDF (ZUGFeRD / Factur-X)
+  liefert die Fakten des PDF. Beides braucht `SCHICHT_A_EXTRACTION_ENABLED=true`.
 - Fakten kommen aus dem XML, nicht vom Modell. Paperless nimmt kein XML an; das Original bleibt
   unverändert in Renfield.
 - Default `false`, aus = byte-identisch. Backend **und** Document-Worker brauchen denselben Wert.

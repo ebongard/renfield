@@ -640,6 +640,15 @@
     "confidence": "Confidenza"
   },
   "knowledge": {
+    "eInvoice": {
+      "show": "Mostra fattura elettronica",
+      "title": "Fattura elettronica",
+      "failed": "Impossibile caricare la fattura elettronica.",
+      "pairedWith": "Conta insieme a «{{name}}» come una sola fattura. Valgono i dati della fattura elettronica.",
+      "separate": "Separa",
+      "separateConfirm": "PDF e fattura elettronica conteranno poi come due fatture, ognuna con la propria scadenza. Non verranno più abbinate.",
+      "separateFailed": "Separazione non riuscita."
+    },
     "title": "Base di Conoscenza",
     "subtitle": "Carica documenti e indicizzali per query RAG",
     "newKnowledgeBase": "Nuova Base di conoscenza",

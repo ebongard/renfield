@@ -988,6 +988,15 @@
     "confidence": "Confidence"
   },
   "knowledge": {
+    "eInvoice": {
+      "show": "Show e-invoice",
+      "title": "E-invoice",
+      "failed": "The e-invoice could not be loaded.",
+      "pairedWith": "Counts together with “{{name}}” as one invoice. The data of the e-invoice applies.",
+      "separate": "Separate",
+      "separateConfirm": "PDF and e-invoice then count as two invoices, each with its own deadline. They will not be paired again.",
+      "separateFailed": "Could not separate them."
+    },
     "title": "Knowledge Base",
     "subtitle": "Upload documents and index for RAG queries",
     "newKnowledgeBase": "New Knowledge Base",

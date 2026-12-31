@@ -13,6 +13,8 @@ Long form + history: `docs/SECOND_BRAIN.md` (notifier, digest, bundling), `docs/
   `0x4F43`); Scheduled-Task built-ins, `run_at_boot`, gate re-asserted IN the handler.
 - Dark flags: `OBLIGATION_NOTIFIER_ENABLED` / `OBLIGATION_DIGEST_ENABLED` each also need `PROACTIVE_ENABLED`;
   `OBLIGATION_CALENDAR_SYNC_ENABLED` needs the Calendar MCP.
+- 🛑 PDF + XML of one invoice (`E_INVOICE_ENABLED`): every query over open payment deadlines or amounts appends
+  `e_invoice_pairs.led_by_xml_sql()`; never delete the PDF's facts instead — undo and delete rely on them.
 
 ## Deadline notifier — `obligation_deadline_notifier.py`
 - `current_milestone` returns the SINGLE current bucket (`14d`/`7d`/`3d`/`1d`/`due`/`overdue`) — no back-fire on

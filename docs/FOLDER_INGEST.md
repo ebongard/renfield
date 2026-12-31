@@ -436,11 +436,42 @@ UN/CEFACT `CrossIndustryInvoice` (CII). Everything else is `failed` with a reaso
 - **Not in Paperless.** Paperless-ngx has no parser for XML and rejects the upload. Such a document is
   never marked for filing (`paperless_state` stays NULL), so nothing is retried or counted as
   failed; the filing status says why. The original stays in Renfield, byte for byte.
-- **Never shown as XML.** No route returns the stored file, and it has no page preview.
+- **Readable, never as XML.** `GET /api/knowledge/documents/{id}/e-invoice` returns the rendered
+  text as JSON under the read rule of the document; the Knowledge page shows it in a dialog. No route
+  returns the stored file, and it has no page preview.
 - **Uploads are unchanged.** The knowledge-base and chat uploads check only the extension, so
   `xml` must not go into `ALLOWED_EXTENSIONS`.
-- **PDF and XML of one invoice are two documents** for now, each with its own deadline.
-  XML embedded in a PDF (ZUGFeRD) is not read; the PDF is processed as before.
+- **PDF and XML of one invoice count as one** (next section).
+- **XML inside a PDF (ZUGFeRD / Factur-X):** an attached CII invoice is read with `pdfdetach`
+  (`services/pdf_e_invoice.py`, first 20 attachments, 10 MB each, 30 s in all) and leads for the facts;
+  the PDF file is not changed. What the XML does not state still comes from the PDF's text, so the small
+  profiles (MINIMUM, BASIC WL) cost no fact. The PDF is processed as usual when the attachment is broken or
+  foreign, when there are several, or when the XML's invoice number is not printed in the PDF. The mail
+  triage still judges such a PDF by its text.
+
+### PDF and XML as a pair
+
+`services/e_invoice_pairs.py` runs at the end of the post-ingest chain of either document, so the
+order and the mail they came in do not matter. It pairs them when the invoice number, the issuer (name
+without legal form, or the same IBAN), the document date and the gross amount agree, both have the same owner and the
+same circle, and there is exactly **one** candidate on each side. Anything else stays unpaired and is
+only logged (ids).
+
+- **Stored** as a settled row of `document_duplicate_proposals` with the signal `e_invoice_pair`:
+  `suggested_survivor_id` = the XML, `approved` = paired, `rejected` = separated. No own table.
+- **The XML leads.** The payment deadline of the PDF is left out of the agenda, the reminders, the weekly digest
+  and the calendar, and amounts the XML states too are left out of the fact search. The filter is part of the
+  query (`led_by_xml_sql`); **nothing is deleted from the PDF**, which stays readable and searchable. Other
+  deadlines of the PDF stay. If the XML has no due date, the PDF's deadline stays.
+- **Undo:** "Separate" in the dialog, or `DELETE /api/knowledge/documents/{id}/e-invoice/pair` (write access to
+  both). Those two are never paired again. Deleting one document ends the pair as well. Either way the other
+  one counts with its own deadline at once.
+- **Confirmed stays confirmed:** acknowledgements are copied to the other side when a pair is made or
+  separated, not when a document is deleted.
+- **Not duplicates:** the duplicate search never proposes an XML together with another format, paired or not.
+- Somebody who may see the PDF but not the XML keeps the PDF's deadline. If the two get different owners, the
+  pair has no effect.
+- Documents already stored are paired when either is processed again.
 
 Rollout order, because each step relies on the one before:
 
@@ -452,7 +483,7 @@ Rollout order, because each step relies on the one before:
    `EMAIL_ALLOWED_EXTENSIONS`). A watcher that sends `.xml` earlier gets `failed`.
 
 Switching off goes the other way round. Documents already taken keep their text and facts, but
-cannot be reindexed while the flag is off.
+cannot be reindexed while the flag is off, and a pair counts as two invoices again.
 
 ## Processed-file rename (#881, `FOLDER_INGEST_RENAME_PROCESSED_ENABLED`, dark)
 
