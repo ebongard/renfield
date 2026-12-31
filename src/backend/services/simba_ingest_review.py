@@ -207,7 +207,7 @@ async def simba_ingest_post_hook(
             )
         except IntegrityError as e:
             # Benign: a concurrent hook already filed the pending proposal
-            # (partial-unique uq_simba_ingest_proposals_pending_doc).
+            # (partial-unique uq_simba_ingest_proposals_open_doc).
             await db.rollback()
             logger.info(f"simba-ingest: proposal already pending for doc {document_id}: {error_text_without_content(e)}")
         except Exception as e:
@@ -474,11 +474,13 @@ async def create_proposal_for_document(
                 ).limit(1)
             )
         ).scalar_one_or_none()
+        if again is None:  # the open one is already being sent
+            return {"success": False, "message": "outcome_unknown", "proposal_id": None}
         return {
             "success": True, "message": "already_pending",
-            "proposal_id": again.id if again else None,
-            "suggested_category": again.suggested_category if again else category,
-            "suggested_type": again.suggested_type if again else type_,
+            "proposal_id": again.id,
+            "suggested_category": again.suggested_category,
+            "suggested_type": again.suggested_type,
             "suggested_description": desc,
             "suggested_month": pmonth, "suggested_year": pyear,
             "upload_blocked": blocked,

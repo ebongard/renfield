@@ -18,13 +18,13 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 from loguru import logger
 from sqlalchemy import func, select
 
-from models.database import SIMBA_PROPOSAL_UPLOADING, SimbaIngestProposal
+from models.database import SIMBA_PROPOSAL_UPLOADED, SIMBA_PROPOSAL_UPLOADING, SimbaIngestProposal
 from services.database import AsyncSessionLocal
 from services.simba_ingest_review import _inner, _revert_claim, _utcnow, mark_uploaded
 from utils.config import settings
@@ -77,32 +77,58 @@ def _days(cells: list[str]) -> list[date]:
     return days
 
 
-def _is_this_upload(row: dict, filename: str, description: str | None, since: date) -> bool:
-    """Same file name, same description (when we know it), handed over on or after
+def _is_this_upload(row: dict, filename: str, description: str, since: date) -> bool:
+    """Same file name, same description, handed over on or after
     the day we sent it. Compared by cell, not by column name: the grid's headings
     are shifted against its cells."""
     cells = [str(v).strip() for v in row.values()]
     folded = {_fold(c) for c in cells}
     if _fold(filename) not in folded:
         return False
-    if description and _fold(description) not in folded:
+    if _fold(description) not in folded:
         return False
     return any(day >= since for day in _days(cells))
 
 
-async def _outcome(mcp_manager, filename: str, description: str | None, since: date) -> bool | None:
-    """True = in the portal, False = the portal has no such document, None = unknown."""
-    searches = [Path(filename).stem.strip(), (description or "").strip()]
+async def _outcome(
+    mcp_manager, filename: str, description: str | None, since: date, twins: int = 0,
+) -> bool | None:
+    """True = in the portal, False = the portal has no such document, None = unknown.
+
+    ``twins``: other proposals that look the same in the portal. Each needs a row of
+    its own before a row can count as this upload."""
+    if not (description or "").strip():
+        return None  # a file name alone does not identify a document
+    searches = [Path(filename).stem.strip(), description.strip()]
     rows: list[dict] = []
     for text in dict.fromkeys(s for s in searches if s):
         found = await _search(mcp_manager, text)
         if found is None:
             return None
-        if any(_is_this_upload(r, filename, description, since) for r in found):
+        if sum(_is_this_upload(r, filename, description, since) for r in found) > twins:
             return True
         rows += found
     # Rows that are not clearly this upload are no proof that it is missing.
     return None if rows else False
+
+
+async def _twins(db, upload) -> int:
+    """Other proposals sent under the same name and description since that day."""
+    p = SimbaIngestProposal
+    since = datetime.combine(upload.started.date(), time.min)
+    rows = await db.execute(
+        select(p.filename, p.upload_description).where(
+            p.id != upload.id,
+            p.status.in_((SIMBA_PROPOSAL_UPLOADING, SIMBA_PROPOSAL_UPLOADED)),
+            func.coalesce(p.resolved_at, p.upload_started_at, p.created_at) >= since,
+        )
+    )
+    return sum(
+        _fold(name) == _fold(upload.filename)
+        # Sent before descriptions were kept: it may be a twin.
+        and (not description or _fold(description) == _fold(upload.description or ""))
+        for name, description in rows
+    )
 
 
 async def settle_unknown_uploads(mcp_manager) -> str | None:
@@ -127,7 +153,11 @@ async def settle_unknown_uploads(mcp_manager) -> str | None:
             age = _utcnow() - upload.started
             if age < CHECK_AFTER:
                 continue
-            outcome = await _outcome(mcp_manager, upload.filename, upload.description, upload.started.date())
+            twins = await _twins(db, upload)
+            await db.commit()
+            outcome = await _outcome(
+                mcp_manager, upload.filename, upload.description, upload.started.date(), twins,
+            )
             if outcome:
                 uploaded += await mark_uploaded(db, upload.id)
             elif outcome is False and age >= REOPEN_AFTER:

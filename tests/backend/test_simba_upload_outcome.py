@@ -5,6 +5,7 @@ from datetime import timedelta
 from unittest.mock import AsyncMock
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 from models.database import Document, SimbaIngestProposal
 from services import simba_upload_outcome as outcome
@@ -64,11 +65,33 @@ async def test_found_in_the_portal_is_uploaded(settle):
     assert {c.args[0] for c in calls.await_args_list} == {"mcp.simba.list_transfers"}
 
 
-async def test_a_claim_from_before_the_columns_is_settled_too(settle):
-    p, _ = await settle(
-        _rows(("Rechnung-1.pdf", "Irgendwas", _day())), description=None, started=False,
-    )
-    assert p.status == "uploaded"
+async def test_a_file_name_alone_settles_nothing(settle):
+    p, calls = await settle(description=None, started=False)
+    assert p.status == "uploading" and not calls.await_count
+
+
+@pytest.mark.parametrize("copies, status", [(1, "uploading"), (2, "uploaded")])
+async def test_a_row_counts_for_one_proposal_only(settle, db_session, copies, status):
+    """Another document of the same name went up today: its row is not ours."""
+    doc = Document(filename="Rechnung-1.pdf", file_path="/tmp/other.pdf", status="completed")
+    db_session.add(doc)
+    await db_session.flush()
+    db_session.add(SimbaIngestProposal(
+        document_id=doc.id, filename=doc.filename, status="uploaded",
+        upload_description="Muster Rechnung", resolved_at=_utcnow(),
+    ))
+    await db_session.commit()
+    rows = _rows(*[("Rechnung-1.pdf", "Muster Rechnung", _day())] * copies)
+    p, _ = await settle(rows, rows)
+    assert p.status == status
+
+
+async def test_one_open_proposal_per_document(settle, db_session):
+    p, _ = await settle(minutes=1)
+    db_session.add(SimbaIngestProposal(document_id=p.document_id, filename=p.filename, status="pending"))
+    with pytest.raises(IntegrityError):
+        await db_session.commit()
+    await db_session.rollback()
 
 
 async def test_missing_in_the_portal_reopens(settle):

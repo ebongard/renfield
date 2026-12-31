@@ -3026,13 +3026,14 @@ class SimbaIngestProposal(Base):
 
     __table_args__ = (
         Index("ix_simba_ingest_proposals_user_status", "user_id", "status"),
-        # One PENDING proposal per document (create_all + migrated PG parity).
+        # One open proposal per document (create_all + migrated PG parity): while an
+        # upload is on its way, a second proposal would be a second upload.
         Index(
-            "uq_simba_ingest_proposals_pending_doc",
+            "uq_simba_ingest_proposals_open_doc",
             "document_id",
             unique=True,
-            postgresql_where=sa_text("status = 'pending'"),
-            sqlite_where=sa_text("status = 'pending'"),
+            postgresql_where=sa_text("status IN ('pending', 'uploading')"),
+            sqlite_where=sa_text("status IN ('pending', 'uploading')"),
         ),
     )
 

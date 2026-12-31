@@ -1,7 +1,7 @@
 """simba_ingest_proposals: what an upload was sent as, to look it up in the portal.
 
-Two nullable columns, no backfill: a row without them is looked up by file name
-and creation time. Idempotent (a fresh install's baseline builds the current models).
+Two nullable columns, no backfill: a row without them stays as it is. The unique
+index now covers an upload under way as well as a pending proposal. Idempotent (a fresh install's baseline builds the current models).
 
 Revision ID: pc20261231_simba_upload_outcome
 Revises: pc20261229_document_transfers
@@ -15,6 +15,7 @@ branch_labels = None
 depends_on = None
 
 TABLE = "simba_ingest_proposals"
+OPEN, PENDING = "uq_simba_ingest_proposals_open_doc", "uq_simba_ingest_proposals_pending_doc"
 COLUMNS = (("upload_started_at", sa.DateTime()), ("upload_description", sa.String(100)))
 
 
@@ -27,9 +28,21 @@ def upgrade() -> None:
     for name, kind in COLUMNS:
         if name not in present:
             op.add_column(TABLE, sa.Column(name, kind, nullable=True))
+    # A pending proposal next to an upload of the same document is the second upload.
+    op.execute(
+        f"UPDATE {TABLE} p SET status = 'rejected' WHERE p.status = 'pending' AND EXISTS "
+        f"(SELECT 1 FROM {TABLE} u WHERE u.document_id = p.document_id AND u.status = 'uploading')"
+    )
+    op.execute(
+        f"CREATE UNIQUE INDEX IF NOT EXISTS {OPEN} ON {TABLE} (document_id) "
+        "WHERE status IN ('pending', 'uploading')"
+    )
+    op.execute(f"DROP INDEX IF EXISTS {PENDING}")
 
 
 def downgrade() -> None:
+    op.execute(f"CREATE UNIQUE INDEX IF NOT EXISTS {PENDING} ON {TABLE} (document_id) WHERE status = 'pending'")
+    op.execute(f"DROP INDEX IF EXISTS {OPEN}")
     present = _present()
     for name, _ in COLUMNS:
         if name in present:
