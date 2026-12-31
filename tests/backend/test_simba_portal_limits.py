@@ -1,12 +1,20 @@
 """The Simba portal's upload limits, read from the MCP's check_connection (#1609)."""
 import asyncio
 import json
+import re
+import unicodedata
 from unittest.mock import AsyncMock
 
 import pytest
 
 from services import simba_portal_limits as limits_mod
-from services.simba_portal_limits import PortalLimits, parse_limits, portal_limits, too_large
+from services.simba_portal_limits import (
+    PortalLimits,
+    parse_limits,
+    portal_filename,
+    portal_limits,
+    too_large,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -171,3 +179,23 @@ class TestCache:
         mgr = _mgr(side_effect=_hung)
         assert await asyncio.wait_for(portal_limits(mgr, _C, _T), timeout=1) is None
         hang.set()
+
+
+class TestFileName:
+    """The MCP refuses an upload whose name has a character outside the charset."""
+
+    @pytest.mark.parametrize("name, sent", [
+        ("01012027_Muster £XY.pdf", "01012027_Muster XY.pdf"),
+        ("01012027_) muster added value (_001.pdf", "01012027_ muster added value _001.pdf"),
+        ("a, b; 'c'! ● (1).PDF", "a b c 1.PDF"),
+        # Unchanged: what the portal accepts.
+        ("2026_03_31 Büro-Größe v1.2.pdf", "2026_03_31 Büro-Größe v1.2.pdf"),
+        (unicodedata.normalize("NFD", "Düsseldorf.pdf"), "Düsseldorf.pdf"),
+        # Too little left of it, or too much.
+        ("£(.pdf", "Dokument.pdf"),
+        ("£1.pdf", "Dokument 1.pdf"),
+        ("x" * 250 + ".pdf", "x" * 200 + ".pdf"),
+    ])
+    def test_becomes_one_the_portal_accepts(self, name, sent):
+        assert portal_filename(name) == sent
+        assert re.fullmatch(r"[A-Za-z0-9ÄÖÜäöüß ._-]{3,200}\.(pdf|PDF)", sent)

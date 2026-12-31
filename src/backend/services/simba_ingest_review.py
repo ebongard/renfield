@@ -20,7 +20,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
-import re
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -44,7 +43,14 @@ from models.database import (
     SimbaIngestProposal,
 )
 from services.database import AsyncSessionLocal
-from services.simba_portal_limits import PortalLimits, TooLarge, portal_limits, too_large
+from services.simba_portal_limits import (
+    PortalLimits,
+    TooLarge,
+    portal_filename,
+    portal_limits,
+    portal_text,
+    too_large,
+)
 from utils.config import settings
 from utils.log_safety import error_text_without_content
 
@@ -63,12 +69,7 @@ def _utcnow() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
 
 
-# The Simba portal's "Bezeichnung" (description) accepts only this charset — it
-# MUST mirror the simba MCP's DEFAULT_TEXT_PATTERN (letters+digits+German
-# umlauts+space . _ -). Any other char (em-dash, comma, colon, slash, …) makes
-# the MCP reject the upload, so we sanitize renfield-side rather than send a raw
-# title that would fail.
-_SIMBA_DESC_DISALLOWED = re.compile(r"[^A-Za-z0-9ÄÖÜäöüß ._-]+")
+# The portal's cap for the "Bezeichnung"; its charset is in simba_portal_limits.
 _SIMBA_DESC_MAX = 100
 
 #: An upload without an answer may still be queued in the MCP until then.
@@ -79,9 +80,7 @@ def _sanitize_desc(raw: str | None) -> str:
     """Coerce any string to the Simba portal's allowed Bezeichnung charset
     (disallowed chars → space, whitespace collapsed, capped). Applied to both the
     auto-derived title AND a user-edited value, so neither can break the upload."""
-    cleaned = _SIMBA_DESC_DISALLOWED.sub(" ", raw or "")
-    cleaned = re.sub(r"\s+", " ", cleaned).strip()
-    return cleaned[:_SIMBA_DESC_MAX].strip()
+    return portal_text(raw, _SIMBA_DESC_MAX)
 
 
 def _upload_description(doc) -> str:
@@ -705,7 +704,9 @@ async def confirm(
     ):
         return {"success": False, "message": "already_resolved"}
 
-    file_entry: dict[str, str] = {"content_base64": content_base64, "filename": doc.filename}
+    file_entry: dict[str, str] = {
+        "content_base64": content_base64, "filename": portal_filename(doc.filename),
+    }
     if upload_description:
         file_entry["description"] = upload_description
     tool_args: dict = {

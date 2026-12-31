@@ -289,7 +289,7 @@ class TestSimbaIngestRoutes:
             tmp = f.name
         try:
             doc = Document(
-                filename="b.pdf", file_path=tmp, status="completed",
+                filename="01012027_Muster £XY.pdf", file_path=tmp, status="completed",
                 generated_title="Muster Rechnung 2026",
             )
             db_session.add(doc)
@@ -324,6 +324,9 @@ class TestSimbaIngestRoutes:
             assert args["category"] == "Posteingang"
             # Bezeichnung (description) is carried from the document's title.
             assert args["files"][0]["description"] == "Muster Rechnung 2026"
+            # The portal refuses the OCR's "£" in a file name; the document keeps it.
+            assert args["files"][0]["filename"] == "01012027_Muster XY.pdf"
+            assert doc.filename == "01012027_Muster £XY.pdf"
             # Booking period forwarded (not the MCP's current-month default).
             assert args["month"] == 7 and args["year"] == 2025
             await db_session.refresh(p)
