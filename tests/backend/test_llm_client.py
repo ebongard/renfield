@@ -942,8 +942,8 @@ class TestOpenAICompatibleClientOptionsMapping:
 class TestResponseSchemaHasAnObjectRoot:
     """Not every OpenAI-compatible server takes a response schema with a union
     or an array at its root (Basalt 0.12.0 answers 400, measured 2026-12-30).
-    The client sends an object root to every server and hands the caller the
-    reply in the shape the caller's schema asked for."""
+    For a server declared that way the client sends an object root and hands
+    the caller the reply in the shape the caller's schema asked for."""
 
     _STEP = {"anyOf": [
         {"type": "object", "properties": {"action": {"const": "final_answer"}}, "required": ["action"]},
@@ -975,6 +975,7 @@ class TestResponseSchemaHasAnObjectRoot:
         assert sent == fmt
         assert content == '["media"]'
 
+    @pytest.mark.unit
     def test_the_setting_is_off_unless_an_operator_sets_it(self):
         from utils.config import Settings
 
@@ -1029,11 +1030,48 @@ class TestResponseSchemaHasAnObjectRoot:
 
     @pytest.mark.unit
     def test_the_schemas_the_agent_sends_all_arrive_with_an_object_root(self):
-        from services.agent_service import _build_agent_step_schema, _build_preselect_schema
+        from services.agent_service import (
+            _build_agent_step_schema,
+            _build_area_schema,
+            _build_preselect_schema,
+        )
         from utils.llm_client import _object_rooted
 
-        for schema in (_build_agent_step_schema(["a.b"], 3), _build_preselect_schema(["a.b"])):
+        for schema in (
+            _build_agent_step_schema(["a.b"], 3),
+            _build_agent_step_schema([], 3),
+            _build_preselect_schema(["a.b"]),
+            _build_area_schema(["smart_home", "none"]),
+        ):
             assert _object_rooted(schema)[0]["type"] == "object"
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("schema", [
+        {"anyOf": [{"type": "object"}, {"type": "null"}]},
+        {"type": "array", "anyOf": [{"minItems": 1}, {"maxItems": 0}]},
+    ])
+    def test_a_union_that_is_not_all_objects_is_wrapped_whole(self, schema):
+        """Naming the type `object` on it would rule out the other branch, and
+        a type it already names would keep the root the server refuses."""
+        from utils.llm_client import _object_rooted
+
+        sent, wrapped = _object_rooted(schema)
+
+        assert wrapped is True
+        assert sent["type"] == "object"
+        assert sent["properties"]["value"] == schema
+
+    @pytest.mark.unit
+    def test_shared_definitions_stay_where_a_reference_finds_them(self):
+        from utils.llm_client import _object_rooted
+
+        schema = {"type": "array", "items": {"$ref": "#/$defs/name"}, "$defs": {"name": {"type": "string"}}}
+
+        sent, wrapped = _object_rooted(schema)
+
+        assert wrapped is True
+        assert sent["$defs"] == {"name": {"type": "string"}}
+        assert sent["properties"]["value"] == {"type": "array", "items": {"$ref": "#/$defs/name"}}
 
 
 class TestOpenAICompatibleClientEmbeddings:

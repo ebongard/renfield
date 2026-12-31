@@ -1714,9 +1714,14 @@ unverändert. Das ist eine Eigenschaft des angeschlossenen Servers, kein Schalte
 
 Qwen 4 auf Basalt mit Hülle (vier Läufe gleichzeitig, 262.144 Token je Gespräch): Chat 339 von 350, Sprache
 165 von 165, Wissensschalter 35 von 35; Antwortzeit Mitte/90 % im Chat 2,2/3,1 s. Vergleich llama-server mit
-demselben Modell (Q4_K_XL, ohne Hülle, vier Plätze): 350, 159, 35 bei 6,5/12,8 s. Zehn der elf Chat-Fehler
+demselben Modell (Q4_K_XL, ohne Hülle, vier Plätze): 350 von 350, 159 von 165, 35 von 35 bei 6,5/12,8 s.
+Dieser Vergleich lief auf dem Sprachkatalog vor den Sprecherfällen (165 Züge), das Paar oben auf dem
+Katalog mit ihnen (185 Züge). Zehn der elf Chat-Fehler
 auf Basalt liegen in einem Fall (die Frage nach Nachrichten auf der „Mailbox", vgl. D39); die Bereichswahl
 ist dort richtig, der Schritt ruft die Anrufliste nicht auf.
+
+`bin/measure-preselect.py` baut seine Anfrage selbst und kennt die Einstellung nicht: mit seinem
+Schema-Schalter schickt es die Liste an der Wurzel und bekommt von einem solchen Server ein 400.
 
 Offen: Bereichsfrage und Vorauswahl mit einem Schema, das von sich aus ein Objekt ist und dessen Prompt
 dazu passt, gemessen auf beiden Modellen. Erst das macht die Vorgabe überflüssig.

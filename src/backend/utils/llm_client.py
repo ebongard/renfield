@@ -830,19 +830,26 @@ def _object_rooted(schema: dict[str, Any]) -> tuple[dict[str, Any], bool]:
     Used only under `LLM_OPENAI_SCHEMA_OBJECT_ROOT`. llama-server enforces any
     root; other engines refuse a root that is not an object with a 400 (measured 2026-12-30 against Basalt 0.12.0: the step
     schema's root union and the root arrays of the area question and the tool
-    pre-selection). A union of objects only needs its type named. Any other
-    root is sent as the one property of an object and taken out of the reply
+    pre-selection). A union whose branches are all objects only needs its
+    type named. Any other root is sent as the one property of an object and taken out of the reply
     again (`_unwrapped`), so the caller's prompt and parser stay as they are.
     """
     if schema.get("type") == "object":
         return schema, False
-    if "anyOf" in schema or "oneOf" in schema:
+    branches = schema.get("anyOf") or schema.get("oneOf")
+    if branches and "type" not in schema and all(
+        isinstance(branch, dict) and branch.get("type") == "object" for branch in branches
+    ):
         return {"type": "object", **schema}, False
+    # Definitions stay at the root, where `#/$defs/...` looks for them.
+    shared = {key: schema[key] for key in ("$defs", "definitions") if key in schema}
+    inner = {key: value for key, value in schema.items() if key not in shared}
     return {
         "type": "object",
-        "properties": {_WRAP_KEY: schema},
+        "properties": {_WRAP_KEY: inner},
         "required": [_WRAP_KEY],
         "additionalProperties": False,
+        **shared,
     }, True
 
 
