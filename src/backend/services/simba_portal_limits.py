@@ -26,8 +26,11 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import re
 import time
+import unicodedata
 from dataclasses import dataclass
+from pathlib import Path
 
 from loguru import logger
 
@@ -40,6 +43,33 @@ _BYTES_PER_MB = 1024 * 1024  # the MCP's own unit (validate.ts: MB * 1024 * 1024
 #: How long a request waits for a cold fetch (a portal login). The MCP call's
 #: own timeout is far longer; a request must not hang on it.
 DEFAULT_WAIT_SECONDS = 5.0
+
+
+# What the portal accepts in a file name and in the "Bezeichnung". MUST mirror the
+# simba MCP's DEFAULT_TEXT_PATTERN (letters+digits+German umlauts+space . _ -): any
+# other char makes the MCP refuse the upload.
+_DISALLOWED = re.compile(r"[^A-Za-z0-9ÄÖÜäöüß ._-]+")
+# The file name without its extension.
+_NAME_MIN = 3
+_NAME_MAX = 200
+
+
+def portal_text(raw: str | None, max_length: int) -> str:
+    """``raw`` in the portal's charset: disallowed chars -> space, whitespace
+    collapsed, capped."""
+    # Composed first: macOS stores an umlaut as a letter plus a mark, and the
+    # mark alone is not in the charset.
+    cleaned = _DISALLOWED.sub(" ", unicodedata.normalize("NFC", raw or ""))
+    return re.sub(r"\s+", " ", cleaned).strip()[:max_length].strip()
+
+
+def portal_filename(name: str) -> str:
+    """The name a file goes to Simba under. A split scan is named after what OCR
+    read on it ("Muster £XY.pdf"), and one such character makes the portal refuse the
+    upload. Only the copy that is sent gets the new name."""
+    path = Path(name)
+    stem = portal_text(path.stem, _NAME_MAX)
+    return (stem if len(stem) >= _NAME_MIN else f"Dokument {stem}".strip()) + path.suffix
 
 
 @dataclass(frozen=True)

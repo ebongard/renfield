@@ -40,8 +40,9 @@ def settle(db_session, monkeypatch):
     monkeypatch.setattr(outcome, "AsyncSessionLocal", _session)
     monkeypatch.setattr(settings, "folder_ingest_simba_enabled", True)
 
-    async def _run(*answers, minutes=30, description="Muster Rechnung", status="uploading", started=True):
-        doc = Document(filename="Rechnung-1.pdf", file_path="/tmp/Rechnung-1.pdf", status="completed")
+    async def _run(*answers, minutes=30, description="Muster Rechnung", status="uploading", started=True,
+                   filename="Rechnung-1.pdf"):
+        doc = Document(filename=filename, file_path="/tmp/Rechnung-1.pdf", status="completed")
         db_session.add(doc)
         await db_session.flush()
         at = _utcnow() - timedelta(minutes=minutes)
@@ -64,6 +65,14 @@ async def test_found_in_the_portal_is_uploaded(settle):
     p, calls = await settle(_rows(("Rechnung-1.pdf", "Muster Rechnung", _day())))
     assert p.status == "uploaded" and p.resolved_at is not None
     assert {c.args[0] for c in calls.await_args_list} == {"mcp.simba.list_transfers"}
+
+
+@pytest.mark.parametrize("in_portal", ["Muster XY.pdf", "Muster £XY.pdf"])
+async def test_found_under_the_name_it_was_sent_with(settle, in_portal):
+    """The portal takes no "£", so the file goes there as "Muster XY.pdf"."""
+    p, calls = await settle(_rows((in_portal, "Muster Rechnung", _day())), filename="Muster £XY.pdf")
+    assert p.status == "uploaded"
+    assert calls.await_args.args[1]["contains"] == "Muster XY"
 
 
 async def test_a_file_name_alone_settles_nothing(settle):

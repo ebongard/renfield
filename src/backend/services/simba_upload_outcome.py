@@ -26,6 +26,7 @@ from sqlalchemy import func, select
 from models.database import SIMBA_PROPOSAL_UPLOADED, SIMBA_PROPOSAL_UPLOADING, SimbaIngestProposal
 from services.database import AsyncSessionLocal
 from services.simba_ingest_review import _inner, _utcnow, mark_uploaded
+from services.simba_portal_limits import portal_filename
 from utils.config import settings
 from utils.log_safety import error_text_without_content
 
@@ -73,7 +74,8 @@ def _is_this_upload(row: dict, filename: str, description: str, since: date) -> 
     are shifted against its cells."""
     cells = [str(v).strip() for v in row.values()]
     folded = {_fold(c) for c in cells}
-    if _fold(filename) not in folded:
+    # As sent; an upload from before names were cleaned went out under its own.
+    if folded.isdisjoint({_fold(portal_filename(filename)), _fold(filename)}):
         return False
     if _fold(description) not in folded:
         return False
@@ -89,7 +91,7 @@ async def _in_portal(
     its own before a row can count as this upload."""
     if not (description or "").strip():
         return False  # a file name alone does not identify a document
-    searches = [Path(filename).stem.strip(), description.strip()]
+    searches = [Path(portal_filename(filename)).stem, description.strip()]
     for text in dict.fromkeys(s for s in searches if s):
         found = await _search(mcp_manager, text)
         if sum(_is_this_upload(r, filename, description, since) for r in found) > twins:
@@ -109,7 +111,7 @@ async def _twins(db, upload) -> int:
         )
     )
     return sum(
-        _fold(name) == _fold(upload.filename)
+        _fold(portal_filename(name)) == _fold(portal_filename(upload.filename))
         # Sent before descriptions were kept: it may be a twin.
         and (not description or _fold(description) == _fold(upload.description or ""))
         for name, description in rows

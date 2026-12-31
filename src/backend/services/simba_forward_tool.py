@@ -28,6 +28,7 @@ from pathlib import Path
 
 from loguru import logger
 
+from services.simba_portal_limits import portal_filename
 from utils.log_safety import error_text_without_content
 
 _PENDING_PREFIX = "simba:pending:"
@@ -245,7 +246,7 @@ async def forward_attachment_to_simba(
             "files": [
                 {
                     "content_base64": content_base64,
-                    "filename": upload.filename,
+                    "filename": portal_filename(upload.filename),
                     **({"description": params["description"]} if params.get("description") else {}),
                     **({"comment": params["comment"]} if params.get("comment") else {}),
                 }
@@ -413,7 +414,7 @@ async def simba_commit_upload(
             "files": [
                 {
                     "content_base64": content_base64,
-                    "filename": upload.filename,
+                    "filename": portal_filename(upload.filename),
                     **({"description": record["description"]} if record.get("description") else {}),
                     **({"comment": record["comment"]} if record.get("comment") else {}),
                 }
