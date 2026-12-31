@@ -2446,6 +2446,7 @@ class MCPManager:
         progress_sink: ProgressSink | None = None,
         truncate: bool = True,
         call_timeout: float | None = None,
+        resend: bool = True,
     ) -> dict:
         """
         Execute an MCP tool by its namespaced name.
@@ -2471,6 +2472,10 @@ class MCPManager:
                 ``download_document``'s base64 file bytes) must pass
                 ``truncate=False`` or the JSON envelope is byte-cut mid-payload
                 and becomes unparseable for any non-trivial file.
+            resend: False for a call that must not run twice. When the connection
+                breaks under it, the call is not repeated: the server may have
+                received it. (A server that no longer knows the session never
+                started it, so that one is still repeated.)
 
         Returns:
             {"success": bool, "message": str, "data": Any}
@@ -2722,12 +2727,12 @@ class MCPManager:
                 if attempt == 0:
                     logger.warning(
                         f"MCP session died on {namespaced_name}: {type(e).__name__}: {error_text_without_content(e)}; "
-                        f"reconnecting and retrying once"
+                        f"reconnecting"
                     )
                     self._set_connected(state, False)
                     state.last_error = str(e)
                     reconnected = await self._reconnect_server(state)
-                    if not reconnected:
+                    if not reconnected or (not resend and isinstance(e, _SESSION_DEAD_EXCEPTIONS)):
                         break
                     continue
                 logger.error(

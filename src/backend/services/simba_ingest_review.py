@@ -22,12 +22,12 @@ import base64
 import json
 import re
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from loguru import logger
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from models.database import (
@@ -70,6 +70,9 @@ def _utcnow() -> datetime:
 # title that would fail.
 _SIMBA_DESC_DISALLOWED = re.compile(r"[^A-Za-z0-9ÄÖÜäöüß ._-]+")
 _SIMBA_DESC_MAX = 100
+
+#: An upload without an answer may still be queued in the MCP until then.
+DECIDE_AFTER = timedelta(minutes=15)
 
 
 def _sanitize_desc(raw: str | None) -> str:
@@ -305,6 +308,34 @@ async def count_unknown(db, user) -> int:
         select(SimbaIngestProposal).where(SimbaIngestProposal.status == SIMBA_PROPOSAL_UPLOADING)
     )
     return sum(_owns(p, user) for p in rows.scalars())
+
+
+async def list_undecided(db, user) -> list[SimbaIngestProposal]:
+    """The user's uploads that have been without an outcome for too long to wait
+    for the portal any more: they decide (``decide_unknown``)."""
+    p = SimbaIngestProposal
+    rows = await db.execute(
+        select(p)
+        .where(
+            p.status == SIMBA_PROPOSAL_UPLOADING,
+            func.coalesce(p.upload_started_at, p.created_at) <= _utcnow() - DECIDE_AFTER,
+        )
+        .order_by(p.id)
+    )
+    return [row for row in rows.scalars() if _owns(row, user)]
+
+
+async def decide_unknown(db, proposal_id: int, user, *, in_simba: bool) -> bool:
+    """The owner looked into the portal: the upload is there (→ uploaded) or it is
+    not (→ pending again). False if it is not theirs or not theirs to decide yet."""
+    p = next((p for p in await list_undecided(db, user) if p.id == proposal_id), None)
+    if p is None:
+        return False
+    started, user_id = p.upload_started_at, getattr(user, "id", None)
+    logger.info(f"simba-ingest: proposal {proposal_id} decided by user {user_id}: in_simba={in_simba}")
+    if in_simba:
+        return await mark_uploaded(db, proposal_id, started=started)
+    return await _revert_claim(db, proposal_id, started=started)
 
 
 async def list_pending(
@@ -543,33 +574,36 @@ async def _claim_pending(
     return res.rowcount > 0
 
 
-async def _revert_claim(db, proposal_id: int) -> None:
+def _this_claim(proposal_id: int, started: datetime | None) -> list:
+    """Conditions for resolving a claim: still UPLOADING, and -- for a caller that
+    read it earlier -- still the same upload, not one confirmed since."""
+    p = SimbaIngestProposal
+    same = [p.upload_started_at == started] if started is not None else []
+    return [p.id == proposal_id, p.status == SIMBA_PROPOSAL_UPLOADING, *same]
+
+
+async def _revert_claim(db, proposal_id: int, *, started: datetime | None = None) -> bool:
     """Undo a claim (UPLOADING → PENDING) when the document is NOT in Simba, so the
     owner can retry. Never on an unknown outcome. Conditional on UPLOADING so a
     concurrent resolve can't be clobbered."""
-    await db.execute(
+    res = await db.execute(
         update(SimbaIngestProposal)
-        .where(
-            SimbaIngestProposal.id == proposal_id,
-            SimbaIngestProposal.status == SIMBA_PROPOSAL_UPLOADING,
-        )
+        .where(*_this_claim(proposal_id, started))
         .values(
             status=SIMBA_PROPOSAL_PENDING, upload_started_at=None,
             upload_description=None, resolved_by_user_id=None,
         )
     )
     await db.commit()
+    return res.rowcount > 0
 
 
-async def mark_uploaded(db, proposal_id: int) -> bool:
+async def mark_uploaded(db, proposal_id: int, *, started: datetime | None = None) -> bool:
     """UPLOADING → UPLOADED for a document that is in Simba. False if the row left
     UPLOADING in the meantime."""
     res = await db.execute(
         update(SimbaIngestProposal)
-        .where(
-            SimbaIngestProposal.id == proposal_id,
-            SimbaIngestProposal.status == SIMBA_PROPOSAL_UPLOADING,
-        )
+        .where(*_this_claim(proposal_id, started))
         .values(status=SIMBA_PROPOSAL_UPLOADED, resolved_at=_utcnow())
     )
     await db.commit()
@@ -692,7 +726,7 @@ async def confirm(
         # truncate=False: a truncated envelope would mangle the JSON result →
         # a landed upload misread as failed → a retry that double-uploads.
         result = await mcp_manager.execute_tool(
-            "mcp.simba.upload_documents", tool_args, truncate=False
+            "mcp.simba.upload_documents", tool_args, truncate=False, resend=False
         )
     except Exception as e:
         logger.error(f"simba-ingest confirm: upload error for proposal {proposal_id}: {error_text_without_content(e)}")
@@ -801,12 +835,21 @@ def _envelope_shape(result) -> str:
 
 def _outcome_unknown(result) -> bool:
     """No usable answer, so the document may have landed: the call timed out or
-    broke, or it succeeded with a text that carries no counts."""
+    broke, or it succeeded with a text that carries no counts. The same goes for
+    the MCP's own call to the portal: no connection or a server error (5xx) says
+    nothing about a file already sent."""
     if not result:
         return True
     if not result.get("success"):
         return bool(result.get("outcome_unknown"))
-    return "uebertragen" not in _inner(result)
+    inner = _inner(result)
+    if "uebertragen" not in inner:
+        return True
+    answers = [r for r in inner.get("ergebnisse") or [] if isinstance(r, dict)]
+    errors = [e.get("error") if isinstance(e, dict) else e for e in inner.get("fehler") or []]
+    return any(isinstance(r.get("status"), int) and r["status"] >= 500 for r in answers) or any(
+        "fetch failed" in str(e) for e in errors
+    )
 
 
 def _landed(result) -> bool:

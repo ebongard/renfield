@@ -7,6 +7,8 @@ edited category/type, or reject. See services/simba_ingest_review.py.
 """
 from __future__ import annotations
 
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -70,8 +72,22 @@ class SimbaProposalOut(BaseModel):
     upload_blocked: SimbaUploadBlocked | None = None
 
 
+class SimbaUndecidedOut(BaseModel):
+    """Sent without an answer and not found in the portal: the owner decides."""
+
+    id: int
+    filename: str
+    description: str = ""
+    sent_at: datetime | None = None
+
+
+class SimbaDecision(BaseModel):
+    in_simba: bool
+
+
 class SimbaProposalsResponse(BaseModel):
     proposals: list[SimbaProposalOut]
+    undecided: list[SimbaUndecidedOut] = []
     # Sent without an answer; the outcome is being looked up in the portal.
     outcome_unknown: int = 0
 
@@ -167,6 +183,13 @@ async def list_proposals(
             )
             for (p, desc, month, year, blocked) in rows
         ],
+        undecided=[
+            SimbaUndecidedOut(
+                id=p.id, filename=p.filename, description=p.upload_description or "",
+                sent_at=p.upload_started_at,
+            )
+            for p in await review.list_undecided(db, user)
+        ],
         outcome_unknown=await review.count_unknown(db, user),
     )
 
@@ -207,6 +230,20 @@ async def confirm_proposal(
             return SimbaActionResponse(success=False, message=_OUTCOME_UNKNOWN, outcome_unknown=True)
         raise HTTPException(status_code=502, detail=msg)
     return SimbaActionResponse(success=True, message=res["message"])
+
+
+@router.post("/simba-ingest/{proposal_id}/decide", response_model=SimbaActionResponse)
+async def decide_proposal(
+    proposal_id: int,
+    body: SimbaDecision,
+    db: AsyncSession = Depends(get_db),
+    user=Depends(get_optional_user),
+):
+    """Settle an upload the portal lookup could not: nothing is sent here."""
+    _require_user(user)
+    if not await review.decide_unknown(db, proposal_id, user, in_simba=body.in_simba):
+        raise HTTPException(status_code=404, detail="Proposal not found or already resolved")
+    return SimbaActionResponse(success=True)
 
 
 @router.post("/simba-ingest/{proposal_id}/reject", response_model=SimbaActionResponse)

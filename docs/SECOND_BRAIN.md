@@ -263,7 +263,7 @@ history, the tooling and the frontend wiring.
 - The kind sets come from the kinds the extractor actually emits, including the date kinds the first cut left
   unranked (both instances measured, names/counts only).
 - The Simba booking period (`simba_ingest_review._document_period`) uses the same helper.
-- A Simba upload without an answer (timeout, broken connection) is not a failure: the proposal stays `uploading`, cannot be sent again, and the task "Simba-Übertragungen ohne Antwort klären" (`services/simba_upload_outcome.py`, every 2 minutes) looks it up in the portal. Found = uploaded; explicitly not there after 15 minutes = pending again; anything else stays open for the next run.
+- A Simba upload without an answer (timeout, broken connection) is not a failure: the proposal stays `uploading`, cannot be sent again, and the task "Simba-Übertragungen ohne Antwort klären" (`services/simba_upload_outcome.py`, every 2 minutes) looks it up in the portal. Found = uploaded; not found proves nothing (the portal's list may not have loaded) and stays open for the next run. After 15 minutes the owner can settle it on `/brain/review`: in Simba, or not in Simba and therefore pending again.
 - Ranking: explicit document-date kinds (`rechnungsdatum`, then `belegdatum`/`dokumentdatum`/`ausstellungsdatum`)
   are trusted even AHEAD of the import (a pre-dated invoice); event/period kinds (`leistungsdatum`/
   `transaktionsdatum`/`leistungszeitraum` …) and the title's date only up to `created_at` + 7 days, below the

@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 
 from models.database import Document, SimbaIngestProposal
+from services import simba_ingest_review as review
 from services import simba_upload_outcome as outcome
 from services.simba_ingest_review import _utcnow
 from utils.config import settings
@@ -94,23 +95,49 @@ async def test_one_open_proposal_per_document(settle, db_session):
     await db_session.rollback()
 
 
-async def test_missing_in_the_portal_reopens(settle):
+async def test_not_found_proves_nothing_and_never_reopens(settle):
+    """The MCP says so as well when the portal's list had not loaded."""
     p, calls = await settle(NO_HITS, NO_HITS)
-    assert p.status == "pending" and p.upload_started_at is None
+    assert p.status == "uploading"
     assert [c.args[1]["contains"] for c in calls.await_args_list] == ["Rechnung-1", "Muster Rechnung"]
 
 
-async def test_missing_but_maybe_still_queued_stays_locked(settle):
+async def test_an_upload_confirmed_again_meanwhile_is_not_settled_by_the_old_one(settle, db_session):
+    p, _ = await settle(NO_HITS, NO_HITS)
+    assert not await review.mark_uploaded(db_session, p.id, started=p.upload_started_at - timedelta(hours=1))
+    assert not await review._revert_claim(db_session, p.id, started=p.upload_started_at - timedelta(hours=1))
+    await db_session.refresh(p)
+    assert p.status == "uploading"
+
+
+@pytest.mark.parametrize("in_simba, status", [(True, "uploaded"), (False, "pending")])
+@pytest.mark.parametrize("described", [True, False])
+async def test_the_owner_decides_what_stays_unclear(settle, db_session, in_simba, status, described):
+    p, _ = await settle(NO_HITS, NO_HITS, description="Muster" if described else None, started=described)
+    assert [u.id for u in await review.list_undecided(db_session, None)] == [p.id]
+    assert await review.decide_unknown(db_session, p.id, None, in_simba=in_simba)
+    await db_session.refresh(p)
+    assert p.status == status
+    assert not await review.decide_unknown(db_session, p.id, None, in_simba=in_simba)
+
+
+async def test_nothing_to_decide_while_it_may_still_be_queued_or_for_strangers(settle, db_session, monkeypatch):
     p, _ = await settle(NO_HITS, NO_HITS, minutes=5)
+    assert not await review.decide_unknown(db_session, p.id, None, in_simba=False)
+    p.upload_started_at -= timedelta(hours=1)
+    await db_session.commit()
+    monkeypatch.setattr(settings, "auth_enabled", True)
+    assert not await review.decide_unknown(db_session, p.id, None, in_simba=False)
+    await db_session.refresh(p)
     assert p.status == "uploading"
 
 
 @pytest.mark.parametrize("answers", [
-    [TIMEOUT],
-    [RuntimeError("portal down")],
+    [TIMEOUT, TIMEOUT],
+    [RuntimeError("portal down"), NO_HITS],
     [NO_HITS, TIMEOUT],
-    [{"success": True, "message": "Keine Dokumente gefunden (oder das Grid war noch nicht geladen)."}],
-    [{"success": True, "message": json.dumps({"zeilen": []})}],
+    [{"success": True, "message": "Keine Dokumente gefunden (oder das Grid war noch nicht geladen)."}, NO_HITS],
+    [{"success": True, "message": json.dumps({"zeilen": []})}, NO_HITS],
     # Similar rows prove neither: an older copy, another description, another file.
     [_rows(("Rechnung-1.pdf", "Muster Rechnung", _day(-40))), NO_HITS],
     [_rows(("Rechnung-1.pdf", "Etwas anderes", _day())), NO_HITS],

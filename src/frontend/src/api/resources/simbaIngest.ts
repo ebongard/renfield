@@ -48,8 +48,16 @@ export interface SimbaProposal {
   upload_blocked?: SimbaUploadBlocked | null;
 }
 
+/** Sent without an answer and not found in the portal: the owner decides. */
+export interface SimbaUndecided {
+  id: number;
+  filename: string;
+  description: string;
+}
+
 export interface SimbaQueue {
   proposals: SimbaProposal[];
+  undecided: SimbaUndecided[];
   /** Uploads sent without an answer; the backend looks them up in the portal. */
   outcomeUnknown: number;
 }
@@ -60,10 +68,16 @@ export function useSimbaProposalsQuery(enabled = true) {
   return useQuery({
     queryKey: PROPOSALS_KEY,
     queryFn: async (): Promise<SimbaQueue> => {
-      const r = await apiClient.get<{ proposals: SimbaProposal[]; outcome_unknown?: number }>(
-        '/api/simba-ingest',
-      );
-      return { proposals: r.data?.proposals ?? [], outcomeUnknown: r.data?.outcome_unknown ?? 0 };
+      const r = await apiClient.get<{
+        proposals: SimbaProposal[];
+        undecided?: SimbaUndecided[];
+        outcome_unknown?: number;
+      }>('/api/simba-ingest');
+      return {
+        proposals: r.data?.proposals ?? [],
+        undecided: r.data?.undecided ?? [],
+        outcomeUnknown: r.data?.outcome_unknown ?? 0,
+      };
     },
     enabled,
     // Settled in the background: the note goes away without a reload.
@@ -172,5 +186,20 @@ export function useRejectSimbaProposal() {
       await apiClient.post(`/api/simba-ingest/${id}/reject`);
     },
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: PROPOSALS_KEY }),
+  });
+}
+
+/** Settle an upload the portal lookup could not. Sends nothing: "not in Simba"
+ * only puts the proposal back into the queue. */
+export function useDecideSimbaUpload() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, inSimba }: { id: number; inSimba: boolean }) => {
+      await apiClient.post(`/api/simba-ingest/${id}/decide`, { in_simba: inSimba });
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: PROPOSALS_KEY });
+      void queryClient.invalidateQueries({ queryKey: keys.knowledge.all });
+    },
   });
 }

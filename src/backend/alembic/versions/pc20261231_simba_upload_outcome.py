@@ -28,10 +28,13 @@ def upgrade() -> None:
     for name, kind in COLUMNS:
         if name not in present:
             op.add_column(TABLE, sa.Column(name, kind, nullable=True))
-    # A pending proposal next to an upload of the same document is the second upload.
+    # One open row per document: the newest upload under way stays, for its owner to
+    # settle. Next to it a pending proposal would be the second upload, and an older
+    # upload would keep the index from being built.
     op.execute(
-        f"UPDATE {TABLE} p SET status = 'rejected' WHERE p.status = 'pending' AND EXISTS "
-        f"(SELECT 1 FROM {TABLE} u WHERE u.document_id = p.document_id AND u.status = 'uploading')"
+        f"UPDATE {TABLE} p SET status = 'rejected' WHERE p.status IN ('pending', 'uploading') AND EXISTS "
+        f"(SELECT 1 FROM {TABLE} u WHERE u.document_id = p.document_id AND u.status = 'uploading' "
+        f"AND (p.status = 'pending' OR u.id > p.id))"
     )
     op.execute(
         f"CREATE UNIQUE INDEX IF NOT EXISTS {OPEN} ON {TABLE} (document_id) "

@@ -3,6 +3,7 @@ Tests for the watch-folder PDF → Simba review flow (hook gating + review actio
 """
 import tempfile
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -639,6 +640,9 @@ class TestSimbaIngestRoutes:
         RuntimeError("connection lost"),
         {"success": False, "message": "Tool-Aufruf Timeout", "data": None, "outcome_unknown": True},
         {"success": True, "message": "abgeschnitten …"},
+        # The MCP lost the portal after sending, or the portal broke over it.
+        {"success": True, "message": '{"uebertragen": 0, "fehler": [{"error": "TypeError: fetch failed"}]}'},
+        {"success": True, "message": '{"uebertragen": 0, "ergebnisse": [{"ok": false, "status": 502}]}'},
     ])
     async def test_confirm_without_an_answer_stays_locked(
         self, async_client: AsyncClient, db_session: AsyncSession, monkeypatch, answer
@@ -688,11 +692,23 @@ class TestSimbaIngestRoutes:
             body = resp.json()
             assert body["success"] is False and body["outcome_unknown"] is True
             assert listed["outcome_unknown"] == 1 and listed["proposals"] == []
+            assert listed["undecided"] == []  # too early to decide
+            assert (await async_client.post(f"/api/simba-ingest/{p.id}/decide", json={"in_simba": False})).status_code == 404
+            upload = next(c for c in mock.execute_tool.await_args_list if c.args[0] == "mcp.simba.upload_documents")
+            assert upload.kwargs["resend"] is False
             assert again.status_code == 409  # no second proposal, so no second upload
             await db_session.refresh(p)
             assert p.status == "uploading"
             assert p.upload_started_at is not None and p.upload_description == "e"
             assert (p.suggested_category, p.suggested_type) == ("Belege", "Ausgangsrechnung")
+            p.upload_started_at -= timedelta(hours=1)
+            await db_session.commit()
+            listed = (await async_client.get("/api/simba-ingest")).json()
+            assert [(u["id"], u["description"]) for u in listed["undecided"]] == [(p.id, "e")]
+            decided = await async_client.post(f"/api/simba-ingest/{p.id}/decide", json={"in_simba": False})
+            assert decided.status_code == 200
+            await db_session.refresh(p)
+            assert p.status == SIMBA_PROPOSAL_PENDING
         finally:
             Path(tmp).unlink(missing_ok=True)
 
