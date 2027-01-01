@@ -610,6 +610,28 @@ class TestKnowledgeSearchDateWindow:
     """A period is passed as date_from/date_to (document date) or added_* (upload)."""
 
     @pytest.mark.unit
+    async def test_nothing_found_inside_a_window_names_the_window(self):
+        mock_rag = MagicMock()
+        mock_rag.search = AsyncMock(return_value=[])
+        mock_db = _mock_db_with_title_rows([])
+
+        @asynccontextmanager
+        async def mock_session():
+            yield mock_db
+
+        stubs = _stub_db_and_rag_modules()
+        try:
+            with patch("services.database.AsyncSessionLocal", mock_session, create=True), \
+                 patch("services.rag_service.RAGService", return_value=mock_rag, create=True):
+                inside = await knowledge_search({"query": "Versicherung", "date_from": "2025-01-01"})
+                without = await knowledge_search({"query": "Versicherung"})
+        finally:
+            _teardown_stubs(stubs)
+        assert inside.get("empty_result") is True
+        assert inside["data"]["date_window"] == {"date_from": "2025-01-01"}
+        assert "date_window" not in without["data"]
+
+    @pytest.mark.unit
     async def test_invalid_date_is_reported_and_nothing_is_searched(self):
         mock_rag = MagicMock()
         mock_rag.search = AsyncMock(return_value=[])

@@ -97,6 +97,12 @@ Source: `services/knowledge_tool.py`
   unchanged. Paperless uses the same names (`renfield-mcp-paperless` ≥ the date-window commit; `created_after` /
   `created_before` remain aliases there). The documents prompt teaches: a period = document date, in BOTH tools,
   never as words in the query; upload names only for an explicit upload question.
+  A FACT whose own due date (`document_facts.obligation_date`) lies inside the document-date window matches it too,
+  whatever its document's date: "what is due in 2027?" stands on an invoice dated the December before, and whether
+  the model sets the window for such a question is a coin flip (measured 2027-01-01). Passages stay filtered by the
+  document date. `created_after` / `created_before` are read as `date_from` / `date_to` (a contradiction between the
+  two is an error); an empty result echoes `data.date_window` as well. A fact visible on a document the asker may
+  not see carries no date label: a hidden date is not an unknown one.
 
 
 Mit dem Wissensbasis-Schalter der Chat-Eingabe (`use_rag`) steht das Werkzeug im Register jeder Rolle, die den Zug führt (`internal_filter_for_turn`), und im Angebot. Die neben dem Schalter gewählte Wissensbasis setzt der Server am `ActionExecutor` (`knowledge_base_id`); ein gleichnamiger Parameter des Modells wird nicht gelesen.

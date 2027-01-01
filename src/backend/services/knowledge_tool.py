@@ -304,7 +304,11 @@ async def knowledge_search(
             # MODEL-facing (the FAKTEN block of the context): German by rule.
             title = (doc_meta.get(did) or {}).get("title") or f"Dokument {did}"
             if window:
-                title = f"{title} ({_date_label((doc_meta.get(did) or {}).get('document_date'))})"
+                # A fact can be visible on a document the asker cannot see (tier
+                # override): that document's date stays hidden, and a hidden date
+                # is not an unknown one, so such a fact carries no date label.
+                if did in doc_meta:
+                    title = f"{title} ({_date_label(doc_meta[did].get('document_date'))})"
             fact_lines.append(_format_fact_line(f, title))
             fact_struct.append({
                 "document_id": did,
@@ -365,7 +369,9 @@ async def knowledge_search(
             "message": f"No results in knowledge base for: {query}",
             "action_taken": True,
             "empty_result": True,
-            "data": {"query": query, "results_count": 0},
+            # The window is part of the answer: "nothing found" within a period
+            # is not "nothing found".
+            "data": {"query": query, "results_count": 0, **({"date_window": window.as_params()} if window else {})},
         }
     except Exception as e:
         logger.error(f"Error in knowledge_search: {error_text_without_content(e)}")

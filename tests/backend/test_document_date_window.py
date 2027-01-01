@@ -62,3 +62,44 @@ def test_upload_bounds_compare_the_local_day():
     assert "CAST((x.created_at AT TIME ZONE 'UTC') AT TIME ZONE :dw_tz AS DATE) <= :dw_added_before" in sql
     assert params == {"dw_tz": "Europe/Berlin", "dw_added_before": date(2026, 12, 21)}
     assert "document_date" not in sql
+
+
+def test_paperless_older_names_mean_the_document_date():
+    window, error = DocumentDateWindow.from_params({"created_after": "2025-01-01", "created_before": "2025-12-31"})
+    assert error is None
+    assert window.as_params() == {"date_from": "2025-01-01", "date_to": "2025-12-31"}
+
+
+def test_an_older_name_that_agrees_with_the_new_one_is_fine():
+    window, error = DocumentDateWindow.from_params({"created_after": "2025-01-01", "date_from": "2025-01-01"})
+    assert error is None and window.as_params() == {"date_from": "2025-01-01"}
+
+
+def test_an_older_name_that_contradicts_the_new_one_is_an_error():
+    window, error = DocumentDateWindow.from_params({"created_after": "2024-01-01", "date_from": "2025-01-01"})
+    assert not window and "contradicts 'date_from'" in error
+
+
+def test_the_callers_params_are_not_changed_by_an_alias():
+    params = {"created_after": "2025-01-01"}
+    DocumentDateWindow.from_params(params)
+    assert params == {"created_after": "2025-01-01"}
+
+
+def test_a_rows_own_date_inside_the_window_matches_it_too():
+    window = DocumentDateWindow(date_from=date(2027, 1, 1), date_to=date(2027, 12, 31))
+    sql, params = window.sql(tz_name="UTC", own_date="df.obligation_date")
+    assert sql.count(" OR (df.obligation_date IS NOT NULL AND df.obligation_date >= :dw_date_from "
+                     "AND df.obligation_date <= :dw_date_to)") == 1
+    assert params == {"dw_date_from": date(2027, 1, 1), "dw_date_to": date(2027, 12, 31)}
+
+
+def test_without_an_own_date_the_sql_is_what_it_was():
+    window = DocumentDateWindow(date_from=date(2027, 1, 1), date_to=date(2027, 12, 31))
+    assert window.sql(tz_name="UTC") == window.sql(tz_name="UTC", own_date=None)
+    assert "obligation_date" not in window.sql(tz_name="UTC")[0]
+
+
+def test_an_upload_window_is_not_widened_by_a_rows_own_date():
+    sql, _ = DocumentDateWindow(added_after=date(2026, 12, 1)).sql(tz_name="UTC", own_date="df.obligation_date")
+    assert "obligation_date" not in sql

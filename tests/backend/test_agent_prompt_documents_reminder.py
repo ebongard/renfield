@@ -38,6 +38,13 @@ _PERIOD_RULE = {
     "de": "- ZEITRAUM = DOKUMENTDATUM:",
     "en": "- PERIOD = DOCUMENT DATE:",
 }
+# The period rule has an exception (a due date is not a document date). A reminder that
+# names the rule without its exception pushed the exception out: the deadline case set
+# the document window in 4 of 4 runs (2026-12-22).
+_DEADLINE_RULE = {
+    "de": "- Fragen nach Fristen/Faelligkeiten",
+    "en": "- Questions about deadlines/due dates",
+}
 
 
 def _documents_prompt(lang: str) -> str:
@@ -66,11 +73,14 @@ def test_reminder_repeats_the_rule_word_for_word(lang: str) -> None:
     assert rule_line, "the both-sources rule left the REGELN"
     period_line = next((line for line in lines if line.startswith(_PERIOD_RULE[lang])), None)
     assert period_line, "the period rule left the REGELN"
+    deadline_line = next((line for line in lines if line.startswith(_DEADLINE_RULE[lang])), None)
+    assert deadline_line, "the deadline exception left the REGELN"
     reminder_line = next((line for line in lines if line.startswith(_REMINDER[lang])), None)
     assert reminder_line, "the reminder left the prompt"
     rule = rule_line.removeprefix("- ")
     period = period_line.removeprefix("- ")
-    assert reminder_line == f"{_REMINDER[lang]}{rule}. {period}."
+    deadline = deadline_line.removeprefix("- ")
+    assert reminder_line == f"{_REMINDER[lang]}{rule}. {period}. {deadline}."
 
 
 @pytest.mark.unit

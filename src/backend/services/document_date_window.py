@@ -22,6 +22,7 @@ from datetime import date
 from typing import Any
 
 _ISO_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_ALIASES = {"created_after": "date_from", "created_before": "date_to"}
 
 
 @dataclass(frozen=True)
@@ -52,6 +53,16 @@ class DocumentDateWindow:
         never silently ignored: an ignored window would answer a different
         question than the one asked.
         """
+        # Paperless's older names for the document date. The model may carry them
+        # over from that tool; read as what they mean, never dropped unseen.
+        for old, new in _ALIASES.items():
+            given = params.get(old)
+            if given is None or given == "":
+                continue
+            current = params.get(new)
+            if current not in (None, "") and current != given:
+                return cls(), f"Parameter '{old}' ({given}) contradicts '{new}' ({current}); pass '{new}' only"
+            params = {**params, new: given}
         values: dict[str, date | None] = {}
         for f in fields(cls):
             raw = params.get(f.name)
@@ -78,11 +89,20 @@ class DocumentDateWindow:
             for f in fields(self) if getattr(self, f.name) is not None
         }
 
-    def sql(self, *, tz_name: str, alias: str = "d") -> tuple[str, dict[str, Any]]:
+    def sql(
+        self, *, tz_name: str, alias: str = "d", own_date: str | None = None,
+    ) -> tuple[str, dict[str, Any]]:
         """``("AND …", params)`` on the documents alias, or ``("", {})`` when empty.
 
         The upload day is the LOCAL day: ``created_at`` is stored as naive UTC,
         so an upload at 00:30 local time belongs to that day, not the one before.
+
+        ``own_date`` names a date column of the searched ROW (a fact's due
+        date). A row whose own date lies in the document-date window matches
+        it too: "what is due in 2027?" asks for the due date, and the invoice
+        it stands on is dated the December before. Whether the model sets the
+        window for such a question is a coin flip (measured 2027-01-01, about
+        half of 15 runs either way), so the answer must not depend on it.
         """
         parts: list[str] = []
         params: dict[str, Any] = {}
@@ -92,6 +112,13 @@ class DocumentDateWindow:
         if self.date_to is not None:
             parts.append(f"({alias}.document_date IS NULL OR {alias}.document_date <= :dw_date_to)")
             params["dw_date_to"] = self.date_to
+        if own_date and parts:
+            own = [f"{own_date} IS NOT NULL"]
+            if self.date_from is not None:
+                own.append(f"{own_date} >= :dw_date_from")
+            if self.date_to is not None:
+                own.append(f"{own_date} <= :dw_date_to")
+            parts = [f"(({' AND '.join(parts)}) OR ({' AND '.join(own)}))"]
         if self.filters_upload:
             local_day = f"CAST(({alias}.created_at AT TIME ZONE 'UTC') AT TIME ZONE :dw_tz AS DATE)"
             params["dw_tz"] = tz_name

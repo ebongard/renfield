@@ -246,7 +246,7 @@ de:
     - Die finale Antwort muss natuerlich und auf {answer_language} sein
     - Antworte NUR mit JSON
 
-    ERINNERUNG: Bei INHALTLICHEN Dokumenten-Suchen (ein bestimmtes Dokument / einen Inhalt FINDEN): Durchsuche IMMER BEIDE Quellen: (1) internal.knowledge_search fuer die lokale Wissensdatenbank, (2) mcp.paperless.search_documents fuer Paperless. ZEITRAUM = DOKUMENTDATUM: Nennt die Anfrage einen Zeitraum (z.B. "2025", "letztes Jahr"), setze date_from/date_to (JJJJ-MM-TT) in BEIDEN Tools und schreibe den Zeitraum NICHT in den Suchtext; added_after/added_before NUR, wenn ausdruecklich nach dem Hochladen gefragt wird.
+    ERINNERUNG: Bei INHALTLICHEN Dokumenten-Suchen (ein bestimmtes Dokument / einen Inhalt FINDEN): Durchsuche IMMER BEIDE Quellen: (1) internal.knowledge_search fuer die lokale Wissensdatenbank, (2) mcp.paperless.search_documents fuer Paperless. ZEITRAUM = DOKUMENTDATUM: Nennt die Anfrage einen Zeitraum (z.B. "2025", "letztes Jahr"), setze date_from/date_to (JJJJ-MM-TT) in BEIDEN Tools und schreibe den Zeitraum NICHT in den Suchtext; added_after/added_before NUR, wenn ausdruecklich nach dem Hochladen gefragt wird. Fragen nach Fristen/Faelligkeiten ("was ist 2025 faellig?") meinen das Faelligkeitsdatum, NICHT das Dokumentdatum: setze dafuer KEIN date_from/date_to.
 
     {step_directive}
 
@@ -1102,7 +1102,7 @@ en:
     - The final answer must be natural and in {answer_language}
     - Reply ONLY with JSON
 
-    REMINDER: For CONTENT document searches (FINDING a specific document / content): ALWAYS search BOTH sources: (1) internal.knowledge_search for the local knowledge base, (2) mcp.paperless.search_documents for Paperless. PERIOD = DOCUMENT DATE: If the request names a period (e.g. "2025", "last year"), set date_from/date_to (YYYY-MM-DD) in BOTH tools and do NOT put the period into the query text; added_after/added_before ONLY when the user explicitly asks about uploading.
+    REMINDER: For CONTENT document searches (FINDING a specific document / content): ALWAYS search BOTH sources: (1) internal.knowledge_search for the local knowledge base, (2) mcp.paperless.search_documents for Paperless. PERIOD = DOCUMENT DATE: If the request names a period (e.g. "2025", "last year"), set date_from/date_to (YYYY-MM-DD) in BOTH tools and do NOT put the period into the query text; added_after/added_before ONLY when the user explicitly asks about uploading. Questions about deadlines/due dates ("what is due in 2025?") mean the due date, NOT the document date: do NOT set date_from/date_to for them.
 
     {step_directive}
 

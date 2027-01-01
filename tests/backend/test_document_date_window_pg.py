@@ -180,6 +180,39 @@ async def test_the_circle_filter_still_applies_inside_the_window(db_session, peo
     assert private not in seen, "the window opened a private document to a stranger"
 
 
+@pytest.mark.parametrize("search", _PATHS, ids=lambda f: f.__name__)
+async def test_an_undated_private_document_stays_private_inside_the_window(db_session, people, search):
+    """The window keeps undated documents (``IS NULL OR``): that branch must not pass a stranger."""
+    owner, stranger = people
+    undated_private = await _doc(db_session, owner.id, document_date=None, tier=TIER_SELF)
+    undated_public = await _doc(db_session, owner.id, document_date=None, tier=TIER_PUBLIC)
+    await db_session.commit()
+
+    seen = await search(db_session, stranger.id, _YEAR_2025)
+    assert undated_public in seen
+    assert undated_private not in seen
+
+
+async def test_a_fact_due_inside_the_window_is_found_on_an_earlier_document(db_session, people):
+    """"What is due in 2025?": the invoice is dated December 2024, its due date lies in 2025."""
+    owner, stranger = people
+    due_in = await _doc(db_session, owner.id, document_date=date(2024, 12, 20))
+    due_out = await _doc(db_session, owner.id, document_date=date(2024, 12, 21))
+    no_due = await _doc(db_session, owner.id, document_date=date(2024, 12, 22))
+    await db_session.execute(text("UPDATE document_facts SET obligation_date = :d WHERE document_id = :i"),
+                             {"d": date(2025, 1, 15), "i": due_in})
+    await db_session.execute(text("UPDATE document_facts SET obligation_date = :d WHERE document_id = :i"),
+                             {"d": date(2026, 1, 15), "i": due_out})
+    await db_session.commit()
+
+    assert await _facts(db_session, owner.id, _YEAR_2025) == {due_in}
+    # The passages of that document are still outside: the window there is the document date.
+    assert due_in not in await _bm25(db_session, owner.id, _YEAR_2025)
+    # ... and a due date opens nothing to someone who may not see the fact.
+    assert await _facts(db_session, stranger.id, _YEAR_2025) == set()
+    assert {due_in, due_out, no_due} <= await _facts(db_session, owner.id, None)
+
+
 async def test_without_a_window_the_sql_text_is_unchanged(db_session, people, monkeypatch):
     """No window and an empty window run the same SQL, and it names neither column."""
     owner, _ = people

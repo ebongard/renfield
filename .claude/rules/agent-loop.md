@@ -219,6 +219,10 @@ Loaded only when `agent_service.py`, `prompts/agent.yaml` or the chat handler is
   Zeitraum-Regel (Zeitraum = Dokumentdatum, `date_from`/`date_to` in beiden Werkzeugen): danach 4/4 in jedem
   Jahres- und Verlaufsfall (`bin/agent-step-cases-doc-search.json`, `qwen3.6`, 2026-12-22). Was eine neue
   Erinnerung nennt, misst man gegen ALLE Regeln des Prompts, nicht nur gegen die eine.
+- Die Erinnerung trägt auch die Fristen-Ausnahme (Fälligkeit ≠ Dokumentdatum). Gemessen 2027-01-01, `qwen3.6`, im
+  Wechsel über 15 Läufe: „vom letzten Jahr" und „am Tag X hochgeladen" damit fast immer richtig, ohne fast nie. Die
+  Fristen-Frage selbst bleibt ein Münzwurf (rund die Hälfte, abhängig von der Reihenfolge der Läufe): darum findet
+  die Faktensuche einen Fakt auch über SEIN Fälligkeitsdatum im Fenster (`DocumentDateWindow.sql(own_date=…)`).
 - 🛑 Der Prüfstand (`bin/measure-agent-step.py`) baut weder echten Verlauf noch Erinnerungen und war vorher grün
   (`qwen3.6`, 13 Dokumentfälle × 5 + 5 Verlaufsfälle × 6, 95/95) — ein grüner Prüfstand widerlegt einen Live-Fehlgriff nicht. Den echten Prompt fängt `AGENT_PROMPT_DUMP_DIR`
   mit dem Präfix GENAU der betroffenen Sitzung ein; danach abschalten.

@@ -203,7 +203,7 @@ class DocumentFactRetrieval:
 
         circles_clause, circles_params = self._facts_circles_filter(asker_id, peer)
         window_sql, window_params = (
-            window.sql(tz_name=local_tz_name()) if window else ("", {})
+            window.sql(tz_name=local_tz_name(), own_date="df.obligation_date") if window else ("", {})
         )
         params: dict[str, Any] = {"limit": top_k, **circles_params, **window_params}
         match_parts: list[str] = []
@@ -279,7 +279,7 @@ class DocumentFactRetrieval:
             logger.warning("Document-fact sqlite search: an upload-day window is not supported")
             return []
         circles_clause, circles_params = self._facts_circles_filter(asker_id, peer)
-        window_sql, window_params = window.sql(tz_name="UTC") if window else ("", {})
+        window_sql, window_params = window.sql(tz_name="UTC", own_date="df.obligation_date") if window else ("", {})
         params: dict[str, Any] = {"limit": top_k, **circles_params, **window_params}
         match_terms: list[str] = []
         count_terms: list[str] = []
