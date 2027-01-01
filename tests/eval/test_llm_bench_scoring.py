@@ -591,3 +591,29 @@ class TestMemorySubjectEvalUnparsed:
         import run_memory_subject_eval as R
 
         assert R._check({"expect": {"all_null": True}}, [["Anna"], 5], set())  # fails, does not raise
+
+
+class TestParamsMatchNegativeForms:
+    """`null` = absent, `not:<pattern>` = absent or not matching -- for EVERY name of `a|b`."""
+
+    def _match(self, expected, got):
+        import _llm_bench as B
+
+        return B.params_match(expected, got)
+
+    def test_null_holds_only_when_every_name_is_absent(self):
+        assert self._match({"date_from|date_to": None}, {"query": "x"}) == (True, [])
+        assert self._match({"date_from|date_to": None}, {"date_from": ""}) == (True, [])
+        assert self._match({"date_from|date_to": None}, {"date_to": "2025-12-31"}) == (
+            False, ["date_from|date_to"])
+
+    def test_not_fails_when_any_name_matches(self):
+        assert self._match({"query": "not:20[0-9]{2}"}, {"query": "Versicherung Sturm"}) == (True, [])
+        assert self._match({"query": "not:20[0-9]{2}"}, {}) == (True, [])
+        assert self._match({"query": "not:20[0-9]{2}"}, {"query": "Versicherung 2025"}) == (
+            False, ["query"])
+
+    def test_the_positive_forms_are_unchanged(self):
+        assert self._match({"date_from|created_after": "re:^2025-01-01$"},
+                           {"created_after": "2025-01-01"}) == (True, [])
+        assert self._match({"query": "x"}, {"query": "y"}) == (False, ["query"])

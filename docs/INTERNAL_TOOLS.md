@@ -87,6 +87,22 @@ Source: `services/knowledge_tool.py`
   stands in the REGELN AND, word for word, as a reminder directly before the step directive of `agent_prompt_documents`
   (de + en): measured 2026-12-22, a long conversation pushed the rule out of reach and the agent searched only
   Paperless (0/62 replays of the captured prompt); the reminder there brought both tools back (16/16). Rule `agent-loop.md`.
+- **Date window** (`services/document_date_window.py`): `date_from` / `date_to` filter on the DOCUMENT date
+  (`documents.document_date`), `added_after` / `added_before` on the upload day (`created_at`, compared as the
+  household's local day). Bounds inclusive, each optional; an invalid day or a reversed window is an error, not
+  ignored. The window applies to the dense AND the BM25 chunk search and to the fact search, beside the unchanged
+  circle filter. An undated document (10–13 % of the archive, 2026-12-22) is KEPT by a document-date window: with a
+  window every passage is labelled `[file · Dokumentdatum YYYY-MM-DD]` or `[file · Datum unbekannt]`, facts carry
+  the same suffix, and `data.date_window` echoes the window. Without a window the call, the SQL and the output are
+  unchanged. Paperless uses the same names (`renfield-mcp-paperless` ≥ the date-window commit; `created_after` /
+  `created_before` remain aliases there). The documents prompt teaches: a period = document date, in BOTH tools,
+  never as words in the query; upload names only for an explicit upload question.
+  A FACT whose own due date (`document_facts.obligation_date`) lies inside the document-date window matches it too,
+  whatever its document's date: "what is due in 2027?" stands on an invoice dated the December before, and whether
+  the model sets the window for such a question is a coin flip (measured 2027-01-01). Passages stay filtered by the
+  document date. `created_after` / `created_before` are read as `date_from` / `date_to` (a contradiction between the
+  two is an error); an empty result echoes `data.date_window` as well. A fact visible on a document the asker may
+  not see carries no date label: a hidden date is not an unknown one.
 
 
 Mit dem Wissensbasis-Schalter der Chat-Eingabe (`use_rag`) steht das Werkzeug im Register jeder Rolle, die den Zug führt (`internal_filter_for_turn`), und im Angebot. Die neben dem Schalter gewählte Wissensbasis setzt der Server am `ActionExecutor` (`knowledge_base_id`); ein gleichnamiger Parameter des Modells wird nicht gelesen.

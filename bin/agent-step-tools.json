@@ -4108,11 +4108,11 @@
    ]
   },
   "paperless": {
-   "source": "tools/list of the server's own repository (main), 2026-12-05",
+   "source": "tools/list of the server's own repository (branch feat/search-document-date-and-added), 2026-12-22",
    "tools": [
     {
      "name": "search_documents",
-     "description": "Search documents in Paperless-NGX with filters, snippets, and auto-pagination.\n\nReturns a summary (total count, top correspondents/types) followed by\ncompact results with id, title, created date, correspondent, document_type,\ntags, page_count, and a content snippet showing WHY the document matched.\n\nThe summary is always at the top so it survives response truncation.\n\nArgs:\n    query: Full-text search query (optional — omit for filter-only searches)\n    document_type: Filter by document type name (e.g. \"Rechnung\")\n    correspondent: Filter by correspondent name (e.g. \"Telekom\")\n    tags: Filter by tag names (OR logic — matches any of the given tags)\n    storage_path: Filter by storage path name\n    ordering: Sort order (default: \"-created\" for newest first)\n    created_after: Only documents created on or after this date (YYYY-MM-DD)\n    created_before: Only documents created on or before this date (YYYY-MM-DD)\n    max_results: Maximum results to return (default: 100, max: 500)\n",
+     "description": "Search documents in Paperless-NGX with filters, snippets, and auto-pagination.\n\nReturns a summary (total count, top correspondents/types) followed by\ncompact results with id, title, created date, correspondent, document_type,\ntags, page_count, and a content snippet showing WHY the document matched.\n\nThe summary is always at the top so it survives response truncation.\n\nArgs:\n    query: Full-text search query (optional — omit for filter-only searches)\n    document_type: Filter by document type name (e.g. \"Rechnung\")\n    correspondent: Filter by correspondent name (e.g. \"Telekom\")\n    tags: Filter by tag names (OR logic — matches any of the given tags)\n    storage_path: Filter by storage path name\n    ordering: Sort order (default: \"-created\" for newest first)\n    date_from: Only documents whose DOCUMENT date (the date printed on it) is on or after this day (YYYY-MM-DD). Use this for a period the user names (\"2025\", \"last year\").\n    date_to: Only documents whose DOCUMENT date is on or before this day (YYYY-MM-DD)\n    added_after: Only documents UPLOADED to Paperless on or after this day (YYYY-MM-DD). Only when the user asks about uploading/adding.\n    added_before: Only documents UPLOADED on or before this day (YYYY-MM-DD)\n    created_after: Deprecated alias of date_from\n    created_before: Deprecated alias of date_to\n    max_results: Maximum results to return (default: 100, max: 500)\n",
      "input_schema": {
       "properties": {
        "query": {
@@ -4182,6 +4182,54 @@
         "default": "-created",
         "title": "Ordering",
         "type": "string"
+       },
+       "date_from": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Date From"
+       },
+       "date_to": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Date To"
+       },
+       "added_after": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Added After"
+       },
+       "added_before": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Added Before"
        },
        "created_after": {
         "anyOf": [
@@ -4413,7 +4461,7 @@
     },
     {
      "name": "update_document",
-     "description": "Update metadata of a document in Paperless-NGX.\n\nOnly the fields you provide will be updated (PATCH semantics).\nUse human-readable names for correspondent, document_type, tags, and\nstorage_path — they are resolved to IDs automatically.\n\nArgs:\n    document_id: Paperless document ID\n    title: New document title\n    correspondent: Correspondent name (must exist in Paperless)\n    document_type: Document type name (must exist in Paperless)\n    tags: List of tag names (must exist in Paperless)\n    created_date: Document creation date (YYYY-MM-DD)\n    storage_path: Storage path name (must exist in Paperless)\n    custom_fields: List of custom field dicts [{field: id, value: ...}]\n    content: Replace the document's OCR/text content. Use to write back\n        text re-OCR'd by a better engine. Note: this updates the searchable\n        content only; the stored archive PDF is not regenerated.\n",
+     "description": "Update metadata of a document in Paperless-NGX.\n\nOnly the fields you provide will be updated (PATCH semantics).\nUse human-readable names for correspondent, document_type, tags, and\nstorage_path — they are resolved to IDs automatically.\n\nArgs:\n    document_id: Paperless document ID\n    title: New document title\n    correspondent: Correspondent name (must exist in Paperless)\n    document_type: Document type name (must exist in Paperless)\n    tags: The COMPLETE new tag list (must exist in Paperless). It\n        REPLACES every tag the document has — a tag left out is removed.\n        To add or remove tags while keeping the others, use\n        ``modify_document_tags`` instead (also for a single document).\n    created_date: Document creation date (YYYY-MM-DD)\n    storage_path: Storage path name (must exist in Paperless)\n    custom_fields: List of custom field dicts [{field: id, value: ...}]\n    content: Replace the document's OCR/text content. Use to write back\n        text re-OCR'd by a better engine. Note: this updates the searchable\n        content only; the stored archive PDF is not regenerated.\n",
      "input_schema": {
       "properties": {
        "document_id": {

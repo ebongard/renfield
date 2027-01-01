@@ -22,8 +22,11 @@ What a case is
     expect    action     a tool name, `final_answer`, or a list of acceptable ones
               params     for a tool call: key -> value, list of acceptable
                          values, or `re:<pattern>`; compared loosely. A key
-                         `a|b` accepts either parameter. Where several tools
-                         are acceptable: one such set per tool name
+                         `a|b` accepts either parameter. `null` = the
+                         parameter must be absent, `not:<pattern>` = absent
+                         or not matching (both for every name of `a|b`).
+                         Where several tools are acceptable: one such set
+                         per tool name
               parallel   tool names that must ALL come back in one reply
                          (an entry may be a list of alternatives); with it,
                          `params` holds one set per tool name

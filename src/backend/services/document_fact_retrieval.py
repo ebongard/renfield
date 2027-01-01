@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.database import OBLIGATION_MILESTONE_CONFIRMED, TIER_PUBLIC
 from services.circle_sql import PeerScope, document_facts_circles_filter
+from services.document_date_window import DocumentDateWindow, local_tz_name
 from services.fts_languages import build_tsquery_union_sql
 from services.lexical_retrieval import _significant_tokens
 from utils.config import settings
@@ -177,9 +178,14 @@ class DocumentFactRetrieval:
         asker_id: int | None,
         top_k: int,
         peer: PeerScope | None = None,
+        window: DocumentDateWindow | None = None,
     ) -> list[dict[str, Any]]:
         """Keyword search over facts: FTS on ``search_vector`` plus an
         identifier-ILIKE branch (added only for identifier-shaped queries).
+
+        ``window`` restricts to facts whose DOCUMENT falls in it (its own date,
+        or its upload day) -- see ``services.document_date_window``; None or
+        empty adds no SQL.
 
         ``enforce_circles`` (federation): keep peer-scoped circle filtering even
         with auth off. Returns ``[]`` for thin queries, on any DB error, and for
@@ -192,11 +198,14 @@ class DocumentFactRetrieval:
 
         if not self._is_postgres():
             return await self._search_sqlite(
-                fts_tokens, ident_tokens, asker_id, top_k, peer
+                fts_tokens, ident_tokens, asker_id, top_k, peer, window
             )
 
         circles_clause, circles_params = self._facts_circles_filter(asker_id, peer)
-        params: dict[str, Any] = {"limit": top_k, **circles_params}
+        window_sql, window_params = (
+            window.sql(tz_name=local_tz_name(), own_date="df.obligation_date") if window else ("", {})
+        )
+        params: dict[str, Any] = {"limit": top_k, **circles_params, **window_params}
         match_parts: list[str] = []
         rank_terms: list[str] = []
 
@@ -236,7 +245,7 @@ class DocumentFactRetrieval:
             WHERE d.status = 'completed'
               AND d.superseded_by_document_id IS NULL
               AND ({match_clause})
-              AND {circles_clause}
+              AND {circles_clause}{window_sql}
             ORDER BY rank DESC, df.id DESC
             LIMIT :limit
         """)
@@ -251,6 +260,7 @@ class DocumentFactRetrieval:
         asker_id: int | None,
         top_k: int,
         peer: PeerScope | None = None,
+        window: DocumentDateWindow | None = None,
     ) -> list[dict[str, Any]]:
         """Sqlite test-harness fallback: token-OR LIKE with a match-count rank.
 
@@ -263,8 +273,14 @@ class DocumentFactRetrieval:
         tokens = list(dict.fromkeys([*fts_tokens, *ident_tokens]))
         if not tokens:
             return []
+        if window and window.filters_upload:
+            # sqlite has no AT TIME ZONE: the local upload day cannot be computed
+            # here. Refuse loudly rather than search without the window.
+            logger.warning("Document-fact sqlite search: an upload-day window is not supported")
+            return []
         circles_clause, circles_params = self._facts_circles_filter(asker_id, peer)
-        params: dict[str, Any] = {"limit": top_k, **circles_params}
+        window_sql, window_params = window.sql(tz_name="UTC", own_date="df.obligation_date") if window else ("", {})
+        params: dict[str, Any] = {"limit": top_k, **circles_params, **window_params}
         match_terms: list[str] = []
         count_terms: list[str] = []
         for i, tok in enumerate(tokens):
@@ -285,7 +301,7 @@ class DocumentFactRetrieval:
             LEFT JOIN knowledge_bases kb ON d.knowledge_base_id = kb.id
             WHERE d.superseded_by_document_id IS NULL
               AND ({or_clause})
-              AND {circles_clause}
+              AND {circles_clause}{window_sql}
             ORDER BY rank DESC, df.id DESC
             LIMIT :limit
         """)

@@ -10,6 +10,7 @@ radio) moved into `ha_glue/services/internal_tools.py`.
 
 import sys
 from contextlib import asynccontextmanager
+from datetime import date
 from types import ModuleType, SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -603,6 +604,94 @@ class TestUntitledDocumentSources:
         assert data["sources"] == [{"document_id": 42, "filename": "", "title": "", "tier": 0}]
         # Model-facing text: German by rule, and it must still say WHICH document.
         assert "Dokument 42" in data["context"]
+
+
+class TestKnowledgeSearchDateWindow:
+    """A period is passed as date_from/date_to (document date) or added_* (upload)."""
+
+    @pytest.mark.unit
+    async def test_nothing_found_inside_a_window_names_the_window(self):
+        mock_rag = MagicMock()
+        mock_rag.search = AsyncMock(return_value=[])
+        mock_db = _mock_db_with_title_rows([])
+
+        @asynccontextmanager
+        async def mock_session():
+            yield mock_db
+
+        stubs = _stub_db_and_rag_modules()
+        try:
+            with patch("services.database.AsyncSessionLocal", mock_session, create=True), \
+                 patch("services.rag_service.RAGService", return_value=mock_rag, create=True):
+                inside = await knowledge_search({"query": "Versicherung", "date_from": "2025-01-01"})
+                without = await knowledge_search({"query": "Versicherung"})
+        finally:
+            _teardown_stubs(stubs)
+        assert inside.get("empty_result") is True
+        assert inside["data"]["date_window"] == {"date_from": "2025-01-01"}
+        assert "date_window" not in without["data"]
+
+    @pytest.mark.unit
+    async def test_invalid_date_is_reported_and_nothing_is_searched(self):
+        mock_rag = MagicMock()
+        mock_rag.search = AsyncMock(return_value=[])
+        stubs = _stub_db_and_rag_modules()
+        try:
+            with patch("services.rag_service.RAGService", return_value=mock_rag, create=True):
+                result = await knowledge_search({"query": "Versicherung", "date_from": "2025"})
+        finally:
+            _teardown_stubs(stubs)
+        assert result["success"] is False
+        assert "date_from" in result["message"] and "YYYY-MM-DD" in result["message"]
+        mock_rag.search.assert_not_called()
+
+    @pytest.mark.unit
+    async def test_window_is_passed_and_hits_carry_their_date(self, monkeypatch):
+        from services.document_date_window import DocumentDateWindow
+        from utils.config import settings
+
+        monkeypatch.setattr(settings, "schicht_a_extraction_enabled", False)
+        mock_rag = MagicMock()
+        mock_rag.search = AsyncMock(return_value=[
+            {"chunk": {"content": "Gebaeudeversicherung Beitrag"},
+             "document": {"id": 11, "filename": "police.pdf"}, "similarity": 0.9},
+            {"chunk": {"content": "Sturmschaden Meldung"},
+             "document": {"id": 12, "filename": "scan.pdf"}, "similarity": 0.8},
+        ])
+        mock_db = _mock_db_with_title_rows([
+            SimpleNamespace(id=11, generated_title=None, title=None, filename="police.pdf",
+                            circle_tier=0, paperless_document_id=None,
+                            document_date=date(2025, 3, 4), page_count=1),
+            SimpleNamespace(id=12, generated_title=None, title=None, filename="scan.pdf",
+                            circle_tier=0, paperless_document_id=None, document_date=None,
+                            page_count=1),
+        ])
+
+        @asynccontextmanager
+        async def mock_session():
+            yield mock_db
+
+        stubs = _stub_db_and_rag_modules()
+        try:
+            with patch("services.database.AsyncSessionLocal", mock_session, create=True), \
+                 patch("services.rag_service.RAGService", return_value=mock_rag, create=True):
+                result = await knowledge_search({
+                    "query": "Versicherung Feuer Wasser Sturm",
+                    "date_from": "2025-01-01", "date_to": "2025-12-31",
+                })
+        finally:
+            _teardown_stubs(stubs)
+
+        assert result["success"] is True
+        window = mock_rag.search.call_args.kwargs["window"]
+        assert window == DocumentDateWindow(
+            date_from=date(2025, 1, 1),
+            date_to=date(2025, 12, 31),
+        )
+        context = result["data"]["context"]
+        assert "[police.pdf · Dokumentdatum 2025-03-04]" in context
+        assert "[scan.pdf · Datum unbekannt]" in context
+        assert result["data"]["date_window"] == {"date_from": "2025-01-01", "date_to": "2025-12-31"}
 
 
 @pytest.mark.unit
