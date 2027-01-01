@@ -1122,6 +1122,37 @@ class TestAskForGraph:
         assert data is None and complete is False
 
     @pytest.mark.unit
+    async def test_different_non_latin_names_are_no_loop(self, kg_service, db_session):
+        names = [f"Иван {chr(0x410 + i)}" for i in range(32)]
+        (data, complete), _ = await self._ask(kg_service, _Stream(_graph_answer(names)))
+        assert complete is True
+        assert [e["name"] for e in data["entities"]] == names
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("entry", [
+        {"subject": "Иван", "predicate": "знает", "object": "Анна"},
+        {"type": "person"},
+    ])
+    async def test_loop_without_latin_or_usable_fields_is_stopped(self, kg_service, db_session, entry):
+        import json
+        stream = _Stream(json.dumps({"relations": [entry] * 500}, ensure_ascii=False))
+        (data, complete), _ = await self._ask(kg_service, stream)
+        assert complete is True and data["relations"] == [entry]
+        assert stream.read < len(stream.pieces) / 2
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("start, kept", [
+        ('{"entities": [{"name": "', None),
+        ('{"entities": [{"name": "BMW", "type": "organization"}, {"name": "', ["BMW"]),
+    ])
+    async def test_runaway_value_is_stopped_and_incomplete(self, kg_service, db_session, start, kept):
+        stream = _Stream(start + "a" * 200_000)
+        (data, complete), _ = await self._ask(kg_service, stream)
+        assert complete is False
+        assert (data and [e["name"] for e in data["entities"]]) == kept
+        assert stream.closed and stream.read < len(stream.pieces) / 2
+
+    @pytest.mark.unit
     async def test_malformed_entries_are_skipped(self, kg_service, db_session):
         raw = '{"entities": ["Munich", {"name": "BMW", "type": "organization"}], "relations": null}'
         (data, complete), _ = await self._ask(kg_service, _Stream(raw))
