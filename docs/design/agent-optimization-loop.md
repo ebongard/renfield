@@ -1723,6 +1723,10 @@ ist dort richtig, der Schritt ruft die Anrufliste nicht auf.
 `bin/measure-preselect.py` baut seine Anfrage selbst und kennt die Einstellung nicht: mit seinem
 Schema-Schalter schickt es die Liste an der Wurzel und bekommt von einem solchen Server ein 400.
 
+Derselbe Katalog auf der Tesla V100 mit einer Portierung von Basalt 0.12.0 (2027-01-01): Chat 347 von 350,
+Sprache 184 von 185, Wissensschalter 35 von 35 bei 14,9/27,4 s im Chat. Gegenüberstellung beider Karten:
+`docs/design/basalt-qwen4-v100-vs-5090.md`.
+
 Offen: Bereichsfrage und Vorauswahl mit einem Schema, das von sich aus ein Objekt ist und dessen Prompt
 dazu passt, gemessen auf beiden Modellen. Erst das macht die Vorgabe überflüssig.
 
