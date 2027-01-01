@@ -267,7 +267,7 @@ async def knowledge_search(
         # Deduped by document_id (one chip per source document, not per chunk).
         sources: list[dict] = []
         seen_doc_ids: set = set()
-        chunk_cap = settings.knowledge_context_chunk_chars
+        chunk_cap = settings.knowledge_context_chunk_chars or None  # 0 = whole chunk
         for r in results:
             doc = r.get("document") if isinstance(r.get("document"), dict) else {}
             content = (

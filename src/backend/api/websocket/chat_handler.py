@@ -885,6 +885,25 @@ async def _pending_paperless_confirm(session_id: str, caller_id: int | None) -> 
         return None
 
 
+def _share_context_chars(texts: list[str], max_chars: int) -> list[str]:
+    """Fit the texts into ``max_chars`` together: short ones stay whole and
+    leave their unused share to the long ones. A cut text says so, so that the
+    model does not take it for the complete document."""
+    shares = [0] * len(texts)
+    left = max_chars
+    order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
+    for pos, i in enumerate(order):
+        shares[i] = min(len(texts[i]), left // (len(order) - pos))
+        left -= shares[i]
+    out = []
+    for text, share in zip(texts, shares, strict=True):
+        if share < len(text):
+            logger.warning(f"chat upload cut for the prompt: {share} of {len(text)} characters")
+            text = f"{text[:share]}\n[... {share}/{len(text)}]"
+        out.append(text)
+    return out
+
+
 async def _fetch_document_context(
     attachment_ids: list[int], *, lang: str, session_id: str | None,
 ) -> str:
@@ -931,11 +950,14 @@ async def _fetch_document_context(
         if not uploads:
             return ""
 
-        max_chars = settings.chat_upload_max_context_chars
+        from utils.llm_client import context_input_chars
+
+        max_chars = settings.chat_upload_max_context_chars or context_input_chars()
+        texts = _share_context_chars([doc.extracted_text or "" for doc in uploads], max_chars)
 
         if len(uploads) == 1:
             doc = uploads[0]
-            text = doc.extracted_text[:max_chars] if doc.extracted_text else ""
+            text = texts[0]
             return prompt_manager.get(
                 "chat", "document_context_section", lang=lang,
                 attachment_id=str(doc.id),
@@ -946,11 +968,8 @@ async def _fetch_document_context(
                 document_text=neutralize_delimiters(text),
             )
 
-        # Multiple documents — distribute max_chars evenly
-        per_doc_chars = max_chars // len(uploads)
         doc_sections = []
-        for doc in uploads:
-            text = doc.extracted_text[:per_doc_chars] if doc.extracted_text else ""
+        for doc, text in zip(uploads, texts, strict=True):
             section = prompt_manager.get(
                 "chat", "document_separator", lang=lang,
                 attachment_id=str(doc.id),

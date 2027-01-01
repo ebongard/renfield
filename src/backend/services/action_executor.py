@@ -7,6 +7,7 @@ conversation) have dedicated handlers here.
 """
 from loguru import logger
 
+from utils.config import settings
 from utils.log_safety import error_text_without_content, frames_without_content
 
 # Identity the SERVER supplies to `internal.*` / `knowledge.*` handlers. The
@@ -493,7 +494,7 @@ class ActionExecutor:
                     content = r.get("chunk", {}).get("content", "") if isinstance(r.get("chunk"), dict) else r.get("content", "")
                     source = r.get("document", {}).get("filename", "") if isinstance(r.get("document"), dict) else r.get("filename", "")
                     if content:
-                        context_parts.append(f"[{source}] {content[:500]}")
+                        context_parts.append(f"[{source}] {content[:settings.knowledge_context_chunk_chars or None]}")
 
                 return {
                     "success": True,

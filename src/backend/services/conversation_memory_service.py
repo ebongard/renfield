@@ -563,11 +563,15 @@ class ConversationMemoryService(AtomOwnerResolverMixin):
         if not extracted:
             return []
 
-        # Save each extracted fact (cap to avoid runaway DB calls)
-        max_extracts = 10
+        # Save each extracted fact once (a looping answer repeats them)
+        seen: set[tuple[str, str]] = set()
         saved: list[ConversationMemory] = []
-        for item in extracted[:max_extracts]:
-            content = item.get("content", "").strip()
+        for item in extracted:
+            content = (item.get("content") or "").strip()
+            key = (content.casefold(), (item.get("subject") or "").strip().casefold())
+            if key in seen:
+                continue
+            seen.add(key)
             category = item.get("category", "").strip().lower()
             importance = item.get("importance", 0.5)
             trigger_pattern = item.get("trigger_pattern")
@@ -1001,8 +1005,15 @@ class ConversationMemoryService(AtomOwnerResolverMixin):
                 return [item for item in data if isinstance(item, dict)]
             return []
         except (json.JSONDecodeError, TypeError):
-            logger.debug(f"Memory extraction: could not parse JSON from: {raw_text[:200]}")
-            return []
+            # Cut off: keep the complete leading entries of the array.
+            from utils.llm_client import salvage_truncated_json
+
+            start = text.find("[")
+            salvaged = salvage_truncated_json('{"items": ' + text[start:]) if start >= 0 else None
+            items = (salvaged or {}).get("items")
+            kept = [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+            logger.warning(f"Memory extraction: unreadable answer, kept {len(kept)} complete entries")
+            return kept
 
     # =========================================================================
     # Extract v2 — Mem0-style batched extraction (Lane B/2)

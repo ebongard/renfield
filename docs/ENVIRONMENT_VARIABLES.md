@@ -613,7 +613,10 @@ AGENT_RESPONSE_TRUNCATION=2000
 # zählt renfield_llm_response_truncated_total. Gilt seit #1360 auch für die
 # Summary-Antwort (Abbruch nach max_steps, Loop-Guards, unparsebarem
 # final_answer …) — vorher hing die an einem eigenen 1500er-Literal.
-AGENT_DEFAULT_NUM_PREDICT=2048
+# 0 = 1/32 des Modellkontexts, mindestens 2048 (bei 262144 Kontext: 8192).
+# Ganz ohne Grenze nicht: eine Antwort, die AGENT_STEP_TIMEOUT überschreitet,
+# geht vollständig verloren.
+AGENT_DEFAULT_NUM_PREDICT=0
 
 # Agent Router Timeout (Sekunden) — der Chat-Weg ruft den Router seit Stufe 5 nicht mehr
 AGENT_ROUTER_TIMEOUT=30.0
@@ -631,7 +634,7 @@ AGENT_ROUTER_TIMEOUT=30.0
 - `AGENT_TOOL_RESULT_TEXT_MAX_CHARS`: `8000`
 - `AGENT_RESPONSE_TRUNCATION`: `2000`
 - `AGENT_PROMPT_TARGET_TOKENS`: None (aus)
-- `AGENT_DEFAULT_NUM_PREDICT`: `2048`
+- `AGENT_DEFAULT_NUM_PREDICT`: `0` (1/32 des Modellkontexts, mindestens 2048)
 - `AGENT_ROUTER_TIMEOUT`: `30.0`
 
 ```bash
@@ -687,8 +690,8 @@ CARD_EMIT_INLINE=false
 # zusätzlich AGENT_HISTORY_MESSAGE_MAX_CHARS / AGENT_TOOL_RESULT_TEXT_MAX_CHARS
 # + AGENT_RESPONSE_TRUNCATION (beide zusammen!) / KNOWLEDGE_CONTEXT_CHUNK_CHARS
 # / AGENT_CONV_CONTEXT_MESSAGES anheben. Das sind alles EINGABE-Caps: soll die
-# Antwort selbst länger werden, braucht es AGENT_DEFAULT_NUM_PREDICT (Default
-# 2048 Tokens, kappt sonst mitten im Satz).
+# Antwort selbst länger werden, braucht es AGENT_DEFAULT_NUM_PREDICT (Default:
+# 1/32 des Modellkontexts, mindestens 2048 Tokens).
 # ACHTUNG Fallback: bei LLM_OPENAI_FALLBACK_ENABLED laufen Prompts > OLLAMA_NUM_CTX
 # im Ausfall-Fall degradiert (Ollama schneidet still ab; WARNING im Log).
 # Ausnahme Schicht-A-Faktenextraktion: sie teilt ein zu großes Fenster im
@@ -979,7 +982,7 @@ WISSEN_WORKSPACE_ENABLED=false
 ### Chat-Anhänge
 
 ```bash
-CHAT_UPLOAD_MAX_CONTEXT_CHARS=50000      # Zeichen eines Anhangs im Chat-Kontext (1000–200000)
+CHAT_UPLOAD_MAX_CONTEXT_CHARS=0          # Zeichen aller Anhänge im Chat-Kontext; 0 = halbes Kontextfenster des Modells
 CHAT_UPLOAD_AUTO_INDEX=true              # Anhänge in die Wissensbasis indexieren
 CHAT_UPLOAD_DEFAULT_KB_NAME="Chat Uploads"   # Name der Wissensbasis für Anhänge; je Hochladendem eine eigene
 CHAT_UPLOAD_RETENTION_DAYS=30            # Aufbewahrung, wirkt mit CHAT_UPLOAD_CLEANUP_ENABLED (1–365)
@@ -2126,10 +2129,8 @@ RAG_CHUNK_SIZE=512               # Token-Limit pro Chunk
 RAG_CHUNK_OVERLAP=50             # Überlappung zwischen Chunks
 RAG_TOP_K=20                     # Anzahl der relevantesten Chunks
 RAG_SIMILARITY_THRESHOLD=0.4     # Minimum Similarity für Dense-only (0-1)
-KNOWLEDGE_CONTEXT_CHUNK_CHARS=500  # Zeichen-Cap pro Chunk im Kontext-Block von
-                                 # internal.knowledge_search. Zusammen mit
-                                 # LLM_OPENAI_NUM_CTX anheben (z. B. 1500),
-                                 # damit Chunks den Agenten ungekürzt erreichen.
+KNOWLEDGE_CONTEXT_CHUNK_CHARS=0  # Zeichen-Cap pro Chunk im Kontext-Block von
+                                 # internal.knowledge_search; 0 = ungekürzt.
 
 # Hybrid Search (Dense + BM25 via Reciprocal Rank Fusion)
 RAG_HYBRID_ENABLED=true          # Hybrid Search aktivieren
@@ -2169,7 +2170,7 @@ OCR_VLM_GIBBERISH_GATE_ENABLED=false  # Schneller LM-Check (is_ocr_gibberish, In
 - `RAG_CHUNK_OVERLAP`: `50`
 - `RAG_TOP_K`: `20`
 - `RAG_SIMILARITY_THRESHOLD`: `0.4`
-- `KNOWLEDGE_CONTEXT_CHUNK_CHARS`: `500`
+- `KNOWLEDGE_CONTEXT_CHUNK_CHARS`: `0` (ungekürzt)
 - `RAG_HYBRID_ENABLED`: `true`
 - `RAG_HYBRID_BM25_WEIGHT`: `0.5`
 - `RAG_HYBRID_DENSE_WEIGHT`: `0.5`

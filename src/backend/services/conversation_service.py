@@ -1301,12 +1301,11 @@ class ConversationService:
             lines = []
             for msg in old_messages:
                 role = "User" if msg.role == "user" else "Assistant"
-                content = msg.content[:300] if msg.content else ""
+                content = msg.content or ""
                 lines.append(f"{role}: {content}")
-            conversation_text = "\n".join(lines)
-
             # LLM summarization
-            from utils.llm_client import extract_response_content
+            from utils.llm_client import extract_response_content, fit_to_context
+            conversation_text = fit_to_context("\n".join(lines), what="conversation summary")
             response = await llm_client.chat(
                 model=model,
                 messages=[

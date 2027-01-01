@@ -20,6 +20,7 @@ from fastapi import WebSocket, WebSocketDisconnect
 from loguru import logger
 
 from models.websocket_messages import WSErrorCode, create_error_response
+from utils.config import settings
 from utils.log_safety import error_text_without_content
 
 # =============================================================================
@@ -76,7 +77,8 @@ class ConversationSessionState:
 
     # Configuration
     CONTEXT_TIMEOUT_SECONDS: int = 300  # 5 minutes
-    MAX_HISTORY_MESSAGES: int = 10  # Keep last 10 messages in memory
+    # Same number as the reload from the database, so a turn does not shrink it.
+    MAX_HISTORY_MESSAGES: int = field(default_factory=lambda: settings.agent_conv_context_messages)
 
     def is_rag_context_valid(self) -> bool:
         """Check if the cached RAG context is still valid."""

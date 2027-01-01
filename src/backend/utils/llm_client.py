@@ -1293,6 +1293,37 @@ def default_chat_model(ollama_model: str) -> str:
     return ollama_model
 
 
+def effective_num_ctx(tier: str) -> int:
+    """:func:`effective_agent_num_ctx` for any tier (``"chat"``, ``"agent"``, ...)."""
+    if settings.llm_openai_num_ctx and use_openai_for_tier(tier):
+        return settings.llm_openai_num_ctx
+    return settings.ollama_num_ctx
+
+
+# Conservative for German text (measured tokenisers: 3-4 characters per token).
+_CHARS_PER_TOKEN = 3
+# Share of the context one input text may fill; the rest is for the
+# instructions, other context and the answer.
+_INPUT_SHARE = 0.5
+
+
+def context_input_chars(tier: str = "chat") -> int:
+    """How many characters of input text fit the tier's context window."""
+    return int(effective_num_ctx(tier) * _CHARS_PER_TOKEN * _INPUT_SHARE)
+
+
+def fit_to_context(text: str, *, what: str, tier: str = "chat") -> str:
+    """``text`` unchanged, unless it cannot fit the model's context.
+
+    Replaces fixed character caps: those cut real content while most of the
+    window was empty. A cut is logged (sizes only), never silent."""
+    limit = context_input_chars(tier)
+    if len(text) <= limit:
+        return text
+    logger.warning(f"{what}: text cut to fit the model context ({limit} of {len(text)} characters)")
+    return text[:limit]
+
+
 def effective_agent_num_ctx() -> int:
     """Context window the agent tier can actually fill.
 
@@ -1304,9 +1335,7 @@ def effective_agent_num_ctx() -> int:
     with ``llm_openai_fallback_enabled`` a prompt wider than ``ollama_num_ctx``
     degrades on fail-over (see ``_OpenAICompatFallbackClient``).
     """
-    if settings.llm_openai_num_ctx and use_openai_for_tier("agent"):
-        return settings.llm_openai_num_ctx
-    return settings.ollama_num_ctx
+    return effective_num_ctx("agent")
 
 
 # ---------------------------------------------------------------------------
