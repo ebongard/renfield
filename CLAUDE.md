@@ -133,6 +133,7 @@ Each rule loads by itself when you read a file of that subsystem. For a question
 | `ingest-pipeline.md` | parse → chunks → embeddings: no `completed` with missing vectors, reindex swap, the bounded + traced post-ingest chain and its catch-up sweep |
 | `scanner.md` | scan jobs: event not poll, exactly-once delivery, no free text into the chat |
 | `pdf-split.md` | batch-scan splitting: page count is never a signal, plan persisted before executing |
+| `pdfium.md` | pypdfium2 is not thread-safe: one process-wide lock (docling's), not reentrant, DB connection back before a render |
 | `meetings.md` | transcription, minutes, consent, no stored voiceprints, retention |
 | `chat-ui.md` | provenance/follow-up chips, palette, role hint, message search, typed artifacts, `device_action` |
 | `chat-branching.md` | the conversation tree, active-path CTE, memory re-activation |
