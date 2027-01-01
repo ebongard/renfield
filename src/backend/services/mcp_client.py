@@ -3363,10 +3363,9 @@ class MCPManager:
         (the frontend localizes it — never a human string, per the i18n rule) set
         only when degraded-while-connected: ``plugin_failed`` (a bound startup
         plugin didn't load), ``no_tools`` (the server DISCOVERED no tools —
-        checked against all_discovered_tools, NOT the active-tool filter, so an
-        operator's override that switches every tool off is not flagged) or
-        ``tools_unmatched`` (the YAML ``prompt_tools`` names only tools the
-        server does not offer, `configured_tools_all_unknown`). Federation servers manage their single tool out of band
+        checked against all_discovered_tools) or ``tools_unmatched`` (the list
+        in force names only tools the server does not offer,
+        `configured_tools_all_unknown`). Federation servers manage their single tool out of band
         → exempt from no_tools. Shared by get_status() and _broadcast_tool_health.
         """
         if not state.connected:
@@ -3377,11 +3376,10 @@ class MCPManager:
             return "degraded", "plugin_failed"
         if state.config.transport != MCPTransportType.FEDERATION and not state.all_discovered_tools:
             return "degraded", "no_tools"
-        # The YAML names tools and the server offers none of them: the agent gets
-        # nothing from this server while transport and tool list look fine. A DB
-        # override that empties the list is the operator's choice and not meant
-        # here -- only `config.prompt_tools` is compared.
-        if configured_tools_all_unknown(state):
+        # The list in force (DB override, else the YAML) names tools and the server
+        # offers none of them: the agent gets nothing from this server while
+        # transport and tool list look fine.
+        if configured_tools_all_unknown(state, self._get_active_tools(state.config)):
             return "degraded", "tools_unmatched"
         # Functional probe (A1) — a call WE chose, that must succeed. Checked BEFORE
         # calls_failing because it is the more trustworthy signal: calls_failing is
@@ -3536,14 +3534,36 @@ class MCPManager:
             for t in raw_tools
             if separator in t.name and t.name.split(separator, 1)[1]
         }
-        taken = Counter(short.get(t.name, t.name) for t in raw_tools)
-        clashes = sorted({n for n in short.values() if taken[n] > 1})
-        if clashes:
+        # A plain name is usable when exactly one tool ends in it AND no tool
+        # carries it as its full name: "x__light__Set" must not become the
+        # "light__Set" another tool is already called.
+        raw_names = {t.name for t in raw_tools}
+        taken = Counter(short.values())
+        return {
+            full: name for full, name in short.items()
+            if taken[name] == 1 and name not in raw_names
+        }
+
+    @staticmethod
+    def _log_prefix_clashes(state: "MCPServerState", raw_tools: Any, known_as: dict[str, str]) -> None:
+        """Say once, and again only when it changes, which tools kept their full
+        name because the plain one was not unique -- a tool named in
+        ``prompt_tools`` that a NEW clash renames drops out of the offer, and
+        ``tools_unmatched`` stays quiet as long as another name still matches."""
+        separator = state.config.tool_name_prefix_separator
+        if not separator:
+            return
+        kept_full = tuple(sorted(
+            t.name for t in raw_tools if separator in t.name and t.name not in known_as
+        ))
+        if getattr(state, "_prefix_clash_state", ()) == kept_full:
+            return
+        state._prefix_clash_state = kept_full
+        if kept_full:
             logger.warning(
-                f"MCP server '{config.name}': {len(clashes)} tool name(s) not unique "
-                f"without their prefix, kept in full: {clashes}"
+                f"MCP server '{state.config.name}': {len(kept_full)} tool(s) keep their "
+                f"full name, the part behind the prefix is not unique: {list(kept_full)}"
             )
-        return {full: name for full, name in short.items() if taken[name] == 1}
 
     def _install_discovered_tools(self, state: MCPServerState, raw_tools: Any) -> None:
         """The ONE place a discovered tool list becomes live state.
@@ -3556,6 +3576,7 @@ class MCPManager:
         use time and never lived in the tool list.
         """
         known_as = self._names_without_prefix(state.config, raw_tools)
+        self._log_prefix_clashes(state, raw_tools, known_as)
         state.all_discovered_tools = [
             self._tool_info_from_mcp(state.config, t, known_as.get(t.name)) for t in raw_tools
         ]
@@ -3674,9 +3695,13 @@ class MCPManager:
         logger.info("MCP manager shut down")
 
 
-def configured_tools_all_unknown(state: "MCPServerState") -> bool:
-    """True when the YAML ``prompt_tools`` of a server names tools and the server
-    offers NONE of them.
+def configured_tools_all_unknown(state: "MCPServerState", wanted: list[str] | None) -> bool:
+    """True when the tool list in force for a server (``wanted``: the DB override,
+    else the YAML ``prompt_tools``) names tools and the server offers NONE of them.
+
+    The list IN FORCE, not the YAML: an override stored under names the server no
+    longer uses empties the offer just the same, and a YAML that went stale behind
+    a working override is no outage.
 
     That is a server the agent gets nothing from although it is connected and
     lists tools. On 2027-01-01 Home Assistant had renamed all of its tools; 0 of
@@ -3684,7 +3709,6 @@ def configured_tools_all_unknown(state: "MCPServerState") -> bool:
     healthy. One name that still matches keeps this quiet: a single tool a server
     dropped is not an outage.
     """
-    wanted = state.config.prompt_tools
     if not wanted or not state.all_discovered_tools:
         return False
     return not ({t.original_name for t in state.all_discovered_tools} & set(wanted))

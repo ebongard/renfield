@@ -354,8 +354,9 @@ def _alert_reason(mcp_manager, srv: dict) -> str:
         )
     if code == "tools_unmatched":
         return (
-            "bietet keines der in mcp_servers.yaml genannten Werkzeuge an — "
-            "die Namen beim Server haben sich geändert (prompt_tools prüfen)"
+            "bietet keines der für ihn ausgewählten Werkzeuge an — die Namen beim "
+            "Server haben sich geändert (prompt_tools und die Auswahl unter "
+            "Integrationen prüfen)"
         )
     if code == "rate_limited":
         count = srv.get("rate_limit_events")

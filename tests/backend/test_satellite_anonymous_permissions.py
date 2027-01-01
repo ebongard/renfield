@@ -118,6 +118,8 @@ class TestTheGateItself:
         from services.mcp_client import MCPManager, MCPServerConfig, MCPServerState, MCPToolInfo
 
         mgr = MCPManager.__new__(MCPManager)
+
+        mgr._tool_overrides = {}
         state = MCPServerState.__new__(MCPServerState)
         state.config = MCPServerConfig(name=server, **cfg_kwargs)
         mgr._servers = {server: state}

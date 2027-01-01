@@ -296,10 +296,11 @@ the verdict:
    tool by the part behind the prefix (everything keyed on a tool name — filter,
    hints, permissions, probe, prompts, `mcp.<server>.<tool>` — keeps working; only
    the upstream call carries the full name; two tools that would share a name
-   keep theirs in full). And `tools_unmatched`: a server whose YAML `prompt_tools`
-   matches none of the discovered tools is degraded and alerts, unhealable like
-   `no_tools`. One matching name keeps it quiet, and a DB override that switches
-   every tool off is the operator's choice and not flagged.
+   keep theirs in full). And `tools_unmatched`: a server whose tool list in force (the
+   DB override from the integrations page, else the YAML `prompt_tools`) matches
+   none of the discovered tools is degraded and alerts, unhealable like
+   `no_tools`. One matching name keeps it quiet. A tool that keeps its full name
+   because the plain one is not unique is logged when that changes.
 4. **The self-heal "recovered" `search` every tick (#1509).** From 2026-11-08 the
    upstream engines refused the probe query (CAPTCHA, access denied, 429). The
    bespoke `search` probe asks SearXNG's JSON API directly, around the MCP

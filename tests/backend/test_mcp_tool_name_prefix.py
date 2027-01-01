@@ -14,8 +14,11 @@ from services.mcp_client import (
     MCPManager,
     MCPServerConfig,
     MCPServerState,
+    _parse_health_probe,
     configured_tools_all_unknown,
 )
+
+_OK = SimpleNamespace(isError=False, content=[SimpleNamespace(type="text", text="ok")])
 
 
 def _raw(*names: str) -> list:
@@ -62,9 +65,7 @@ def test_without_the_setting_the_server_s_names_stand_as_they_are():
 @pytest.mark.unit
 async def test_the_call_goes_out_under_the_server_s_own_name():
     manager, state = _install(_ha(), "intent__HassTurnOn")
-    state.session = SimpleNamespace(call_tool=AsyncMock(return_value=SimpleNamespace(
-        isError=False, content=[SimpleNamespace(type="text", text="ok")],
-    )))
+    state.session = SimpleNamespace(call_tool=AsyncMock(return_value=_OK))
     result = await manager.execute_tool("mcp.homeassistant.HassTurnOn", {"name": "lamp"})
     assert result["success"] is True, result
     assert state.session.call_tool.await_args.args == ("intent__HassTurnOn", {"name": "lamp"})
@@ -100,9 +101,44 @@ def test_a_hint_is_found_under_the_plain_name():
 
 
 @pytest.mark.unit
-def test_the_probe_tool_is_found_under_the_plain_name():
-    _, state = _install(_ha(), "homeassistant__GetLiveContext")
-    assert any(t.original_name == "GetLiveContext" for t in state.all_discovered_tools)
+async def test_the_probe_calls_its_tool_under_the_server_s_own_name():
+    manager, state = _install(
+        _ha(health_probe=_parse_health_probe({"tool": "GetLiveContext"})), "homeassistant__GetLiveContext",
+    )
+    state.session = SimpleNamespace(call_tool=AsyncMock(return_value=_OK))
+    outcome = await manager.run_health_probe("homeassistant")
+    assert outcome["skipped"] is False, outcome
+    assert state.session.call_tool.await_args.args[0] == "homeassistant__GetLiveContext"
+
+
+@pytest.mark.unit
+async def test_the_streaming_call_goes_out_under_the_server_s_own_name():
+    manager, state = _install(_ha(), "intent__HassTurnOn")
+    state.session = SimpleNamespace(call_tool=AsyncMock(return_value=_OK))
+    async for _ in manager.execute_tool_streaming("mcp.homeassistant.HassTurnOn", {}):
+        pass
+    assert state.session.call_tool.await_args.args[0] == "intent__HassTurnOn"
+
+
+@pytest.mark.unit
+def test_a_tool_whose_plain_name_is_another_tool_s_full_name_keeps_its_own():
+    _, state = _install(_ha(), "light__Set", "fan__Set", "x__light__Set")
+    names = sorted(t.original_name for t in state.tools)
+    assert names == ["fan__Set", "light__Set", "x__light__Set"]
+    assert len({t.call_name for t in state.tools}) == 3
+
+
+@pytest.mark.unit
+def test_a_clash_is_logged_when_it_appears_and_not_on_every_refresh(monkeypatch):
+    import services.mcp_client as mc
+    lines: list[str] = []
+    monkeypatch.setattr(mc.logger, "warning", lambda message, *a, **k: lines.append(str(message)))
+    manager, state = _install(_ha(), "intent__HassTurnOn")
+    assert lines == []
+    manager._install_discovered_tools(state, _raw("intent__HassTurnOn", "light__HassTurnOn"))
+    manager._install_discovered_tools(state, _raw("intent__HassTurnOn", "light__HassTurnOn"))
+    clash_lines = [line for line in lines if "not unique" in line]
+    assert len(clash_lines) == 1 and "intent__HassTurnOn" in clash_lines[0]
 
 
 # --- the server counts as impaired when the YAML's names match nothing -------
@@ -113,7 +149,7 @@ def test_a_filter_that_matches_no_tool_of_the_server_is_an_impairment():
         MCPServerConfig(name="homeassistant", prompt_tools=["HassTurnOn", "HassTurnOff"]),
         "intent__HassTurnOn", "intent__HassTurnOff",
     )
-    assert configured_tools_all_unknown(state) is True
+    assert configured_tools_all_unknown(state, state.config.prompt_tools) is True
     assert manager._server_health("homeassistant", state, plugin_failed=set()) == (
         "degraded", "tools_unmatched",
     )
@@ -130,7 +166,28 @@ def test_one_name_that_still_matches_keeps_the_server_healthy():
 @pytest.mark.unit
 def test_a_server_without_a_filter_is_not_judged_by_it():
     manager, state = _install(MCPServerConfig(name="srv"), "anything")
-    assert configured_tools_all_unknown(state) is False
+    assert configured_tools_all_unknown(state, None) is False
+    assert manager._server_health("srv", state, plugin_failed=set()) == ("healthy", None)
+
+
+@pytest.mark.unit
+def test_an_override_under_names_the_server_no_longer_uses_is_an_impairment():
+    """The admin page stores the names of the day. Saved while the server still
+    prefixed them, they match nothing once the prefix is cut off."""
+    manager, state = _install(_ha(prompt_tools=["HassTurnOn"]), "intent__HassTurnOn")
+    manager._tool_overrides["homeassistant"] = ["intent__HassTurnOn"]
+    manager._apply_tool_filter(state)
+    assert state.tools == []
+    assert manager._server_health("homeassistant", state, plugin_failed=set()) == (
+        "degraded", "tools_unmatched",
+    )
+
+
+@pytest.mark.unit
+def test_a_stale_yaml_behind_a_working_override_is_no_impairment():
+    manager, state = _install(MCPServerConfig(name="srv", prompt_tools=["gone"]), "kept")
+    manager._tool_overrides["srv"] = ["kept"]
+    manager._apply_tool_filter(state)
     assert manager._server_health("srv", state, plugin_failed=set()) == ("healthy", None)
 
 

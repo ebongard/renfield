@@ -155,6 +155,8 @@ class TestServerHealthFolding:
         from services.mcp_client import MCPManager
 
         mgr = MCPManager.__new__(MCPManager)
+
+        mgr._tool_overrides = {}
         mgr._servers = {state.config.name: state}
         return mgr
 
@@ -205,6 +207,8 @@ class TestDueSelection:
         from services.mcp_client import MCPManager
 
         mgr = MCPManager.__new__(MCPManager)
+
+        mgr._tool_overrides = {}
         mgr._servers = {s.config.name: s for s in states}
         return mgr
 
@@ -254,6 +258,8 @@ class TestRunHealthProbe:
         from services.mcp_client import MCPManager
 
         mgr = MCPManager.__new__(MCPManager)
+
+        mgr._tool_overrides = {}
         mgr._servers = {state.config.name: state}
         mgr.execute_tool = AsyncMock(return_value=result)
         return mgr
@@ -524,6 +530,8 @@ class TestReviewFindingsAsync:
         st.config.health_probe["tool"] = "list_correspondents"  # renamed upstream
 
         mgr = MCPManager.__new__(MCPManager)
+
+        mgr._tool_overrides = {}
         mgr._servers = {"paperless": st}
         mgr.execute_tool = AsyncMock()
 
@@ -539,6 +547,7 @@ class TestReviewFindingsAsync:
         st = _state()
         st.config.health_probe["expect"] = {"min_items": 2, "path": None}
         mgr = MCPManager.__new__(MCPManager)
+        mgr._tool_overrides = {}
         mgr._servers = {"paperless": st}
         mgr.execute_tool = AsyncMock(
             return_value={"success": True, "message": "Alles gut.", "data": []}

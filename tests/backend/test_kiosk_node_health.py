@@ -41,6 +41,7 @@ def _state(
 
 def _mgr(states: dict[str, MCPServerState]) -> MCPManager:
     m = MCPManager.__new__(MCPManager)  # bypass heavy __init__
+    m._tool_overrides = {}
     m._servers = states
     m._tool_index = {}
     return m
