@@ -18,7 +18,7 @@ import os
 import random
 import re
 import time
-from collections import deque
+from collections import Counter, deque
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, contextmanager, suppress
 from dataclasses import dataclass, field
@@ -935,6 +935,15 @@ class MCPServerConfig:
     examples: dict[str, list[str]] = field(default_factory=dict)  # {"de": [...], "en": [...]}
     example_intent: str | None = None  # Override intent name used in prompt examples
     prompt_tools: list[str] | None = None  # Tool names to register from server (None = all)
+    # A server that prefixes every tool with its origin ("intent__HassTurnOn",
+    # Home Assistant since the release that renamed its MCP tools) names the
+    # separator here; the tool is then known by the part behind it. Without
+    # this the prefix is a second name for the same tool that every prompt,
+    # hint, permission and probe would have to follow -- and on 2027-01-01 none
+    # did: 0 of 21 tools passed `prompt_tools`, smart home control was gone and
+    # the server still counted as healthy. Two tools that end in the same name
+    # keep their full names.
+    tool_name_prefix_separator: str | None = None
     tool_hints: dict[str, str] = field(default_factory=dict)  # {tool_name: "hint to append to description"}
     permissions: list[str] = field(default_factory=list)  # e.g. ["mcp.calendar.read", "mcp.calendar.manage"]
     tool_permissions: dict[str, str] = field(default_factory=dict)  # e.g. {"list_events": "mcp.calendar.read"}
@@ -1018,6 +1027,16 @@ class MCPToolInfo:
     #: searched in Paperless. The hint is the operator's deliberate steering
     #: text; it must not break off at some chosen number.
     hint: str = ""
+    #: The name the SERVER knows the tool by, when it differs from
+    #: `original_name` (`tool_name_prefix_separator`). Only the upstream call
+    #: uses it; everything keyed on a tool (prompt_tools, tool_hints,
+    #: permissions, health_probe, the agent's `mcp.<server>.<tool>`) uses
+    #: `original_name`.
+    upstream_name: str = ""
+
+    @property
+    def call_name(self) -> str:
+        return self.upstream_name or self.original_name
 
 
 @dataclass
@@ -1568,6 +1587,7 @@ class MCPManager:
                     },
                     example_intent=entry.get("example_intent"),
                     prompt_tools=entry.get("prompt_tools"),
+                    tool_name_prefix_separator=entry.get("tool_name_prefix_separator") or None,
                     tool_hints=entry.get("tool_hints", {}),
                     permissions=entry.get("permissions", []),
                     tool_permissions=entry.get("tool_permissions", {}),
@@ -2691,12 +2711,12 @@ class MCPManager:
                 if per_user_headers:
                     return await asyncio.wait_for(
                         self._call_tool_per_user_session(
-                            state, tool_info.original_name, arguments, per_user_headers
+                            state, tool_info.call_name, arguments, per_user_headers
                         ),
                         timeout=effective_timeout,
                     )
                 return await asyncio.wait_for(
-                    state.session.call_tool(tool_info.original_name, arguments),
+                    state.session.call_tool(tool_info.call_name, arguments),
                     timeout=effective_timeout,
                 )
 
@@ -3137,7 +3157,7 @@ class MCPManager:
         # === Run the tool call as a background task ===
         try:
             call_coro = state.session.call_tool(
-                tool_info.original_name, arguments, progress_callback=progress_cb,
+                tool_info.call_name, arguments, progress_callback=progress_cb,
             )
         except TypeError as e:
             # Narrow catch: only swallow the "unexpected keyword argument
@@ -3151,7 +3171,7 @@ class MCPManager:
                 f"MCP SDK call_tool has no progress_callback kwarg; "
                 f"{namespaced_name} runs without streaming."
             )
-            call_coro = state.session.call_tool(tool_info.original_name, arguments)
+            call_coro = state.session.call_tool(tool_info.call_name, arguments)
 
         user_info = f" (user_id={user_id})" if user_id is not None else ""
         logger.debug(f"MCP streaming call: {namespaced_name}{user_info}")
@@ -3342,10 +3362,10 @@ class MCPManager:
         health ∈ {healthy, degraded, down}; impaired_code is a stable machine code
         (the frontend localizes it — never a human string, per the i18n rule) set
         only when degraded-while-connected: ``plugin_failed`` (a bound startup
-        plugin didn't load) or ``no_tools`` (the server DISCOVERED no tools —
-        checked against all_discovered_tools, NOT the active-tool filter, so a
-        healthy server whose prompt_tools/override filtered everything out is not
-        falsely flagged). Federation servers manage their single tool out of band
+        plugin didn't load), ``no_tools`` (the server DISCOVERED no tools —
+        checked against all_discovered_tools) or ``tools_unmatched`` (the list
+        in force names only tools the server does not offer,
+        `configured_tools_all_unknown`). Federation servers manage their single tool out of band
         → exempt from no_tools. Shared by get_status() and _broadcast_tool_health.
         """
         if not state.connected:
@@ -3356,6 +3376,11 @@ class MCPManager:
             return "degraded", "plugin_failed"
         if state.config.transport != MCPTransportType.FEDERATION and not state.all_discovered_tools:
             return "degraded", "no_tools"
+        # The list in force (DB override, else the YAML) names tools and the server
+        # offers none of them: the agent gets nothing from this server while
+        # transport and tool list look fine.
+        if configured_tools_all_unknown(state, self._get_active_tools(state.config)):
+            return "degraded", "tools_unmatched"
         # Functional probe (A1) — a call WE chose, that must succeed. Checked BEFORE
         # calls_failing because it is the more trustworthy signal: calls_failing is
         # inferred from whatever the agent happened to call and counts only timeouts,
@@ -3470,26 +3495,75 @@ class MCPManager:
             self._apply_tool_filter(state)
 
     @staticmethod
-    def _tool_info_from_mcp(config: MCPServerConfig, tool: Any) -> MCPToolInfo:
+    def _tool_info_from_mcp(
+        config: MCPServerConfig, tool: Any, known_as: str | None = None,
+    ) -> MCPToolInfo:
         """One discovered tool as the agent sees it: the upstream description plus
-        the ``tool_hints`` entry from mcp_servers.yaml, if any."""
+        the ``tool_hints`` entry from mcp_servers.yaml, if any. ``known_as`` is
+        the tool's name without the server's prefix (`_names_without_prefix`)."""
+        name = known_as or tool.name
         description = tool.description or ""
         # 🛑 `.strip()` at the SOURCE. The join below strips the whole thing;
         # if the hint itself carries whitespace at its edges (a quoted YAML
         # entry is enough), `description.endswith(hint)` in
         # `preselect_tool_line` no longer matches and the hint appears TWICE in
         # the line. Measured in the review of #1410.
-        hint = ((config.tool_hints.get(tool.name) if config.tool_hints else None) or "").strip()
+        hint = ((config.tool_hints.get(name) if config.tool_hints else None) or "").strip()
         if hint:
             description = f"{description} {hint}".strip()
         return MCPToolInfo(
             server_name=config.name,
-            original_name=tool.name,
-            namespaced_name=f"mcp.{config.name}.{tool.name}",
+            original_name=name,
+            namespaced_name=f"mcp.{config.name}.{name}",
             description=description,
             input_schema=tool.inputSchema if hasattr(tool, "inputSchema") else {},
             hint=hint,
+            upstream_name=tool.name if name != tool.name else "",
         )
+
+    @staticmethod
+    def _names_without_prefix(config: MCPServerConfig, raw_tools: Any) -> dict[str, str]:
+        """Upstream tool name -> the name it is known by, for a server with a
+        ``tool_name_prefix_separator``. A name two tools would share stays
+        prefixed for both: better two long names than one tool hiding another."""
+        separator = config.tool_name_prefix_separator
+        if not separator:
+            return {}
+        short = {
+            t.name: t.name.split(separator, 1)[1]
+            for t in raw_tools
+            if separator in t.name and t.name.split(separator, 1)[1]
+        }
+        # A plain name is usable when exactly one tool ends in it AND no tool
+        # carries it as its full name: "x__light__Set" must not become the
+        # "light__Set" another tool is already called.
+        raw_names = {t.name for t in raw_tools}
+        taken = Counter(short.values())
+        return {
+            full: name for full, name in short.items()
+            if taken[name] == 1 and name not in raw_names
+        }
+
+    @staticmethod
+    def _log_prefix_clashes(state: "MCPServerState", raw_tools: Any, known_as: dict[str, str]) -> None:
+        """Say once, and again only when it changes, which tools kept their full
+        name because the plain one was not unique -- a tool named in
+        ``prompt_tools`` that a NEW clash renames drops out of the offer, and
+        ``tools_unmatched`` stays quiet as long as another name still matches."""
+        separator = state.config.tool_name_prefix_separator
+        if not separator:
+            return
+        kept_full = tuple(sorted(
+            t.name for t in raw_tools if separator in t.name and t.name not in known_as
+        ))
+        if getattr(state, "_prefix_clash_state", ()) == kept_full:
+            return
+        state._prefix_clash_state = kept_full
+        if kept_full:
+            logger.warning(
+                f"MCP server '{state.config.name}': {len(kept_full)} tool(s) keep their "
+                f"full name, the part behind the prefix is not unique: {list(kept_full)}"
+            )
 
     def _install_discovered_tools(self, state: MCPServerState, raw_tools: Any) -> None:
         """The ONE place a discovered tool list becomes live state.
@@ -3501,7 +3575,11 @@ class MCPManager:
         (permissions, call_timeout, health_probe) is read from ``state.config`` at
         use time and never lived in the tool list.
         """
-        state.all_discovered_tools = [self._tool_info_from_mcp(state.config, t) for t in raw_tools]
+        known_as = self._names_without_prefix(state.config, raw_tools)
+        self._log_prefix_clashes(state, raw_tools, known_as)
+        state.all_discovered_tools = [
+            self._tool_info_from_mcp(state.config, t, known_as.get(t.name)) for t in raw_tools
+        ]
         state.note_discovered_tools()
         self._apply_tool_filter(state)
         # 🛑 AFTER filtering: `log_hint_arrival` also counts how many of the
@@ -3615,6 +3693,25 @@ class MCPManager:
 
         self._tool_index.clear()
         logger.info("MCP manager shut down")
+
+
+def configured_tools_all_unknown(state: "MCPServerState", wanted: list[str] | None) -> bool:
+    """True when the tool list in force for a server (``wanted``: the DB override,
+    else the YAML ``prompt_tools``) names tools and the server offers NONE of them.
+
+    The list IN FORCE, not the YAML: an override stored under names the server no
+    longer uses empties the offer just the same, and a YAML that went stale behind
+    a working override is no outage.
+
+    That is a server the agent gets nothing from although it is connected and
+    lists tools. On 2027-01-01 Home Assistant had renamed all of its tools; 0 of
+    21 passed the filter, smart home control was gone, and the server counted as
+    healthy. One name that still matches keeps this quiet: a single tool a server
+    dropped is not an outage.
+    """
+    if not wanted or not state.all_discovered_tools:
+        return False
+    return not ({t.original_name for t in state.all_discovered_tools} & set(wanted))
 
 
 def log_hint_arrival(state: "MCPServerState") -> None:

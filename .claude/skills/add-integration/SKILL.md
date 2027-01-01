@@ -61,6 +61,9 @@ With 100+ MCP tools across 8+ servers, not all tools should appear in the intent
 - `prompt_tools`: List tool base names to include in LLM intent prompt
 - Omit field = show ALL tools in prompt
 - All tools remain executable regardless of `prompt_tools`
+- A server that prefixes its tool names (`intent__HassTurnOn`): set `tool_name_prefix_separator: "__"` and
+  write the plain names everywhere. A `prompt_tools` list that matches NO tool of the server reads
+  degraded (`tools_unmatched`) and alerts
 
 ## See Also
 

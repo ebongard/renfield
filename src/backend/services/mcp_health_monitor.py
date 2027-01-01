@@ -311,7 +311,9 @@ async def _run_probes(mcp_manager) -> list[str]:
 #   the server "recovered on reconnect" while nothing changed; the refresh loop
 #   re-lists tools every mcp_refresh_interval, which is what the grace waits for.
 # - rate_limited: a reconnect does not lift an upstream throttle.
-_UNHEALABLE_CODES = frozenset({"plugin_failed", "no_tools", "rate_limited"})
+# - tools_unmatched: the server offers tools under other names than the YAML asks
+#   for; a reconnect lists the same names again.
+_UNHEALABLE_CODES = frozenset({"plugin_failed", "no_tools", "rate_limited", "tools_unmatched"})
 
 
 def _reconnect_cannot_help(srv: dict) -> bool:
@@ -349,6 +351,12 @@ def _alert_reason(mcp_manager, srv: dict) -> str:
         return (
             "stellt keine Werkzeuge bereit — meist eine Konfigurationsfrage, "
             "eine Wiederverbindung behebt das nicht"
+        )
+    if code == "tools_unmatched":
+        return (
+            "bietet keines der für ihn ausgewählten Werkzeuge an — die Namen beim "
+            "Server haben sich geändert (prompt_tools und die Auswahl unter "
+            "Integrationen prüfen)"
         )
     if code == "rate_limited":
         count = srv.get("rate_limit_events")

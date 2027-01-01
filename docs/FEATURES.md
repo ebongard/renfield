@@ -446,6 +446,7 @@ servers:
 | `transport` | Ja | `streamable_http`, `sse` oder `stdio` |
 | `enabled` | Ja | Env-Var Toggle (z.B. `"${WEATHER_ENABLED:-false}"`) |
 | `prompt_tools` | Nein | Tool-Namen für den LLM-Intent-Prompt (alle bleiben ausführbar) |
+| `tool_name_prefix_separator` | Nein | Für Server, die jedem Tool seine Herkunft voranstellen (Home Assistant: `intent__HassTurnOn` → `"__"`). Renfield kennt das Tool unter dem Teil dahinter; der Aufruf geht mit dem vollen Namen hinaus. |
 | `examples` | Nein | Bilinguale Beispiel-Queries für den LLM-Prompt |
 
 ### Features
