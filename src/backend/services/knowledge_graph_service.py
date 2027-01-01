@@ -47,7 +47,7 @@ from services.kg_validity_sql import live_conditions
 from services.merge_guard import is_already_merged
 from services.post_ingest_chain import note_incomplete
 from utils.config import settings
-from utils.llm_client import get_default_client, get_embed_client
+from utils.llm_client import get_default_client, get_embed_client, parse_llm_json
 from utils.log_safety import error_text_without_content, logged_content
 
 # =============================================================================
@@ -1244,29 +1244,13 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
         system_msg = prompt_manager.get(
             "knowledge_graph", "extraction_system", lang=lang,
         )
-        llm_options = prompt_manager.get_config("knowledge_graph", "llm_options") or {}
-
-        model = settings.kg_extraction_model or settings.ollama_model
 
         try:
-            from utils.llm_client import extract_response_content, get_classification_chat_kwargs
-
-            client = await self._get_chat_client()
-            response = await client.chat(
-                model=model,
-                messages=[
-                    {"role": "system", "content": system_msg},
-                    {"role": "user", "content": prompt},
-                ],
-                options=llm_options,
-                **get_classification_chat_kwargs(model),
-            )
-            raw_text = extract_response_content(response)
+            extracted, _ = await self._ask_for_graph(system_msg, prompt)
         except Exception as e:
             logger.warning(f"KG extraction LLM call failed: {e}")
             return [], []
 
-        extracted = self._parse_extraction_response(raw_text)
         if not extracted:
             return [], []
 
@@ -1444,31 +1428,15 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
         system_msg = prompt_manager.get(
             "knowledge_graph", "extraction_system", lang=lang,
         )
-        llm_options = prompt_manager.get_config("knowledge_graph", "llm_options") or {}
-
-        model = settings.kg_extraction_model or settings.ollama_model
 
         try:
-            from utils.llm_client import extract_response_content, get_classification_chat_kwargs
-
-            client = await self._get_chat_client()
-            response = await client.chat(
-                model=model,
-                messages=[
-                    {"role": "system", "content": system_msg},
-                    {"role": "user", "content": prompt},
-                ],
-                options=llm_options,
-                **get_classification_chat_kwargs(model),
-            )
-            raw_text = extract_response_content(response)
+            extracted, complete = await self._ask_for_graph(system_msg, prompt)
         except Exception as e:
             logger.warning(f"KG document extraction LLM call failed: {e}")
             note_incomplete("knowledge_graph")
             return [], []
 
-        extracted = self._parse_extraction_response(raw_text)
-        if extracted is None:  # empty or cut off; "nothing found" is a valid {}
+        if not complete:  # empty or cut off; "nothing found" is a valid {}
             note_incomplete("knowledge_graph")
         if not extracted:
             return [], []
@@ -1613,6 +1581,52 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
             )
 
         return all_entities, all_relations
+
+    async def _ask_for_graph(self, system_msg: str, prompt: str) -> tuple[dict | None, bool]:
+        """One extraction call: the parsed answer and whether it is complete.
+
+        The answer has no length limit. It is streamed so that a looping one can
+        be stopped (services/schicht_a_stream); everything new before the loop is
+        kept and counts as complete. An answer cut off for any other reason keeps
+        its complete leading entries but is reported as incomplete."""
+        from services.prompt_manager import prompt_manager
+        from services.schicht_a_extractor import _read_stream
+        from services.schicht_a_stream import AnswerWatch, graph_entry_signature
+        from utils.llm_client import extract_response_content, get_classification_chat_kwargs
+
+        model = settings.kg_extraction_model or settings.ollama_model
+        client = await self._get_chat_client()
+        response = await client.chat(
+            model=model,
+            messages=[
+                {"role": "system", "content": system_msg},
+                {"role": "user", "content": prompt},
+            ],
+            options=prompt_manager.get_config("knowledge_graph", "extraction_options") or {},
+            stream=True,
+            **get_classification_chat_kwargs(model),
+        )
+        stopped = None
+        if hasattr(response, "message"):  # a client that answers whole despite stream=True
+            raw_text = extract_response_content(response)
+        else:
+            raw_text, stopped = await _read_stream(
+                response, watch=AnswerWatch(signature=graph_entry_signature),
+            )
+            if stopped:
+                logger.warning("KG extraction: the answer repeated itself and was stopped")
+
+        extracted = self._parse_extraction_response(raw_text)
+        complete = extracted is not None
+        if extracted is None:
+            extracted = parse_llm_json(raw_text)
+            complete = extracted is not None and stopped is not None
+        # One malformed entry (a bare string) must not cost the whole section.
+        for key in ("entities", "relations"):
+            if extracted and key in extracted:
+                entries = extracted[key]
+                extracted[key] = [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
+        return extracted, complete
 
     @staticmethod
     def _parse_extraction_response(raw_text: str) -> dict | None:

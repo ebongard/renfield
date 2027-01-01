@@ -294,7 +294,7 @@ the role descriptions in `config/agent_roles.yaml`.
   `mcp.paperless.search_index_health` (**requires renfield-mcp-paperless ≥ 1.13.0**; an
   older MCP makes the task raise "nicht verfügbar"): one page of document ids from the
   **database** (index-independent, newest first) is probed id by id against the index
-  (`query=id:<n>`), skipping docs added in the last `PAPERLESS_INDEX_CHECK_MIN_AGE_SECONDS`.
+  (`query=id:<n>`; from Paperless 3.0 on `query=*&id__in=<n>`, 3.x searches `id:<n>` as plain text), skipping docs added in the last `PAPERLESS_INDEX_CHECK_MIN_AGE_SECONDS`.
   A miss only counts once the probe is **proven** to work on this Paperless — a document
   on the same page was found, OR a **positive control** (a recent document from page 1)
   was found in the same call, OR an earlier run proved it (remembered in Redis for 7

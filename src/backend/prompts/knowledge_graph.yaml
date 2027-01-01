@@ -244,7 +244,17 @@ en:
       "relations": [{{"subject": "...", "predicate": "...", "object": "...", "confidence": 0.8}}]
     }}
 
-# LLM options for extraction (low temperature for consistency)
+# LLM options for extraction (low temperature for consistency). No num_predict:
+# the answer grows with the number of names in the text, and the former cap of
+# 1024 tokens cut it in the middle of the JSON, which lost the whole section.
+# A looping answer is stopped by services/schicht_a_stream.py instead.
+# num_ctx only matters for an Ollama server (text and answer share it).
+extraction_options:
+  temperature: 0.1
+  top_p: 0.2
+  num_ctx: 32768
+
+# LLM options for the short name list read from a search query
 llm_options:
   temperature: 0.1
   top_p: 0.2

@@ -139,7 +139,7 @@ async def _extract(case: dict) -> tuple[list[dict], list[dict], bool]:
     resp = await client.chat(
         model=model,
         messages=[{"role": "system", "content": system_msg}, {"role": "user", "content": prompt}],
-        options=prompt_manager.get_config("knowledge_graph", "llm_options") or {},
+        options=prompt_manager.get_config("knowledge_graph", "extraction_options") or {},
         **get_classification_chat_kwargs(model),
     )
     parsed = svc._parse_extraction_response(extract_response_content(resp))
