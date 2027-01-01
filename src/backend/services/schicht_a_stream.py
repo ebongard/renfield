@@ -24,7 +24,7 @@ of the last completed entry exceed :data:`NO_ENTRY_RATIO` times the longest
 entry this answer has completed so far, the answer stops and keeps everything
 up to that last completed entry (``stop_reason == "no_entry"``). Relative to
 the answer's own entries, never a fixed length: it needs one completed entry
-before it can fire, and every completed entry -- new or repeated -- resets it,
+before it can fire (unless the caller sets ``first_entry_chars``), and every completed entry -- new or repeated -- resets it,
 so it never fires while entries keep arriving.
 
 Pure: no model, no settings. The caller feeds the text pieces as they arrive.
@@ -69,13 +69,23 @@ def entry_signature(entry: object) -> tuple[str, str] | None:
 
 def graph_entry_signature(entry: object) -> tuple[str, str] | None:
     """The same for the knowledge graph's answer: a name, or a relation's three
-    parts. Description and confidence may vary within a loop and do not count."""
+    parts. Description and confidence may vary within a loop and do not count.
+
+    Names keep their script: ``_squish`` would empty every non-Latin one and make
+    different people look like repeats. An entry without these fields counts
+    with its whole content, so that a loop of malformed entries stops too."""
     if not isinstance(entry, dict):
         return None
-    if entry.get("name"):
-        return "entity", _squish(entry["name"])
-    parts = [_squish(entry.get(key)) for key in ("subject", "predicate", "object")]
-    return ("relation", "|".join(parts)) if all(parts) else None
+
+    def norm(key: str) -> str:
+        return " ".join(str(entry.get(key) or "").casefold().split())
+
+    if name := norm("name"):
+        return "entity", name
+    parts = [norm(key) for key in ("subject", "predicate", "object")]
+    if all(parts):
+        return "relation", "|".join(parts)
+    return "other", json.dumps(entry, ensure_ascii=False, sort_keys=True)
 
 
 class AnswerWatch:
@@ -86,7 +96,11 @@ class AnswerWatch:
     def __init__(
         self, min_run: int = MIN_RUN, no_entry_ratio: int = NO_ENTRY_RATIO,
         signature: Callable[[object], tuple[str, str] | None] = entry_signature,
+        first_entry_chars: int | None = None,
     ) -> None:
+        # Characters allowed before the first entry is complete; None = no stop
+        # (the caller has its own watch, see schicht_a_progress).
+        self.first_entry_chars = first_entry_chars
         self.min_run = min_run
         self._signature = signature
         self.no_entry_ratio = no_entry_ratio
@@ -152,7 +166,9 @@ class AnswerWatch:
                     self._entry = None
                     if self._close_entry("".join(entry), offset + i + 1):
                         return True
-        if self._longest_entry and self._length - self._last_entry_end > self.no_entry_ratio * self._longest_entry:
+        silent = self._length - self._last_entry_end
+        limit = self.no_entry_ratio * self._longest_entry or self.first_entry_chars
+        if limit and silent > limit:
             self.stalled = True
             self.stop_reason = STOP_NO_ENTRY
         return self.stalled
