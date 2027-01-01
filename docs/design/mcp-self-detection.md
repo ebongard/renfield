@@ -285,6 +285,21 @@ the verdict:
    reconnect", and the alert claimed "Selbstheilung versucht". A reconnect cannot
    create tools. Fix: `no_tools` (like `plugin_failed`, and now `rate_limited`) is in
    `_UNHEALABLE_CODES` and is not probed.
+   **A filter that matches nothing (2027-01-01).** Home Assistant renamed all of
+   its 21 MCP tools by prefixing their origin (`intent__HassTurnOn`,
+   `light__HassLightSet`, `homeassistant__GetLiveContext`). `prompt_tools` still
+   named the plain names, the log said `connected: 0/21 tools (filtered)`, the
+   probe logged "probe tool does not exist" every two minutes and counted as
+   skipped — and the server stayed `healthy` while smart home control was gone.
+   Found by the post-deploy smoke test, not by the monitor. Two changes:
+   `tool_name_prefix_separator` in the server's stanza makes Renfield know a
+   tool by the part behind the prefix (everything keyed on a tool name — filter,
+   hints, permissions, probe, prompts, `mcp.<server>.<tool>` — keeps working; only
+   the upstream call carries the full name; two tools that would share a name
+   keep theirs in full). And `tools_unmatched`: a server whose YAML `prompt_tools`
+   matches none of the discovered tools is degraded and alerts, unhealable like
+   `no_tools`. One matching name keeps it quiet, and a DB override that switches
+   every tool off is the operator's choice and not flagged.
 4. **The self-heal "recovered" `search` every tick (#1509).** From 2026-11-08 the
    upstream engines refused the probe query (CAPTCHA, access denied, 429). The
    bespoke `search` probe asks SearXNG's JSON API directly, around the MCP

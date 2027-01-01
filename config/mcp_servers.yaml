@@ -813,6 +813,10 @@ servers:
     enabled: "${HA_MCP_ENABLED:-false}"
     refresh_interval: 600
     example_intent: mcp.homeassistant.GetLiveContext
+    # Home Assistant stellt jedem Werkzeug seine Herkunft voran
+    # ("intent__HassTurnOn", "light__HassLightSet"). Renfield kennt das Werkzeug
+    # unter dem Teil dahinter; der Aufruf geht mit dem vollen Namen hinaus.
+    tool_name_prefix_separator: "__"
     # Funktionssonde (A1): ein toter oder abgelaufener HA-Token beantwortet jeden
     # Aufruf mit einem Fehler, ohne die Verbindung zu verlieren.
     health_probe:

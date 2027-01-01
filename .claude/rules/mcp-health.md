@@ -28,6 +28,10 @@ exit turned a refused connection into a bare CancelledError that killed the refr
   SERVER. A correctness decision; do not reverse it — its blind spots are closed by probes, not by loosening.
 - Fold order: `probe_failed` → `rate_limited` → `calls_failing` (direct evidence beats inference).
 - Tick order: get_status → self-heal (`probe_server()`) → re-read → **probe** → re-read → the ONE alert pass.
+- `tools_unmatched`: the YAML `prompt_tools` names tools and the server offers NONE of them
+  (`configured_tools_all_unknown`) — degraded at once, unhealable. A server that prefixes its tools
+  (Home Assistant: `intent__HassTurnOn`) sets `tool_name_prefix_separator`; Renfield knows the tool by the part
+  behind it, only the upstream call uses the full name (`MCPToolInfo.call_name`).
 - `no_tools`/`plugin_failed`/`rate_limited` are `_UNHEALABLE_CODES` — not self-heal-probed: `tools/list` answers
   fine with `[]`, so a reconnect "recovers" a tool-less server. Same for a `probe_failed` from a BESPOKE probe
   (`search`): it judges the service around the transport (#1509, `_reconnect_cannot_help`).

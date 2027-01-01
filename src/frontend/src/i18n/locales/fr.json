@@ -2798,6 +2798,7 @@
     "impaired": {
       "plugin_failed": "plugin du backend non chargé",
       "no_tools": "connecté, aucun outil",
+      "tools_unmatched": "connecté, aucun des outils configurés n'existe",
       "probe_failed": "échec du contrôle fonctionnel",
       "calls_failing": "connecté, mais les appels expirent",
       "rate_limited": "le service amont limite le débit des requêtes",

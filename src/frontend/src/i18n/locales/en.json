@@ -2775,6 +2775,7 @@
     "impaired": {
       "plugin_failed": "backend plugin not loaded",
       "no_tools": "connected, no tools",
+      "tools_unmatched": "connected, none of the configured tools exist",
       "probe_failed": "functional check failed",
       "calls_failing": "connected, but calls are timing out",
       "rate_limited": "upstream is rate-limiting requests",
