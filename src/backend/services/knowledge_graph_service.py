@@ -172,6 +172,10 @@ _GENERIC_ROLES = frozenset({
     "unterzeichner", "unterzeichnerin", "bevollmächtigter", "bevollmächtigte",
 })
 
+# An extraction answer that has not completed a single entry after this many
+# characters is not one (an entry has a few hundred); see AnswerWatch.
+_FIRST_ENTRY_CHARS = 20_000
+
 
 class KnowledgeGraphService(AtomOwnerResolverMixin):
     """Manages knowledge graph entities and relations with pgvector."""
@@ -1591,7 +1595,7 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
         its complete leading entries but is reported as incomplete."""
         from services.prompt_manager import prompt_manager
         from services.schicht_a_extractor import _read_stream
-        from services.schicht_a_stream import AnswerWatch, graph_entry_signature
+        from services.schicht_a_stream import STOP_LOOP, AnswerWatch, graph_entry_signature
         from utils.llm_client import extract_response_content, get_classification_chat_kwargs
 
         model = settings.kg_extraction_model or settings.ollama_model
@@ -1611,16 +1615,18 @@ class KnowledgeGraphService(AtomOwnerResolverMixin):
             raw_text = extract_response_content(response)
         else:
             raw_text, stopped = await _read_stream(
-                response, watch=AnswerWatch(signature=graph_entry_signature),
+                response, watch=AnswerWatch(
+                    signature=graph_entry_signature, first_entry_chars=_FIRST_ENTRY_CHARS,
+                ),
             )
             if stopped:
-                logger.warning("KG extraction: the answer repeated itself and was stopped")
+                logger.warning(f"KG extraction: the answer was stopped ({stopped})")
 
         extracted = self._parse_extraction_response(raw_text)
         complete = extracted is not None
         if extracted is None:
             extracted = parse_llm_json(raw_text)
-            complete = extracted is not None and stopped is not None
+            complete = extracted is not None and stopped == STOP_LOOP
         # One malformed entry (a bare string) must not cost the whole section.
         for key in ("entities", "relations"):
             if extracted and key in extracted:
