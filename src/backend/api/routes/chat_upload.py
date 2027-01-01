@@ -255,7 +255,9 @@ async def _extract_and_finalize(
             from utils.hooks import run_hooks
             await run_hooks(
                 "post_document_ingest",
-                chunks=[extracted_text],
+                # In sections, as for a knowledge-base document: one call over a
+                # whole long file finds only its most prominent names.
+                chunks=[c["text"] for c in _get_processor()._simple_chunk(extracted_text)],
                 document_id=None,
                 user_id=user_id,
             )

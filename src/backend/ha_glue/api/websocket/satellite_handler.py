@@ -1834,15 +1834,16 @@ Gib eine kurze, natürliche Antwort. KEIN JSON, nur Text."""
                     except Exception as e:
                         logger.debug(f"kiosk turn_activity (voice) broadcast failed: {error_text_without_content(e)}")
 
-                    # Update in-memory conversation history (keep max 5 exchanges = 10 messages)
+                    # Update in-memory conversation history (same length as in the chat)
                     satellite_conversation_history.append({"role": "user", "content": text})
                     satellite_conversation_history.append({
                         "role": "assistant",
                         "content": response_text,
                         "metadata": assistant_metadata,
                     })
-                    if len(satellite_conversation_history) > 10:
-                        satellite_conversation_history[:] = satellite_conversation_history[-10:]
+                    keep = settings.agent_conv_context_messages
+                    if len(satellite_conversation_history) > keep:
+                        satellite_conversation_history[:] = satellite_conversation_history[-keep:]
 
                     # Persist messages to DB if we have a session ID
                     if satellite_db_session_id and response_text:

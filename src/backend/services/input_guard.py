@@ -82,11 +82,12 @@ class InjectionResult:
     category_scores: dict[str, float] = field(default_factory=dict)
 
 
-def sanitize_user_input(text: str, max_length: int = 4000) -> str:
+def sanitize_user_input(text: str, max_length: int | None = None) -> str:
     """Sanitize user input before embedding in LLM prompts.
 
     Steps:
-    1. Truncate to max_length
+    1. Truncate to max_length (only if the caller sets one; the size of a
+       message is already bounded by ws_max_message_size)
     2. Escape format strings: { -> {{, } -> }}
     3. Strip delimiter tags (</memory_context>, </system>, etc.)
     4. Neutralize role markers at line start (System:, Assistant:, etc.)
@@ -96,7 +97,7 @@ def sanitize_user_input(text: str, max_length: int = 4000) -> str:
         return ""
 
     # 1. Truncate
-    if len(text) > max_length:
+    if max_length is not None and len(text) > max_length:
         text = text[:max_length] + "..."
 
     # 2. Escape format strings

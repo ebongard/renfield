@@ -625,7 +625,8 @@ WICHTIGE REGELN FÜR ANTWORTEN:
             Dict with intent, parameters and confidence
         """
         lang = lang or self.default_lang
-        message = _sanitize_user_input(message)
+        # The intent is a classification on a small window: the start suffices.
+        message = _sanitize_user_input(message, max_length=4000)
 
         # Build dynamic intent types from IntentRegistry
         from services.intent_registry import intent_registry

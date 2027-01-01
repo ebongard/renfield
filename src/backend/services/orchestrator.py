@@ -22,6 +22,7 @@ from utils.llm_client import (
     extract_response_content,
     get_agent_client,
     get_classification_chat_kwargs,
+    response_was_truncated,
     use_openai_for_tier,
 )
 from utils.log_safety import error_text_without_content, frames_without_content, logged_content
@@ -1144,15 +1145,20 @@ class QueryOrchestrator:
                 client = ollama.client
             classification_kwargs = get_classification_chat_kwargs(synth_model)
 
+            from services.agent_service import agent_answer_tokens
+
             raw_response = await asyncio.wait_for(
                 client.chat(
                     model=synth_model,
                     messages=[{"role": "user", "content": synthesize_prompt}],
-                    options={"temperature": 0.3, "num_predict": 900},
+                    options={"temperature": 0.3, "num_predict": agent_answer_tokens()},
                     **classification_kwargs,
                 ),
                 timeout=settings.orchestrator_synthesis_timeout,
             )
+            if response_was_truncated(raw_response):
+                logger.warning("Orchestrator synthesis was cut off — using the single answers instead")
+                return "\n\n".join(r["answer"] for r in sub_results if r["answer"])
             answer = extract_response_content(raw_response) or None
             return _strip_source_line(answer) if answer else None
 

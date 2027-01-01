@@ -1264,11 +1264,11 @@ OLLAMA_NUM_CTX=32768                # Context Window (Ollama-Calls)
                                     # das Agent-Token-Budget; zum realen Ausnutzen
                                     # auch AGENT_HISTORY_MESSAGE_MAX_CHARS /
                                     # AGENT_TOOL_RESULT_TEXT_MAX_CHARS /
-                                    # KNOWLEDGE_CONTEXT_CHUNK_CHARS anheben
+                                    # AGENT_CONV_CONTEXT_MESSAGES anheben
                                     # (siehe docs/ENVIRONMENT_VARIABLES.md).
                                     # Das sind EINGABE-Caps — für längere
                                     # ANTWORTEN: AGENT_DEFAULT_NUM_PREDICT
-                                    # (Default 2048, kappt sonst im Satz)
+                                    # (Default: 1/32 des Kontexts)
 
 # Pro Aufgabe
 OLLAMA_CHAT_MODEL=qwen3:14b        # Chat-Antworten

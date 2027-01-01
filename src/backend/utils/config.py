@@ -677,9 +677,9 @@ class Settings(BaseSettings):
     rag_rerank_model: str = "mxbai-rerank-base-v1"
     rag_rerank_top_k: int = Field(default=5, ge=1, le=50)  # Final results after reranking
     # Per-chunk char cap when internal.knowledge_search assembles its context
-    # block (services/knowledge_tool.py). Raise together with llm_openai_num_ctx
-    # so retrieved chunks reach the agent uncut.
-    knowledge_context_chunk_chars: int = Field(default=500, ge=100, le=10000)
+    # block (services/knowledge_tool.py). 0 = no cap: the chunker already bounds
+    # a chunk, and a cut one hides the passage the search found.
+    knowledge_context_chunk_chars: int = Field(default=0, ge=0, le=100_000)
 
     # OCR Processing
     rag_force_ocr: bool = False               # Always force full-page OCR (ignores embedded text)
@@ -1161,7 +1161,7 @@ class Settings(BaseSettings):
     upload_dir: str = "/app/data/uploads"
     max_file_size_mb: int = Field(default=50, ge=1, le=500)
     allowed_extensions: str = "pdf,docx,doc,txt,md,html,pptx,xlsx,png,jpg,jpeg"  # Comma-separated
-    chat_upload_max_context_chars: int = Field(default=50000, ge=1000, le=200000)
+    chat_upload_max_context_chars: int = Field(default=0, ge=0, le=2_000_000)  # 0 = what fits the model context
     chat_upload_auto_index: bool = True
     chat_upload_default_kb_name: str = "Chat Uploads"
     chat_upload_retention_days: int = Field(default=30, ge=1, le=365)
@@ -2107,7 +2107,10 @@ class Settings(BaseSettings):
     # HA / Frigate integration timeouts moved to ha_glue/utils/config.py.
 
     # Agent LLM Defaults (fallback when prompt_manager has no config)
-    agent_default_num_predict: int = Field(default=2048, ge=64, le=32768)
+    # Answer cap of the agent's calls in tokens; 0 = a share of the model's
+    # context (agent_service.agent_answer_tokens). Not unlimited: an answer that
+    # outlasts agent_step_timeout is lost as a whole.
+    agent_default_num_predict: int = Field(default=0, ge=0, le=32768)
 
     # Circuit Breaker
     cb_failure_threshold: int = Field(default=3, ge=1, le=50)

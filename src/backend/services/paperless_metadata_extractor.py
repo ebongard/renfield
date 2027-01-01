@@ -961,9 +961,9 @@ class PaperlessMetadataExtractor:
         if self._document_processor is None:
             from services.document_processor import DocumentProcessor
             self._document_processor = DocumentProcessor()
-        text = await self._document_processor.extract_text_only(
-            file_path, max_chars=_MAX_DOC_CHARS,
-        )
+        # The WHOLE text: besides the prompt (capped in the prompt builder) it
+        # becomes the searchable content of the document in Paperless.
+        text = await self._document_processor.extract_text_only(file_path)
         return text or ""
 
     async def _fetch_learned_examples(

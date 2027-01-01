@@ -22,6 +22,7 @@ from services.prompt_manager import prompt_manager
 from utils.config import settings
 from utils.llm_client import (
     extract_response_content,
+    fit_to_context,
     get_classification_chat_kwargs,
     get_default_client,
 )
@@ -32,9 +33,6 @@ _MAX_ITEM_TEXT = 1000
 _MAX_NAME = 200
 _MAX_DECISIONS = 100
 _MAX_ACTION_ITEMS = 200
-# Cap the transcript fed to the model (very long meetings) — head is where the
-# agenda/decisions usually land; keep generous.
-_MAX_TRANSCRIPT_CHARS = 24000
 
 
 def _parse_llm_json(raw: str) -> dict | None:
@@ -103,7 +101,7 @@ def _segments_to_text(segments: list[dict]) -> str:
         text = (seg.get("text") or "").strip()
         if text:
             lines.append(f"{speaker}: {text}")
-    return "\n".join(lines)[:_MAX_TRANSCRIPT_CHARS]
+    return fit_to_context("\n".join(lines), what="meeting minutes")
 
 
 class MinutesExtractor:
