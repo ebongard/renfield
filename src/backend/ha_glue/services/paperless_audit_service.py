@@ -30,9 +30,6 @@ from utils.log_safety import error_text_without_content, logged_content
 
 logger = logging.getLogger(__name__)
 
-# Content length limit for LLM analysis (avoid huge prompts)
-_MAX_CONTENT_LENGTH = 3000
-
 # A document counts as "low-quality OCR" if the latest ingest attempt dropped
 # at least this fraction of its chunks at the quality gate. 30% = a clearly
 # degraded scan, not just a single bad page in a long document.
@@ -558,12 +555,13 @@ class PaperlessAuditService:
         from services.prompt_manager import prompt_manager
         from utils.llm_client import (
             extract_response_content,
+            fit_to_context,
             get_classification_chat_kwargs,
             get_default_client,
         )
 
         model = ha_glue_settings.paperless_audit_model or settings.ollama_model
-        content = (doc.get("content") or "")[:_MAX_CONTENT_LENGTH]
+        content = fit_to_context(doc.get("content") or "", what="paperless audit")
 
         # Build custom fields schema string
         custom_fields = available_metadata.get("custom_fields", [])

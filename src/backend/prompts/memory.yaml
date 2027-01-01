@@ -387,12 +387,14 @@ en:
     When in doubt: prefer ADD over NOOP. NOOP only when a concrete
     reason from the list above applies.
 
-# LLM options for extraction (low temperature for consistency)
+# LLM options for extraction (low temperature for consistency). num_predict only
+# bounds a looping answer: the former 500 cut turns with many facts, and a cut
+# JSON array lost every fact of the turn.
 llm_options:
   temperature: 0.1
   top_p: 0.2
-  num_predict: 500
-  num_ctx: 4096
+  num_predict: 8192
+  num_ctx: 32768
 
 # LLM options for contradiction resolution (deterministic, short output)
 contradiction_llm_options:

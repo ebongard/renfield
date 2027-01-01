@@ -1069,7 +1069,7 @@ class TestMemoryExtractionPrompt:
         options = prompt_manager.get_config("memory", "llm_options")
         assert options is not None
         assert options["temperature"] == 0.1
-        assert options["num_predict"] == 500
+        assert options["num_predict"] >= 4096  # only bounds a loop, never a rich turn
 
 
 class TestMemoryExtractionConfig:

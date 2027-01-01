@@ -1192,13 +1192,15 @@ class DocumentProcessor:
         return chunks
 
     async def extract_text_only(
-        self, file_path: str, max_chars: int = 50000, force_ocr: bool = False
+        self, file_path: str, max_chars: int | None = None, force_ocr: bool = False
     ) -> str | None:
         """
         Quick text extraction without chunking or embedding.
 
         For TXT/MD files, reads directly via aiofiles. For other formats, uses
         Docling conversion + export_to_text().
+
+        The whole text is returned unless the caller sets ``max_chars``.
 
         OCR quality recovery — same gates as ``process_document``: honors
         ``rag_force_ocr`` / the ``force_ocr`` arg, and (for PDFs, when
@@ -1220,7 +1222,7 @@ class DocumentProcessor:
             # Plain text files: read directly
             if ext in ("txt", "md"):
                 async with aiofiles.open(file_path, encoding='utf-8', errors='replace') as f:
-                    text = await f.read(max_chars)
+                    text = await f.read(-1 if max_chars is None else max_chars)
                 return text
 
             # Other formats: use Docling converter

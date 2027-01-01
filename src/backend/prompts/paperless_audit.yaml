@@ -40,7 +40,7 @@ de:
     BENUTZERDEFINIERTE FELDER (Schema):
     {custom_fields_schema}
 
-    DOKUMENT-INHALT (OCR, erste 3000 Zeichen):
+    DOKUMENT-INHALT (OCR):
     ---
     {content}
     ---
@@ -98,7 +98,7 @@ en:
     CUSTOM FIELDS (Schema):
     {custom_fields_schema}
 
-    DOCUMENT CONTENT (OCR, first 3000 characters):
+    DOCUMENT CONTENT (OCR):
     ---
     {content}
     ---

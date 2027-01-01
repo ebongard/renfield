@@ -743,6 +743,14 @@ def _warn_if_truncated(raw_response: Any, model: str, call_type: str, step_num: 
     return True
 
 
+def agent_answer_tokens() -> int:
+    """Answer cap of the agent's calls: the setting, or (0) 1/32 of the model's
+    context -- 8192 tokens at 262k, never below the former 2048. A cap remains
+    because the calls are not streamed: a looping answer would otherwise run
+    into agent_step_timeout and take the whole step with it."""
+    return settings.agent_default_num_predict or max(2048, effective_agent_num_ctx() // 32)
+
+
 def _llm_options_or_default(prompt_key: str, fallback: dict) -> dict:
     """Resolve LLM options from prompts/agent.yaml, falling back to a default.
 
@@ -767,7 +775,7 @@ def _llm_options_or_default(prompt_key: str, fallback: dict) -> dict:
     # and its small cap is the point.
     if prompt_key in _BUDGETED_OPTION_KEYS:
         opts["num_predict"] = max(
-            int(opts.get("num_predict") or 0), settings.agent_default_num_predict
+            int(opts.get("num_predict") or 0), agent_answer_tokens()
         )
         # #1104 follow-up: on an OLLAMA-PRIMARY agent path the request's
         # options.num_ctx governs the actual window, while the token budget
@@ -2200,7 +2208,7 @@ class AgentService:
         # budget may fill the declared llm_openai_num_ctx instead of the
         # Ollama window.
         max_tokens = effective_agent_num_ctx()
-        reserved = settings.agent_default_num_predict
+        reserved = agent_answer_tokens()
         threshold = settings.agent_budget_threshold
 
         prompt_tokens = token_counter.count(prompt)
