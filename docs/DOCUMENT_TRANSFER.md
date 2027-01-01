@@ -28,6 +28,7 @@ Sending needs no switch, only a version with this feature on both sides.
 
 - Only the document's owner can move it, and only over a pairing of their own.
   The same holds for an attachment held by the invoice triage: admins see it but cannot send it.
+- The list the move was started from shows how far it got, when the other side was last asked, and why it came back.
 - `https://` only. A pinned certificate is checked on the connection that carries the file.
 - The signed envelope names sender, recipient, size and hash; it is checked before the file is read.
 - An instance answers about a document only to the peer that delivered it.

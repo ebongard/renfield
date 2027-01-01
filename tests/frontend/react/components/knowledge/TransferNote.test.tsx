@@ -5,7 +5,7 @@ import TransferNote from '../../../../../src/frontend/src/components/knowledge/T
 import type { DocumentTransfer } from '../../../../../src/frontend/src/api/resources/documentTransfer';
 
 const row = (over: Partial<DocumentTransfer>): DocumentTransfer => ({
-  id: 1, document_id: 2, peer_id: 3, status: 'queued', error: null, created_at: null, ...over,
+  id: 1, document_id: 2, triage_item_id: null, peer_id: 3, status: 'queued', error: null, created_at: null, updated_at: null, ...over,
 });
 
 describe('TransferNote', () => {

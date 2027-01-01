@@ -36,6 +36,9 @@ export function useEmailTriageQuery(enabled = true) {
       queryFn: async (): Promise<TriageList> => (await apiClient.get<TriageList>('/api/email-triage')).data,
       staleTime: STALE.DEFAULT,
       enabled,
+      // What is on its way settles in the background: gone when done, back to be decided when not.
+      refetchInterval: (query) =>
+        query.state.data?.items.some((i) => i.status === 'moving' || i.status === 'importing') ? 10_000 : false,
     },
     'common.error',
   );
@@ -51,7 +54,11 @@ export function useResolveEmailTriage() {
         const body = choice.action === 'move' ? { peer_id: choice.peerId } : undefined;
         await apiClient.post(`/api/email-triage/${id}/${choice.action}`, body);
       },
-      onSettled: () => queryClient.invalidateQueries({ queryKey: keys.emailTriage.all }),
+      onSettled: () =>
+        Promise.all([
+          queryClient.invalidateQueries({ queryKey: keys.emailTriage.all }),
+          queryClient.invalidateQueries({ queryKey: keys.knowledge.transfers() }),
+        ]),
     },
     'common.error',
   );

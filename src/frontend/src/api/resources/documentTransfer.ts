@@ -14,23 +14,28 @@ export type TransferStatus = 'queued' | 'sent' | 'done' | 'failed';
 export interface DocumentTransfer {
   id: number;
   document_id: number | null;
+  /** An attachment held by the invoice triage, moved instead of a document. */
+  triage_item_id: number | null;
   peer_id: number | null;
   status: TransferStatus;
   /** A reason code; also set while a queued or sent move is being retried. */
   error: string | null;
   created_at: string | null;
+  /** The last step, or the last time the other instance was asked. */
+  updated_at: string | null;
 }
 
 export const isMoving = (transfer: DocumentTransfer): boolean =>
   transfer.status === 'queued' || transfer.status === 'sent';
 
-export function useDocumentTransfersQuery() {
+export function useDocumentTransfersQuery(enabled = true) {
   return useApiQuery(
     {
       queryKey: keys.knowledge.transfers(),
       queryFn: async (): Promise<DocumentTransfer[]> =>
         (await apiClient.get<DocumentTransfer[]>('/api/knowledge/transfers')).data ?? [],
       staleTime: STALE.DEFAULT,
+      enabled,
       refetchInterval: (query) => (query.state.data?.some(isMoving) ? 10_000 : false),
     },
     'common.error',

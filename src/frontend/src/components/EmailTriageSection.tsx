@@ -1,7 +1,8 @@
 import { useTranslation } from 'react-i18next';
 import { Receipt } from 'lucide-react';
 import Alert from './Alert';
-import { useMoveTargets } from '../api/resources/documentTransfer';
+import TransferNote from './knowledge/TransferNote';
+import { isMoving, useDocumentTransfersQuery, useMoveTargets, type DocumentTransfer } from '../api/resources/documentTransfer';
 import { useEmailTriageQuery, useResolveEmailTriage, type TriageChoice } from '../api/resources/emailTriage';
 
 interface Props {
@@ -45,6 +46,28 @@ function Choices({ canMove, disabled, onChoose }: ChoicesProps) {
   );
 }
 
+/** How far the last hand-over got, on the other side too, and why it came back. */
+function Handover({ transfer }: { transfer: DocumentTransfer | undefined }) {
+  const { t, i18n } = useTranslation();
+  const targets = useMoveTargets();
+  if (!transfer) return null;
+  const instance = targets.find((target) => target.id === transfer.peer_id)?.label;
+  const time = (value: string | null) => (value ? new Date(`${value}Z`).toLocaleString(i18n.language) : '–');
+  return (
+    <div className="space-y-1">
+      <TransferNote transfer={transfer} />
+      <p className="text-xs text-gray-600 dark:text-gray-400">
+        {t('emailTriage.handover', {
+          instance: instance ?? t('documentTransfer.heading'),
+          started: time(transfer.created_at),
+          checked: time(transfer.updated_at),
+        })}
+        {isMoving(transfer) && ` ${t('emailTriage.handoverHint')}`}
+      </p>
+    </div>
+  );
+}
+
 /**
  * Invoice triage on /brain/review: attachments of a general mailbox the local
  * model could not decide wait here for the owner. While the mailbox is on
@@ -55,6 +78,9 @@ export default function EmailTriageSection({ enabled }: Props) {
   const query = useEmailTriageQuery(enabled);
   const resolve = useResolveEmailTriage();
   const items = query.data?.items ?? [];
+  // Newest first, so the first one of an attachment is its last try.
+  const transfers = useDocumentTransfersQuery(enabled).data ?? [];
+  const lastTry = (id: number) => transfers.find((one) => one.triage_item_id === id && one.status !== 'done');
   const skipped = query.data?.skipped ?? 0;
 
   if (!enabled || (items.length === 0 && skipped === 0)) return null;
@@ -87,6 +113,7 @@ export default function EmailTriageSection({ enabled }: Props) {
               {t(`emailTriage.verdict.${item.verdict}`)} · {t(`emailTriage.status.${item.status}`)}
               {item.created_at ? ` · ${new Date(`${item.created_at}Z`).toLocaleString(i18n.language)}` : ''}
             </p>
+            <Handover transfer={lastTry(item.id)} />
             {item.status === 'pending' && (
               <Choices
                 canMove={item.can_move}

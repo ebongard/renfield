@@ -717,6 +717,12 @@ async def test_a_held_mail_attachment_moves_without_being_filed(world, monkeypat
     assert await triage.move(w.db, item_id, await w.db.get(User, w.receiver), w.back) == "not_found"
     assert await triage.move(w.db, item_id, sender, w.peer) == "ok"
     assert await triage.move(w.db, item_id, sender, w.peer) == "already_resolved"
+    # The mail list shows how far it got, so a move says which attachment it is about.
+    from api.routes.knowledge import list_transfers
+
+    (shown,) = await list_transfers(user=sender, db=w.db)
+    assert (shown.triage_item_id, shown.document_id, shown.status) == (item_id, None, "queued")
+    assert shown.updated_at
     tid = await w.db.scalar(select(DocumentTransfer.id))
     assert await _step(w, tid) == "sent"
     (there,) = await _remote(w)
