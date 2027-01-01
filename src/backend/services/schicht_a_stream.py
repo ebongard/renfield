@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 
 # A run of repeats shorter than this is never a stall, whatever its cycle:
 # a model restating a handful of facts at the end of a long answer is not a loop.
@@ -66,13 +67,28 @@ def entry_signature(entry: object) -> tuple[str, str] | None:
                          else value)
 
 
+def graph_entry_signature(entry: object) -> tuple[str, str] | None:
+    """The same for the knowledge graph's answer: a name, or a relation's three
+    parts. Description and confidence may vary within a loop and do not count."""
+    if not isinstance(entry, dict):
+        return None
+    if entry.get("name"):
+        return "entity", _squish(entry["name"])
+    parts = [_squish(entry.get(key)) for key in ("subject", "predicate", "object")]
+    return ("relation", "|".join(parts)) if all(parts) else None
+
+
 class AnswerWatch:
     """Incremental reader of ONE streamed answer. :meth:`feed` returns True
     once the answer is looping; :meth:`kept_text` is then the answer up to the
     end of the last entry that was new."""
 
-    def __init__(self, min_run: int = MIN_RUN, no_entry_ratio: int = NO_ENTRY_RATIO) -> None:
+    def __init__(
+        self, min_run: int = MIN_RUN, no_entry_ratio: int = NO_ENTRY_RATIO,
+        signature: Callable[[object], tuple[str, str] | None] = entry_signature,
+    ) -> None:
         self.min_run = min_run
+        self._signature = signature
         self.no_entry_ratio = no_entry_ratio
         self._parts: list[str] = []
         self._length = 0               # characters fed so far
@@ -146,7 +162,7 @@ class AnswerWatch:
         self._longest_entry = max(self._longest_entry, len(raw))
         self._last_entry_end = end
         try:
-            signature = entry_signature(json.loads(raw))
+            signature = self._signature(json.loads(raw))
         except ValueError:
             signature = None
         if signature is None or signature not in self._seen:
