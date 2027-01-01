@@ -18,8 +18,8 @@ Antwortschema mit Objekt-Hülle (`LLM_OPENAI_SCHEMA_OBJECT_ROOT=true`).
 | Chat, Sekunden je Zug (Mitte / 90 % / längster) | 14,9 / 27,4 / 40,1 | 2,2 / 3,1 / 12,3 |
 | Sprache, Sekunden je Zug | 10,7 / 14,8 / 25,8 | 1,6 / 2,0 / 2,5 |
 | Wissensschalter, Sekunden je Zug | 9,5 / 22,9 / 27,6 | 1,9 / 2,7 / 3,0 |
-| Ganzer Katalog | 43 Minuten | nicht notiert |
-| Gemessen | 2027-01-01, 09:33–10:16 MEZ | 2026-12-30, bis 22:27 MEZ |
+| Ganzer Katalog | 43 Minuten | 7 Minuten |
+| Gemessen | 2027-01-01, 09:33–10:16 MEZ | 2026-12-30, 23:22–23:29 MEZ |
 
 Lesart:
 
@@ -33,7 +33,7 @@ Lesart:
   (beide Züge in allen 5 Wiederholungen, dazu einmal `telephony-answering-machine`), V100 drei von drei
   (nur der Folgezug, 3 von 5 Wiederholungen). Der eine Sprachfehler der V100 ist
   `voice-room-any-light-on-anywhere` (1 von 5).
-- **Server.** V100: 3.356 Anfragen, 5 abgebrochen, keine mit Fehler.
+- **Server.** V100: rund 3.350 Anfragen, 5 abgebrochen, keine mit Fehler.
 
 Zum Vergleich dasselbe Modell auf llama.cpp (Q4_K_XL, ohne Hülle): V100 mit einem Gespräch 350 von 350,
 185 von 185, 35 von 35; 5090 mit vier Plätzen 350 von 350, 159 von 165, 35 von 35 bei 6,5 / 12,8 s im Chat.
@@ -63,10 +63,11 @@ der öffentliche Fork `basalt-volta` (Zweig `volta-sync`, Stand upstream 0.11.0)
   eine hat Prüfdaten nur für Blackwell).
 - Der Stand liegt als lokaler Merge-Commit auf dem Zweig `volta-012` des Bau-Rechners, nicht veröffentlicht.
 
-Stellen, an denen die Umsetzung eine Rechenrichtigkeit berührt (von Hand neu verdrahtet, nicht aus dem
-Fork übernommen): die Bit-Ebenen des int8-Kopfes, der asynchrone PTX-Kopf, die 64-Zeilen-Instanz der
-Quantisierungs-Korrektur, der gemischte FP8-Strom und das segmentierte GDN-Fenster. Fenster im Stapelbetrieb
-sind weiterhin nicht portiert.
+Stellen, an denen die Umsetzung die Rechenrichtigkeit berührt (von Hand umgesetzt, nicht aus dem Fork
+übernommen): die Bit-Ebenen des int8-Kopfes (`i8_gemm.cu`, `head_topk.cu`, `i8p_head.cu`), die für die V100
+geöffnete Kopfdatei `ptx_async.cuh`, die 64-Zeilen-Instanz in `mmq_fixup.cu`/`mmq.cuh`,
+`hc_fp8_mix_stream.cuh` und das segmentierte GDN-Fenster (`gdn_window_seg.cu`). GDN-Fenster im
+Stapelbetrieb sind weiterhin nicht portiert.
 
 ## Was offen ist
 
