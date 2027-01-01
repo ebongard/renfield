@@ -1045,6 +1045,101 @@ class TestExtractFromText:
         assert relations == []
 
 
+class _Stream:
+    """A streamed answer, in pieces; remembers whether it was closed early."""
+
+    def __init__(self, text, size=40):
+        self.pieces = [text[i:i + size] for i in range(0, len(text), size)]
+        self.read = 0
+        self.closed = False
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        if self.read >= len(self.pieces):
+            raise StopAsyncIteration
+        self.read += 1
+        chunk = MagicMock()
+        chunk.message.content = self.pieces[self.read - 1]
+        return chunk
+
+    async def aclose(self):
+        self.closed = True
+
+
+def _graph_answer(names, relations=()):
+    import json
+    return json.dumps({
+        "entities": [{"name": n, "type": "organization", "description": "d"} for n in names],
+        "relations": [
+            {"subject": a, "predicate": p, "object": b, "confidence": 0.9} for a, p, b in relations
+        ],
+    }, indent=2)
+
+
+class TestAskForGraph:
+    """The extraction call: no length limit, loop stop, incomplete answers."""
+
+    @staticmethod
+    async def _ask(kg_service, response):
+        client = AsyncMock()
+        client.chat = AsyncMock(return_value=response)
+        kg_service._chat_client = client
+        return await kg_service._ask_for_graph("system", "prompt"), client.chat.call_args.kwargs
+
+    @pytest.mark.unit
+    async def test_long_answer_runs_to_its_end_without_a_limit(self, kg_service, db_session):
+        """Regression: num_predict 1024 cut the JSON and the section was lost."""
+        names = [f"Firma {i}" for i in range(400)]
+        (data, complete), kwargs = await self._ask(kg_service, _Stream(_graph_answer(names)))
+        assert complete is True
+        assert [e["name"] for e in data["entities"]] == names
+        assert "num_predict" not in kwargs["options"]
+        assert kwargs["stream"] is True
+
+    @pytest.mark.unit
+    async def test_loop_is_stopped_and_counts_as_complete(self, kg_service, db_session):
+        names = [f"Firma {i}" for i in range(5)]
+        stream = _Stream(_graph_answer(names, [("Firma 0", "liefert_an", "Firma 1")] * 500))
+        (data, complete), _ = await self._ask(kg_service, stream)
+        assert complete is True
+        assert len(data["entities"]) == 5
+        assert len(data["relations"]) == 1
+        assert stream.closed and stream.read < len(stream.pieces) / 2
+
+    @pytest.mark.unit
+    async def test_cut_answer_keeps_entries_but_is_incomplete(self, kg_service, db_session):
+        text = _graph_answer([f"Firma {i}" for i in range(10)])
+        (data, complete), _ = await self._ask(kg_service, _Stream(text[:text.index("Firma 7")]))
+        assert complete is False
+        assert [e["name"] for e in data["entities"]] == [f"Firma {i}" for i in range(7)]
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("text", ["", "keine Antwort"])
+    async def test_unusable_answer_is_incomplete(self, kg_service, db_session, text):
+        (data, complete), _ = await self._ask(kg_service, _Stream(text))
+        assert data is None and complete is False
+
+    @pytest.mark.unit
+    async def test_malformed_entries_are_skipped(self, kg_service, db_session):
+        raw = '{"entities": ["Munich", {"name": "BMW", "type": "organization"}], "relations": null}'
+        (data, complete), _ = await self._ask(kg_service, _Stream(raw))
+        assert complete is True
+        assert data == {"entities": [{"name": "BMW", "type": "organization"}], "relations": []}
+
+    @pytest.mark.unit
+    async def test_cut_document_answer_is_reported(self, kg_service, db_session, monkeypatch):
+        noted = []
+        monkeypatch.setattr("services.knowledge_graph_service.note_incomplete", noted.append)
+        text = _graph_answer([f"Firma {i}" for i in range(10)])
+        client = AsyncMock()
+        client.chat = AsyncMock(return_value=_Stream(text[:60]))
+        kg_service._chat_client = client
+        await kg_service.extract_from_text("Text")
+        assert noted == ["knowledge_graph"]
+
+
 # ==========================================================================
 # Extract from Chunks
 # ==========================================================================

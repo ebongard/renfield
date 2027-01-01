@@ -1090,13 +1090,15 @@ async def _server_slot_context(model: str) -> int | None:
         return num_ctx_from_show(response.json()) or None
 
 
-async def _read_stream(stream: Any, progress: _CallProgress | None = None) -> tuple[str, str | None]:
+async def _read_stream(
+    stream: Any, progress: _CallProgress | None = None, watch: AnswerWatch | None = None,
+) -> tuple[str, str | None]:
     """The streamed answer and why it was stopped (``AnswerWatch.stop_reason``:
     a loop, or no completed entry for far too long), None when it ran to its
     end. On a stop the stream is closed (the server frees its slot) and the
     text ends after the last entry kept — the parser's salvage closes it.
     ``progress`` counts chunks and characters and notes when the last chunk came."""
-    watch = AnswerWatch()
+    watch = watch or AnswerWatch()
     try:
         async for chunk in stream:
             message = getattr(chunk, "message", None)
