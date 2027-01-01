@@ -211,6 +211,10 @@ class Settings(BaseSettings):
     # no weather tile on /kiosk. Kept in the env, never in git (no real place
     # names committed). Consumed by the kiosk weather push (api/websocket/kiosk_data.py).
     kiosk_weather_location: str = ""
+    # The place this installation stands in (city or postal code): the weather
+    # tool uses it when a question names no place. Empty = the kiosk's place
+    # above, and with both empty the agent asks. Env only, never in git.
+    home_location: str = ""
     news_enabled: bool = False
     search_enabled: bool = False
     calendar_enabled: bool = False
@@ -367,6 +371,14 @@ class Settings(BaseSettings):
     # otherwise 400 EVERY call on enum-validating providers across all tiers
     # riding the endpoint.
     llm_openai_reasoning_effort: Literal["minimal", "low", "medium", "high", "none"] | None = None
+    # A model server that takes a response schema only with an object at its
+    # root (Basalt 0.12.0 answers 400 to a root union or root array; llama-server
+    # enforces any root). On: the client names the type of a union and sends any
+    # other root inside an object, taking it out of the reply again. Off (the
+    # default) the schema goes out as the caller built it -- on llama-server the
+    # wrapped form moved qwen3.6's area choice (measured 2026-12-30, chat
+    # catalog 343 -> 329 of 350), so it is sent only where the server needs it.
+    llm_openai_schema_object_root: bool = False
     # Per-tier opt-in: when True, that tier uses llm_openai_base_url instead of Ollama.
     # `agent` defaults to True if llm_openai_base_url is set; chat/rag/intent default
     # to following the agent setting unless explicitly overridden.
@@ -440,11 +452,11 @@ class Settings(BaseSettings):
     agent_preselect_timeout: float = Field(default=10.0, ge=1.0, le=60.0)
     """Timeout for tool pre-selection LLM call in agent_service.py:_preselect_tools.
     Short JSON-only response, deterministic — keep low to fail fast."""
-    agent_preselect_prompt_dump: bool = False
     # Binds the tool preselect's answer to a JSON schema (root array, `enum`
     # over the offered names). Dark: the `false` path is byte-identical to the
     # old one, and the prompt is the same either way.
     agent_preselect_typed: bool = False
+    agent_preselect_prompt_dump: bool = False
     """Logs the COMPLETE preselect prompt at INFO. Dark.
 
     🛑 The prompt contains the user's message UNTRUNCATED -- the regular line
@@ -1468,6 +1480,8 @@ class Settings(BaseSettings):
     # (server-authoritative — the watcher only sends a mailbox_id). Each entry:
     #   {"id": "<stable mailbox id>", "owner": "<username|id|''>",
     #    "tier": <0-4>, "kb": "<target KB name>"}
+    # Optional "triage": "trial" | "live" for a general mailbox: the local model
+    # judges each attachment and only invoices are filed (services/email_triage.py).
     # Stored as a JSON STRING (EMAIL_INGEST_MAILBOXES_JSON, or the
     # renfield-mcp-config ConfigMap) and parsed by the email_ingest_mailboxes
     # property — graceful: a malformed value falls back to [] rather than
@@ -1581,6 +1595,13 @@ class Settings(BaseSettings):
     # one of reachable / unreachable / pin_mismatch / refused / unsupported /
     # invalid_response / no_endpoint. See `services/federation_reachability.py`.
     federation_reachability_enabled: bool = False
+    # Accept documents a paired instance moves here (services/document_transfer.py).
+    # They land in the inbox of the user who paired with it. Off: 404, as if the
+    # route did not exist. Sending needs no switch: it is a user's own action.
+    federation_document_receive_enabled: bool = False
+    federation_document_kb_name: str = "Eingang"
+    federation_document_to_paperless: bool = True
+    federation_document_rate_per_minute: int = Field(default=120, ge=1, le=600)
     # Pings per minute per paired peer, enforced on BOTH sides with buckets of
     # their own -- a ping never spends a query token and a query never a ping
     # token.
@@ -2173,6 +2194,12 @@ class Settings(BaseSettings):
     telephony_outbound_enabled: bool = False
     telephony_call_per_hour: int = Field(default=5, ge=1, le=30)   # calls per user (incl. code calls)
     telephony_call_max_chars: int = Field(default=400, ge=50, le=1000)  # spoken message length
+    # Call list: the agent can read who called which line, when and for how long
+    # (internal.list_calls, "wer hat gestern angerufen?"). Asked from the gateway
+    # on demand (GET /v1/calls, Asterisk's call detail records); nothing is stored
+    # here. Numbers and times only, never a word a caller said. Needs
+    # TELEPHONY_ENABLED + auth on and a gateway that serves /v1/calls. Off = no tool.
+    telephony_call_list_enabled: bool = False
     # Inbound agent (#1696, Telefonie Phase 5): Renfield answers calls the gateway
     # offers (agent_offer) on its agent lines and takes a message. Several calls run
     # in parallel, each its own session; over TELEPHONY_AGENT_MAX_CALLS the offer is

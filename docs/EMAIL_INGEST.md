@@ -79,12 +79,48 @@ defensive — a malformed entry is skipped (never crashes routing for other
 mailboxes), the tier is clamped to 0–4, and the KB defaults to `Eingang`. An
 **unknown `mailbox_id` → `failed`**, so a stray or forged id never files anywhere.
 
+## Invoice triage for a general mailbox
+
+A mailbox that is not a pure accounting inbox gets `"triage"` in its routing entry:
+
+```json
+[{"id": "alice", "owner": "alice", "tier": 0, "kb": "Buchhaltung", "triage": "trial"}]
+```
+
+The LOCAL language model then judges every pushed attachment (sender, subject, an
+excerpt of the mail text and of the PDF's text layer) as `invoice`, `credit_note`,
+`other` or `unsure`. It gets no tools and only its choice from this list is read.
+
+| `triage` | `invoice` / `credit_note` | `unsure` | `other` |
+|---|---|---|---|
+| absent | every attachment is filed, no judgement | | |
+| `trial` (and any other value) | listed on `/brain/review`, nothing imported | listed | hashes only |
+| `live` | filed like any other mail attachment | held on `/brain/review` until the owner decides | hashes only |
+
+- `"private": "move"` (or `"hold"`) adds a second question for invoices and credit notes: who is the
+  recipient? The model sees the attachment only and answers company, person or unclear; no names are
+  configured. An answer that is not in the text, or names the issuer, counts as unclear.
+  - company: filed as above.
+  - person (`private`): with `move` handed to the paired instance of the mailbox's owner, without
+    being filed here ([DOCUMENT_TRANSFER.md](DOCUMENT_TRANSFER.md)). With `hold`, or when the owner
+    has no or several pairings, it waits on `/brain/review`.
+  - unclear (`no_recipient`): waits on `/brain/review`; the owner files, moves or discards it.
+- Each attachment is judged once (`email_triage_items`, unique per mailbox + message + content).
+- The push answers `triaged` for a judged attachment that was not filed. An unreachable
+  model answers 503, so the watcher retries instead of piling up `unsure`.
+- A PDF without a text layer is never dropped as `other`; it becomes `unsure`.
+- The list is visible to the mailbox's owner and to admins.
+- Filed PDFs get a Simba proposal where `FOLDER_INGEST_SIMBA_ENABLED` is on; the upload
+  still needs the owner's confirmation.
+- Going from `trial` to `live` does not import what the trial judged.
+- Exchange mailboxes need watcher v0.2.0 (`provider: ews`, read-only).
+
 ## The 4-state response contract
 
 Identical to folder-ingest (the backend reuses `ingest_document` + `IngestStatus`).
 The push response body's `status` is load-bearing — but because one email fans out
 into N attachment pushes, the watcher **aggregates** the per-attachment statuses
-into one decision for the *email*. All four `status` values are HTTP 200.
+into one decision for the *email*. All `status` values are HTTP 200. A triaged mailbox adds a fifth, `triaged` (contract 2).
 
 | `status`    | meaning                                                        |
 |-------------|----------------------------------------------------------------|

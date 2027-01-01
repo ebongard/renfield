@@ -22,6 +22,7 @@ from models.database import Conversation, Message
 from services.agent_router import AgentRole
 from services.agent_service import AgentStep
 from services.conversation_service import ConversationService
+from services.conversation_thread import with_tool_data
 from services.input_guard import InjectionResult
 from services.ollama_service import OllamaService
 from tests.backend.dbrows import ensure_role, ensure_user
@@ -39,16 +40,26 @@ class _FakeAgent:
     """The first run searches and pins a variable (unless `searches` is off);
     every run is recorded."""
 
+    chosen_area = None  # a settled role: the open loop chose no area
+
     runs: list[dict] = []
     searches = True
 
     def __init__(self, *_a, **_kw):
         pass
 
+    handed: list[list[dict]] = []
+
+    def knows_corrections(self, corrections, _tools=None):
+        _FakeAgent.handed.append(list(corrections))
+
     async def run(self, **kw):
         _FakeAgent.runs.append({
             "user_id": kw.get("user_id"),
-            "history": "\n".join(m.get("content", "") for m in kw.get("conversation_history") or []),
+            # What the agent prompt shows of the history: the answer plus, for
+            # a turn the caller may see, its tool data (conversation_thread).
+            "history": "\n".join(with_tool_data(m) for m in kw.get("conversation_history") or []),
+            "raw_history": [dict(m) for m in kw.get("conversation_history") or []],
             "context_vars_text": kw.get("context_vars_text", ""),
             "document_context": kw.get("document_context", ""),
         })
@@ -123,6 +134,7 @@ def client(monkeypatch, room, asker, own_session_to_test_db):
     import services.agent_tools as at
 
     _FakeAgent.runs = []
+    _FakeAgent.handed = []
     _FakeAgent.searches = True
     monkeypatch.setattr(asvc, "AgentService", _FakeAgent)
     monkeypatch.setattr(at.AgentToolRegistry, "create", AsyncMock(return_value=MagicMock()))
@@ -130,7 +142,7 @@ def client(monkeypatch, room, asker, own_session_to_test_db):
 
     role = AgentRole(name="documents", description={"de": "Dokumente"}, route_layer="semantic")
     router = SimpleNamespace(
-        classify_with_context=AsyncMock(return_value=role),
+        role_for_turn=AsyncMock(return_value=(role, None)),
         role_for_intent=lambda _i: None,
         roles={"documents": role},
     )
@@ -176,6 +188,11 @@ async def test_the_next_member_gets_none_of_the_askers_results(client, asker, db
 
     # Anna's own next turn has both.
     assert PREFIX in anna_2["history"] and "4711" in anna_2["history"]
+    # ... and the stored turn keeps answer and data apart: the content is what
+    # Anna read, the data and the tools the turn called sit in the metadata.
+    first_answer = next(m for m in anna_2["raw_history"] if m["role"] == "assistant")
+    assert first_answer["content"] == "Erledigt."
+    assert first_answer["metadata"]["tools_used"] == ["mcp.paperless.search_documents"]
     assert "last_document_title: Befund Anna" in anna_2["context_vars_text"]
 
     # The asker is recorded server-side on every answer.
@@ -187,6 +204,29 @@ async def test_the_next_member_gets_none_of_the_askers_results(client, asker, db
         .order_by(Message.id))).scalars().all()
     assert [m.get("asker_user_id") for m in metas] == [ANNA, BERT, ANNA]
     assert "action_summary" in metas[0] and "action_summary" not in metas[1]
+
+
+async def test_the_turn_hands_the_agent_the_askers_own_stored_corrections(client, asker, monkeypatch):
+    """What a person corrected in an earlier chat is looked up for the person
+    who asks now, and handed to the agent of that turn -- never the
+    corrections of the member who spoke before."""
+    stored = {ANNA: [{"corrected_value": "mcp.paperless"}], BERT: []}
+
+    async def _lookup(_message, user_id):
+        return stored[user_id]
+
+    lookup = AsyncMock(side_effect=_lookup)
+    monkeypatch.setattr(ch, "similar_tool_corrections", lookup)
+
+    asker["id"] = ANNA
+    _turn(client, "Such meinen Befund")
+    asker["id"] = BERT
+    _turn(client, "Und was gibt es Neues?")
+
+    assert [call.args for call in lookup.await_args_list] == [
+        ("Such meinen Befund", ANNA), ("Und was gibt es Neues?", BERT),
+    ]
+    assert _FakeAgent.handed == [stored[ANNA], []]
 
 
 async def _assistant_metas(db_session, session_id: str = ROOM) -> list[dict]:

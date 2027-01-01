@@ -28,6 +28,7 @@ from pathlib import Path
 
 from loguru import logger
 
+from services.simba_portal_limits import portal_filename
 from utils.log_safety import error_text_without_content
 
 _PENDING_PREFIX = "simba:pending:"
@@ -156,6 +157,10 @@ def _period(params: dict) -> dict:
 def _interpret_upload_result(mcp_result: dict) -> dict:
     """Honest outcome of a REAL mcp.simba.upload_documents call — success ONLY if
     at least one file actually transferred, else the concrete failure reason."""
+    from services.simba_ingest_review import MAY_HAVE_LANDED, upload_outcome_unknown
+
+    if upload_outcome_unknown(mcp_result):
+        return {"success": False, "message": MAY_HAVE_LANDED, "action_taken": False}
     if not mcp_result or not mcp_result.get("success"):
         detail = (mcp_result or {}).get("message") or "unbekannter Fehler"
         return {"success": False, "message": f"Simba-Upload fehlgeschlagen: {detail}", "action_taken": False}
@@ -241,7 +246,7 @@ async def forward_attachment_to_simba(
             "files": [
                 {
                     "content_base64": content_base64,
-                    "filename": upload.filename,
+                    "filename": portal_filename(upload.filename),
                     **({"description": params["description"]} if params.get("description") else {}),
                     **({"comment": params["comment"]} if params.get("comment") else {}),
                 }
@@ -409,7 +414,7 @@ async def simba_commit_upload(
             "files": [
                 {
                     "content_base64": content_base64,
-                    "filename": upload.filename,
+                    "filename": portal_filename(upload.filename),
                     **({"description": record["description"]} if record.get("description") else {}),
                     **({"comment": record["comment"]} if record.get("comment") else {}),
                 }
@@ -419,7 +424,9 @@ async def simba_commit_upload(
             if record.get(key_) is not None:
                 tool_args[key_] = record[key_]
 
-        mcp_result = await mcp_manager.execute_tool("mcp.simba.upload_documents", tool_args)
+        mcp_result = await mcp_manager.execute_tool(
+            "mcp.simba.upload_documents", tool_args, resend=False
+        )
         await redis.delete(key)  # single-use token
 
         outcome = _interpret_upload_result(mcp_result)

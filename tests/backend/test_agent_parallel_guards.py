@@ -547,3 +547,47 @@ class TestWhatTheListMayHold:
             [_parallel(_call(LIGHT), _call(SEARCH)), ANSWER], [LIGHT, SEARCH],
             {SEARCH: ConnectionError("down")})
         assert sorted(_results(steps)) == sorted([(LIGHT, True), (SEARCH, False)])
+
+
+class TestAnUnparsableReplyGetsOneRetry:
+    """A reply that does not parse costs one retry with its own nudge, like an
+    empty one -- before, a single missing brace on step 1 ended the turn with
+    the error text and no tool call (conversation bench 2026-12-22)."""
+
+    BROKEN = '{"action": "' + SEARCH + '", "parameters": {"query": "a"}, "reason": "x"'
+
+    async def test_the_retry_runs_the_tool(self, run):
+        steps, executed, llm = await run([self.BROKEN, json.dumps(_call(SEARCH, query="a")), ANSWER], [SEARCH])
+        assert [i["intent"] for i in executed] == [SEARCH]
+        assert steps[-1].content == "Fertig."
+        nudge = prompt_manager.get("agent", "retry_nudge_invalid_json", lang="de")
+        assert nudge in llm.prompts[1]
+
+    async def test_an_empty_reply_keeps_its_own_nudge(self, run):
+        _steps, _executed, llm = await run(["", ANSWER], [SEARCH])
+        assert prompt_manager.get("agent", "retry_nudge", lang="de") in llm.prompts[1]
+        assert prompt_manager.get("agent", "retry_nudge_invalid_json", lang="de") not in llm.prompts[1]
+
+    async def test_NEGATIVE_still_broken_after_the_retry_is_suppressed_not_shown(self, run):
+        steps, executed, llm = await run([self.BROKEN, self.BROKEN], [SEARCH])
+        assert executed == []
+        assert llm.calls == 2  # one retry, not a loop
+        assert steps[-1].content == prompt_manager.get("agent", "error_incomplete", lang="de")
+        assert "{" not in steps[-1].content
+
+    async def test_NEGATIVE_a_prose_reply_is_the_answer_without_a_retry(self, run):
+        steps, executed, llm = await run(["Das Licht ist an."], [SEARCH])
+        assert executed == []
+        assert llm.calls == 1
+        assert steps[-1].content == "Das Licht ist an."
+
+    async def test_an_empty_retry_does_not_erase_the_first_reply(self, run):
+        # Broken JSON, then nothing: the first reply still reaches the leak
+        # guard (suppressed), it is not replaced by the empty retry.
+        steps, _executed, llm = await run([self.BROKEN, ""], [SEARCH])
+        assert llm.calls == 2
+        assert steps[-1].reason == "Malformed JSON suppressed"
+
+    def test_both_languages_carry_the_nudge(self):
+        for lang in ("de", "en"):
+            assert prompt_manager.get("agent", "retry_nudge_invalid_json", lang=lang).strip()

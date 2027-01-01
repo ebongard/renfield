@@ -148,8 +148,10 @@ def test_builds_on_the_single_head():
     mig, alembic_dir = _load_migration()
     assert mig.down_revision == "pc20261220_post_ingest_marker"
     assert len(mig.revision) <= 32, "alembic_version.version_num is VARCHAR(32)"
-    heads = ScriptDirectory(str(alembic_dir)).get_heads()
-    assert heads == [mig.revision], heads
+    script = ScriptDirectory(str(alembic_dir))
+    heads = script.get_heads()
+    assert len(heads) == 1, heads
+    assert mig.revision in {r.revision for r in script.iterate_revisions(heads[0], "base")}
 
 
 async def test_upgrade_shape_and_delete_rules(schema_conn):

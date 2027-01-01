@@ -274,3 +274,53 @@ class TestLifecycle:
         assert [name for _, name in calls] == [
             "_init_agent_router", "_load_plugin_module", "_restrict_roles_to_registered_tools",
         ]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("lang", ["de", "en"])
+def test_calling_a_caller_back_belongs_to_the_role_with_the_call_list(lang):
+    """The number to call back is only in the call list, which `reminders` holds.
+
+    Routed to `presence` (the old wording sent every request about another
+    person there) the agent has no call list and answered that it knows no
+    number, or looked the pronoun up as a resident.
+    """
+    roles = _real_config()["roles"]
+    assert "internal.list_calls" in roles["reminders"]["internal_tools"]
+    assert "internal.list_calls" not in roles["presence"]["internal_tools"]
+    wording = roles["reminders"]["description"][lang].lower()
+    assert ("zurueckzurufen" if lang == "de" else "call a caller back") in wording
+
+
+@pytest.mark.unit
+def test_the_call_list_role_names_the_answering_machine_in_both_texts():
+    """Router text and area summary both say where voicemail questions go.
+
+    The area summary (what a turn without a router chooses from) named only
+    "who called when"; "messages on the mailbox" then read as e-mail and went
+    to `documents`. German says Anrufbeantworter; Mailbox stays as the second
+    name the mobile carriers use.
+    """
+    role = _real_config()["roles"]["reminders"]
+    assert "anrufbeantworter" in role["description"]["de"].lower()
+    assert "mailbox" in role["description"]["de"].lower()
+    assert "anrufbeantworter" in role["area"]["de"].lower()
+    assert "voicemail" in role["area"]["en"].lower()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("lang", ["de", "en"])
+def test_the_presence_summary_says_a_call_to_myself_is_not_a_message(lang):
+    """Where a turn chooses from the summaries, this line decides it (D41).
+
+    A call to the user themself is not a message passed on. Without the line
+    "call me and tell me ..." read as passing a message: measured on the area
+    question of every training turn, Qwen4 49 -> 51 of 52, in each of four
+    neighbouring variants; qwen3.6 52 -> 52.
+    """
+    presence = _real_config()["roles"]["presence"]["area"][lang]
+    other, not_me = {
+        "de": ("ANDEREN Person", "NICHT ein Anruf an mich selbst"),
+        "en": ("ANOTHER person", "NOT a call to myself"),
+    }[lang]
+    assert other in presence and not_me in presence

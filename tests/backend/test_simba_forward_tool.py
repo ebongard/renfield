@@ -89,7 +89,7 @@ def test_both_tools_defined():
 
 @pytest.mark.asyncio
 async def test_forward_previews_and_stores_token_never_uploads():
-    upload = _upload()
+    upload = _upload(filename="Muster £XY.pdf")
     mcp = _mcp({"success": True, "message": '{"modus":"Probelauf"}'})
     redis = FakeRedis()
     p_isfile, p_open = _fs()
@@ -103,6 +103,7 @@ async def test_forward_previews_and_stores_token_never_uploads():
     dry_args = mcp.execute_tool.await_args.args[1]
     assert dry_args["dry_run"] is True
     assert dry_args["files"][0]["content_base64"] == B64
+    assert dry_args["files"][0]["filename"] == "Muster XY.pdf"
     # returns a confirm token, nothing uploaded
     assert r["action_taken"] is False
     assert r["data"]["action_required"] == "simba_confirm"
@@ -150,7 +151,7 @@ def _seed(redis, token="tok-1", session_id="sess", **over):
 async def test_commit_yes_does_real_upload():
     redis = FakeRedis()
     _seed(redis)
-    upload = _upload()
+    upload = _upload(filename="Muster £XY.pdf")
     mcp = _mcp({"success": True, "message": '{"uebertragen":1,"fehlgeschlagen":0}'})
     p_isfile, p_open = _fs()
     with _redis_patch(redis), _db_patch(upload), p_isfile, p_open:
@@ -161,6 +162,7 @@ async def test_commit_yes_does_real_upload():
     args = mcp.execute_tool.await_args.args[1]
     assert args["dry_run"] is False and args["confirm"] is True
     assert args["files"][0]["content_base64"] == B64
+    assert args["files"][0]["filename"] == "Muster XY.pdf"  # the portal refuses "£"
     assert r["success"] is True and r["action_taken"] is True
     assert "simba:pending:tok-1" not in redis.store  # single-use
 
@@ -260,3 +262,22 @@ async def test_commit_under_auth_is_the_preparers_only(monkeypatch, caller, uplo
     if not uploads:
         assert r["success"] is False and "abgelaufen" in r["message"].lower()
         assert "simba:pending:tok-1" in redis.store, "the preparer can still answer"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", [
+    {"success": False, "message": "Tool-Aufruf Timeout", "outcome_unknown": True},
+    {"success": True, "message": '{"uebertragen":0,"ergebnisse":[{"ok":false,"status":503}]}'},
+])
+async def test_no_answer_is_not_called_a_failure_and_is_sent_once(answer):
+    redis = FakeRedis()
+    _seed(redis)
+    mcp = _mcp(answer)
+    p_isfile, p_open = _fs()
+    with _redis_patch(redis), _db_patch(_upload()), p_isfile, p_open:
+        r = await simba_commit_upload(
+            {"confirm_token": "tok-1", "user_response_text": "ja"}, mcp_manager=mcp, session_id="sess",
+        )
+    assert r["success"] is False and "nicht noch einmal" in r["message"]
+    mcp.execute_tool.assert_awaited_once()
+    assert mcp.execute_tool.await_args.kwargs["resend"] is False

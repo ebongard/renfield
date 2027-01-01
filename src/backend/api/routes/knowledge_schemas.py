@@ -207,6 +207,23 @@ class MoveDocumentsRequest(BaseModel):
     target_knowledge_base_id: int
 
 
+class DocumentTransferRequest(BaseModel):
+    peer_id: int
+
+
+class DocumentTransferResponse(BaseModel):
+    id: int
+    document_id: int | None
+    #: An attachment held by the invoice triage, moved instead of a document.
+    triage_item_id: int | None
+    peer_id: int | None
+    status: str
+    error: str | None
+    created_at: str | None
+    #: The last step taken, or the last time the other instance was asked.
+    updated_at: str | None
+
+
 class StatsResponse(BaseModel):
     document_count: int
     completed_documents: int

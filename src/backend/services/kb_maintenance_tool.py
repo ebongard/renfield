@@ -52,7 +52,7 @@ from models.permissions import Permission
 from services.database import AsyncSessionLocal
 from services.document_processing_history import ProcessingTrigger
 from services.paperless_visibility import paperless_visible
-from services.tool_gate import lacks
+from services.tool_gate import lacks, refused
 from utils.config import settings
 from utils.log_safety import error_text_without_content
 
@@ -609,14 +609,14 @@ async def reindex_documents(
     surfacing + retrying them is still strictly better than the prior silent invisibility.
     """
     if lacks(user_permissions, Permission.RAG_MANAGE):
-        return {
+        return refused({
             "success": False,
             "message": (
                 "Zum Neu-Indexieren fehlt die Berechtigung "
                 "(rag.manage / Dokumentenverwaltung)."
             ),
             "action_taken": False,
-        }
+        })
 
     cap = REINDEX_DEFAULT_CAP
     if params.get("limit"):
@@ -1150,14 +1150,14 @@ async def refile_to_paperless(
     permission, or without any permissions, is refused); auth off: no gate.
     """
     if lacks(user_permissions, Permission.RAG_MANAGE):
-        return {
+        return refused({
             "success": False,
             "message": (
                 "Zum erneuten Ablegen in Paperless fehlt die Berechtigung "
                 "(rag.manage / Dokumentenverwaltung)."
             ),
             "action_taken": False,
-        }
+        })
 
     cap = REINDEX_DEFAULT_CAP
     if params.get("limit"):

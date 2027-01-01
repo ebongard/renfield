@@ -38,7 +38,12 @@ WITHOUT_PAPERLESS = 43
 class _FakeAgent:
     """One `knowledge_search` that found document 21, then the answer."""
 
+    chosen_area = None  # a settled role: the open loop chose no area
+
     def __init__(self, *_a, **_kw):
+        pass
+
+    def knows_corrections(self, _corrections, _tools=None):
         pass
 
     async def run(self, **_kw):
@@ -114,7 +119,7 @@ def client(monkeypatch, askers, asker, own_session_to_test_db):
 
     role = AgentRole(name="documents", description={"de": "Dokumente"}, route_layer="semantic")
     router = SimpleNamespace(
-        classify_with_context=AsyncMock(return_value=role),
+        role_for_turn=AsyncMock(return_value=(role, None)),
         role_for_intent=lambda _i: None,
         roles={"documents": role},
     )

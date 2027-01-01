@@ -312,12 +312,14 @@ class TestBuildAgentActionResult:
         assert (result.get("success") if result else None) is False
 
     def test_successful_turn_unchanged(self):
-        """No failed action: the previous shape, unchanged."""
+        """No failed action: the previous keys unchanged, plus every search
+        result of the turn in call order (`_agent_results`, D15)."""
         fn = self._get_func()
         assert fn([("search_docs", {"results": [1]})], []) == {
             "success": True,
             "data": {"results": [1]},
             "_agent_intent": "search_docs",
+            "_agent_results": [("search_docs", {"results": [1]})],
         }
 
     def test_no_data_and_no_failure_is_still_none(self):

@@ -34,6 +34,7 @@ from ha_glue.services.voice_empty_turn import (
 from ha_glue.utils.config import ha_glue_settings
 from models.websocket_messages import WSErrorCode
 from services.conversation_service import record_asker
+from services.conversation_thread import ROOMS_ACTED_KEY, TOOLS_USED_KEY
 from services.database import AsyncSessionLocal
 from services.intent_registry import intent_registry
 from services.turn_extraction import (
@@ -111,6 +112,8 @@ async def _route_satellite_tts_output(
 def _build_assistant_metadata(
     intent: dict | None,
     action_result: dict | None,
+    tools_used: tuple[str, ...] = (),
+    rooms_acted: tuple[str, ...] = (),
 ) -> dict:
     """Shape for both in-memory satellite history and DB save.
 
@@ -122,10 +125,23 @@ def _build_assistant_metadata(
     Returns a fresh dict each call — callers may mutate/annotate the result
     without affecting other sites.
     """
-    return {
+    metadata = {
         "intent": intent.get("intent") if intent else None,
         "action_success": action_result.get("success") if action_result else None,
     }
+    if tools_used:
+        # Tool NAMES only, for the next turn's pre-selection; a different
+        # asker does not get them (conversation_service strips the key).
+        metadata[TOOLS_USED_KEY] = list(tools_used)
+    if rooms_acted:
+        # Room NAMES only: the next turn learns whether it continues in
+        # another room than the device's. The database load strips them for a
+        # different asker. 🛑 This list in memory is reloaded on a CHANGE of
+        # caller only (`refresh_room_history`): two unrecognised voices in a
+        # row share it, tool names and rooms included, until the connection
+        # is renewed.
+        metadata[ROOMS_ACTED_KEY] = list(rooms_acted)
+    return metadata
 
 
 # With `audio_end` the satellite reports WHY it stopped. `"timeout"` means:
@@ -1264,6 +1280,7 @@ async def satellite_websocket(
                 )
                 _filler_phrase = filler_wanted(satellite_info, satellite_language)
                 _satellite_filler: SatelliteFiller | None = None
+                _origin_room_token = None
                 logger.info(f"🌐 Using language: {satellite_language}")
 
                 # Transcribe with Whisper (with speaker recognition)
@@ -1455,15 +1472,6 @@ async def satellite_websocket(
 
                         logger.info(f"🏠 Satellite room context: {satellite.room} (ID: {satellite.room_id})")
 
-                    # Extract ranked intents with room context and conversation history
-                    ranked_intents = await ollama.extract_ranked_intents(
-                        text,
-                        room_context=room_context,
-                        conversation_history=satellite_conversation_history if satellite_conversation_history else None,
-                        user_id=speaker_user_id,
-                    )
-
-                    # Fallback chain: try intents until one works
                     from services.action_executor import ActionExecutor
                     mcp_mgr = getattr(websocket.app.state, 'mcp_manager', None)
                     action_result = None
@@ -1591,6 +1599,82 @@ async def satellite_websocket(
                     _origin_room_token = origin_room_id.set(
                         satellite.room_id if satellite else None
                     )
+
+                    async def _start_filler(phrase=_filler_phrase, lang=satellite_language, sid=session_id):
+                        """The filler's window opens with the first action and
+                        closes once the answer text is ready (#1576). The
+                        arguments bind THIS turn's values."""
+                        nonlocal _satellite_filler
+                        if not phrase or _satellite_filler is not None:
+                            return
+                        from services.piper_service import get_piper_service
+
+                        async def _render_filler():
+                            return await get_piper_service().synthesize_to_bytes(phrase, language=lang)
+
+                        async def _send_filler(audio):
+                            await satellite_manager.send_tts_audio(sid, audio, is_final=False)
+
+                        _satellite_filler = SatelliteFiller(
+                            after_seconds=ha_glue_settings.satellite_filler_after_seconds,
+                            render=_render_filler,
+                            send=_send_filler,
+                        )
+                        _satellite_filler.start()
+
+                    # Current date/time, fresh for THIS turn: without it a spoken
+                    # "Wie spät ist es?" had no clock at all and answered from the
+                    # room history or the model's guess.
+                    from services.daypart_service import build_time_context
+                    sat_time_context = build_time_context(lang=satellite_language)
+
+                    # A spoken turn runs through the same agent loop as a typed
+                    # one (stage 6). A camera snapshot keeps the classic path:
+                    # the vision answer is not a tool of the loop. None means
+                    # there is no loop (AGENT_ENABLED=false) -- classic path.
+                    voice_turn = None
+                    if not image_b64:
+                        from ha_glue.services.voice_agent_turn import run_voice_turn_on_loop
+                        voice_turn = await run_voice_turn_on_loop(
+                            app=websocket.app,
+                            text=text,
+                            lang=satellite_language,
+                            ollama=ollama,
+                            conversation_history=satellite_conversation_history or None,
+                            room_context=room_context,
+                            time_context=sat_time_context,
+                            user_permissions=sat_user_permissions,
+                            user_id=sat_user_id,
+                            # Personal prompt context only for the person
+                            # vouched for above the identity floor.
+                            prompt_user_id=speaker_user_id,
+                            session_id=satellite_db_session_id,
+                            # Stored and learned from only for a recognised
+                            # person, never under the device account --
+                            # the rule of _spawn_satellite_extraction.
+                            learn_from_turn=(
+                                speaker_user_id is not None and not sat_is_device_account
+                            ),
+                            on_first_action=_start_filler,
+                        )
+                    if voice_turn is not None:
+                        intent = voice_turn.intent
+                        action_result = voice_turn.action_result
+                        if action_result is not None:
+                            async with (_satellite_filler.exclusive() if _satellite_filler else nothing_exclusive()):
+                                await satellite_manager.send_action_result(
+                                    session_id, intent, bool(action_result.get("success"))
+                                )
+                        ranked_intents = []
+                    else:
+                        # Classic path: ranked intents with room context and
+                        # conversation history, tried until one works.
+                        ranked_intents = await ollama.extract_ranked_intents(
+                            text,
+                            room_context=room_context,
+                            conversation_history=satellite_conversation_history if satellite_conversation_history else None,
+                            user_id=speaker_user_id,
+                        )
                     for intent_candidate in ranked_intents:
                         intent_name = intent_candidate.get("intent", "general.conversation")
                         logger.info(f"🎯 Satellite trying intent: {intent_name} (confidence: {intent_candidate.get('confidence', 0):.2f})")
@@ -1603,23 +1687,7 @@ async def satellite_websocket(
                             logger.warning("🔒 Classified intent was not offered to the classifier — not executed")
                             continue
 
-                        # The filler's window opens with the first action and
-                        # closes once the answer text is ready (#1576).
-                        if _filler_phrase and _satellite_filler is None:
-                            from services.piper_service import get_piper_service
-
-                            async def _render_filler(phrase=_filler_phrase, lang=satellite_language):
-                                return await get_piper_service().synthesize_to_bytes(phrase, language=lang)
-
-                            async def _send_filler(audio, sid=session_id):
-                                await satellite_manager.send_tts_audio(sid, audio, is_final=False)
-
-                            _satellite_filler = SatelliteFiller(
-                                after_seconds=ha_glue_settings.satellite_filler_after_seconds,
-                                render=_render_filler,
-                                send=_send_filler,
-                            )
-                            _satellite_filler.start()
+                        await _start_filler()
 
                         # The satellite's conversation session lets session-scoped
                         # tools reach it later — a scan started by voice reports its
@@ -1656,6 +1724,7 @@ async def satellite_websocket(
 
                         logger.info(f"⏭️ Intent {intent_name} empty, trying the next one...")
                     origin_room_id.reset(_origin_room_token)
+                    _origin_room_token = None
 
                     # Fallback to conversation if no intent worked
                     if intent is None:
@@ -1668,12 +1737,10 @@ async def satellite_websocket(
                     )
 
                     response_text = ""
-                    # Current date/time, fresh for THIS turn: without it a spoken
-                    # "Wie spät ist es?" had no clock at all and answered from the
-                    # room history or the model's guess.
-                    from services.daypart_service import build_time_context
-                    sat_time_context = build_time_context(lang=satellite_language)
-                    if action_result and action_result.get("success"):
+                    if voice_turn is not None:
+                        # The loop already answered (or the gate refused).
+                        response_text = voice_turn.answer
+                    elif action_result and action_result.get("success"):
                         result_info = action_result.get("message", "")
                         enhanced_prompt = f"""Der Nutzer hat gefragt: "{text}"
 Die Aktion wurde ausgeführt: {result_info}
@@ -1729,7 +1796,11 @@ Gib eine kurze, natürliche Antwort. KEIN JSON, nur Text."""
                     # The ollama client's pydantic Message model silently drops unknown
                     # keys, so keeping ``metadata`` on the in-memory dict is safe — it
                     # never reaches the LLM, only the agent prompt builder and the DB.
-                    assistant_metadata = _build_assistant_metadata(intent, action_result)
+                    assistant_metadata = _build_assistant_metadata(
+                        intent, action_result,
+                        tools_used=voice_turn.tools_used if voice_turn is not None else (),
+                        rooms_acted=voice_turn.rooms_acted if voice_turn is not None else (),
+                    )
                     # The asker is the recognised PERSON, never the device
                     # account; no speaker, no key (#1568).
                     record_asker(assistant_metadata, speaker_user_id)
@@ -1747,11 +1818,14 @@ Gib eine kurze, natürliche Antwort. KEIN JSON, nur Text."""
                         )
 
                         _intent_name = intent.get("intent") if intent else None
-                        _subs = (
-                            extract_subsystems_used([(_intent_name, action_result)])
-                            if _intent_name
-                            else []
-                        )
+                        if voice_turn is not None:
+                            _subs = extract_subsystems_used(voice_turn.tool_results)
+                        else:
+                            _subs = (
+                                extract_subsystems_used([(_intent_name, action_result)])
+                                if _intent_name
+                                else []
+                            )
                         await broadcast_turn_activity(
                             None,
                             _subs,
@@ -1858,6 +1932,12 @@ Gib eine kurze, natürliche Antwort. KEIN JSON, nur Text."""
                     # not leave the timer running (idempotent after the stop above).
                     if _satellite_filler is not None:
                         await _satellite_filler.stop()
+                    # A turn that broke between set and reset must not leak
+                    # its room into the next turn on this socket.
+                    if _origin_room_token is not None:
+                        from utils.voice_context import origin_room_id as _room_marker
+                        _room_marker.reset(_origin_room_token)
+                        _origin_room_token = None
 
                 # End session
                 await satellite_manager.end_session(session_id, reason="completed")

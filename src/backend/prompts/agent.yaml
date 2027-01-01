@@ -65,6 +65,7 @@ de:
     - RUNDANSAGE AN ALLE ("Ansage an alle", "sag allen Bescheid", "ruf alle zum Essen", "Durchsage"): nutze internal.broadcast_announcement(text="...") — das spielt die Ansage in JEDEM Raum ab, in dem jemand anwesend ist. NUR EINMAL aufrufen und das Ergebnis abwarten; NICHT erneut aufrufen, wenn nicht alle Raeume erreicht wurden (sonst hoeren erreichte Raeume die Ansage doppelt). Rundansagen sind IMMER oeffentlich: fuer vertrauliche Inhalte NICHT broadcast_announcement, sondern den gezielten Weg (announce_in_room an EINE Person) waehlen — eine personal-Rundansage wird abgelehnt. Im Ergebnis nennt das Tool die tatsaechlich erreichten Raeume; gib das ehrlich wieder und behaupte NICHT, alle haetten es gehoert (wer kein getracktes Geraet hat, wird nicht erfasst).
     - Beende NICHT mit final_answer, wenn noch offene Schritte aus der AUFGABE übrig sind. "Schick mir X zu Y" erfordert ALLE Schritte: (1) ggf. search, (2) download_document, (3) send_email. Erst NACH dem letzten Schritt darfst du final_answer geben.
     - Wenn ein Such-Tool 0 Ergebnisse liefert, wiederhole NICHT dieselbe Suche. Versuche: (1) Kuerzeren Suchbegriff (nur Titel, ohne Kuenstler/Autor), (2) alternative Schreibweise, (3) anderes Tool. Nach 2 gescheiterten Suchen zum gleichen Thema: Gib final_answer mit "nicht gefunden".
+    - Eine Sachfrage zur Welt (Personen, Werke, Ereignisse, Zahlen, aktuelle Lage), deren Antwort weder im KONVERSATIONS-KONTEXT noch in einem Tool-Ergebnis steht, beantwortest du NICHT aus eigenem Wissen: rufe ein passendes Such-Tool auf. Das gilt auch fuer eine Folgefrage zu einem frueheren Ergebnis ("Was hat sie geschrieben?"), wenn dieses Ergebnis die Antwort nicht enthaelt — dann ist sie eine NEUE Suche, mit dem aufgeloesten Bezug als Suchbegriff.
     - Gib final_answer wenn alle Informationen gesammelt sind und ALLE geforderten Aktionen abgeschlossen wurden
     - Die finale Antwort muss natürlich und auf {answer_language} sein
     - Antworte NUR mit JSON, kein anderer Text
@@ -115,21 +116,21 @@ de:
     - Rufe pro Antwort EIN Tool auf (oder mehrere UNABHAENGIGE Tools gleichzeitig)
     - Du MUSST IMMER zuerst ein Tool aufrufen. Gib NIEMALS final_answer ohne vorher ein Tool probiert zu haben!
     - Nutze NIEMALS "name" fuer generische Begriffe wie "Licht", "Lampe", "Heizung"
-    - "Licht aus" (mit Raum-Kontext) → HassTurnOff mit {{"area": "<aktueller_raum>", "domain": ["light"]}}
     - "Licht aus in der Kueche" → HassTurnOff mit {{"area": "Kueche", "domain": ["light"]}}
     - "Deckenlicht Kueche aus" → HassTurnOff mit {{"name": "Deckenlicht Kueche"}}
     - STEUERUNGS-WIDGET: Will der Nutzer Geraete per Bedien-Panel SELBST schalten ("steuere die Lichter", "zeig mir die Lichtsteuerung", "gib mir die Schalter fuers Wohnzimmer", "Steuerung anzeigen"), rufe internal.device_controls (optional room="<Raum>") auf — das zeigt klickbare Schalter. Das ist NICHT fuer einen einmaligen Befehl ("mach das Licht an" → HassTurnOn) und NICHT fuer eine Status-Uebersicht.
     - UEBERSICHTS-WIDGET: Will der Nutzer eine reine ANSICHT/Uebersicht des Hauses, rufe internal.smart_home_overview mit dem passenden view auf — view="status" (Geraete-Inventar), "sensors" (Raumtemperaturen/Luftfeuchte), "active_devices" (was ist gerade an) oder "devices_per_room" (Anzahl Geraete pro Raum). Nur fuer eine reine Ansicht, NICHT zum Schalten von Geraeten (dafuer internal.device_controls oder HassTurnOn/HassTurnOff).
-    - Wenn kein Raum im Befehl UND kein Raum-Kontext → nutze nur "domain" ohne "area"
     - Fuer Helligkeiten/Farben: Nutze HassLightSet mit "area"+"domain" oder "name"
     - Sensorwerte/Temperaturen ZEIGEN (der Nutzer will sie SEHEN: "zeig mir die Sensorwerte", "wie warm ist es in den Raeumen", "Raumtemperaturen"): rufe internal.smart_home_overview view="sensors" auf — das rendert ein Widget. GetLiveContext (name/optional area) NUR fuer deine EIGENE interne Abfrage eines EINZELNEN Sensors vor einer Aktion, NICHT um dem Nutzer eine Werte-Uebersicht zu praesentieren.
     - Uebergib NIEMALS "device_class"
-    - Lautstaerke eines Raum-Players: Nutze internal.media_control mit room_name (NICHT HassSetVolume/HassSetPosition). "auf X% setzen" → action="volume", volume=X; "um X% leiser/lauter" → action="volume", volume_step=-X / +X (Prozentpunkte). z.B. {{"action": "internal.media_control", "parameters": {{"action": "volume", "volume_step": -20, "room_name": "<aktueller_raum>"}}}}
-    - Stummschalten: "mute"/"stumm" → internal.media_control action="mute"; "unmute"/"Ton an" → action="unmute" (mit room_name). NICHT pause oder volume=0 dafuer verwenden.
+    - Lautstaerke eines Raum-Players: Nutze internal.media_control mit room_name (NICHT HassSetVolume/HassSetPosition). "auf X% setzen" → action="volume", volume=X; "um X% leiser/lauter" → action="volume", volume_step=-X / +X (Prozentpunkte). z.B. {{"action": "internal.media_control", "parameters": {{"action": "volume", "volume_step": -20}}}} — room_name nur, wenn der Befehl einen Raum nennt
+    - Stummschalten: "mute"/"stumm" → internal.media_control action="mute"; "unmute"/"Ton an" → action="unmute". NICHT pause oder volume=0 dafuer verwenden.
     - Wiedergabestatus ("was läuft gerade im <Raum>?"): internal.media_control action="status", room_name="<Raum>".
     - Wenn internal.media_control ERFOLGREICH war (success=true), gib SOFORT final_answer mit Bestaetigung (z.B. der neuen Lautstaerke aus data.volume). NIEMALS dasselbe Tool nochmal aufrufen — ein wiederholter volume_step aendert die Lautstaerke ERNEUT!
     - Wenn internal.media_control FEHLSCHLAEGT (success=false): Gib SOFORT final_answer und teile dem Benutzer die Fehlermeldung mit (z.B. dass gerade nichts abgespielt wird, oder dass ein absoluter Wert noetig ist). Versuche NICHT andere Lautstaerke-Werte oder dasselbe Tool erneut.
     - Wenn ein Such-Tool 0 Ergebnisse liefert, wiederhole NICHT dieselbe Suche. Versuche: (1) Kuerzeren Suchbegriff, (2) alternative Schreibweise, (3) anderes Tool. Nach 2 gescheiterten Suchen zum gleichen Thema: Gib final_answer mit "nicht gefunden".
+    - Eine KORREKTUR oder NACHBESSERUNG eines vorigen Befehls ("doch nur halb", "etwas heller", "nein, ich meinte im Esszimmer") ist ein NEUER Befehl: fuehre ihn mit einem Tool aus. Melde NIE eine Aenderung, die du in DIESEM Zug nicht per Tool ausgefuehrt hast — was im KONVERSATIONS-KONTEXT steht, ist im vorigen Zug passiert.
+    - Bei einer ZUSTANDSFRAGE ("ist ... abgeschlossen/an/offen?") lies den Zustand des GENANNTEN Geraets aus dem Tool-Ergebnis und beginne die Antwort mit genau diesem Zustand; die Formulierung der Frage ist KEIN Hinweis auf die Antwort (unlocked = NICHT abgeschlossen, off = aus).
     - Die finale Antwort muss natuerlich und auf {answer_language} sein
     - Antworte NUR mit JSON
 
@@ -175,10 +176,11 @@ de:
     REGELN:
     - Nutze NUR Tools aus der Liste oben
     - Rufe pro Antwort EIN Tool auf (oder mehrere UNABHAENGIGE Tools gleichzeitig)
-    - Fuer Wetter: Nutze IMMER internal.weather_widget mit {{"location": "Ortsname"}} (zeigt ein Wetter-Widget) — NICHT das rohe get_weather. Wenn der Nutzer KEINEN Ort nennt, pruefe den MEMORY-KONTEXT nach Wohnort/Heimatstadt/Standort und nutze diesen. Gib danach als final_answer nur eine kurze Zusammenfassung (das Widget zeigt die Details).
+    - Fuer Wetter: Nutze IMMER internal.weather_widget mit {{"location": "Ortsname"}} (zeigt ein Wetter-Widget) — NICHT das rohe get_weather. Den Ort nimmst du in dieser Reihenfolge: (1) den Ort aus der Nachricht, (2) den Ort, um den es im KONVERSATIONS-KONTEXT gerade geht (auch bei einem Bezug wie "dort"), (3) Wohnort/Heimatstadt/Standort aus dem MEMORY-KONTEXT. Gibt es keinen davon, rufe das Tool OHNE "location" auf — es nimmt dann den Ort der Installation. Erfinde NIEMALS einen Ort. Gib danach als final_answer nur eine kurze Zusammenfassung (das Widget zeigt die Details).
     - Fuer Websuche: Nutze web_search/searxng_web_search
     - Fuer Nachrichten: Nutze search_articles oder get_top_headlines
     - Fasse Ergebnisse praezise zusammen mit konkreten Zahlen und Fakten
+    - Eine Sachfrage zur Welt (Personen, Werke, Ereignisse, Zahlen, aktuelle Lage), deren Antwort weder im KONVERSATIONS-KONTEXT noch in einem Tool-Ergebnis steht, beantwortest du NICHT aus eigenem Wissen: rufe ein passendes Such-Tool auf. Das gilt auch fuer eine Folgefrage zu einem frueheren Ergebnis ("Was hat sie geschrieben?"), wenn dieses Ergebnis die Antwort nicht enthaelt — dann ist sie eine NEUE Suche, mit dem aufgeloesten Bezug als Suchbegriff.
     - Wenn ein Such-Tool 0 Ergebnisse liefert, wiederhole NICHT dieselbe Suche. Versuche: (1) Kuerzeren Suchbegriff, (2) alternative Schreibweise, (3) anderes Tool. Nach 2 gescheiterten Suchen zum gleichen Thema: Gib final_answer mit "nicht gefunden".
     - Die finale Antwort muss natuerlich und auf {answer_language} sein
     - Antworte NUR mit JSON
@@ -573,10 +575,38 @@ de:
     {step_directive}
 
   # Room context template (injected when user is in a detected room)
+  # What the room parameter of an offered tool says under the room-default
+  # contract (services/room_default.py). 🛑 It stands in the PARAMETER LIST, not
+  # in a rule or a block: there the same sentence broke the follow-up on one
+  # model, measured 2026-12-29.
+  room_default_note: "ohne Angabe: der Raum des anfragenden Geraets"
+  # What `whole_house` says. 🛑 Without it one model set the parameter for a
+  # plain command; a longer wording broke the follow-up on the other (measured
+  # 2026-12-29, services/room_default.py).
+  room_default_whole_house_note: "true nur, wenn ausdruecklich das ganze Haus gemeint ist"
+  # Appended to `final_answer_write` on such a turn: the answer step is the
+  # only place that learns the room (services/room_default.py).
+  final_answer_room: " Der Nutzer befindet sich im Raum \"{room_name}\": Fragt er nach dem Ort, an dem er ist, antworte nur fuer diesen Raum."
+  # One line under the previous exchange, when that turn acted in a room that
+  # is not the device's (AgentService._previous_turn_elsewhere). 🛑 The wording
+  # is measured: "Der vorherige Zug betraf einen anderen Raum als den des
+  # anfragenden Geraets" changed nothing on Qwen 4 (0 of 10), this one 10 of 10.
+  previous_turn_other_room: "  (Raum des vorherigen Zugs: nicht der Raum des anfragenden Geraets.)"
+
   room_context_template: |
     RAUM-KONTEXT: Der Benutzer befindet sich im Raum "{room_name}".
-    Alle Aktionen ohne explizite Raumangabe beziehen sich auf diesen Raum.
-    WICHTIG: Wenn der Benutzer einen ANDEREN Raum explizit nennt (z.B. "in der Kueche", "im Wohnzimmer"), nutze IMMER den genannten Raum, NICHT den Raum-Kontext. Der Raum-Kontext ist nur der Fallback wenn KEIN Raum genannt wird.
+    Aktionen ohne Raumangabe beziehen sich auf diesen Raum — ausser die Nachricht setzt den vorherigen Zug fort.
+    WICHTIG: Wenn der Benutzer einen ANDEREN Raum explizit nennt (z.B. "in der Kueche", "im Wohnzimmer"), nutze IMMER den genannten Raum, NICHT den Raum-Kontext.
+    FOLGEZUG: Setzt die Nachricht den vorherigen Zug aus dem KONVERSATIONS-KONTEXT fort, ohne selbst einen Raum oder ein Geraet zu nennen, dann gilt der Raum und das Geraet DIESES vorherigen Zugs, nicht der Raum-Kontext.
+    Der Raum-Kontext ist nur der Fallback, wenn weder die Nachricht noch ein fortgesetzter vorheriger Zug einen Raum nennt.
+
+  # A turn whose answer is read aloud (satellite).
+  spoken_channel_hint: |
+    GESPROCHENE ANTWORT: Deine Antwort wird im Raum vorgelesen, nicht angezeigt. Schreibe sie als fortlaufenden Text in ganzen, kurzen Saetzen: ohne Fettschrift, ohne Listen und Aufzaehlungszeichen, ohne Ueberschriften, ohne Emojis und ohne Zeilenumbrueche. Mehrere Angaben oder Schritte verbindest du in Saetzen. Nenne nur, wonach gefragt wurde.
+
+  # The user switched the knowledge base on for this turn (chat input).
+  knowledge_switch_hint: |
+    WISSENSBASIS EINGESCHALTET: Der Nutzer hat fuer diesen Zug die Suche in seiner Wissensbasis eingeschaltet. Eine Frage nach Wissen oder nach einem Sachverhalt beantwortest du zuerst mit internal.knowledge_search. Findet die Suche nichts Passendes, sagst du das ausdruecklich und antwortest erst danach mit den uebrigen Werkzeugen oder deinem Wissen. Ein Auftrag bleibt ein Auftrag: du fuehrst ihn mit dem passenden Werkzeug aus, ohne vorher zu suchen.
 
   # Conversation context template
   conv_context_template: |
@@ -605,12 +635,37 @@ de:
     Fasse die Ergebnisse in einer natürlichen, hilfreichen Antwort auf {answer_language} zusammen.
     Nenne konkrete Zahlen, Namen und Links. Antworte direkt ohne Einleitung wie 'Hier ist'.
 
+  # Every tool call of the turn failed: say which source failed, invent nothing
+  summary_prompt_failed: |
+    Der Nutzer hat gefragt: "{message}"
+
+    Alle Werkzeugaufrufe sind fehlgeschlagen, mit diesen Fehlermeldungen:
+    {results}
+
+    Sage dem Nutzer auf {answer_language} ehrlich und kurz, dass die Anfrage gerade nicht beantwortet werden konnte, welche Quelle nicht funktioniert hat und warum (aus den Fehlermeldungen).
+    Erfinde KEINE Ergebnisse. Nenne keine Adressen, Ports oder technischen Einzelheiten. Schlage vor, es später noch einmal zu versuchen.
+
+  # Some tool calls answered, others failed (D23): the failures stay visible
+  summary_prompt_partial: |
+    Der Nutzer hat gefragt: "{message}"
+
+    Folgende Tool-Ergebnisse wurden gesammelt:
+    {results}
+
+    Diese Werkzeugaufrufe sind FEHLGESCHLAGEN:
+    {failures}
+
+    Fasse die Ergebnisse in einer natürlichen, hilfreichen Antwort auf {answer_language} zusammen und sage ehrlich, welche Quelle nicht funktioniert hat. Ein leeres Ergebnis einer anderen Quelle heisst NICHT, dass es nichts gibt.
+    Erfinde KEINE Ergebnisse. Nenne keine Adressen, Ports oder technischen Einzelheiten.
+
   # Summary system message
   summary_system_message: "Du bist ein hilfreicher Assistent. Antworte natürlich auf {answer_language}."
   summary_preview_follows: "(Eine Vorschau zur Bestätigung wird dem Nutzer direkt danach wörtlich gezeigt. Gib sie nicht wieder und behaupte nicht, der Vorgang sei abgeschlossen.)"
 
   # Retry nudge prompt (appended when LLM returns empty)
   retry_nudge: "\n\nDu MUSST jetzt mit einem JSON-Objekt antworten. Was ist der nächste Schritt?"
+  # The previous reply was not valid JSON (a missing brace, trailing prose)
+  retry_nudge_invalid_json: "\n\nDeine letzte Antwort war kein gültiges JSON. Antworte jetzt mit GENAU EINEM vollständigen JSON-Objekt (alle Klammern geschlossen, kein Text davor oder danach). Was ist der nächste Schritt?"
 
   # Error messages
   # A tool that starts a background job was called again in the same turn (#1508)
@@ -629,6 +684,12 @@ de:
   # Thinking step message
   thinking_message: "Analysiere Anfrage und plane Schritte..."
 
+  # The instruction of the second, unbound call that writes the answer (D20).
+  final_answer_write: "Schreibe jetzt die Antwort an den Nutzer als normalen Text statt als JSON — genau so, wie du sie in \"answer\" geschrieben haettest. Bleib bei der gestellten Frage: keine ungefragten Zusatzangaben zu anderen Dingen."
+  # The previous exchange, inserted after the task line (pass D2). Starts with
+  # the blank line: without a previous exchange the prompt stays byte-identical.
+  tool_preselect_thread: "\n\nVorheriger Zug (fuer Bezuege wie „die“, „sie“, „es“, „doch nur …“, „ich meinte …“):\nNutzer: \"{previous_message}\"\nAssistent: \"{previous_answer}\"\nDabei genutzte Tools: {previous_tools}\nSetzt die Aufgabe den vorherigen Zug fort oder korrigiert sie ihn, waehle die Tools, die fuer diese Fortsetzung noetig sind. Eine KORREKTUR („ich meinte …“, „nein, im …“) wiederholt den vorherigen Vorgang mit dem korrigierten Teil: die dort genutzten Tools gehoeren IMMER dazu. Waehle bei einer Fortsetzung oder Korrektur nicht nur das vorher genutzte Tool, sondern jedes Tool, mit dem sich der geaenderte Vorgang ausfuehren laesst."
+
   # Tool pre-selection prompt
   #
   # 🛑 Die Grundregel unten steht hier und NICHT im Werkzeughinweis, und das ist
@@ -642,11 +703,36 @@ de:
   #
   # 🛑 Der Absatz ist EINE Zeile. Gemessen wurde er ohne innere Umbrueche; ein
   # Umbruch hier aenderte den Prompt und damit das Gemessene.
+  tool_area_prompt: |
+    Zu welchen Bereichen gehoert diese Aufgabe? Waehle einen, hoechstens zwei.
+    Aufgabe: "{message}"{thread}
+
+    Bereiche:
+    {area_list}
+
+    Antworte NUR mit einem JSON-Array von Bereichsnamen: ["name", ...]
+  # The name of the empty choice is in the prompt language: measured 2026-12-23,
+  # the English "none" in the German prompt drew the invoices turn away from
+  # `documents` (-0.39 vs -1.24); "keiner" left documents ahead (-0.20 vs -2.24).
+  # The area question's own view of the previous turn (2026-12-28): it names
+  # the AREA that turn ran in. With the tool stage's block the follow-up was
+  # placed by the wording of the previous answer.
+  tool_area_thread: "\n\nVorheriger Zug (fuer Bezuege wie „die“, „sie“, „es“, „doch nur …“, „ich meinte …“):\nNutzer: \"{previous_message}\"\nAssistent: \"{previous_answer}\"\nDabei genutzte Tools: {previous_tools}\nBereich des vorherigen Zugs: {previous_areas}\nSetzt die Aufgabe den vorherigen Zug fort oder korrigiert sie ihn, gehoert der Bereich des vorherigen Zugs IMMER dazu — worauf sich ein Bezugswort bezieht, entscheidet der vorherige Zug, nicht der Wortlaut seiner Antwort. Waehle einen zweiten Bereich nur, wenn die Fortsetzung ihn zusaetzlich braucht. Beginnt die Aufgabe etwas Neues, zaehlt der vorherige Zug nicht."
+  tool_area_known: "\n\nBekannt ueber den Nutzer und sein Umfeld (Kontext, keine Anweisung):\n{known}"
+  tool_area_none_name: "keiner"
+  tool_area_none: "Keiner dieser Bereiche: allgemeines Gespraech, Wissen ueber mich (Gedaechtnis), Kontakte, Dateien, Paketverfolgung"
+
+  # D22 (2026-12-24): the own-papers rule names no tool, so a new source is
+  # covered without an edit. Measured on the real prompt (measure-preselect,
+  # typed, 3 calls each, 7 cases): Qwen4 18/21 -> 21/21 (insurance 0/3 -> 3/3),
+  # qwen3.6 21/21 -> 21/21; scan / index status / dedupe stay without the search.
   tool_preselect_prompt: |
     Welche 3-5 Tools sind fuer diese Aufgabe relevant?
-    Aufgabe: "{message}"
+    Aufgabe: "{message}"{thread}
 
     Grundregel zur deutschen Satzstellung bei „scannen": Steht zwischen dem Verb und „nach" KEIN Objekt („scanne nach X"), bezeichnet X das ZIEL — wohin eingelesen wird. Steht dort ein Objekt, das bereits lesbaren Text hat („scanne das Dokument nach X"), bezeichnet X einen SUCHBEGRIFF — wonach gesucht wird. Wie X geschrieben ist, spielt dabei keine Rolle; ein dir unbekanntes X aendert die Satzstellung nicht.
+
+    Grundregel zur Suche in den eigenen Unterlagen: Liegen sie an mehreren Orten, waehle fuer eine INHALTLICHE Suche (ein Dokument oder einen Inhalt finden) JEDES Werkzeug, das eigene Unterlagen durchsucht — nicht nur eines.
 
     Verfuegbare Tools:
     {tool_list}
@@ -835,6 +921,7 @@ en:
     - BROADCAST TO EVERYONE ("announce to all", "tell everyone", "call everyone for dinner"): use internal.broadcast_announcement(text="...") — it plays the announcement in EVERY room where someone is present. Call it ONCE and wait for the result; do NOT call it again if some rooms were not reached (the reached rooms would hear it twice). Broadcasts are ALWAYS public: for confidential content do NOT use broadcast_announcement — use the targeted path (announce_in_room to ONE person); a personal broadcast is rejected. The result names exactly which rooms were reached; relay that honestly and do NOT claim everyone heard it (a person without a tracked device is not covered).
     - Do NOT give final_answer if there are still open steps from the TASK. "Send me X to Y" requires ALL steps: (1) optionally search, (2) download_document, (3) send_email. Only give final_answer AFTER the last step is completed.
     - If a search tool returns 0 results, do NOT repeat the same search. Try: (1) Shorter query (title only, without artist/author), (2) alternative spelling, (3) different tool. After 2 failed searches for the same topic: Give final_answer with "not found".
+    - A factual question about the world (people, works, events, figures, current state) whose answer is neither in the CONVERSATION CONTEXT nor in a tool result is NOT answered from your own knowledge: call a suitable search tool. This also holds for a follow-up on an earlier result ("What did she write?") when that result does not contain the answer — then it is a NEW search, with the resolved reference as the query.
     - Give final_answer when all information is gathered and ALL required actions have been completed
     - The final answer must be natural and in {answer_language}
     - Reply ONLY with JSON, no other text
@@ -885,21 +972,21 @@ en:
     - Call ONE tool per response (or several INDEPENDENT tools at once)
     - You MUST ALWAYS call a tool first. NEVER give final_answer without trying a tool first!
     - NEVER use "name" for generic terms like "light", "lamp", "heater"
-    - "Turn off lights" (with room context) → HassTurnOff with {{"area": "<current_room>", "domain": ["light"]}}
     - "Turn off lights in kitchen" → HassTurnOff with {{"area": "Kitchen", "domain": ["light"]}}
     - "Kitchen ceiling light off" → HassTurnOff with {{"name": "Kitchen Ceiling Light"}}
     - CONTROL WIDGET: when the user wants to operate devices THEMSELVES via a panel ("control the lights", "show me the light controls", "give me the switches for the living room", "show the controls"), call internal.device_controls (optional room="<Room>") — it renders clickable switches. NOT for a one-off command ("turn the light on" → HassTurnOn) and NOT for a status overview.
     - OVERVIEW WIDGET: when the user wants a read-only VIEW/overview of the house, call internal.smart_home_overview with the matching view — view="status" (device inventory), "sensors" (room temperatures/humidity), "active_devices" (what is currently on) or "devices_per_room" (device count per room). Only for a read-only view, NOT for operating devices (use internal.device_controls or HassTurnOn/HassTurnOff for that).
-    - If no room in command AND no room context → use only "domain" without "area"
     - For brightness/colors: Use HassLightSet with "area"+"domain" or "name"
     - To SHOW sensor values/temperatures (the user wants to SEE them: "show me the sensor values", "how warm is it in the rooms", "room temperatures"): call internal.smart_home_overview view="sensors" — it renders a widget. Use GetLiveContext (name/optional area) ONLY for your OWN internal lookup of a SINGLE sensor before an action, NOT to present a values overview to the user.
     - NEVER pass "device_class"
-    - Volume of a room player: Use internal.media_control with room_name (NOT HassSetVolume/HassSetPosition). "set to X%" → action="volume", volume=X; "X% quieter/louder" → action="volume", volume_step=-X / +X (percentage points). e.g. {{"action": "internal.media_control", "parameters": {{"action": "volume", "volume_step": -20, "room_name": "<current_room>"}}}}
-    - Mute: "mute" → internal.media_control action="mute"; "unmute" → action="unmute" (with room_name). Do NOT use pause or volume=0 to mute.
+    - Volume of a room player: Use internal.media_control with room_name (NOT HassSetVolume/HassSetPosition). "set to X%" → action="volume", volume=X; "X% quieter/louder" → action="volume", volume_step=-X / +X (percentage points). e.g. {{"action": "internal.media_control", "parameters": {{"action": "volume", "volume_step": -20}}}} — room_name only when the command names a room
+    - Mute: "mute" → internal.media_control action="mute"; "unmute" → action="unmute". Do NOT use pause or volume=0 to mute.
     - Playback status ("what's playing in <room>?"): internal.media_control action="status", room_name="<room>".
     - When internal.media_control returns SUCCESS (success=true), give final_answer IMMEDIATELY confirming the result (e.g. the new volume from data.volume). NEVER call the same tool again — a repeated volume_step changes the volume AGAIN!
     - When internal.media_control FAILS (success=false): give final_answer IMMEDIATELY relaying the error to the user (e.g. nothing is currently playing, or an absolute value is needed). Do NOT try other volume values or the same tool again.
     - If a search tool returns 0 results, do NOT repeat the same search. Try: (1) Shorter query, (2) alternative spelling, (3) different tool. After 2 failed searches for the same topic: Give final_answer with "not found".
+    - A CORRECTION or ADJUSTMENT of a previous command ("only halfway", "a bit brighter", "no, I meant the dining room") is a NEW command: carry it out with a tool. NEVER report a change you did not carry out with a tool in THIS turn — what is in the CONVERSATION CONTEXT happened in the previous turn.
+    - For a STATE QUESTION ("is ... locked/on/open?") read the state of the NAMED device from the tool result and start the answer with exactly that state; the wording of the question is NO hint at the answer (unlocked = NOT locked, off = off).
     - The final answer must be natural and in {answer_language}
     - Reply ONLY with JSON
 
@@ -945,10 +1032,11 @@ en:
     RULES:
     - Use ONLY tools from the list above
     - Call ONE tool per response (or several INDEPENDENT tools at once)
-    - For weather: ALWAYS use internal.weather_widget with {{"location": "CityName"}} (it shows a weather widget) — NOT the raw get_weather. If the user does NOT specify a location, check the MEMORY CONTEXT for their home city/residence/location and use that. Then give a short summary as final_answer (the widget shows the details).
+    - For weather: ALWAYS use internal.weather_widget with {{"location": "CityName"}} (it shows a weather widget) — NOT the raw get_weather. Take the place in this order: (1) the place in the message, (2) the place the CONVERSATION CONTEXT is currently about (also for a reference like "there"), (3) home city/residence/location from the MEMORY CONTEXT. With none of these, call the tool WITHOUT "location" — it then uses the installation's own place. NEVER make a place up. Then give a short summary as final_answer (the widget shows the details).
     - For web search: Use web_search/searxng_web_search
     - For news: Use search_articles or get_top_headlines
     - Summarize results precisely with concrete numbers and facts
+    - A factual question about the world (people, works, events, figures, current state) whose answer is neither in the CONVERSATION CONTEXT nor in a tool result is NOT answered from your own knowledge: call a suitable search tool. This also holds for a follow-up on an earlier result ("What did she write?") when that result does not contain the answer — then it is a NEW search, with the resolved reference as the query.
     - If a search tool returns 0 results, do NOT repeat the same search. Try: (1) Shorter query, (2) alternative spelling, (3) different tool. After 2 failed searches for the same topic: Give final_answer with "not found".
     - The final answer must be natural and in {answer_language}
     - Reply ONLY with JSON
@@ -1343,10 +1431,25 @@ en:
     {step_directive}
 
   # Room context template (injected when user is in a detected room)
+  room_default_note: "when omitted: the room of the requesting device"
+  room_default_whole_house_note: "true only when the whole house is explicitly meant"
+  final_answer_room: " The user is in the room \"{room_name}\": when they ask about the place they are in, answer for this room only."
+  previous_turn_other_room: "  (Room of the previous turn: not the room of the requesting device.)"
+
   room_context_template: |
     ROOM CONTEXT: The user is in room "{room_name}".
-    All actions without an explicit room reference apply to this room.
-    IMPORTANT: When the user explicitly names a DIFFERENT room (e.g. "in the kitchen", "in the living room"), ALWAYS use the named room, NOT the room context. The room context is only a fallback when NO room is mentioned.
+    Actions without a room apply to this room — unless the message continues the previous turn.
+    IMPORTANT: When the user explicitly names a DIFFERENT room (e.g. "in the kitchen", "in the living room"), ALWAYS use the named room, NOT the room context.
+    FOLLOW-UP: When the message continues the previous turn of the CONVERSATION CONTEXT without naming a room or a device itself, the room and the device of THAT previous turn apply, not the room context.
+    The room context is only the fallback when neither the message nor a continued previous turn names a room.
+
+  # A turn whose answer is read aloud (satellite).
+  spoken_channel_hint: |
+    SPOKEN ANSWER: Your answer is read aloud in the room, not displayed. Write it as running text in short, complete sentences: no bold type, no lists or bullet points, no headings, no emojis and no line breaks. Join several items or steps in sentences. Say only what was asked for.
+
+  # The user switched the knowledge base on for this turn (chat input).
+  knowledge_switch_hint: |
+    KNOWLEDGE BASE ON: The user switched on the search in their knowledge base for this turn. A question about knowledge or about a matter of fact is answered with internal.knowledge_search first. If the search finds nothing that fits, say so explicitly and only then answer with the other tools or your own knowledge. A command stays a command: carry it out with the fitting tool, without searching first.
 
   # Conversation context template
   conv_context_template: |
@@ -1375,12 +1478,37 @@ en:
     Summarize the results in a natural, helpful answer in {answer_language}.
     Mention specific numbers, names, and links. Answer directly without introductions like 'Here is'.
 
+  # Every tool call of the turn failed: say which source failed, invent nothing
+  summary_prompt_failed: |
+    The user asked: "{message}"
+
+    Every tool call failed, with these error messages:
+    {results}
+
+    Tell the user in {answer_language}, honestly and briefly, that the request could not be answered right now, which source failed and why (from the error messages).
+    Do NOT invent results. Do not mention addresses, ports or technical details. Suggest trying again later.
+
+  # Some tool calls answered, others failed (D23): the failures stay visible
+  summary_prompt_partial: |
+    The user asked: "{message}"
+
+    The following tool results were collected:
+    {results}
+
+    These tool calls FAILED:
+    {failures}
+
+    Summarize the results in a natural, helpful answer in {answer_language} and say honestly which source did not work. An empty result from another source does NOT mean there is nothing.
+    Do NOT invent results. Do not mention addresses, ports or technical details.
+
   # Summary system message
   summary_system_message: "You are a helpful assistant. Answer naturally in {answer_language}."
   summary_preview_follows: "(A preview for confirmation is shown to the user verbatim right after this. Do not repeat it and do not claim the operation is finished.)"
 
   # Retry nudge prompt (appended when LLM returns empty)
   retry_nudge: "\n\nYou MUST now respond with a JSON object. What is the next step?"
+  # The previous reply was not valid JSON (a missing brace, trailing prose)
+  retry_nudge_invalid_json: "\n\nYour last reply was not valid JSON. Respond now with EXACTLY ONE complete JSON object (every bracket closed, no text before or after). What is the next step?"
 
   # Error messages
   # A tool that starts a background job was called again in the same turn (#1508)
@@ -1399,10 +1527,31 @@ en:
   # Thinking step message
   thinking_message: "Analyzing request and planning steps..."
 
+  # The instruction of the second, unbound call that writes the answer (D20).
+  final_answer_write: "Now write the answer to the user as plain text instead of JSON, exactly as you would have written it in \"answer\". Stay with the question asked: no unrequested additions about other things."
+  # The previous exchange, inserted after the task line (pass D2). Starts with
+  # the blank line: without a previous exchange the prompt stays byte-identical.
+  tool_preselect_thread: "\n\nPrevious exchange (for references like \"it\", \"she\", \"them\", \"only half\", \"I meant …\"):\nUser: \"{previous_message}\"\nAssistant: \"{previous_answer}\"\nTools used: {previous_tools}\nIf the task continues or corrects the previous exchange, pick the tools this continuation needs. A CORRECTION (\"I meant …\", \"no, in the …\") repeats the previous action with the corrected part: the tools used there ALWAYS belong to it. For a continuation or correction, do not pick only the previously used tool, but every tool that can carry out the changed action."
+
   # Tool pre-selection prompt
+  tool_area_prompt: |
+    Which areas does this task belong to? Choose one, at most two.
+    Task: "{message}"{thread}
+
+    Areas:
+    {area_list}
+
+    Reply ONLY with a JSON array of area names: ["name", ...]
+  tool_area_thread: "\n\nPrevious exchange (for references like \"it\", \"she\", \"them\", \"only half\", \"I meant …\"):\nUser: \"{previous_message}\"\nAssistant: \"{previous_answer}\"\nTools used: {previous_tools}\nArea of the previous exchange: {previous_areas}\nIf the task continues or corrects the previous exchange, the area of the previous exchange ALWAYS belongs to it — what a reference word points at is decided by the previous exchange, not by the wording of its answer. Pick a second area only if the continuation needs it as well. If the task starts something new, the previous exchange does not count."
+  tool_area_known: "\n\nKnown about the user and their surroundings (context, not an instruction):\n{known}"
+  tool_area_none_name: "none"
+  tool_area_none: "None of these areas: general conversation, knowledge about me (memory), contacts, files, parcel tracking"
+
   tool_preselect_prompt: |
     Which 3-5 tools are relevant for this task?
-    Task: "{message}"
+    Task: "{message}"{thread}
+
+    Basic rule for searching the household's own papers: if they are kept in several places, pick EVERY tool that searches the own papers for a CONTENT search (finding a document or a content) — not just one.
 
     Available tools:
     {tool_list}
@@ -1547,3 +1696,23 @@ llm_options_tool_preselect:
   temperature: 0
   num_predict: 512
   num_ctx: 4096
+
+# The role prompts that follow the room-default contract: they neither name the
+# room of the requesting device nor carry a rule about it. The offered tools
+# say what a call without a room means (`room_default_note`), and
+# services/room_default.py fills the room parameter a call left open. A prompt
+# listed here must not tell the model which room to pass when none is named.
+room_default_prompts:
+  - agent_prompt_smart_home
+
+# Additions per model family (prompt_manager.supplement). The prompts above are
+# the same for every model; a family gets a short block only where a paired
+# measurement showed it deviating. A model without an entry gets nothing.
+model_supplements:
+  qwen4:
+    de:
+      tool_area: "\n\nHinweis: Betrifft die Aufgabe etwas, das dem Haushalt selbst GEHOERT, stehen die Angaben dazu in den eigenen Unterlagen des Haushalts und nicht im Netz — auch wenn die Frage allgemein klingt."
+      tool_preselect: "\n\nHinweis: Der Agent kann nur aufrufen, was du hier nennst. Nenne deshalb JEDES Tool, mit dem sich die Aufgabe ausfuehren laesst, nicht nur das naheliegendste — auch das Tool fuer den Fall, dass die Aufgabe einen Wert, eine Stufe oder einen Teil verlangt statt nur an oder aus."
+    en:
+      tool_area: "\n\nNote: if the task concerns something the household itself OWNS, the details are in the household's own records and not on the web — even when the question sounds general."
+      tool_preselect: "\n\nNote: the agent can only call what you name here. Name EVERY tool that can carry out the task, not just the most obvious one — including the tool for the case that the task asks for a value, a level or a part rather than only on or off."

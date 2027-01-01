@@ -38,7 +38,7 @@ from models.database import SETTING_EMAIL_INGEST_TOKEN, SETTING_FOLDER_INGEST_TO
 from models.permissions import Permission
 from services.database import AsyncSessionLocal
 from services.ingest_common import get_ingest_token
-from services.tool_gate import lacks
+from services.tool_gate import lacks, refused
 from utils.config import settings
 from utils.log_safety import error_text_without_content
 
@@ -197,11 +197,11 @@ async def system_health(
 ) -> dict:
     """Read-only aggregate health report. ADMIN-gated when auth is on; auth off: no gate."""
     if lacks(user_permissions, Permission.ADMIN):
-        return {
+        return refused({
             "success": False,
             "message": "Für die Systemdiagnose fehlt die Berechtigung (admin).",
             "action_taken": False,
-        }
+        })
 
     problems: list[str] = []
     data: dict = {}

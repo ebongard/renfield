@@ -28,7 +28,10 @@ def strip_server_injected_keys(parameters: dict | None) -> dict:
 class ActionExecutor:
     """Execute intents and return the results"""
 
-    def __init__(self, mcp_manager=None, session_id: str | None = None):
+    def __init__(
+        self, mcp_manager=None, session_id: str | None = None,
+        knowledge_base_id: int | None = None,
+    ):
         # MCP system (handles HA, n8n, camera, weather, search, news, etc.)
         self.mcp_manager = mcp_manager
         # Chat session id (WebSocket session), used by ownership-sensitive
@@ -36,6 +39,10 @@ class ActionExecutor:
         # DB lookups to the user's own conversation. Optional for backwards
         # compatibility with callers that don't carry session context.
         self.session_id = session_id
+        # The knowledge base the user picked next to the knowledge switch of
+        # the chat input. It scopes `internal.knowledge_search` for this turn
+        # and is server-set like the session id, not an LLM parameter.
+        self.knowledge_base_id = knowledge_base_id
 
     async def execute(
         self,
@@ -97,7 +104,9 @@ class ActionExecutor:
         # the search reaches exactly the asker's circle, own documents included.
         if intent == "internal.knowledge_search":
             from services.knowledge_tool import knowledge_search
-            return await knowledge_search(parameters, user_id=user_id)
+            return await knowledge_search(
+                parameters, user_id=user_id, knowledge_base_id=self.knowledge_base_id,
+            )
 
         # Platform-owned internal tool: enumerate the asker's own memories
         # (no vector threshold) for broad self-knowledge queries. `user_id` is
@@ -124,6 +133,12 @@ class ActionExecutor:
         if intent == "internal.phone_call":
             from services.phone_call_tool import phone_call
             return await phone_call(parameters, user_id=user_id, user_permissions=user_permissions)
+
+        # Incoming calls, metadata only. user_id + permissions are injected here;
+        # the handler fails closed on an unidentified turn.
+        if intent == "internal.list_calls":
+            from services.telephony_call_list import list_calls
+            return await list_calls(parameters, user_id=user_id, user_permissions=user_permissions)
 
         # List / cancel the asker's own pending reminders (#264). Owner-scoped on
         # the injected user_id, admins included — never on an LLM-supplied id.

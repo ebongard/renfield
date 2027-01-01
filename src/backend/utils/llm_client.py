@@ -18,6 +18,7 @@ Timeout & Fallback:
 """
 from __future__ import annotations
 
+import json
 from typing import Any, Protocol, runtime_checkable
 
 from loguru import logger
@@ -818,6 +819,61 @@ class _OllamaShapedResponse:
         self.done_reason = done_reason
 
 
+_WRAP_KEY = "value"
+
+
+def _object_rooted(schema: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """A response schema as every OpenAI-compatible server takes it: with an
+    object at its root. Returns the schema to send and whether the reply
+    arrives wrapped.
+
+    Used only under `LLM_OPENAI_SCHEMA_OBJECT_ROOT`. llama-server enforces any
+    root; other engines refuse a root that is not an object with a 400 (measured 2026-12-30 against Basalt 0.12.0: the step
+    schema's root union and the root arrays of the area question and the tool
+    pre-selection). A union whose branches are all objects only needs its
+    type named. Any other root is sent as the one property of an object and taken out of the reply
+    again (`_unwrapped`), so the caller's prompt and parser stay as they are.
+    """
+    if schema.get("type") == "object":
+        return schema, False
+    branches = schema.get("anyOf") or schema.get("oneOf")
+    if branches and "type" not in schema and all(
+        isinstance(branch, dict) and branch.get("type") == "object" for branch in branches
+    ):
+        return {"type": "object", **schema}, False
+    # Definitions stay at the root, where `#/$defs/...` looks for them.
+    shared = {key: schema[key] for key in ("$defs", "definitions") if key in schema}
+    inner = {key: value for key, value in schema.items() if key not in shared}
+    return {
+        "type": "object",
+        "properties": {_WRAP_KEY: inner},
+        "required": [_WRAP_KEY],
+        "additionalProperties": False,
+        **shared,
+    }, True
+
+
+def _sent_schema(schema: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """The schema as it goes to the server, and whether the reply arrives
+    wrapped. Untouched unless the server is declared to need an object root."""
+    if not settings.llm_openai_schema_object_root:
+        return schema, False
+    return _object_rooted(schema)
+
+
+def _unwrapped(content: str | None) -> str | None:
+    """The reply to a wrapped schema without its wrapper. A reply that is not
+    the wrapper (cut short, or a server that ignored the schema) is handed on
+    untouched: the caller's own parser then reports what it got."""
+    try:
+        parsed = json.loads(content or "")
+    except ValueError:
+        return content
+    if isinstance(parsed, dict) and set(parsed) == {_WRAP_KEY}:
+        return json.dumps(parsed[_WRAP_KEY], ensure_ascii=False)
+    return content
+
+
 class OpenAICompatibleClient:
     """Adapter that satisfies the LLMClient Protocol against an OpenAI-style API.
 
@@ -943,7 +999,7 @@ class OpenAICompatibleClient:
             # a schema-conforming, always-parseable response.
             oa["response_format"] = {
                 "type": "json_schema",
-                "json_schema": {"name": "schema", "schema": fmt, "strict": True},
+                "json_schema": {"name": "schema", "schema": _sent_schema(fmt)[0], "strict": True},
             }
         return oa
 
@@ -983,8 +1039,13 @@ class OpenAICompatibleClient:
             oa_kwargs["tool_choice"] = kwargs["tool_choice"]
 
         request_model = model or self._default_model
+        fmt = kwargs.get("format")
+        wrapped = isinstance(fmt, dict) and _sent_schema(fmt)[1]
 
         if stream:
+            if wrapped:
+                # The wrapper comes off the WHOLE reply; a stream hands out pieces.
+                raise ValueError("a response schema without an object at its root cannot be streamed")
             return self._chat_stream(request_model, oa_messages, oa_kwargs, extra_body, client)
 
         response = await client.chat.completions.create(
@@ -994,6 +1055,9 @@ class OpenAICompatibleClient:
             extra_body=extra_body or None,
             **oa_kwargs,
         )
+        if wrapped and response.choices:
+            message = response.choices[0].message
+            message.content = _unwrapped(message.content)
         return self._wrap_response(response, request_model)
 
     async def _chat_stream(

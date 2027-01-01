@@ -950,6 +950,7 @@ class RAGService(AtomOwnerResolverMixin):
                 f"post-ingest catch-up: doc {document_id} could not be parsed again "
                 f"({logged_content(result.get('error'))}) — marked done, chain skipped"
             )
+            doc.post_ingest_failures = (doc.post_ingest_failures or 0) + 1
             await self._mark_post_ingest_done(doc)
             return True
         kg_chunks = await stored_kg_chunks(self.db, document_id)

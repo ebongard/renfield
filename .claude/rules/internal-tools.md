@@ -19,6 +19,8 @@ Full table (every tool, purpose, source, gate): `docs/INTERNAL_TOOLS.md`.
 - Skip step 2 → the agent reports "no tool available" although the tool is registered: the router picks a role and
   the role filters tools (e.g. `internal.bluetooth_scan` → `smart_home`, `internal.presence_history` → `presence`).
 - The `general` role has `internal_tools: null` = all tools.
+- Guards: a start-up warning names the `internal.*` tools no role lists; `test_internal_tools_without_a_role.py`
+  pins the core set meant to have none — a new tool there by omission fails it.
 - Plugin tools in a role need step 2 too — the ConfigMap-served `agent_roles.yaml` (`renfield-mcp-config`) patched; conditional ones go in `requires_tools`.
 - `_HANDLERS`-only (NOT in `TOOLS`) = frame-dispatched, never agent-advertised (`internal.device_action`, reached
   only via the `device_action` WS frame). Do not add such a tool to `TOOLS`.
@@ -47,7 +49,9 @@ UNIDENTIFIED turn (`user_permissions=None`: device/satellite token, unrecognized
   an attachment id without a session).
 - **`None` DENIED** (larger blast radius): `Permission.ADMIN` on `internal.paperless_dedupe` (bulk archive delete) and
   `HA_CONTROL` on the `device_action` frame (`chat_handler`: `auth_enabled and user_id is None` → refuse), which also
-  re-validates domain, action and entity; `internal.phone_call` (`telephony.call`, rings a real phone, #1683).
+  re-validates domain, action and entity; `internal.phone_call` (`telephony.call`, rings a real phone, #1683);
+  `internal.list_calls` (active human account). 🛑 It returns NUMBERS AND TIMES ONLY: never add a field that
+  carries a caller's words or a contact name, and keep `clean()` re-validating the gateway's answer.
   Check the code before assuming which group a new gate belongs to.
 - `internal.list_unfiled_documents` is owner-scoped: admin/single-user sees all, a non-admin only their OWN docs via
   the atom owner, INNER-joined fail-closed (its `query` mode is a corpus-wide name search); LIKE wildcards escaped.
@@ -90,3 +94,6 @@ verlässt und ob das Werkzeug den Vorauswahl-Prompt belastet (Föderationswerkze
 (Verfügbarkeit — `connected_set` enthält Peers) und `agent_router.role_for_intent` (die „Korrigieren"-Zuordnung, die
 für Peer-Intents nie eine Rolle fand). Wer nur den Filter anfasst, lässt zwei stille Lücken stehen.
 🛑 Router UND Planer tragen dafür eine eigene Peer-Regel (nur bei Kopplung); Wortlaut nur nach `bin/measure-router.py` ändern — `docs/FEDERATION_PAIRING.md` §1.
+- **Eine Verweigerung wegen Recht oder Identität trägt `permission_denied`** (`tool_gate.refused(...)`): ein
+  Sprachzug liest das Feld und spricht dann den festen Verweigerungssatz. Ausgeschaltete Funktion oder fehlender
+  Parameter ist KEINE Verweigerung.

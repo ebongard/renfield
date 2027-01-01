@@ -33,6 +33,7 @@ import uuid
 from loguru import logger
 
 from services.artifact_service import ArtifactRejected, validate_artifact
+from utils.config import settings
 
 # Tool schema shown to the agent. Complex args (columns/rows/items) may arrive
 # either as real JSON arrays or as JSON-encoded strings (depending on the model's
@@ -69,10 +70,16 @@ WIDGET_TOOLS: dict[str, dict] = {
             "Show a WEATHER widget (current conditions + a short daily forecast) "
             "for a place. Use it whenever the user asks about the weather or a "
             "forecast. Returns the data so you can add a one-line spoken summary "
-            "alongside the widget (don't restate the whole forecast in prose)."
+            "alongside the widget (don't restate the whole forecast in prose). "
+            "Without a `location` it shows the weather at the place this "
+            "installation stands in — never make a place up."
         ),
         "parameters": {
-            "location": "City or place name, e.g. \"Berlin\" or a postal code (required)",
+            "location": (
+                "City, place name or postal code — ONLY when the user or the "
+                "conversation names one. Omit it otherwise: the installation's "
+                "own place is used."
+            ),
             "days": "Forecast days 1-7 (default 5)",
         },
     },
@@ -249,6 +256,13 @@ def _build_weather_artifact(raw: dict) -> dict | None:
     return artifact
 
 
+def home_location() -> str:
+    """The place this installation stands in, for a weather question that
+    names none: `HOME_LOCATION`, else the kiosk's place, so an instance that
+    set only that one keeps a single value. Empty when neither is set."""
+    return (settings.home_location or settings.kiosk_weather_location or "").strip()
+
+
 async def weather_widget(parameters: dict, *, mcp_manager) -> dict:
     """Fetch weather via the Open-Meteo MCP and emit a `weather` artifact.
 
@@ -256,11 +270,11 @@ async def weather_widget(parameters: dict, *, mcp_manager) -> dict:
     plus the artifact. Falls back to a plain error/result when the MCP is
     unavailable or the location can't be resolved.
     """
-    location = (parameters.get("location") or "").strip()
+    location = (parameters.get("location") or "").strip() or home_location()
     if not location:
         return _reject(
-            "weather_widget needs a `location` (city or place). Ask the user, or "
-            "use their home city from context."
+            "No place was named and this installation has no place of its own "
+            "configured. Ask the user which place they mean."
         )
     if mcp_manager is None:
         return _reject("Weather service is not available on this deploy.")

@@ -2581,6 +2581,53 @@
     "resolved": "Fatto",
     "undo": "Annulla"
   },
+  "documentTransfer": {
+    "heading": "Istanza collegata",
+    "confirmTitle": "Sposta in {{instance}}",
+    "confirm_one": "Il documento viene trasferito a {{instance}} e lì analizzato di nuovo. Poi viene eliminato qui con tutto ciò che ne è derivato: fatti, grafo della conoscenza e Paperless. Una voce Paperless resta se c'era già prima o se serve ancora.",
+    "confirm_many": "{{count}} documenti vengono trasferiti a {{instance}} e lì analizzati di nuovo. Poi vengono eliminati qui con tutto ciò che ne è derivato: fatti, grafo della conoscenza e Paperless. Una voce Paperless resta se c'era già prima o se serve ancora.",
+    "confirm_other": "{{count}} documenti vengono trasferiti a {{instance}} e lì analizzati di nuovo. Poi vengono eliminati qui con tutto ciò che ne è derivato: fatti, grafo della conoscenza e Paperless. Una voce Paperless resta se c'era già prima o se serve ancora.",
+    "startFailed": "Impossibile avviare lo spostamento.",
+    "status": {
+      "queued": "Trasferimento in corso",
+      "sent": "Analisi in corso nell'altra istanza",
+      "failed": "Spostamento non riuscito, il documento è ancora qui."
+    },
+    "reason": {
+      "remote_incomplete": "L'altra istanza non ha potuto analizzarlo completamente. Riprova più tardi.",
+      "not_accepting": "L'altra istanza non accetta documenti.",
+      "refused": "L'altra istanza ha rifiutato.",
+      "unpaired": "L'associazione non esiste più.",
+      "certificate_changed": "Il certificato dell'altra istanza è cambiato.",
+      "unreachable": "Non raggiungibile, nuovo tentativo in corso."
+    }
+  },
+  "emailTriage": {
+    "title": "Fatture dalle e-mail",
+    "trialHint": "Prova: gli allegati vengono solo classificati, nulla viene importato.",
+    "skipped_one": "{{count}} altro allegato non è stato classificato come fattura.",
+    "skipped_many": "{{count}} altri allegati non sono stati classificati come fatture.",
+    "skipped_other": "{{count}} altri allegati non sono stati classificati come fatture.",
+    "verdict": {
+      "invoice": "Fattura",
+      "credit_note": "Nota di credito",
+      "unsure": "Incerto",
+      "private": "Intestato a una persona privata",
+      "no_recipient": "Nessun destinatario riconoscibile"
+    },
+    "status": {
+      "trial": "Prova",
+      "pending": "In attesa della tua decisione",
+      "importing": "Importazione in corso",
+      "moving": "Trasferimento in corso",
+      "failed": "Importazione non riuscita"
+    },
+    "handover": "A {{instance}} da {{started}}, ultima verifica {{checked}}.",
+    "handoverHint": "Dopo la conferma la voce scompare da qui. Fino ad allora non viene eliminato nulla.",
+    "moveTo": "A {{instance}}",
+    "import": "Importa",
+    "reject": "Scarta"
+  },
   "simbaReview": {
     "title": "Invia a Simba — Revisione",
     "hint": "PDF importati dalla cartella condivisa, per il commercialista. Controlla categoria/tipo e conferma — il trasferimento è irreversibile.",
@@ -2597,6 +2644,13 @@
     "year": "Anno",
     "dupWarning": "Questo documento sembra essere già in Simba: {{existing}}",
     "forceUpload": "Trasferisci comunque",
+    "undecidedHint": "Renfield non ha trovato questi trasferimenti nel portale. Controlla lì in «Alle Dokumente» e scegli. «Non in Simba» rimette il documento in attesa di verifica; non viene inviato nulla.",
+    "inSimba": "È in Simba",
+    "notInSimba": "Non in Simba",
+    "decideFailed": "Non ha funzionato. Riprova.",
+    "outcomeUnknown_one": "Simba non ha ancora risposto per {{count}} trasferimento. Renfield controlla nel portale e registra il risultato. Non inviarlo di nuovo.",
+    "outcomeUnknown_many": "Simba non ha ancora risposto per {{count}} trasferimenti. Renfield controlla nel portale e registra il risultato. Non inviarli di nuovo.",
+    "outcomeUnknown_other": "Simba non ha ancora risposto per {{count}} trasferimenti. Renfield controlla nel portale e registra il risultato. Non inviarli di nuovo.",
     "dupUnknown": "voce esistente",
     "confirmUploadInline": "Trasferire \"{{filename}}\" al commercialista (Simba) in via definitiva — {{category}} · {{type}} · {{period}}? Non può essere annullato.",
     "confirmYes": "Sì, trasferisci",

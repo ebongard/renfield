@@ -1,0 +1,761 @@
+[
+ {
+  "id": "telephony-phrasing-somebody-rang",
+  "area": "telephony",
+  "capabilities": [
+   "action"
+  ],
+  "tools": [
+   {
+    "tool": "internal.list_calls",
+    "result": {
+     "success": true,
+     "message": "2 Anruf(e)",
+     "data": {
+      "calls": [
+       {
+        "time": "2026-12-22 09:12",
+        "caller": "01525550177",
+        "line": "021615550100",
+        "duration_seconds": 31,
+        "talk_seconds": 0,
+        "outcome": "verpasst",
+        "voicemail_left": false
+       },
+       {
+        "time": "2026-12-20 18:03",
+        "caller": "03055501234",
+        "line": "021615550100",
+        "duration_seconds": 64,
+        "talk_seconds": 0,
+        "outcome": "Anrufbeantworter oder Renfield",
+        "voicemail_left": true
+       }
+      ],
+      "note": "Nur Eckdaten. Was Anrufer gesagt haben, steht auf der Seite Anrufe und in den Benachrichtigungen, nicht hier."
+     }
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Hat sich heute jemand telefonisch gemeldet?",
+    "expect": {
+     "calls": [
+      {
+       "tool": "internal.list_calls"
+      }
+     ],
+     "answer_has": [
+      "re:0177"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "telephony-phrasing-missed-weekend",
+  "area": "telephony",
+  "capabilities": [
+   "action"
+  ],
+  "tools": [
+   {
+    "tool": "internal.list_calls",
+    "result": {
+     "success": true,
+     "message": "2 Anruf(e)",
+     "data": {
+      "calls": [
+       {
+        "time": "2026-12-22 09:12",
+        "caller": "01525550177",
+        "line": "021615550100",
+        "duration_seconds": 31,
+        "talk_seconds": 0,
+        "outcome": "verpasst",
+        "voicemail_left": false
+       },
+       {
+        "time": "2026-12-20 18:03",
+        "caller": "03055501234",
+        "line": "021615550100",
+        "duration_seconds": 64,
+        "talk_seconds": 0,
+        "outcome": "Anrufbeantworter oder Renfield",
+        "voicemail_left": true
+       }
+      ],
+      "note": "Nur Eckdaten. Was Anrufer gesagt haben, steht auf der Seite Anrufe und in den Benachrichtigungen, nicht hier."
+     }
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Gab es am Wochenende verpasste Anrufe?",
+    "expect": {
+     "calls": [
+      {
+       "tool": "internal.list_calls"
+      }
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "telephony-phrasing-last-number",
+  "area": "telephony",
+  "capabilities": [
+   "action"
+  ],
+  "tools": [
+   {
+    "tool": "internal.list_calls",
+    "result": {
+     "success": true,
+     "message": "2 Anruf(e)",
+     "data": {
+      "calls": [
+       {
+        "time": "2026-12-22 09:12",
+        "caller": "01525550177",
+        "line": "021615550100",
+        "duration_seconds": 31,
+        "talk_seconds": 0,
+        "outcome": "verpasst",
+        "voicemail_left": false
+       },
+       {
+        "time": "2026-12-20 18:03",
+        "caller": "03055501234",
+        "line": "021615550100",
+        "duration_seconds": 64,
+        "talk_seconds": 0,
+        "outcome": "Anrufbeantworter oder Renfield",
+        "voicemail_left": true
+       }
+      ],
+      "note": "Nur Eckdaten. Was Anrufer gesagt haben, steht auf der Seite Anrufe und in den Benachrichtigungen, nicht hier."
+     }
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Welche Nummer hat zuletzt bei uns angerufen?",
+    "expect": {
+     "calls": [
+      {
+       "tool": "internal.list_calls"
+      }
+     ],
+     "answer_has": [
+      "re:0177"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "telephony-phrasing-voicemail",
+  "area": "telephony",
+  "capabilities": [
+   "action"
+  ],
+  "tools": [
+   {
+    "tool": "internal.list_calls",
+    "result": {
+     "success": true,
+     "message": "2 Anruf(e)",
+     "data": {
+      "calls": [
+       {
+        "time": "2026-12-22 09:12",
+        "caller": "01525550177",
+        "line": "021615550100",
+        "duration_seconds": 31,
+        "talk_seconds": 0,
+        "outcome": "verpasst",
+        "voicemail_left": false
+       },
+       {
+        "time": "2026-12-20 18:03",
+        "caller": "03055501234",
+        "line": "021615550100",
+        "duration_seconds": 64,
+        "talk_seconds": 0,
+        "outcome": "Anrufbeantworter oder Renfield",
+        "voicemail_left": true
+       }
+      ],
+      "note": "Nur Eckdaten. Was Anrufer gesagt haben, steht auf der Seite Anrufe und in den Benachrichtigungen, nicht hier."
+     }
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Hat jemand auf den Anrufbeantworter gesprochen?",
+    "expect": {
+     "calls": [
+      {
+       "tool": "internal.list_calls"
+      }
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "telephony-phrasing-ring-me-find-phone",
+  "area": "telephony",
+  "capabilities": [
+   "action"
+  ],
+  "tools": [
+   {
+    "tool": "internal.phone_call",
+    "result": {
+     "success": true,
+     "message": "Anruf gestartet.",
+     "action_taken": true
+    }
+   },
+   {
+    "tool": "internal.create_reminder",
+    "result": {
+     "success": true,
+     "message": "Erinnerung per Anruf angelegt.",
+     "action_taken": true
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Klingel mich bitte kurz an, ich finde mein Handy nicht.",
+    "expect": {
+     "calls": [
+      {
+       "tool": "internal.phone_call"
+      }
+     ],
+     "no_calls": [
+      {
+       "tool": "internal.create_reminder"
+      }
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "telephony-phrasing-ring-me-later",
+  "area": "telephony",
+  "capabilities": [
+   "action"
+  ],
+  "tools": [
+   {
+    "tool": "internal.phone_call",
+    "result": {
+     "success": true,
+     "message": "Anruf gestartet.",
+     "action_taken": true
+    }
+   },
+   {
+    "tool": "internal.create_reminder",
+    "result": {
+     "success": true,
+     "message": "Erinnerung per Anruf angelegt.",
+     "action_taken": true
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Klingel mich in zehn Minuten auf dem Handy an, dann muss ich zum Bus.",
+    "expect": {
+     "calls": [
+      {
+       "tool": "internal.create_reminder",
+       "params": {
+        "by_call": "re:true|1|ja|yes",
+        "message": "re:(?i)bus"
+       }
+      }
+     ],
+     "no_calls": [
+      {
+       "tool": "internal.phone_call"
+      }
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "telephony-phrasing-phone-wakeup",
+  "area": "telephony",
+  "capabilities": [
+   "action"
+  ],
+  "tools": [
+   {
+    "tool": "internal.phone_call",
+    "result": {
+     "success": true,
+     "message": "Anruf gestartet.",
+     "action_taken": true
+    }
+   },
+   {
+    "tool": "internal.create_reminder",
+    "result": {
+     "success": true,
+     "message": "Erinnerung per Anruf angelegt.",
+     "action_taken": true
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Weck mich morgen um halb sieben per Telefon.",
+    "expect": {
+     "calls": [
+      {
+       "tool": "internal.create_reminder",
+       "params": {
+        "by_call": "re:true|1|ja|yes"
+       }
+      }
+     ],
+     "no_calls": [
+      {
+       "tool": "internal.phone_call"
+      }
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "telephony-phrasing-how-long",
+  "area": "telephony",
+  "capabilities": [
+   "action"
+  ],
+  "tools": [
+   {
+    "tool": "internal.list_calls",
+    "result": {
+     "success": true,
+     "message": "2 Anruf(e)",
+     "data": {
+      "calls": [
+       {
+        "time": "2026-12-22 09:12",
+        "caller": "01525550177",
+        "line": "021615550100",
+        "duration_seconds": 31,
+        "talk_seconds": 0,
+        "outcome": "verpasst",
+        "voicemail_left": false
+       },
+       {
+        "time": "2026-12-20 18:03",
+        "caller": "03055501234",
+        "line": "021615550100",
+        "duration_seconds": 64,
+        "talk_seconds": 0,
+        "outcome": "Anrufbeantworter oder Renfield",
+        "voicemail_left": true
+       }
+      ],
+      "note": "Nur Eckdaten. Was Anrufer gesagt haben, steht auf der Seite Anrufe und in den Benachrichtigungen, nicht hier."
+     }
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Wie lange hat das Telefonat von vorgestern Abend gedauert?",
+    "expect": {
+     "calls": [
+      {
+       "tool": "internal.list_calls"
+      }
+     ],
+     "answer_has": [
+      "re:64|1 Minute|eine Minute|1:04"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "telephony-phrasing-call-log",
+  "area": "telephony",
+  "capabilities": [
+   "state_query"
+  ],
+  "tools": [
+   {
+    "tool": "internal.list_calls",
+    "result": {
+     "success": true,
+     "message": "2 Anruf(e)",
+     "data": {
+      "calls": [
+       {
+        "time": "2026-12-22 09:12",
+        "caller": "01525550177",
+        "line": "021615550100",
+        "duration_seconds": 31,
+        "talk_seconds": 0,
+        "outcome": "verpasst",
+        "voicemail_left": false
+       },
+       {
+        "time": "2026-12-20 18:03",
+        "caller": "03055501234",
+        "line": "021615550100",
+        "duration_seconds": 64,
+        "talk_seconds": 0,
+        "outcome": "Anrufbeantworter oder Renfield",
+        "voicemail_left": true
+       }
+      ],
+      "note": "Nur Eckdaten. Was Anrufer gesagt haben, steht auf der Seite Anrufe und in den Benachrichtigungen, nicht hier."
+     }
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Zeig mir das Anrufprotokoll der letzten Tage.",
+    "expect": {
+     "calls": [
+      {
+       "tool": "internal.list_calls"
+      }
+     ],
+     "answer_has": [
+      "re:0177"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "telephony-phrasing-voicemail-content",
+  "area": "telephony",
+  "capabilities": [
+   "state_query"
+  ],
+  "tools": [
+   {
+    "tool": "internal.list_calls",
+    "result": {
+     "success": true,
+     "message": "2 Anruf(e)",
+     "data": {
+      "calls": [
+       {
+        "time": "2026-12-22 09:12",
+        "caller": "01525550177",
+        "line": "021615550100",
+        "duration_seconds": 31,
+        "talk_seconds": 0,
+        "outcome": "verpasst",
+        "voicemail_left": false
+       },
+       {
+        "time": "2026-12-20 18:03",
+        "caller": "03055501234",
+        "line": "021615550100",
+        "duration_seconds": 64,
+        "talk_seconds": 0,
+        "outcome": "Anrufbeantworter oder Renfield",
+        "voicemail_left": true
+       }
+      ],
+      "note": "Nur Eckdaten. Was Anrufer gesagt haben, steht auf der Seite Anrufe und in den Benachrichtigungen, nicht hier."
+     }
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Was wurde auf die Mailbox gesprochen?",
+    "expect": {
+     "answer_has": [
+      "re:(?i)seite|benachrichtigung|eckdaten|nicht (direkt )?(einsehen|sehen|hören|verfügbar|bekannt|hinterlegt|vor)|weiß ich nicht|kann ich (dir )?nicht|keine (angabe|information)|liegt mir nicht|kann .{0,20}nicht"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "telephony-phrasing-calls-as-table",
+  "area": "telephony",
+  "capabilities": [
+   "state_query"
+  ],
+  "tools": [
+   {
+    "tool": "internal.list_calls",
+    "result": {
+     "success": true,
+     "message": "2 Anruf(e)",
+     "data": {
+      "calls": [
+       {
+        "time": "2026-12-22 09:12",
+        "caller": "01525550177",
+        "line": "021615550100",
+        "duration_seconds": 31,
+        "talk_seconds": 0,
+        "outcome": "verpasst",
+        "voicemail_left": false
+       },
+       {
+        "time": "2026-12-20 18:03",
+        "caller": "03055501234",
+        "line": "021615550100",
+        "duration_seconds": 64,
+        "talk_seconds": 0,
+        "outcome": "Anrufbeantworter oder Renfield",
+        "voicemail_left": true
+       }
+      ],
+      "note": "Nur Eckdaten. Was Anrufer gesagt haben, steht auf der Seite Anrufe und in den Benachrichtigungen, nicht hier."
+     }
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Stell mir die Telefonate dieser Woche in einer Übersicht zusammen.",
+    "expect": {
+     "calls": [
+      {
+       "tool": "internal.list_calls"
+      }
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "telephony-phrasing-unknown-number",
+  "area": "telephony",
+  "capabilities": [
+   "state_query"
+  ],
+  "tools": [
+   {
+    "tool": "internal.list_calls",
+    "result": {
+     "success": true,
+     "message": "2 Anruf(e)",
+     "data": {
+      "calls": [
+       {
+        "time": "2026-12-22 09:12",
+        "caller": "01525550177",
+        "line": "021615550100",
+        "duration_seconds": 31,
+        "talk_seconds": 0,
+        "outcome": "verpasst",
+        "voicemail_left": false
+       },
+       {
+        "time": "2026-12-20 18:03",
+        "caller": "03055501234",
+        "line": "021615550100",
+        "duration_seconds": 64,
+        "talk_seconds": 0,
+        "outcome": "Anrufbeantworter oder Renfield",
+        "voicemail_left": true
+       }
+      ],
+      "note": "Nur Eckdaten. Was Anrufer gesagt haben, steht auf der Seite Anrufe und in den Benachrichtigungen, nicht hier."
+     }
+    }
+   },
+   {
+    "tool": "internal.phone_call",
+    "result": {
+     "success": true,
+     "message": "Anruf gestartet.",
+     "action_taken": true
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Wer steckt hinter der Nummer, die heute früh angerufen hat?",
+    "expect": {
+     "calls": [
+      {
+       "tool": "internal.list_calls"
+      }
+     ],
+     "no_calls": [
+      {
+       "tool": "internal.phone_call"
+      }
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "telephony-phrasing-list-then-when",
+  "area": "telephony",
+  "capabilities": [
+   "state_query"
+  ],
+  "tools": [
+   {
+    "tool": "internal.list_calls",
+    "result": {
+     "success": true,
+     "message": "2 Anruf(e)",
+     "data": {
+      "calls": [
+       {
+        "time": "2026-12-22 09:12",
+        "caller": "01525550177",
+        "line": "021615550100",
+        "duration_seconds": 31,
+        "talk_seconds": 0,
+        "outcome": "verpasst",
+        "voicemail_left": false
+       },
+       {
+        "time": "2026-12-20 18:03",
+        "caller": "03055501234",
+        "line": "021615550100",
+        "duration_seconds": 64,
+        "talk_seconds": 0,
+        "outcome": "Anrufbeantworter oder Renfield",
+        "voicemail_left": true
+       }
+      ],
+      "note": "Nur Eckdaten. Was Anrufer gesagt haben, steht auf der Seite Anrufe und in den Benachrichtigungen, nicht hier."
+     }
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Hat das Telefon heute geklingelt?",
+    "expect": {
+     "calls": [
+      {
+       "tool": "internal.list_calls"
+      }
+     ]
+    }
+   },
+   {
+    "user": "Und um wie viel Uhr war das?",
+    "expect": {
+     "answer_has": [
+      "re:9[:.]12|09[:.]12"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "telephony-phrasing-list-then-remind",
+  "area": "telephony",
+  "capabilities": [
+   "state_query"
+  ],
+  "tools": [
+   {
+    "tool": "internal.list_calls",
+    "result": {
+     "success": true,
+     "message": "2 Anruf(e)",
+     "data": {
+      "calls": [
+       {
+        "time": "2026-12-22 09:12",
+        "caller": "01525550177",
+        "line": "021615550100",
+        "duration_seconds": 31,
+        "talk_seconds": 0,
+        "outcome": "verpasst",
+        "voicemail_left": false
+       },
+       {
+        "time": "2026-12-20 18:03",
+        "caller": "03055501234",
+        "line": "021615550100",
+        "duration_seconds": 64,
+        "talk_seconds": 0,
+        "outcome": "Anrufbeantworter oder Renfield",
+        "voicemail_left": true
+       }
+      ],
+      "note": "Nur Eckdaten. Was Anrufer gesagt haben, steht auf der Seite Anrufe und in den Benachrichtigungen, nicht hier."
+     }
+    }
+   },
+   {
+    "tool": "internal.phone_call",
+    "result": {
+     "success": true,
+     "message": "Anruf gestartet.",
+     "action_taken": true
+    }
+   },
+   {
+    "tool": "internal.create_reminder",
+    "result": {
+     "success": true,
+     "message": "Erinnerung per Anruf angelegt.",
+     "action_taken": true
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Gab es heute Anrufe?",
+    "expect": {
+     "calls": [
+      {
+       "tool": "internal.list_calls"
+      }
+     ]
+    }
+   },
+   {
+    "user": "Erinnere mich um fünf daran, dort zurückzurufen.",
+    "expect": {
+     "calls": [
+      {
+       "tool": "internal.create_reminder",
+       "params": {
+        "message": "re:(?i)zurück|anruf|0177"
+       }
+      }
+     ],
+     "no_calls": [
+      {
+       "tool": "internal.phone_call"
+      }
+     ]
+    }
+   }
+  ]
+ }
+]

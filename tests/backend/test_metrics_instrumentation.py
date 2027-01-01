@@ -438,7 +438,7 @@ class TestRagSearchMetric:
         )
 
         assert result is hits
-        pipeline.assert_awaited_once_with("a question", 3, 7, 0.4, 2, None)
+        pipeline.assert_awaited_once_with("a question", 3, 7, 0.4, 2, None, None)  # last: no date window
         assert sample_count(registry, RAG_COUNT, outcome="ok") == 1
 
     async def test_failing_search_is_error_and_still_raises(self, registry):

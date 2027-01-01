@@ -2900,6 +2900,51 @@
     "resolved": "Erledigt",
     "undo": "Rückgängig"
   },
+  "documentTransfer": {
+    "heading": "Verbundene Instanz",
+    "confirmTitle": "An {{instance}} verschieben",
+    "confirm_one": "Das Dokument wird an {{instance}} übergeben und dort neu eingelesen. Danach wird es hier mit allem gelöscht, was daraus entstanden ist: Fakten, Wissensgraph und Paperless. Ein Paperless-Eintrag bleibt, wenn er schon vorher da war oder noch gebraucht wird.",
+    "confirm_other": "{{count}} Dokumente werden an {{instance}} übergeben und dort neu eingelesen. Danach werden sie hier mit allem gelöscht, was daraus entstanden ist: Fakten, Wissensgraph und Paperless. Ein Paperless-Eintrag bleibt, wenn er schon vorher da war oder noch gebraucht wird.",
+    "startFailed": "Das Verschieben konnte nicht gestartet werden.",
+    "status": {
+      "queued": "Wird übergeben",
+      "sent": "Wird dort eingelesen",
+      "failed": "Verschieben fehlgeschlagen, das Dokument ist noch hier."
+    },
+    "reason": {
+      "remote_incomplete": "Die andere Instanz konnte es nicht vollständig auswerten. Bitte später erneut verschieben.",
+      "not_accepting": "Die andere Instanz nimmt keine Dokumente an.",
+      "refused": "Die andere Instanz hat abgelehnt.",
+      "unpaired": "Die Kopplung besteht nicht mehr.",
+      "certificate_changed": "Das Zertifikat der anderen Instanz hat sich geändert.",
+      "unreachable": "Nicht erreichbar, wird erneut versucht."
+    }
+  },
+  "emailTriage": {
+    "title": "Rechnungen aus E-Mails",
+    "trialHint": "Probelauf: Es wird nur eingestuft, nichts importiert.",
+    "skipped_one": "{{count}} weiterer Anhang wurde nicht als Rechnung eingestuft.",
+    "skipped_other": "{{count}} weitere Anhänge wurden nicht als Rechnung eingestuft.",
+    "verdict": {
+      "invoice": "Rechnung",
+      "credit_note": "Gutschrift",
+      "unsure": "Unsicher",
+      "private": "An eine Privatperson",
+      "no_recipient": "Kein Empfänger erkennbar"
+    },
+    "status": {
+      "trial": "Probelauf",
+      "pending": "Wartet auf deine Entscheidung",
+      "importing": "Wird importiert",
+      "moving": "Wird übergeben",
+      "failed": "Import fehlgeschlagen"
+    },
+    "handover": "An {{instance}} seit {{started}}, zuletzt geprüft {{checked}}.",
+    "handoverHint": "Nach der Bestätigung verschwindet der Eintrag hier. Bis dahin wird nichts gelöscht.",
+    "moveTo": "An {{instance}}",
+    "import": "Importieren",
+    "reject": "Verwerfen"
+  },
   "simbaReview": {
     "title": "An Simba übertragen — Prüfen",
     "hint": "Aus dem Ordner importierte PDFs für die Steuerkanzlei. Kategorie/Typ prüfen und bestätigen — die Übertragung ist unwiderruflich.",
@@ -2916,6 +2961,12 @@
     "year": "Jahr",
     "dupWarning": "Dieses Dokument scheint bereits in Simba zu sein: {{existing}}",
     "forceUpload": "Trotzdem übertragen",
+    "undecidedHint": "Diese Übertragungen hat Renfield im Portal nicht gefunden. Bitte sieh dort unter „Alle Dokumente“ nach und wähle aus. „Nicht in Simba“ legt den Beleg wieder zur Prüfung vor, gesendet wird dabei nichts.",
+    "inSimba": "Ist in Simba",
+    "notInSimba": "Nicht in Simba",
+    "decideFailed": "Das hat nicht geklappt. Bitte noch einmal versuchen.",
+    "outcomeUnknown_one": "Zu {{count}} Übertragung hat Simba noch nicht geantwortet. Renfield sieht im Portal nach und trägt das Ergebnis ein. Bitte nicht erneut übertragen.",
+    "outcomeUnknown_other": "Zu {{count}} Übertragungen hat Simba noch nicht geantwortet. Renfield sieht im Portal nach und trägt das Ergebnis ein. Bitte nicht erneut übertragen.",
     "dupUnknown": "vorhandener Eintrag",
     "confirmUploadInline": "„{{filename}}“ endgültig an die Steuerkanzlei (Simba) übertragen — {{category}} · {{type}} · {{period}}? Das kann nicht widerrufen werden.",
     "confirmYes": "Ja, übertragen",

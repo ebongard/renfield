@@ -105,7 +105,11 @@ export default function SimbaProposalForm({
             onResolved?.({ uploaded: true, filename: proposal.filename, message: data.message });
             return;
           }
-          setError(data.message || t('simbaReview.uploadFailed'));
+          setError(
+            data.outcome_unknown
+              ? t('simbaReview.outcomeUnknown', { count: 1 })
+              : data.message || t('simbaReview.uploadFailed'),
+          );
         },
         // A 422 for size becomes the finding (alert, no confirm); any other error
         // shows the backend's reason, not axios's "Request failed with status code …".

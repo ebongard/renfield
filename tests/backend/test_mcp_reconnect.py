@@ -362,3 +362,21 @@ async def test_probe_server_marks_disconnected_when_reconnect_doesnt_fix_it():
         "probe_server must clear connected=True when the fresh session also fails"
     )
     assert state.last_error is not None
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("known_unsent, calls", [(False, 1), (True, 2)])
+async def test_a_call_that_must_not_run_twice(manager_with_tool, known_unsent, calls):
+    """A connection that broke under the call says nothing about its arrival; a server
+    that no longer knows the session never started it."""
+    mgr, state = manager_with_tool
+    broken = _session_terminated_error() if known_unsent else anyio.ClosedResourceError()
+    state.session.call_tool.side_effect = [
+        broken, MagicMock(content=[MagicMock(type="text", text="ok")], isError=False),
+    ]
+    mgr._reconnect_server = AsyncMock(return_value=True)  # type: ignore[assignment]
+    out = await mgr.execute_tool("mcp.srv.ping", {}, resend=False)
+    assert state.session.call_tool.await_count == calls
+    assert out["success"] is known_unsent and bool(out.get("outcome_unknown")) is not known_unsent
+    mgr._reconnect_server.assert_awaited_once()

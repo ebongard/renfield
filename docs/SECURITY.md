@@ -106,8 +106,11 @@ Both reference instances run with `AUTH_ENABLED=true` and the HttpOnly cookie se
 **Tool execution carries the turn's identity.** Every turn on a WebSocket hands the executor the permissions and
 `user_id` of its user, resolved per turn: on `/ws/device` that is the user of the handshake token with the rights of
 that user's role, and under auth a turn without an active user runs no tool. On the paths without the agent loop
-(device socket, satellite, REST chat, the legacy chat path) only intents that were offered to the classifier are
-executed (`intent_registry.is_offered`). Internal tools behind `admin` / `rag.manage` and tools that read the caller's
+(device socket, REST chat, the legacy chat path, and the satellite when `AGENT_ENABLED=false` or the turn carries a
+camera snapshot) only intents that were offered to the classifier are executed (`intent_registry.is_offered`). A
+spoken satellite turn otherwise runs through the agent loop like a typed one, with the identity the handler resolved
+for the voice: what it reaches is bounded by the permissions of that identity (the device account's role for an
+unrecognised voice), no longer by the classifier's list. Internal tools behind `admin` / `rag.manage` and tools that read the caller's
 own data refuse a turn with no identified person behind it (`services/tool_gate.py`; table in
 [INTERNAL_TOOLS.md](INTERNAL_TOOLS.md)).
 

@@ -40,7 +40,12 @@ REMINDER_TOOL: dict = {
             "reminder text AND when it should fire."
         ),
         "parameters": {
-            "message": "What to remind the user about (required)",
+            "message": (
+                "The SUBJECT of the reminder in the user's words -- the thing itself, as "
+                "a person who has forgotten this conversation must read it. A request "
+                "that only refers back ('again', 'that', 'the same') takes its subject "
+                "from the conversation context (required)"
+            ),
             "trigger_at": (
                 "When to fire, as a relative or absolute phrase: 'in 30 Minuten', "
                 "'in 2 hours', 'in 45 Sekunden', 'um 18:00' / 'at 18:00', or an ISO "
@@ -78,7 +83,8 @@ REMINDER_TOOL: dict = {
 # (`agent_tools` swaps the definition), so a dark instance's tool text is unchanged.
 CALL_OPTION_PARAM = (
     "true when the user wants to be reminded BY PHONE CALL ('ruf mich um 7 an und erinnere mich "
-    "an ...', 'erinnere mich per Anruf'); omit otherwise (optional)"
+    "an ...', 'erinnere mich per Anruf'), also when the request repeats or continues a "
+    "phone call from earlier in the conversation; omit otherwise (optional)"
 )
 
 

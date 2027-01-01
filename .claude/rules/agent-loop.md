@@ -8,6 +8,76 @@ paths:
 
 Loaded only when `agent_service.py`, `prompts/agent.yaml` or the chat handler is read.
 
+## 🛑 Gemessen wird am GESPRÄCH, nicht am Schritt
+- Eine Änderung an Router, Vorauswahl, Prompt, Verlauf oder Agentenschleife wird mit
+  `bin/measure-conversation.py` gemessen: echte Chat-Route, echter Router und Agent, Produktions-ConfigMap,
+  Werkzeugantworten aus dem Fall. Vergleich gepaart (`compare`), Hold-out nie zum Bauen ansehen. Die
+  Einzelschritt-Prüfstände sehen weder Verlauf noch Folgezug (95/95 grün, live 0/62). Plan und Zahlen:
+  `docs/design/agent-optimization-loop.md`.
+- 🛑 Der Prüfstand bildet die PRODUKTION ab, nicht den Code allein: Plugins der Instanz laden (`--plugin`,
+  Flags per `--set`), Rollen wie beim Start filtern (`requires_tools`). Ohne beides sah der Router eine
+  Rollenliste, die es live nicht gibt. Sprachweg: `--mode satellite`.
+- 🛑 Zwei Stände NEBENEINANDER messen (beide Bäume gleichzeitig, je `--workers 1`), nie zu verschiedenen
+  Zeiten: llama-server ist nicht bitgleich (Zwischenspeicher, gleichzeitige Prompts), knappe Entscheidungen
+  kippen mit dem Serverzustand. Abhilfe ist Abstand in der Entscheidung, nicht ein deterministischer Server.
+- Annahme über den Abstand: ein Durchgang, der einen knappen Abstand am entscheidenden Token unter Störung
+  nachweislich vergrößert, wird angenommen, wenn der Katalog nebeneinander nicht schlechter wird (Design-Dok,
+  Leitplanken). Fünf Wiederholungen allein sehen einen Zug, der im Fenster günstig steht, nicht.
+- Zweistufige Vorauswahl (`services/tool_areas.py`, immer für eine Rolle ohne Werkzeugbereich): Bereiche = Rollen mit
+  Werkzeugbereich, gezeigt mit ihrem `area`-Text aus `agent_roles.yaml`. Neue Rolle mit Werkzeugen → `area`
+  (de/en) mitschreiben; ohne ihn sieht Stufe 1 die lange Router-Beschreibung. Der Name der leeren Wahl steht
+  je Sprache in `agent.yaml` (`tool_area_none_name`) — ein englisches „none“ im deutschen Prompt zog Züge an.
+- Gebundener Agentenschritt (`_build_agent_step_schema`, jeder Schritt): das Schema IST die Formenliste
+  des Prompts. Eine neue Antwortform im Prompt (neuer Schlüssel, neue Aktion) braucht dieselbe Form im Schema,
+  sonst verbietet die Grammatik, was der Prompt verlangt.
+- Die Schlussform trägt nur die Entscheidung; die Antwort schreibt `_write_final_answer` als freien Text
+  (ein ASCII-`"` im JSON-String schnitt Antworten ab). Die Schritte des Zugs stehen direkt vor dem
+  Schrittauftrag am Prompt-Ende, nicht in der Mitte (dort rief qwen3.6 ein gelesenes Dokument erneut).
+- 🛑 Kein Schalter für eine Verbesserung bestehenden Verhaltens: ein Pfad, die Messung vor dem Merge ist die
+  Schranke (`CLAUDE.md`, Definition of Done 3). Schalter nur für neue Funktionalität.
+- 🛑 Ein Zug, der nie endet, ist ein Befund, kein Warten: nach `RENFIELD_CONV_BENCH_TURN_TIMEOUT` (300 s)
+  schreibt der Prüfstand den Await-Pfad jedes App-Tasks in `hang_stacks` und bricht das Gespräch ab.
+  Vorher wartete `receive_json` ohne Frist, ein Lauf hing stundenlang (2026-12-23).
+
+## 🛑 EINE Schleife: kein Router-Modell, kein Modell-Planer vor dem Agenten (Stufe 5)
+- `AgentRouter.role_for_turn` entscheidet die Rolle eines Chat-Zuges. Eine Tatsache legt sie fest, ohne Modell
+  (`settled_role`): Rollen-Hinweis der Palette, Rolle aus einer Korrektur, Kennung eines einzigen
+  Bereichs (der Wissensbasis-Schalter legt KEINE Rolle fest, s. unten). Jeder andere Zug bekommt die Bereichsfrage
+  (`choose_areas`) — die EINE Einordnung.
+- 🛑 Genau EIN Bereich → der Zug läuft als ROLLE dieses Bereichs. Alles, was an der Rolle hängt, gilt damit wie
+  immer: Werkzeugbereich, Unter-Absicht, `filter_agent_tools`, Ausgabeschranke, `agent_system_prompt`,
+  Rollenmodell, Routing-Spur. Ein erster Entwurf ließ jeden Zug als `general` laufen und wählte den Bereich erst
+  im Agenten — die rollenbezogenen Filter sahen dann nur `general` (Review 2026-12-27).
+- Zwei Bereiche oder keiner → `general`, die Antwort geht als `chosen_areas` an den Agenten (er fragt nicht
+  erneut). `[]` = kein Bereich = nur die bereichsübergreifenden Werkzeuge; `None` = Frage gescheitert, der
+  Agent entscheidet. Die beiden nie mischen.
+- 🛑 Nach gewähltem Bereich fällt eine gescheiterte Werkzeugstufe auf den BEREICH zurück, nie aufs ganze Register
+  (`_preselect_tools` um `_choose_tools`). Die Korrektur-Festnagelung läuft auf jedem dieser Wege (`_pin_correction`).
+- Was der Zug über den Nutzer weiß (`memory_context`, auch `retrieve_context` der Plugins), steht in der
+  Bereichsfrage als Kontext, nicht als Anweisung. 🛑 Derselbe Text steht im Antwort-Prompt: eine Zeile, die zur
+  Frage nicht gehört, färbt auf die Antwort ab — ein Plugin liefert sie nur, wenn die Frage sie trägt.
+- Der Orchestrator führt nur noch einen Plan aus, den ein PLUGIN liefert (`pre_orchestration`).
+  `test_single_agent_loop.py` hält die Aufrufe des Chat-Wegs am Syntaxbaum.
+
+## 🛑 Werkzeugdaten stehen NICHT im Text des Verlaufs
+- Eine Assistenten-Nachricht im Verlauf trägt als `content` nur die Antwort; die Werkzeugdaten liegen in
+  `metadata.action_summary`, die gerufenen Werkzeuge in `metadata.tools_used`. EINE Stelle:
+  `services/conversation_thread.py`. Den Block stellen nur die Leser dar, die Bezüge auflösen: Agentenprompt
+  und Absichtserkennung (`with_tool_data`, Form byte-gleich wie früher); der Router bekommt Antwort +
+  `[Rolle; Werkzeuge]` (`turn_header`), eine reine Gesprächsantwort nur die Antwort.
+- 🛑 Stand der Block im Text, sah der Router Marke statt Antwort, und die werkzeuglose Rolle `conversation`
+  ahmte ihn nach und behauptete Aktionen, die nie liefen. Die Schranke #1568 wirkt weiter, weil sie
+  `action_summary` UND `tools_used` aus den Metadaten entfernt — ein neuer Verbraucher des Verlaufs liest
+  `content`, nie den Block.
+
+## Ein Abbruch ohne Ergebnis nennt den Fehler; unlesbares JSON bekommt EINEN zweiten Versuch
+- `_build_summary_answer` ohne erfolgreiches Ergebnis, aber mit Werkzeugfehlern: die Antwort wird aus den
+  Fehlermeldungen formuliert (`summary_prompt_failed`), nicht die nackte Entschuldigung. `data["incomplete"]`
+  bleibt gesetzt — der Orchestrator behandelt den Bereich weiter als gescheitert.
+- Ist die Agentenantwort leer oder KAPUTTES JSON (`_looks_like_json`), folgt ein zweiter Versuch
+  (`retry_nudge` bzw. `retry_nudge_invalid_json`). Klartext bleibt die Antwort, ohne zweiten Aufruf; ein
+  leerer zweiter Versuch überschreibt die erste Antwort nicht. Beides gemessen im Gesprächsprüfstand (D1, `docs/design/agent-optimization-loop.md`).
+
 ## Eine wiederholte Bitte am GERÄT ist eine neue — alles Hinausgehende nicht
 - Der Stale-Error-Marker deckt nur GESCHEITERTE Züge. Für eine **erfolgreich** erledigte Aktion fehlte das
   Gegenstück: am 2026-10-26 antwortete der Agent auf „scanne nach haushalt" mit „ist bereits abgeschlossen,
@@ -26,6 +96,37 @@ Loaded only when `agent_service.py`, `prompts/agent.yaml` or the chat handler is
   Ein Einheitentest kann nur zeigen, dass der Text im Prompt steht — nicht, dass das Modell folgt.
 
 ## Der Steuertext muss die VORAUSWAHL erreichen
+- Die Vorauswahl sieht den VORHERIGEN Zug (`_preselect_thread`: Frage, Antwort gekürzt, genutzte Werkzeuge mit
+  vollem Namen) direkt hinter der Aufgabe (D2). Ohne ihn kam „Doch nur halb" als Satz ohne Objekt an und das
+  nötige Werkzeug fehlte. Ohne vorherigen Zug ist der Prompt byte-gleich wie vorher — wer
+  `tool_preselect_prompt` abruft, übergibt `thread` (sonst bleibt `{thread}` wörtlich stehen).
+- Zusatz je Modellfamilie: `agent.yaml` → `model_supplements` (Familie → Sprache → Schlüssel), gelesen von
+  `prompt_manager.supplement()` (Familie = Anfang des Modellnamens), angehängt an GENAU zwei Stellen: Bereichsfrage
+  (`tool_area`) und Werkzeugstufe (`tool_preselect`). 🛑 Ein Modell ohne Eintrag bekommt den gemeinsamen Prompt
+  byte-gleich; ein Zusatz kommt nur hinein, wenn eine gepaarte Messung den Unterschied zwischen den Modellen zeigt.
+- Raum-Kontext (`room_context_template`): Rangfolge genannter Raum → Raum des FORTGESETZTEN vorherigen Zugs → Raum des
+  Geräts. Als die zweite Stufe fehlte, schaltete „und wieder aus" den Raum des Satelliten statt den des Vorzugs.
+- 🛑 **Ein Prompt unter dem Raum-Vorgabewert nennt den Raum NICHT** (`room_default_prompts` in `agent.yaml`, heute
+  `agent_prompt_smart_home`; `services/room_default.py`). Der bloße Name des Geräteraums zog auf qwen3.6 jeden
+  Aufruf ohne Raum dorthin, auch den Folgezug eines Vorzugs in einem anderen Raum (20 von 20, mit jeder Regel).
+  Stattdessen steht der Vertrag im ANGEBOTENEN WERKZEUG: die Beschreibung des Raum-Parameters sagt, was Weglassen
+  heißt (`room_default_note`); ein Werkzeug, dessen Aufruf ohne Raum ALLE Räume meint (Home Assistant,
+  `internal.device_controls`), bekommt `whole_house`. Gefüllt wird beim Ausführen (`AgentService._as_executed`);
+  `whole_house` geht nie an das Werkzeug, und nur ein ausdrückliches true zählt (`"false"` als Text hätte sonst
+  das Haus geschaltet). 🛑 Den Raum erfährt das Modell erst beim SCHREIBEN der Antwort (`final_answer_room`):
+  ohne ihn lasen beide Modelle bei „Wie warm ist es hier?" alle Räume vor (10 von 10); dort wählt es keinen
+  Aufruf mehr. Ebenso erfährt ein Folgezug nur als TATSACHE, dass der Vorzug woanders lief
+  (`previous_turn_other_room`, aus `rooms_acted` am gespeicherten Zug; der Wortlaut ist gemessen, ein anderer
+  wirkte auf Qwen 4 in 0 von 10). Vier gemessene Fallen:
+  `whole_house` OHNE eigene Beschreibung (`room_default_whole_house_note`) setzte qwen3.6 beim einfachen Befehl
+  auf true (20 von 20 — ein Raumbefehl haette das Haus geschaltet), eine laengere Beschreibung brach Qwen 4; derselbe Satz als Regel oder Block ließ qwen3.6 den Raum im Folgezug weg; ein Markerwert (`area: "*"`) griff auf
+  Qwen 4 auf den einfachen Befehl über; ein Beispiel „Licht aus → …" gehört nicht in einen solchen Prompt. Ein
+  weiterer Prompt kommt nur nach gepaarter Messung in die Liste, ein weiteres internes Werkzeug nur namentlich in
+  `_INTERNAL_ROOM` (ein `room_name` ist anderswo eine FRAGE nach einem Raum).
+- Die Bereichsfrage hat ihren EIGENEN Block zum Vorzug (`tool_area_thread`, `_area_thread`): er nennt den Bereich, den
+  der Vorzug selbst festgehalten hat (`role_of`), und nur ersatzweise die Bereiche der dort genutzten Werkzeuge —
+  ein Werkzeug, das zwei Bereiche führen, nannte sonst beide, und zwei Bereiche sind die offene Rolle. Mit dem Block der Werkzeugstufe ordnete Qwen 4 einen Folgezug nach dem Wortlaut der
+  Vorantwort ein (11 von 20 statt 20 von 20). Die beiden Blöcke nicht wieder zusammenlegen.
 - `_preselect_tools` ist eine eigene LLM-Schicht VOR dem Agenten. Fällt ein Werkzeug dort heraus, kann der Agent
   es nicht rufen, egal wie gut seine Beschreibung ist. Am 2026-10-26 fiel `scan_document` auf „scanne nach xidra"
   heraus (3 von 33) und der Agent griff `mcp.paperless.search_documents` — er suchte statt zu scannen.
@@ -65,6 +166,14 @@ Loaded only when `agent_service.py`, `prompts/agent.yaml` or the chat handler is
   🛑 Festnageln heißt ANBIETEN, nicht benutzen: der Agent sieht das Werkzeug, wählt aber weiter selbst. Eine
   Zeile sagt immer, was die Korrektur bewirkt hat (`pinned N, M newly added`) — fünf verschiedene Fälle sahen
   vorher gleich aus, nämlich still.
+  🛑 **Eine GESPEICHERTE Korrektur wirkt im späteren Chat über denselben Weg.** Der Handler sucht sie vor der
+  Bereichsfrage (`similar_tool_corrections`, Typen `intent` UND `agent_tool` — das Chat-Menü schreibt `intent`,
+  der Agent las bis 2026-12-29 nur `agent_tool`, also nichts) und reicht sie dem Agenten (`knows_corrections`).
+  Ihre Werkzeuge kommen aus dem Verzeichnis der offenen Rolle, durch den Plugin-Filter der Rolle DES ZUGS
+  (`tools_a_stored_correction_names`), und treten dem Verzeichnis des Zugs bei, bevor die Werkzeugstufe
+  festnagelt. Die Bereichsfrage erfährt NICHTS davon: gemessen folgte ein Modell einem solchen Hinweis, das
+  andere blieb in 10 von 10 beim alten Bereich. Sie setzt auch keine Rolle fest (anders als die Korrektur DIESER
+  Nachricht): Ähnlichkeit ist kein Beleg, dass dasselbe gefragt ist.
 - 🛑 `AGENT_PRESELECT_PROMPT_DUMP` (dunkel) gibt den VOLLEN Prompt aus — eigener Schalter, nicht `LOG_LEVEL=DEBUG`:
   die Senke ist global und einstufig, ein DEBUG-Lauf schriebe auch gespeicherte Nachrichten mit. Der Prompt trägt
   die Nachricht ungekürzt.
@@ -113,9 +222,8 @@ Loaded only when `agent_service.py`, `prompts/agent.yaml` or the chat handler is
 - 🛑 Der Prüfstand (`bin/measure-agent-step.py`) baut weder echten Verlauf noch Erinnerungen und war vorher grün
   (`qwen3.6`, 13 Dokumentfälle × 5 + 5 Verlaufsfälle × 6, 95/95) — ein grüner Prüfstand widerlegt einen Live-Fehlgriff nicht. Den echten Prompt fängt `AGENT_PROMPT_DUMP_DIR`
   mit dem Präfix GENAU der betroffenen Sitzung ein; danach abschalten.
-- 🛑 Der Verlauf zeigt je Zug nur EIN Werkzeugergebnis (`chat_handler._build_agent_action_result`, das letzte
-  „search/list/get_" mit Daten, in der Reihenfolge der Aufrufe): nach einer parallelen Suche steht dort meist nur
-  Paperless, und das Modell ahmt das Muster nach.
+- Der Verlauf trägt je Zug JEDES Werkzeugergebnis mit Daten, in Aufrufreihenfolge (`chat_handler._agent_results`);
+  im Prompt bleiben je Ergebnis die ersten drei Einträge (`_compress_history_message`, Grenze je Ergebnis, nicht je Zug).
 
 ## Stale-error marker — the two halves must stay together
 - A failed tool turn is persisted with `action_success: False` in the message metadata.
@@ -157,9 +265,17 @@ kommt ABGESCHNITTEN zurueck — unparsbar wie vorher. Ohne diesen Schluessel ver
 🛑 **Die Quote aendert sich nicht** (90/95 beidseits). Wer hier Genauigkeit erwartet, misst das Falsche;
 die Grammatikfrage sitzt im `tool_preselect_prompt`, und jede Aenderung daran geht durch
 `bin/measure-preselect.py` — vier Review-Runden am Hinweistext ohne Messung kosteten acht Messrunden.
+🛑 **Ein Schema ohne Objekt an der Wurzel nimmt nicht jeder Server.** llama-server erzwingt jede Wurzel,
+Basalt antwortet mit 400. `LLM_OPENAI_SCHEMA_OBJECT_ROOT` laesst den Client verpacken und auspacken — nur
+fuer solche Server setzen: auf llama-server verschob die Huelle die Bereichswahl von qwen3.6 (343 → 329).
 🛑 **`{}` heißt KEIN Werkzeug, `None` heißt ALLE** (#1599, `AGENT_PRESELECT_EMPTY_MEANS_NONE`). Beide sind
 falsy — `_preselected_tools` nie per Wahrheitswert lesen, nur `is not None` / `isinstance(…, dict)`; ein AST-Test
 hält die Klasse. Eine leere Liste läuft weiter durch die Korrektur-Festnagelung: sie ist der Ausweg aus einem falschen `[]`.
+
+🛑 **Das Angebot ist auch die Grenze beim AUSFÜHREN (D40).** Jeder Schritt löst den Werkzeugnamen über
+`_resolve_offered` auf, Einzel- und Parallelpfad: ein Name, den das Register kennt, der Zug aber nicht angeboten
+hat, wird wie ein unbekannter abgelehnt. Kein Aufruf von `tool_registry.resolve_tool_name` an anderer Stelle der
+Schleife (`test_offer_is_the_execution_boundary.py`, am Syntaxbaum). `None` = keine Vorauswahl = ganzes Register.
 
 ## Ein angestossener Vorgang ist kein Fehlschlag
 Der Geraete-Hinweis („eine wiederholte Bitte an einem GERAET ist eine NEUE Bitte") loeste sich SELBST aus: nach
@@ -199,10 +315,19 @@ nicht mehr aus: Ergebnis `success=True` mit `background_job_already_started` aus
   der die Riegel des Einzelpfads bekam (Abschnitt unten). Alle sieben `agent_prompt*`-Varianten lehren die Form in
   de UND en an derselben Stelle, mit derselben Regel („EIN Tool, oder mehrere UNABHÄNGIGE gleichzeitig");
   `test_agent_prompt_parallel_form.py` hält beide Sprachen und den Parser im Gleichschritt.
-- **„…" mit ASCII-Schlusszeichen beendet den JSON-String zu früh.** `_parse_agent_json` setzt das Schlusszeichen
-  auf dem ROHTEXT um (einzeilig, höchstens 300 Zeichen), nicht nach `_fix_json_control_chars`: der zählt
-  Anführungszeichen und maskiert sonst die Umbrüche um einen Codeblock. 🛑 Als LETZTE Methode: früher eingereiht
-  ersetzt sie ein richtiges Ergebnis der Klammerzählung durch ein anderes.
+- **Der Wissensbasis-Schalter (`use_rag`) ist eine Vorgabe an die Schleife**, kein eigener Weg:
+  `internal_filter_for_turn` bringt `internal.knowledge_search` in das Register der Rolle, die den Zug ohnehin
+  führt (ein Bereich bleibt seine Rolle), `agent.request_knowledge_base()` heftet es ins Angebot und setzt den
+  Prompt-Hinweis — nur wenn das Werkzeug im Register steht. Die gewählte Wissensbasis setzt der Server am
+  `ActionExecutor` (`knowledge_base_id`), nie das Modell.
+  🛑 Ein Hinweis für JEDEN Zug gehört in `{self_learning_blocks}` — `{room_context}` haben nur drei der acht
+  Prompt-Varianten (smart_home, media, routine).
+- **Der alte Router ist abgeschaltet, nicht entfernt** (`classify`, `SemanticRouter`, Modell-Planer): kein
+  Produktionscode ruft ihn, `test_old_router_is_switched_off.py` hält das. 🛑 Entfernen erst nach Freigabe.
+- **`_parse_agent_json` repariert nichts.** Der Schritt ist an ein Schema gebunden (erster Aufruf UND Nachfrage),
+  die Antwort ist das Objekt. Was kein Objekt ist, geht in die Nachfrage der Schleife. 🛑 Keine Reparaturstufe
+  wieder einbauen: sie lasen in 2376 Agentenaufrufen des Katalogs keine Antwort (beide Modelle, 2026-12-27) und
+  verdecken sonst einen Endpunkt, der das Schema nicht durchsetzt.
 - **Der typisierte Planer hat einen eigenen Prompt** (`orchestrator_detect_prompt_typed`): Regeln und Beispiele in
   der Objektform des Schemas. Array- und `null`-Beispiele neben einem Objektschema ergaben bei jedem Auftrag einen
   leeren Plan. 🛑 Beide Planer-Prompts von Hand im Gleichschritt halten; ein Test vergleicht die Regeln 3–5.
@@ -233,3 +358,7 @@ nicht mehr aus: Ergebnis `success=True` mit `background_job_already_started` aus
   Liste ist kein Eintrag Mittel für einen anderen, und der Zug endet hier. Die Vorschau selbst geht nie durchs Modell.
 - 🛑 `abort_reason` steht am `error`-Schritt des Abbruchs. `chat_handler._note_agent_step` liest ihn von JEDEM
   Schritt; nur an `tool_result` gelesen, griff die Ausnahme aus #1426 nie.
+- **Ein Plan braucht zwei verschiedene Rollen (D34).** `detect_multi_domain` gibt `None` zurück, wenn alle Teile
+  dieselbe Rolle nennen: sonst läuft der Agent dieser Rolle zweimal auf Hälften einer Anfrage (zwei Erinnerungen
+  statt einer). Die Prüfung nicht lockern; ein Plan mit einer zweiten Rolle bleibt unberührt.
+  Der Chat-Weg ruft `detect_multi_domain` seit Stufe 5 nicht mehr.

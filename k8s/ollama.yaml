@@ -31,7 +31,9 @@ spec:
   #                                    Reva, and Renfield's chat fallback
   #   - qwen3-embedding:4b   ~4.4 GB — Renfield embeddings (the old
   #                                    llama-server-embed is retired)
-  #   - nomic-embed-text     ~0.3 GB — Reva embeddings
+  #   - nomic-embed-text     ~0.3 GB — was Reva's embedder; Reva uses
+  #                                    qwen3-embedding:4b since 2026-05-13 (reva
+  #                                    11865f1) and it was not resident on 2026-12-23
   # Total resident: ~10.3 GB (`ollama ps`, 2026-11-23).
   # llama3.2:3b was Reva's router until 2026-09-04; Reva moved to qwen3:8b
   # (reva 625cab1: 8/8 vs 7/8 router cases, and it shares the model Renfield

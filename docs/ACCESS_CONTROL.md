@@ -820,6 +820,27 @@ Die Permission-Prüfung folgt dieser Reihenfolge (first match wins):
 5. Keine YAML-Config → Konvention: `mcp.<server_name>` prüfen
 6. Keine Übereinstimmung → **Abgelehnt**
 
+### Konten eines Servers auf Personen beschränken (`account_access`)
+
+Eine Permission gilt für den ganzen Server. Bedient ein Server mehrere Konten (z.B. mehrere Postfächer), legt `account_access` je Konto fest, wer es nutzen darf:
+
+```yaml
+  - name: email
+    account_access:
+      argument: account          # Tool-Argument, das das Konto benennt
+      list_tool: list_accounts   # Ergebnis wird auf die lesbaren Konten gekürzt
+      readers:
+        anna: [anna]             # persönliches Postfach
+        info: [anna, ben]        # Postfach einer Gruppe
+```
+
+- Admins (`admin`) dürfen jedes Konto nutzen. Alle anderen müssen mit ihrem Benutzernamen in der Liste stehen; `mcp.*` allein genügt nicht.
+- Abgelehnt wird auch jeder unklare Fall: kein erkannter Benutzer, Konto ohne Liste, unbekanntes Konto.
+- Die Prüfung gilt **zusätzlich** zu den Permissions und nutzt den angemeldeten Benutzer, nie eine Angabe des LLM.
+- Ein fehlerhafter Eintrag lässt den Server gar nicht erst starten.
+- Wird ein Benutzername neu vergeben, gilt die Liste für die neue Person. Beim Umbenennen oder Löschen die Listen anpassen.
+- Mit `AUTH_ENABLED=false` ist die Prüfung aus (Einzelbenutzer).
+
 ### Wildcard-Matching
 
 ```
@@ -865,7 +886,7 @@ Wenn kein Sprecher erkannt wird oder kein User verknüpft ist (`resolve_anonymou
 - Auth an, `SATELLITE_DEVICE_ACCOUNT` gesetzt → der Zug läuft als dieses Gerätekonto mit den Rechten seiner Rolle; ein gesetztes, aber nicht auflösbares Konto verweigert (`[]`).
 - Auth an, kein Gerätekonto → die Liste aus `SATELLITE_ANONYMOUS_PERMISSIONS`; ist sie leer, bleibt es bei `None`. Die internen Werkzeuge mit `admin`/`rag.manage`-Tor und die Werkzeuge für „eigene" Daten verweigern einen solchen Zug trotzdem (`docs/INTERNAL_TOOLS.md`).
 
-Wie auf allen Wegen ohne Agent-Schleife führt der Satellit nur Intents aus, die der Einstufung angeboten wurden (`intent_registry.is_offered`: Intent-Registry oder `mcp.*`). Auf `/ws/device` läuft jeder Zug mit dem Nutzer des Handshake-Tokens und den Rechten seiner Rolle; ohne aktiven Nutzer führt ein Zug unter Auth kein Werkzeug aus.
+Ein Sprachzug läuft durch die Agent-Schleife wie ein getippter (`ha_glue/services/voice_agent_turn.py`), mit genau dieser Identität: Was eine unerkannte Stimme erreicht, begrenzt die Rolle des Gerätekontos, nicht mehr die Liste der Einstufung. Jedes Recht dieser Rolle gilt damit für jede Stimme im Haus. Ohne Schleife (`AGENT_ENABLED=false`, oder ein Zug mit Kamerabild) führt der Satellit wie alle Wege ohne Agent-Schleife nur Intents aus, die der Einstufung angeboten wurden (`intent_registry.is_offered`: Intent-Registry oder `mcp.*`). Auf `/ws/device` läuft jeder Zug mit dem Nutzer des Handshake-Tokens und den Rechten seiner Rolle; ohne aktiven Nutzer führt ein Zug unter Auth kein Werkzeug aus.
 
 ---
 

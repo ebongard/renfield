@@ -259,6 +259,11 @@ data:
   # makes it the SAME model the intent tier already keeps resident: the fallback
   # then costs zero additional VRAM.
   #
+  # 2026-12-23: `ollama ps` shows only qwen3:8b (5.58 GB) + qwen3-embedding:4b
+  # (4.37 GB); reva embeds with qwen3-embedding:4b too (reva 11865f1, 2026-05-13)
+  # and no live config in the cluster names nomic-embed-text. Its 0.3 GB below
+  # was resident on 2026-11-23 for an unknown caller; the prepull job still
+  # fetches it because reva's in-code default is nomic.
   # Shared budget since reva moved its router to qwen3:8b too (reva 625cab1,
   # 2026-09-04; llama3.2:3b is no longer loaded), measured with `ollama ps`
   # 2026-11-23:
@@ -274,14 +279,24 @@ data:
   LLM_OPENAI_FALLBACK_MODEL: "qwen3:8b"
   WAIT_CUDA_MAX_SECONDS: "30"
 
-  # Agent-role classification runs on EVERY turn and is short, deterministic
-  # classification — it does not need the 35B main model, and running it there
-  # burns a slot on the primary GPU and pollutes that server's prefix cache
-  # (measured 36.7% hit rate, 9.1:1 prompt-to-generation) with one-off prompts.
-  # agent_router deliberately bypasses get_agent_client (see the comment at
-  # services/agent_router.py::classify), so this URL — not LLM_OPENAI_FOR_INTENT
-  # — is the lever that moves it. Serves OLLAMA_INTENT_MODEL.
-  AGENT_ROUTER_URL: "http://ollama:11434"
+  # The old agent-role classifier is switched off (the single loop asks the
+  # area question through the agent client instead); these keys matter only
+  # where a measurement switches it back on. agent_router deliberately
+  # bypasses get_agent_client (see services/agent_router.py::classify), so
+  # these two keys -- not LLM_OPENAI_FOR_INTENT -- are the lever that moves it.
+  #
+  # 2026-09-04 to 2026-12: qwen3:8b on the in-cluster Ollama, to keep a slot and
+  # the prefix cache of the main server free (measured then: 36.7 % hit rate,
+  # 9.1:1 prompt-to-generation). Reversed after the conversation bench
+  # (docs/design/agent-optimization-loop.md, pass D1): with 12 roles qwen3:8b
+  # sent follow-ups ("Sorry, ich meinte im Esszimmer", "Doch nur halb") to the
+  # tool-less `conversation` role even with the previous turn's role and tools
+  # in front of it, and that role then claimed actions it never ran. qwen3.6
+  # routed them right AND faster (router median 0.59 s vs 1.46 s, turn median
+  # 2.5 s vs 4.9 s -- the 8b answers on Ollama were the slow leg). The cost
+  # is one short call per turn on the main server.
+  AGENT_ROUTER_URL: "http://cuda.local:8081/v1"
+  AGENT_ROUTER_MODEL: "qwen3.6"
 
   # Routes the remaining intent-tier consumers (is_ocr_gibberish, follow-up
   # chips) to OLLAMA_URL / OLLAMA_INTENT_MODEL instead of the main model.
@@ -662,6 +677,9 @@ data:
   TELEPHONY_ENABLED: "true"
   TELEPHONY_LINE_ALERTS_ENABLED: "true"   # #1680: Admin-Meldung bei abgemeldeter Nummer / fehlendem Gateway
   TELEPHONY_OUTBOUND_ENABLED: "true"   # #1683: Renfield ruft die eigene, per Code-Anruf bestaetigte Nummer an
+  # Anrufliste im Chat ("Wer hat gestern angerufen?"): internal.list_calls liest nur
+  # Eckdaten vom Gateway (Nummer, Leitung, Zeit, Dauer, Ausgang), keine Worte eines Anrufers.
+  TELEPHONY_CALL_LIST_ENABLED: "true"
   # Renfield nimmt an (#1696): Angebote des Gateways annehmen und eine Nachricht aufnehmen. Welche Nummern
   # Angebote bekommen, entscheidet das Gateway (agent.lines + Dialplan-Global); die Leitungen, auf denen
   # Renfield sofort annimmt (TELEPHONY_AGENT_ANSWER_LINES), stehen im Secret renfield-env-private.

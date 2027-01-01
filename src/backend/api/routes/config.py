@@ -22,6 +22,7 @@ from pydantic import BaseModel
 
 from models.database import User
 from services.auth_service import get_user_or_default
+from services.email_triage import triage_enabled
 from services.push_preconditions import push_active
 from utils.config import settings
 from utils.route_table import route_is_mounted
@@ -135,6 +136,8 @@ class FeatureFlags(BaseModel):
     # True when watch-folder PDFs are routed to the Simba review queue (xidra).
     # Gates the Simba review section on /brain/review.
     simba_ingest_review_enabled: bool = False
+    # A mailbox with invoice triage is configured: shows its section on /brain/review.
+    email_triage_enabled: bool = False
     # Gates the KB near-duplicate document review section on /brain/review (#1170,
     # Phase 2 UI). Off => surface absent. See utils/config.py::document_dedupe_enabled.
     document_dedupe_enabled: bool = False
@@ -212,6 +215,7 @@ async def get_features(
         wissensbasis_reva_available=_reva_wissensbasis_mounted(request),
         simba_upload_enabled=_simba_available(request),
         simba_ingest_review_enabled=settings.folder_ingest_simba_enabled,
+        email_triage_enabled=settings.email_ingest_enabled and triage_enabled(),
         document_dedupe_enabled=settings.document_dedupe_enabled,
         ingest_addressee_ownership_enabled=settings.ingest_addressee_ownership_enabled,
         user_events_enabled=settings.user_events_enabled,

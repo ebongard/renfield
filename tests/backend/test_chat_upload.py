@@ -1752,8 +1752,12 @@ class TestChatUploadSimba:
             Path(tmp).unlink(missing_ok=True)
 
     @pytest.mark.backend
-    async def test_simba_upload_zero_transferred_is_502(self, async_client: AsyncClient, db_session: AsyncSession):
-        """MCP call succeeds but 0 files landed → 502 (never a false success)."""
+    @pytest.mark.parametrize("status, said", [(401, "nicht angekommen"), (503, "nicht noch einmal")])
+    async def test_simba_upload_zero_transferred_is_502(
+        self, async_client: AsyncClient, db_session: AsyncSession, status, said
+    ):
+        """0 files landed → 502 (never a false success); when the portal broke over it the
+        document may have landed, and the user is told not to send it again."""
         import json as _json
         from unittest.mock import AsyncMock
 
@@ -1774,7 +1778,7 @@ class TestChatUploadSimba:
             mock.execute_tool = AsyncMock(return_value={
                 "success": True,
                 "message": _json.dumps({"uebertragen": 0, "fehlgeschlagen": 1,
-                                        "ergebnisse": [{"ok": False, "status": 401, "response": "no"}]}),
+                                        "ergebnisse": [{"ok": False, "status": status, "response": "no"}]}),
             })
             app.state.mcp_manager = mock
             try:
@@ -1784,7 +1788,8 @@ class TestChatUploadSimba:
                 )
             finally:
                 app.state.mcp_manager = None
-            assert resp.status_code == 502
+            assert resp.status_code == 502 and said in resp.json()["detail"]
+            assert mock.execute_tool.await_args.kwargs["resend"] is False
         finally:
             Path(tmp).unlink(missing_ok=True)
 

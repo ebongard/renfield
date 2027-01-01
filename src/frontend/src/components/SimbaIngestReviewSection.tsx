@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Landmark, CheckCircle2 } from 'lucide-react';
+import { Landmark, CheckCircle2, Clock } from 'lucide-react';
 
 import {
+  useDecideSimbaUpload,
   useSimbaProposalsQuery,
   useSimbaCategoriesQuery,
 } from '../api/resources/simbaIngest';
@@ -26,7 +27,10 @@ export default function SimbaIngestReviewSection({ enabled }: Props) {
   const { t } = useTranslation();
   const proposalsQuery = useSimbaProposalsQuery(enabled);
   const categoriesQuery = useSimbaCategoriesQuery(enabled);
-  const proposals = proposalsQuery.data ?? [];
+  const proposals = proposalsQuery.data?.proposals ?? [];
+  const undecided = proposalsQuery.data?.undecided ?? [];
+  const decide = useDecideSimbaUpload();
+  const outcomeUnknown = proposalsQuery.data?.outcomeUnknown ?? 0;
   // Positive confirmation for the irreversible upload: the confirmed row is
   // removed by the query invalidation, so surface success at the section level.
   const [flash, setFlash] = useState<string | null>(null);
@@ -51,7 +55,7 @@ export default function SimbaIngestReviewSection({ enabled }: Props) {
   };
 
   if (!enabled) return null;
-  if (proposalsQuery.isLoading || (proposals.length === 0 && !flash)) return null;
+  if (proposalsQuery.isLoading || (proposals.length === 0 && !flash && !outcomeUnknown)) return null;
 
   return (
     <section className="card p-4">
@@ -68,6 +72,48 @@ export default function SimbaIngestReviewSection({ enabled }: Props) {
         >
           <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
           {t('simbaSend.success', { filename: flash })}
+        </div>
+      )}
+
+      {outcomeUnknown > 0 && (
+        <p
+          role="status"
+          className="mb-3 flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-700/60 dark:bg-amber-900/20 dark:text-amber-100"
+        >
+          <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />
+          {t('simbaReview.outcomeUnknown', { count: outcomeUnknown })}
+        </p>
+      )}
+
+      {undecided.length > 0 && (
+        <div className="mb-3 rounded-lg border border-amber-300 p-3 dark:border-amber-700/60">
+          <p className="mb-2 text-xs text-gray-700 dark:text-gray-300">{t('simbaReview.undecidedHint')}</p>
+          <ul className="space-y-2">
+            {undecided.map((u) => (
+              <li key={u.id} className="flex flex-wrap items-center gap-2">
+                <span className="min-w-0 flex-1 truncate text-sm" title={u.filename}>
+                  {u.filename}
+                  {u.description && <span className="text-gray-500"> · {u.description}</span>}
+                </span>
+                {[true, false].map((inSimba) => (
+                  <button
+                    key={String(inSimba)}
+                    type="button"
+                    className="btn-secondary text-xs"
+                    disabled={decide.isPending}
+                    onClick={() => decide.mutate({ id: u.id, inSimba })}
+                  >
+                    {t(inSimba ? 'simbaReview.inSimba' : 'simbaReview.notInSimba')}
+                  </button>
+                ))}
+              </li>
+            ))}
+          </ul>
+          {decide.isError && (
+            <p role="alert" className="mt-2 text-xs text-red-600 dark:text-red-400">
+              {t('simbaReview.decideFailed')}
+            </p>
+          )}
         </div>
       )}
 

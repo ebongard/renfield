@@ -730,6 +730,9 @@ class Document(Base):
     # and is picked up by the document worker's catch-up sweep. Migration
     # pc20261220_post_ingest_marker (backfilled for documents processed before).
     post_ingest_completed_at = Column(DateTime, nullable=True)
+    # Runs of the chain in a row that could not build all facts or graph parts
+    # (model server down, ...). NULL = the last run was complete, or predates this.
+    post_ingest_failures = Column(Integer, nullable=True)
     # The owner the addressee rule last gave this document (#1850,
     # services/document_addressee.py). NULL = the rule never ran. When the
     # effective owner later differs from this value, somebody moved the document
@@ -1158,6 +1161,76 @@ class EmailIngestLog(Base):
     created_at = Column(DateTime, default=_utcnow)
 
 
+EMAIL_TRIAGE_TRIAL = "trial"  # judged only, the mailbox imports nothing yet
+EMAIL_TRIAGE_SKIPPED = "skipped"  # not an invoice; the row names nothing
+EMAIL_TRIAGE_PENDING = "pending"  # held for the owner
+EMAIL_TRIAGE_IMPORTING = "importing"
+EMAIL_TRIAGE_IMPORTED = "imported"
+EMAIL_TRIAGE_REJECTED = "rejected"
+EMAIL_TRIAGE_FAILED = "failed"
+EMAIL_TRIAGE_MOVING = "moving"  # on its way to a paired instance
+EMAIL_TRIAGE_MOVED = "moved"  # there; the row names nothing
+
+
+class EmailTriageItem(Base):
+    """One judged attachment of a triaged mailbox (services/email_triage.py).
+
+    A row judged ``other`` (and a rejected one) keeps hashes only: message_id,
+    sender, subject and filename stay NULL.
+    """
+    __tablename__ = "email_triage_items"
+    __table_args__ = (
+        UniqueConstraint(
+            "mailbox_id", "message_key", "attachment_sha256",
+            name="uq_email_triage_mailbox_msg_attachment",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True)
+    mailbox_id = Column(String(120), nullable=False)
+    message_key = Column(String(64), nullable=False)  # sha256 of the Message-ID
+    attachment_sha256 = Column(String(64), nullable=False, index=True)
+    owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    verdict = Column(String(16), nullable=False)
+    status = Column(String(16), nullable=False, index=True)
+    message_id = Column(String(998), nullable=True)
+    sender = Column(String(500), nullable=True)
+    subject = Column(String(998), nullable=True)
+    filename = Column(String, nullable=True)
+    document_id = Column(Integer, ForeignKey("documents.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=_utcnow)
+    resolved_at = Column(DateTime, nullable=True)
+    resolved_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+
+
+TRANSFER_QUEUED = "queued"
+TRANSFER_SENT = "sent"  # the peer has the file and is building its knowledge
+TRANSFER_DONE = "done"  # the peer signed that it is finished; erased here
+TRANSFER_FAILED = "failed"  # nothing erased here
+TRANSFER_RECEIVED = "received"  # the other side of it: a peer delivered this here
+
+
+class DocumentTransfer(Base):
+    """A document moving to a paired instance (services/document_transfer.py).
+
+    Names nothing of the document: the row outlives it as the record of the move."""
+    __tablename__ = "document_transfers"
+
+    id = Column(Integer, primary_key=True)
+    document_id = Column(Integer, ForeignKey("documents.id", ondelete="SET NULL"), nullable=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    #: Whose inbox it had come in through, if the addressee rule gave it to user_id.
+    ingest_owner_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    #: Instead of a document: an attachment held by the mail triage, never filed here.
+    triage_item_id = Column(Integer, ForeignKey("email_triage_items.id", ondelete="SET NULL"), nullable=True)
+    peer_user_id = Column(Integer, ForeignKey("peer_users.id", ondelete="SET NULL"), nullable=True)
+    sha256 = Column(String(64), nullable=False)
+    status = Column(String(16), nullable=False, index=True)
+    error = Column(String(80), nullable=True)  # a reason code
+    created_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, default=_utcnow)
+
+
 # Document Processing Status Constants
 DOC_STATUS_PENDING = "pending"
 DOC_STATUS_PROCESSING = "processing"
@@ -1169,6 +1242,8 @@ DOC_STATUS_FAILED = "failed"
 # Schicht-A hook that GATES on it share one constant — a rename can't silently
 # re-open fact-mining on meeting small talk.
 MEETING_TRANSCRIPT_SOURCE = "meeting_transcript"
+#: Moved here from a paired instance (services/document_transfer.py).
+PEER_TRANSFER_SOURCE = "peer_transfer"
 
 DOC_STATUSES = [
     DOC_STATUS_PENDING,
@@ -1226,9 +1301,9 @@ EMAIL_INGEST_SOURCE = "email_ingest"
 SIMBA_PROPOSAL_PENDING = "pending"
 # Intermediate in-flight claim: a confirm() has claimed this row and is mid-upload
 # to the tax portal. Prevents a concurrent confirm from re-uploading the same
-# (irreversible) document. Reverts to pending on failure; advances to uploaded on
-# a landed upload. A row stuck here (process died mid-upload) is the fail-SAFE
-# direction — it will not auto-re-upload; recover it manually.
+# (irreversible) document. Reverts to pending when the portal refused it; advances
+# to uploaded on a landed upload. A row left here (timeout, process died mid-upload)
+# has an unknown outcome: services/simba_upload_outcome.py asks the portal.
 SIMBA_PROPOSAL_UPLOADING = "uploading"
 SIMBA_PROPOSAL_UPLOADED = "uploaded"
 SIMBA_PROPOSAL_REJECTED = "rejected"
@@ -2599,6 +2674,9 @@ class KGRelation(Base):
     object_id = Column(Integer, ForeignKey("kg_entities.id"), nullable=False, index=True)
     confidence = Column(Float, default=0.8)
     source_session_id = Column(String(255), nullable=True)
+    # source_session_id names the FIRST source only. True = another one asserted
+    # the edge too; NULL = created before this was recorded.
+    other_sources = Column(Boolean, nullable=True)
     created_at = Column(DateTime, default=_utcnow)
     is_active = Column(Boolean, default=True, index=True)
 
@@ -2940,17 +3018,22 @@ class SimbaIngestProposal(Base):
     suggested_type = Column(String(100), nullable=True)
     created_at = Column(DateTime, default=_utcnow)
     resolved_at = Column(DateTime, nullable=True)
+    # Set by the claim: when and under which Bezeichnung it was sent, so an upload
+    # without an answer can be found in the portal.
+    upload_started_at = Column(DateTime, nullable=True)
+    upload_description = Column(String(100), nullable=True)
     resolved_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
 
     __table_args__ = (
         Index("ix_simba_ingest_proposals_user_status", "user_id", "status"),
-        # One PENDING proposal per document (create_all + migrated PG parity).
+        # One open proposal per document (create_all + migrated PG parity): while an
+        # upload is on its way, a second proposal would be a second upload.
         Index(
-            "uq_simba_ingest_proposals_pending_doc",
+            "uq_simba_ingest_proposals_open_doc",
             "document_id",
             unique=True,
-            postgresql_where=sa_text("status = 'pending'"),
-            sqlite_where=sa_text("status = 'pending'"),
+            postgresql_where=sa_text("status IN ('pending', 'uploading')"),
+            sqlite_where=sa_text("status IN ('pending', 'uploading')"),
         ),
     )
 

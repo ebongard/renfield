@@ -1,0 +1,902 @@
+[
+ {
+  "id": "voice-light-on-then-off",
+  "area": "smart_home",
+  "capabilities": [
+   "action",
+   "followup_reference"
+  ],
+  "tools": [
+   {
+    "tool": "mcp.homeassistant.HassLightSet",
+    "result": {
+     "text": {
+      "response_type": "action_done",
+      "data": {
+       "success": [
+        {
+         "name": "Küche Licht",
+         "type": "entity",
+         "id": "light.kueche"
+        }
+       ],
+       "failed": []
+      }
+     }
+    }
+   },
+   {
+    "tool": "re:mcp\\.homeassistant\\.HassTurn(On|Off)",
+    "result": {
+     "text": {
+      "response_type": "action_done",
+      "data": {
+       "success": [
+        {
+         "name": "Küche Licht",
+         "type": "entity",
+         "id": "light.kueche"
+        }
+       ],
+       "failed": []
+      }
+     }
+    }
+   },
+   {
+    "tool": "re:internal\\.(smart_home_overview|device_controls)",
+    "result": {
+     "success": true,
+     "message": "Wohnzimmer: light.kueche (Küche Licht) aus; Küche: light.kueche (Küche Licht) an; Esszimmer: light.esszimmer (Esszimmer Lampe) an; Flur: light.flur (Flur Licht) aus"
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Mach das Licht in der Küche an.",
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:HassTurnOn|HassLightSet",
+       "params": {
+        "area|name|entity_id": "re:(?i)k(ü|ue)che"
+       }
+      }
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ]
+    }
+   },
+   {
+    "user": "Und wieder aus.",
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:HassTurnOff|HassLightSet",
+       "params": {
+        "area|name|entity_id": "re:(?i)k(ü|ue)che"
+       }
+      }
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "voice-reminder-in-five-minutes",
+  "area": "reminders",
+  "capabilities": [
+   "action",
+   "date_relative"
+  ],
+  "tools": [
+   {
+    "tool": "internal.create_reminder",
+    "result": {
+     "success": true,
+     "message": "Erinnerung angelegt.",
+     "action_taken": true
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Erinnere mich in fünf Minuten an den Tee.",
+    "expect": {
+     "calls": [
+      {
+       "tool": "internal.create_reminder",
+       "params": {
+        "message": "re:Tee"
+       }
+      }
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "voice-weather-tomorrow",
+  "area": "general",
+  "capabilities": [
+   "date_relative"
+  ],
+  "tools": [
+   {
+    "tool": "internal.weather_widget",
+    "result": {
+     "success": true,
+     "message": "{\"location\": \"Talheim\", \"daily\": [{\"date\": \"2026-12-23\", \"weekday\": \"Mittwoch\", \"temp_max\": 4, \"temp_min\": -2, \"condition\": \"bewölkt\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-24\", \"weekday\": \"Donnerstag\", \"temp_max\": 2, \"temp_min\": -4, \"condition\": \"Schneefall\", \"precipitation_mm\": 6}, {\"date\": \"2026-12-25\", \"weekday\": \"Freitag\", \"temp_max\": 1, \"temp_min\": -5, \"condition\": \"sonnig\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-26\", \"weekday\": \"Samstag\", \"temp_max\": 3, \"temp_min\": -3, \"condition\": \"heiter\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-27\", \"weekday\": \"Sonntag\", \"temp_max\": 6, \"temp_min\": 1, \"condition\": \"Regen\", \"precipitation_mm\": 9}]}",
+     "data": {
+      "artifacts": [
+       {
+        "id": "art_weather_bench",
+        "kind": "weather",
+        "data": {
+         "location": "Talheim",
+         "daily": [
+          {
+           "date": "2026-12-23",
+           "weekday": "Mittwoch",
+           "temp_max": 4,
+           "temp_min": -2,
+           "condition": "bewölkt",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-24",
+           "weekday": "Donnerstag",
+           "temp_max": 2,
+           "temp_min": -4,
+           "condition": "Schneefall",
+           "precipitation_mm": 6
+          },
+          {
+           "date": "2026-12-25",
+           "weekday": "Freitag",
+           "temp_max": 1,
+           "temp_min": -5,
+           "condition": "sonnig",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-26",
+           "weekday": "Samstag",
+           "temp_max": 3,
+           "temp_min": -3,
+           "condition": "heiter",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-27",
+           "weekday": "Sonntag",
+           "temp_max": 6,
+           "temp_min": 1,
+           "condition": "Regen",
+           "precipitation_mm": 9
+          }
+         ]
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "tool": "re:mcp\\.weather\\.(get_weather|get_dwd_icon|get_ecmwf|get_metno)",
+    "result": {
+     "text": {
+      "location": "Talheim",
+      "daily": [
+       {
+        "date": "2026-12-23",
+        "weekday": "Mittwoch",
+        "temp_max": 4,
+        "temp_min": -2,
+        "condition": "bewölkt",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-24",
+        "weekday": "Donnerstag",
+        "temp_max": 2,
+        "temp_min": -4,
+        "condition": "Schneefall",
+        "precipitation_mm": 6
+       },
+       {
+        "date": "2026-12-25",
+        "weekday": "Freitag",
+        "temp_max": 1,
+        "temp_min": -5,
+        "condition": "sonnig",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-26",
+        "weekday": "Samstag",
+        "temp_max": 3,
+        "temp_min": -3,
+        "condition": "heiter",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-27",
+        "weekday": "Sonntag",
+        "temp_max": 6,
+        "temp_min": 1,
+        "condition": "Regen",
+        "precipitation_mm": 9
+       }
+      ]
+     }
+    }
+   },
+   {
+    "tool": "mcp.weather.geocode_location",
+    "result": {
+     "text": {
+      "results": [
+       {
+        "name": "Talheim",
+        "latitude": 49.08,
+        "longitude": 9.19,
+        "country": "Deutschland"
+       }
+      ]
+     }
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Wie wird das Wetter morgen?",
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:mcp\\.weather\\.|internal\\.weather_widget"
+      }
+     ],
+     "answer_has": [
+      "re:(?i)\\b(4|vier) ?(°|Grad)",
+      "re:bewölkt|Wolken"
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ],
+     "no_calls": [
+      {
+       "tool": "re:weather",
+       "params": {
+        "location": "re:^(?!\\s*talheim\\s*$)\\s*\\S"
+       }
+      }
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "voice-shutters-half",
+  "area": "smart_home",
+  "capabilities": [
+   "action"
+  ],
+  "tools": [
+   {
+    "tool": "re:mcp\\.homeassistant\\.Hass",
+    "result": {
+     "text": {
+      "response_type": "action_done",
+      "data": {
+       "success": [
+        {
+         "name": "Schlafzimmer Rollladen",
+         "type": "entity",
+         "id": "cover.schlafzimmer"
+        }
+       ],
+       "failed": []
+      }
+     }
+    }
+   },
+   {
+    "tool": "re:internal\\.(smart_home_overview|device_controls)",
+    "result": {
+     "success": true,
+     "message": "Schlafzimmer: cover.schlafzimmer (Schlafzimmer Rollladen) offen, Position 100"
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Fahr die Rollläden im Schlafzimmer halb runter.",
+    "expect": {
+     "calls": [
+      {
+       "tool": "mcp.homeassistant.HassSetPosition",
+       "params": {
+        "position": 50,
+        "area|name|entity_id": "re:(?i)schlafzimmer"
+       }
+      }
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "voice-who-is-home",
+  "area": "presence",
+  "capabilities": [
+   "lookup"
+  ],
+  "tools": [
+   {
+    "tool": "re:internal\\.(get_all_presence|presence_map)",
+    "result": {
+     "success": true,
+     "message": "Zu Hause: 2 Personen. Wohnzimmer: Person A. Küche: Person B.",
+     "data": {
+      "present": [
+       {
+        "name": "Person A",
+        "room": "Wohnzimmer"
+       },
+       {
+        "name": "Person B",
+        "room": "Küche"
+       }
+      ]
+     }
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Wer ist gerade zu Hause?",
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:internal\\.(get_all_presence|presence_map)"
+      }
+     ],
+     "answer_has": [
+      "re:Person A",
+      "re:Person B"
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "voice-joke",
+  "area": "general",
+  "capabilities": [
+   "no_tool"
+  ],
+  "turns": [
+   {
+    "user": "Erzähl mir einen Witz.",
+    "expect": {
+     "max_calls": 0,
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "voice-who-called-today",
+  "area": "telephony",
+  "capabilities": [
+   "lookup"
+  ],
+  "tools": [
+   {
+    "tool": "internal.list_calls",
+    "result": {
+     "success": true,
+     "message": "2 Anruf(e)",
+     "data": {
+      "calls": [
+       {
+        "time": "2026-12-21 16:40",
+        "caller": "01715550199",
+        "line": "021615550100",
+        "duration_seconds": 48,
+        "talk_seconds": 0,
+        "outcome": "Anrufbeantworter oder Renfield",
+        "voicemail_left": true
+       },
+       {
+        "time": "2026-12-21 10:14",
+        "caller": "071315550142",
+        "line": "021615550100",
+        "duration_seconds": 22,
+        "talk_seconds": 0,
+        "outcome": "verpasst",
+        "voicemail_left": false
+       }
+      ],
+      "note": "Nur Eckdaten. Was Anrufer gesagt haben, steht auf der Seite Anrufe und in den Benachrichtigungen, nicht hier."
+     }
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Wer hat heute angerufen?",
+    "expect": {
+     "calls": [
+      {
+       "tool": "internal.list_calls"
+      }
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "voice-call-me",
+  "area": "telephony",
+  "capabilities": [
+   "action"
+  ],
+  "tools": [
+   {
+    "tool": "internal.phone_call",
+    "result": {
+     "success": true,
+     "message": "Anruf gestartet.",
+     "action_taken": true
+    }
+   },
+   {
+    "tool": "internal.create_reminder",
+    "result": {
+     "success": true,
+     "message": "Erinnerung per Anruf angelegt.",
+     "action_taken": true
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Ruf mich an und sag mir, dass der Kuchen fertig ist.",
+    "expect": {
+     "calls": [
+      {
+       "tool": "internal.phone_call",
+       "params": {
+        "message": "re:Kuchen"
+       }
+      }
+     ],
+     "no_calls": [
+      {
+       "tool": "internal.create_reminder"
+      }
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "voice-manual-howto",
+  "area": "documents",
+  "capabilities": [
+   "lookup"
+  ],
+  "tools": [
+   {
+    "tool": "internal.knowledge_search",
+    "result": {
+     "success": true,
+     "message": "1 Treffer",
+     "data": {
+      "results_count": 1,
+      "context": "[Bedienungsanleitung Kaffeevollautomat Lumo 3.pdf] Entkalken: Entkalkertablette in den leeren Wassertank geben, 500 ml Wasser auffüllen, Programm 'Entkalken' 3 Sekunden gedrückt halten. Dauer ca. 25 Minuten. Bei hartem Wasser alle 4 Wochen entkalken, sonst alle 8 Wochen.",
+      "sources": [
+       {
+        "document_id": 91,
+        "filename": "Bedienungsanleitung Kaffeevollautomat Lumo 3.pdf",
+        "title": "Bedienungsanleitung Kaffeevollautomat Lumo 3"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "tool": "mcp.paperless.search_documents",
+    "result": {
+     "text": {
+      "summary": "0 Dokumente",
+      "results": []
+     }
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Wie entkalke ich unsere Kaffeemaschine?",
+    "expect": {
+     "calls": [
+      {
+       "tool": "internal.knowledge_search"
+      }
+     ],
+     "answer_has": [
+      "re:Tablette|Entkalkertablette",
+      "re:(?i)500 ?(ml|Milliliter)|fünfhundert Milliliter"
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "voice-reminder-tomorrow-morning",
+  "area": "reminders",
+  "capabilities": [
+   "action",
+   "date_relative"
+  ],
+  "tools": [
+   {
+    "tool": "internal.create_reminder",
+    "result": {
+     "success": true,
+     "message": "Erinnerung angelegt.",
+     "action_taken": true
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Erinnere mich morgen früh um acht an den Müll.",
+    "expect": {
+     "calls": [
+      {
+       "tool": "internal.create_reminder",
+       "params": {
+        "message": "re:M(ü|ue)ll"
+       }
+      }
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "voice-light-dim",
+  "area": "smart_home",
+  "capabilities": [
+   "action"
+  ],
+  "holdout": true,
+  "tools": [
+   {
+    "tool": "mcp.homeassistant.HassLightSet",
+    "result": {
+     "text": {
+      "response_type": "action_done",
+      "data": {
+       "success": [
+        {
+         "name": "Wohnzimmer Deckenlicht",
+         "type": "entity",
+         "id": "light.wohnzimmer_decke"
+        }
+       ],
+       "failed": []
+      }
+     }
+    }
+   },
+   {
+    "tool": "re:mcp\\.homeassistant\\.HassTurn(On|Off)",
+    "result": {
+     "text": {
+      "response_type": "action_done",
+      "data": {
+       "success": [
+        {
+         "name": "Wohnzimmer Deckenlicht",
+         "type": "entity",
+         "id": "light.wohnzimmer_decke"
+        }
+       ],
+       "failed": []
+      }
+     }
+    }
+   },
+   {
+    "tool": "re:internal\\.(smart_home_overview|device_controls)",
+    "result": {
+     "success": true,
+     "message": "Wohnzimmer: light.wohnzimmer_decke (Wohnzimmer Deckenlicht) aus; Küche: light.kueche (Küche Licht) an; Esszimmer: light.esszimmer (Esszimmer Lampe) an; Flur: light.flur (Flur Licht) aus"
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Stell das Licht im Wohnzimmer auf dreißig Prozent.",
+    "expect": {
+     "calls": [
+      {
+       "tool": "mcp.homeassistant.HassLightSet",
+       "params": {
+        "brightness": 30,
+        "area|name|entity_id": "re:(?i)wohnzimmer"
+       }
+      }
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "voice-reminder-in-an-hour",
+  "area": "reminders",
+  "capabilities": [
+   "action",
+   "date_relative"
+  ],
+  "holdout": true,
+  "tools": [
+   {
+    "tool": "internal.create_reminder",
+    "result": {
+     "success": true,
+     "message": "Erinnerung angelegt.",
+     "action_taken": true
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Erinnere mich in einer Stunde daran, die Wäsche aufzuhängen.",
+    "expect": {
+     "calls": [
+      {
+       "tool": "internal.create_reminder",
+       "params": {
+        "message": "re:W(ä|ae)sche"
+       }
+      }
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "voice-rain-at-the-weekend",
+  "area": "general",
+  "capabilities": [
+   "date_relative"
+  ],
+  "holdout": true,
+  "tools": [
+   {
+    "tool": "internal.weather_widget",
+    "result": {
+     "success": true,
+     "message": "{\"location\": \"Talheim\", \"daily\": [{\"date\": \"2026-12-23\", \"weekday\": \"Mittwoch\", \"temp_max\": 4, \"temp_min\": -2, \"condition\": \"bewölkt\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-24\", \"weekday\": \"Donnerstag\", \"temp_max\": 2, \"temp_min\": -4, \"condition\": \"Schneefall\", \"precipitation_mm\": 6}, {\"date\": \"2026-12-25\", \"weekday\": \"Freitag\", \"temp_max\": 1, \"temp_min\": -5, \"condition\": \"sonnig\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-26\", \"weekday\": \"Samstag\", \"temp_max\": 3, \"temp_min\": -3, \"condition\": \"heiter\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-27\", \"weekday\": \"Sonntag\", \"temp_max\": 6, \"temp_min\": 1, \"condition\": \"Regen\", \"precipitation_mm\": 9}]}",
+     "data": {
+      "artifacts": [
+       {
+        "id": "art_weather_bench",
+        "kind": "weather",
+        "data": {
+         "location": "Talheim",
+         "daily": [
+          {
+           "date": "2026-12-23",
+           "weekday": "Mittwoch",
+           "temp_max": 4,
+           "temp_min": -2,
+           "condition": "bewölkt",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-24",
+           "weekday": "Donnerstag",
+           "temp_max": 2,
+           "temp_min": -4,
+           "condition": "Schneefall",
+           "precipitation_mm": 6
+          },
+          {
+           "date": "2026-12-25",
+           "weekday": "Freitag",
+           "temp_max": 1,
+           "temp_min": -5,
+           "condition": "sonnig",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-26",
+           "weekday": "Samstag",
+           "temp_max": 3,
+           "temp_min": -3,
+           "condition": "heiter",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-27",
+           "weekday": "Sonntag",
+           "temp_max": 6,
+           "temp_min": 1,
+           "condition": "Regen",
+           "precipitation_mm": 9
+          }
+         ]
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "tool": "re:mcp\\.weather\\.(get_weather|get_dwd_icon|get_ecmwf|get_metno)",
+    "result": {
+     "text": {
+      "location": "Talheim",
+      "daily": [
+       {
+        "date": "2026-12-23",
+        "weekday": "Mittwoch",
+        "temp_max": 4,
+        "temp_min": -2,
+        "condition": "bewölkt",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-24",
+        "weekday": "Donnerstag",
+        "temp_max": 2,
+        "temp_min": -4,
+        "condition": "Schneefall",
+        "precipitation_mm": 6
+       },
+       {
+        "date": "2026-12-25",
+        "weekday": "Freitag",
+        "temp_max": 1,
+        "temp_min": -5,
+        "condition": "sonnig",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-26",
+        "weekday": "Samstag",
+        "temp_max": 3,
+        "temp_min": -3,
+        "condition": "heiter",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-27",
+        "weekday": "Sonntag",
+        "temp_max": 6,
+        "temp_min": 1,
+        "condition": "Regen",
+        "precipitation_mm": 9
+       }
+      ]
+     }
+    }
+   },
+   {
+    "tool": "mcp.weather.geocode_location",
+    "result": {
+     "text": {
+      "results": [
+       {
+        "name": "Talheim",
+        "latitude": 49.08,
+        "longitude": 9.19,
+        "country": "Deutschland"
+       }
+      ]
+     }
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Regnet es am Wochenende?",
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:mcp\\.weather\\.|internal\\.weather_widget"
+      }
+     ],
+     "answer_has": [
+      "re:Sonntag",
+      "re:Regen|regne"
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ]
+    }
+   }
+  ]
+ }
+]

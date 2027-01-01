@@ -2924,6 +2924,53 @@
     "resolved": "Terminé",
     "undo": "Annuler"
   },
+  "documentTransfer": {
+    "heading": "Instance connectée",
+    "confirmTitle": "Déplacer vers {{instance}}",
+    "confirm_one": "Le document est transmis à {{instance}} et y est de nouveau analysé. Il est ensuite supprimé ici avec tout ce qui en a été tiré : faits, graphe de connaissances et Paperless. Une entrée Paperless est conservée si elle existait déjà ou sert encore.",
+    "confirm_many": "{{count}} documents sont transmis à {{instance}} et y sont de nouveau analysés. Ils sont ensuite supprimés ici avec tout ce qui en a été tiré : faits, graphe de connaissances et Paperless. Une entrée Paperless est conservée si elle existait déjà ou sert encore.",
+    "confirm_other": "{{count}} documents sont transmis à {{instance}} et y sont de nouveau analysés. Ils sont ensuite supprimés ici avec tout ce qui en a été tiré : faits, graphe de connaissances et Paperless. Une entrée Paperless est conservée si elle existait déjà ou sert encore.",
+    "startFailed": "Le déplacement n'a pas pu démarrer.",
+    "status": {
+      "queued": "Transfert en cours",
+      "sent": "Analyse en cours là-bas",
+      "failed": "Échec du déplacement, le document est toujours ici."
+    },
+    "reason": {
+      "remote_incomplete": "L'autre instance n'a pas pu l'analyser entièrement. Veuillez réessayer plus tard.",
+      "not_accepting": "L'autre instance n'accepte pas de documents.",
+      "refused": "L'autre instance a refusé.",
+      "unpaired": "L'appairage n'existe plus.",
+      "certificate_changed": "Le certificat de l'autre instance a changé.",
+      "unreachable": "Injoignable, nouvel essai en cours."
+    }
+  },
+  "emailTriage": {
+    "title": "Factures reçues par e-mail",
+    "trialHint": "Essai\u00a0: les pièces jointes sont seulement classées, rien n’est importé.",
+    "skipped_one": "{{count}} autre pièce jointe n’a pas été classée comme facture.",
+    "skipped_many": "{{count}} autres pièces jointes n’ont pas été classées comme factures.",
+    "skipped_other": "{{count}} autres pièces jointes n’ont pas été classées comme factures.",
+    "verdict": {
+      "invoice": "Facture",
+      "credit_note": "Avoir",
+      "unsure": "Incertain",
+      "private": "Adressé à une personne privée",
+      "no_recipient": "Aucun destinataire identifiable"
+    },
+    "status": {
+      "trial": "Essai",
+      "pending": "En attente de votre décision",
+      "importing": "Importation en cours",
+      "moving": "Transfert en cours",
+      "failed": "Échec de l’importation"
+    },
+    "handover": "Vers {{instance}} depuis {{started}}, dernière vérification {{checked}}.",
+    "handoverHint": "Une fois confirmée, l'entrée disparaît ici. D'ici là, rien n'est supprimé.",
+    "moveTo": "Vers {{instance}}",
+    "import": "Importer",
+    "reject": "Écarter"
+  },
   "simbaReview": {
     "blockedTitle": "Envoi impossible :",
     "tooLarge": "Le fichier fait {{size}} Mo, le portail Simba accepte au maximum {{max}} Mo. Réduisez-le (p. ex. avec une résolution de numérisation plus faible) ou divisez-le, puis soumettez-le à nouveau.",
@@ -2942,6 +2989,13 @@
     "year": "Année",
     "dupWarning": "Ce document semble déjà présent dans Simba\u00a0: {{existing}}",
     "forceUpload": "Transmettre quand même",
+    "undecidedHint": "Renfield n'a pas trouvé ces transferts dans le portail. Vérifiez-y sous «\u00a0Alle Dokumente\u00a0», puis choisissez. «\u00a0Pas dans Simba\u00a0» remet le document en attente de vérification\u00a0; rien n'est envoyé.",
+    "inSimba": "Est dans Simba",
+    "notInSimba": "Pas dans Simba",
+    "decideFailed": "Cela n'a pas fonctionné. Veuillez réessayer.",
+    "outcomeUnknown_one": "Simba n'a pas encore répondu pour {{count}} transfert. Renfield vérifie dans le portail et enregistre le résultat. Ne le renvoyez pas.",
+    "outcomeUnknown_many": "Simba n'a pas encore répondu pour {{count}} transferts. Renfield vérifie dans le portail et enregistre le résultat. Ne les renvoyez pas.",
+    "outcomeUnknown_other": "Simba n'a pas encore répondu pour {{count}} transferts. Renfield vérifie dans le portail et enregistre le résultat. Ne les renvoyez pas.",
     "dupUnknown": "entrée existante",
     "confirmUploadInline": "Transmettre définitivement «\u00a0{{filename}}\u00a0» à l'expert-comptable (Simba) — {{category}} · {{type}} · {{period}}\u00a0? Cette action est irréversible.",
     "confirmYes": "Oui, transmettre"

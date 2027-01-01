@@ -311,6 +311,7 @@ def _patch_pipeline(monkeypatch, *, decision, existing=None, created_doc=None):
         fi, "classify_existing", AsyncMock(return_value=(decision, existing))
     )
     monkeypatch.setattr(fi, "_persist_bytes", AsyncMock(return_value="/uploads/x.pdf"))
+    monkeypatch.setattr(fi, "moved_away", AsyncMock(return_value=False))
 
     enqueue = AsyncMock()
     monkeypatch.setattr(

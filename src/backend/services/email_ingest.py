@@ -34,6 +34,7 @@ from models.database import (
     KnowledgeBase,
 )
 from services.folder_ingest import (
+    MOVED_AWAY,
     IngestMeta,
     IngestResult,
     IngestStatus,
@@ -53,7 +54,7 @@ from utils.log_safety import error_text_without_content
 # Cross-repo push-contract version (mirrors FOLDER_INGEST_CONTRACT_VERSION).
 # Sent in the request + response header; bump on ANY request/response shape or
 # IngestStatus change.
-EMAIL_INGEST_CONTRACT_VERSION = "1"
+EMAIL_INGEST_CONTRACT_VERSION = "2"  # 2: status "triaged", metadata "body"
 
 
 @dataclass(frozen=True)
@@ -64,6 +65,25 @@ class MailboxTarget:
     owner: str  # username / numeric id / "" (ownerless)
     tier: int  # circle tier 0-4
     kb_name: str
+    #: None = file every attachment; "trial" / "live" = services/email_triage.py
+    triage: str | None = None
+    #: What triage does with an invoice addressed to a private person: None = file
+    #: it like any other, "hold" for the owner, "move" to the paired instance.
+    private: str | None = None
+
+
+def _triage_mode(entry: dict) -> str | None:
+    """Only an exact "live" may import; anything else that is present is a trial."""
+    if "triage" not in entry:
+        return None
+    return "live" if entry["triage"] == "live" else "trial"
+
+
+def _private_mode(entry: dict) -> str | None:
+    """Only an exact "move" may send; anything else that is present holds."""
+    if "private" not in entry:
+        return None
+    return "move" if entry["private"] == "move" else "hold"
 
 
 def resolve_mailbox_target(mailbox_id: str) -> MailboxTarget | None:
@@ -88,6 +108,8 @@ def resolve_mailbox_target(mailbox_id: str) -> MailboxTarget | None:
                 owner=str(entry.get("owner", "") or "").strip(),
                 tier=tier,
                 kb_name=str(entry.get("kb") or "").strip() or "Eingang",
+                triage=_triage_mode(entry),
+                private=_private_mode(entry),
             )
         except (ValueError, TypeError, AttributeError) as exc:
             logger.warning(
@@ -227,7 +249,7 @@ async def ingest_email_document(
     # Record provenance + idempotency keyed by the CONTENT hash (matches
     # ingest_document's dedup key). Skip transient RETRY: a re-push that later
     # succeeds would otherwise leave an orphan row keyed by a stale hash.
-    if result.status is not IngestStatus.RETRY:
+    if result.status is not IngestStatus.RETRY and result.detail != MOVED_AWAY:
         await _record_ledger(
             db,
             mailbox_id=target.mailbox_id,

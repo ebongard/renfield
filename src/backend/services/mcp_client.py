@@ -36,6 +36,14 @@ import httpx
 import yaml
 from loguru import logger
 
+from services.mcp_account_access import (
+    DENIED,
+    AccountAccess,
+    filter_account_list,
+    is_allowed,
+    parse_account_access,
+    readable_accounts,
+)
 from services.mcp_streaming import FinalResult, ProgressChunk
 from utils.config import settings
 
@@ -930,6 +938,9 @@ class MCPServerConfig:
     tool_hints: dict[str, str] = field(default_factory=dict)  # {tool_name: "hint to append to description"}
     permissions: list[str] = field(default_factory=list)  # e.g. ["mcp.calendar.read", "mcp.calendar.manage"]
     tool_permissions: dict[str, str] = field(default_factory=dict)  # e.g. {"list_events": "mcp.calendar.read"}
+    # Per-account readers on a multi-account server (services/mcp_account_access.py).
+    # None = every caller who may use the server may use all of its accounts.
+    account_access: AccountAccess | None = None
     notifications: dict | None = None  # {"enabled": true, "poll_interval": 900, "tool": "get_pending_notifications"}
     # Output-provider stanza (docs/design/output-providers.md). When present, this
     # MCP server is a room-output target source. Shape:
@@ -1560,6 +1571,7 @@ class MCPManager:
                     tool_hints=entry.get("tool_hints", {}),
                     permissions=entry.get("permissions", []),
                     tool_permissions=entry.get("tool_permissions", {}),
+                    account_access=parse_account_access(entry.get("account_access")),
                     notifications=_parse_notifications(entry.get("notifications")),
                     output_provider=(
                         entry.get("output_provider")
@@ -2007,7 +2019,8 @@ class MCPManager:
                 continue
             # per_user_auth servers deny a user_id=None call FAIL-CLOSED, so a probe
             # would report a permanent false failure. Deliberately unprobeable.
-            if state.config.per_user_auth:
+            # account_access refuses it for the same reason.
+            if state.config.per_user_auth or state.config.account_access:
                 continue
             if state.last_probe_at and (now - state.last_probe_at) < probe["interval"]:
                 continue
@@ -2209,6 +2222,8 @@ class MCPManager:
             "success": False,
             "message": f"Tool-Aufruf Timeout: {namespaced_name}",
             "data": None,
+            # Not a failure: the server may still carry the call out.
+            "outcome_unknown": True,
         }
 
     def _call_app_error(
@@ -2431,6 +2446,7 @@ class MCPManager:
         progress_sink: ProgressSink | None = None,
         truncate: bool = True,
         call_timeout: float | None = None,
+        resend: bool = True,
     ) -> dict:
         """
         Execute an MCP tool by its namespaced name.
@@ -2456,6 +2472,10 @@ class MCPManager:
                 ``download_document``'s base64 file bytes) must pass
                 ``truncate=False`` or the JSON envelope is byte-cut mid-payload
                 and becomes unparseable for any non-trivial file.
+            resend: False for a call that must not run twice. When the connection
+                breaks under it, the call is not repeated: the server may have
+                received it. (A server that no longer knows the session never
+                started it, so that one is still repeated.)
 
         Returns:
             {"success": bool, "message": str, "data": Any}
@@ -2600,6 +2620,14 @@ class MCPManager:
                 "data": None,
             }
 
+        # === Per-account readers ===
+        # After coercion and validation, so the account checked here is the one sent.
+        access = state.config.account_access
+        readable = await readable_accounts(access, user_permissions, user_id) if access else None
+        if access and not is_allowed(access, readable, tool_info.original_name, arguments):
+            logger.warning(f"🔒 MCP account access denied: {namespaced_name} (user_id={user_id})")
+            return {"success": False, "message": DENIED, "data": None, "permission_denied": True}
+
         user_info = f" (user_id={user_id})" if user_id is not None else ""
         logger.debug(f"MCP call: {namespaced_name}{user_info}")
 
@@ -2699,12 +2727,12 @@ class MCPManager:
                 if attempt == 0:
                     logger.warning(
                         f"MCP session died on {namespaced_name}: {type(e).__name__}: {error_text_without_content(e)}; "
-                        f"reconnecting and retrying once"
+                        f"reconnecting"
                     )
                     self._set_connected(state, False)
                     state.last_error = str(e)
                     reconnected = await self._reconnect_server(state)
-                    if not reconnected:
+                    if not reconnected or (not resend and isinstance(e, _SESSION_DEAD_EXCEPTIONS)):
                         break
                     continue
                 logger.error(
@@ -2724,8 +2752,11 @@ class MCPManager:
                 "success": False,
                 "message": f"Tool-Aufruf fehlgeschlagen: {last_exc}",
                 "data": None,
+                "outcome_unknown": True,
             }
 
+        if access and readable is not None and tool_info.original_name == access.list_tool:
+            result = filter_account_list(readable, result)
         final = self._call_result(state, tool_info, result, truncate=truncate)
         _observe_tool_call(tool_info.server_name, call_started, _result_outcome(final))
         return final
@@ -2809,7 +2840,13 @@ class MCPManager:
         # session, and a per-user call must run under that user's own credential or
         # be denied (fail-closed) — execute_tool owns both. It yields no progress,
         # which is the honest price until a per-user streaming session exists.
-        if state is None or not state.config.streaming or state.config.per_user_auth:
+        # account_access servers too: only execute_tool checks the readers.
+        if (
+            state is None
+            or not state.config.streaming
+            or state.config.per_user_auth
+            or state.config.account_access
+        ):
             result = await self.execute_tool(
                 namespaced_name=namespaced_name,
                 arguments=arguments,

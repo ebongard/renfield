@@ -3,6 +3,7 @@ Tests for the watch-folder PDF → Simba review flow (hook gating + review actio
 """
 import tempfile
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -11,6 +12,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.database import (
+    EMAIL_INGEST_SOURCE,
     FOLDER_INGEST_SOURCE,
     SIMBA_PROPOSAL_PENDING,
     SIMBA_PROPOSAL_REJECTED,
@@ -97,6 +99,15 @@ async def test_hook_owner_falls_back_to_ingesting_user():
 async def test_hook_skips_non_folder_source():
     db = await _run_hook(_doc(source="meeting_transcript"))
     db.add.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("triaged,proposals", [(True, 1), (False, 0)])
+async def test_hook_takes_mail_only_from_the_invoice_triage(triaged, proposals):
+    with patch("services.email_triage.is_triaged_import", AsyncMock(return_value=triaged)):
+        db = await _run_hook(_doc(source=EMAIL_INGEST_SOURCE))
+    assert db.add.call_count == proposals
 
 
 @pytest.mark.unit
@@ -278,7 +289,7 @@ class TestSimbaIngestRoutes:
             tmp = f.name
         try:
             doc = Document(
-                filename="b.pdf", file_path=tmp, status="completed",
+                filename="01012027_Muster £XY.pdf", file_path=tmp, status="completed",
                 generated_title="Muster Rechnung 2026",
             )
             db_session.add(doc)
@@ -313,6 +324,9 @@ class TestSimbaIngestRoutes:
             assert args["category"] == "Posteingang"
             # Bezeichnung (description) is carried from the document's title.
             assert args["files"][0]["description"] == "Muster Rechnung 2026"
+            # The portal refuses the OCR's "£" in a file name; the document keeps it.
+            assert args["files"][0]["filename"] == "01012027_Muster XY.pdf"
+            assert doc.filename == "01012027_Muster £XY.pdf"
             # Booking period forwarded (not the MCP's current-month default).
             assert args["month"] == 7 and args["year"] == 2025
             await db_session.refresh(p)
@@ -625,12 +639,23 @@ class TestSimbaIngestRoutes:
             Path(tmp).unlink(missing_ok=True)
 
     @pytest.mark.backend
-    async def test_confirm_upload_error_reverts_to_pending(
-        self, async_client: AsyncClient, db_session: AsyncSession
+    @pytest.mark.parametrize("answer", [
+        RuntimeError("connection lost"),
+        {"success": False, "message": "Tool-Aufruf Timeout", "data": None, "outcome_unknown": True},
+        {"success": True, "message": "abgeschnitten …"},
+        # The MCP lost the portal after sending, or the portal broke over it.
+        {"success": True, "message": '{"uebertragen": 0, "fehler": [{"error": "TypeError: fetch failed"}]}'},
+        {"success": True, "message": '{"uebertragen": 0, "ergebnisse": [{"ok": false, "status": 502}]}'},
+    ])
+    async def test_confirm_without_an_answer_stays_locked(
+        self, async_client: AsyncClient, db_session: AsyncSession, monkeypatch, answer
     ):
-        """An upload exception reverts the claim (UPLOADING → PENDING) so the
-        owner can retry — the proposal must not strand in UPLOADING."""
+        """No answer is no failure: the upload may still land, so the proposal stays
+        UPLOADING (nobody can send it again) with what was sent on record."""
         from models.database import Document
+        from utils.config import settings as cfg
+
+        monkeypatch.setattr(cfg, "folder_ingest_simba_enabled", True)
 
         with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as f:
             f.write(b"%PDF-1.4 x")
@@ -647,18 +672,46 @@ class TestSimbaIngestRoutes:
 
             from main import app
             mock = AsyncMock()
-            mock.execute_tool = AsyncMock(side_effect=RuntimeError("portal down"))
+
+            async def _exec(name, args, **kw):
+                if name != "mcp.simba.upload_documents":
+                    return {"success": False, "message": "", "data": None}
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+
+            mock.execute_tool = AsyncMock(side_effect=_exec)
             app.state.mcp_manager = mock
             try:
                 resp = await async_client.post(
                     f"/api/simba-ingest/{p.id}/confirm",
                     json={"category": "Belege", "type": "Ausgangsrechnung"},
                 )
+                listed = (await async_client.get("/api/simba-ingest")).json()
+                again = await async_client.post(f"/api/simba-ingest/from-document/{doc.id}")
             finally:
                 app.state.mcp_manager = None
-            assert resp.status_code == 502
+            assert resp.status_code == 200
+            body = resp.json()
+            assert body["success"] is False and body["outcome_unknown"] is True
+            assert listed["outcome_unknown"] == 1 and listed["proposals"] == []
+            assert listed["undecided"] == []  # too early to decide
+            assert (await async_client.post(f"/api/simba-ingest/{p.id}/decide", json={"in_simba": False})).status_code == 404
+            upload = next(c for c in mock.execute_tool.await_args_list if c.args[0] == "mcp.simba.upload_documents")
+            assert upload.kwargs["resend"] is False
+            assert again.status_code == 409  # no second proposal, so no second upload
             await db_session.refresh(p)
-            assert p.status == SIMBA_PROPOSAL_PENDING  # claim reverted, retryable
+            assert p.status == "uploading"
+            assert p.upload_started_at is not None and p.upload_description == "e"
+            assert (p.suggested_category, p.suggested_type) == ("Belege", "Ausgangsrechnung")
+            p.upload_started_at -= timedelta(hours=1)
+            await db_session.commit()
+            listed = (await async_client.get("/api/simba-ingest")).json()
+            assert [(u["id"], u["description"]) for u in listed["undecided"]] == [(p.id, "e")]
+            decided = await async_client.post(f"/api/simba-ingest/{p.id}/decide", json={"in_simba": False})
+            assert decided.status_code == 200
+            await db_session.refresh(p)
+            assert p.status == SIMBA_PROPOSAL_PENDING
         finally:
             Path(tmp).unlink(missing_ok=True)
 

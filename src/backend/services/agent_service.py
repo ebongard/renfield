@@ -9,6 +9,7 @@ Implements a Reason + Act loop where the LLM iteratively:
 Uses structured JSON protocol for robustness with local models.
 """
 import asyncio
+import dataclasses
 import hashlib
 import json
 import re
@@ -22,7 +23,9 @@ from loguru import logger
 
 from services.agent_prompt_dump import maybe_dump as _maybe_dump_prompt
 from services.agent_tools import AgentToolRegistry, unsanitize_tool_name
+from services.conversation_thread import answer_of, last_exchange, role_of, rooms_of, tools_of, with_tool_data
 from services.prompt_manager import prompt_manager
+from services.room_default import offered_parameters, room_acted_in, same_room, with_room_default
 from services.scanner_jobs import SCAN_START_TOOL
 from utils.circuit_breaker import agent_circuit_breaker
 from utils.config import settings
@@ -77,6 +80,10 @@ token_budget_info: ContextVar[dict | None] = ContextVar("token_budget_info", def
 token_usage_info: ContextVar[dict | None] = ContextVar("token_usage_info", default=None)
 
 
+# How many items of ONE tool result a past turn keeps in the history prompt.
+_HISTORY_ITEMS_PER_RESULT = 3
+
+
 def _compress_history_message(content: str) -> str:
     """Compress a conversation history message for the agent prompt.
 
@@ -103,16 +110,19 @@ def _compress_history_message(content: str) -> str:
             # Typical format: "Aktionsergebnis — ...: \nmcp.paperless.search_documents → 75 Ergebnisse:\n  - id=2299, title=..."
             lines = action_block.split("\n")
             # Keep header + up to 3 result items
+            # per result section: a turn can carry several tools' results, and
+            # a cap over the whole block left the second tool with no item.
             compressed_lines = []
             item_count = 0
             for line in lines:
                 if line.strip().startswith("- "):
                     item_count += 1
-                    if item_count <= 3:
+                    if item_count <= _HISTORY_ITEMS_PER_RESULT:
                         compressed_lines.append(line)
-                    elif item_count == 4:
+                    elif item_count == _HISTORY_ITEMS_PER_RESULT + 1:
                         compressed_lines.append("  ... (weitere Ergebnisse gekürzt)")
                 else:
+                    item_count = 0
                     compressed_lines.append(line)
             action_prefix = "[" + "\n".join(compressed_lines) + "] "
 
@@ -209,6 +219,8 @@ class AgentContext:
     # checked via `is not None` so the empty-block case still hits the cache.
     _learned_skills_cache: str | None = None
     _tool_health_cache: str | None = None
+    # Same reason: the lookup embeds the SAME message once per prompt build.
+    _tool_corrections_cache: str | None = None
 
     # Token tracking
     total_input_tokens: int = 0
@@ -529,6 +541,93 @@ _DEFAULT_LLM_OPTIONS_TOOL_PRESELECT = {
 # prunes them. STRUCTURAL dependencies, not preferences: internal.play_radio
 # plays a TuneIn station_id that ONLY mcp.radio.search_stations can resolve —
 # drop the search tool and the agent guesses an id and loops.
+_AGENT_STEP_REASON_MAX_CHARS = 300
+
+
+def _build_agent_step_schema(tool_names: list[str], max_parallel: int) -> dict:
+    """The agent step's answer as a JSON schema: exactly the three shapes the
+    agent prompts teach, nothing else.
+
+    🛑 Why: without it the step is free text that must parse as JSON. On
+    qwen3.6 that failed in 205 of 11 211 bench turns (2026-12-23), 26 of them
+    gave up after the retry -- e.g. a two-action answer one closing brace
+    short, twice, so the documents agent answered "konnte die Anfrage nicht
+    bearbeiten" without searching. llama-server enforces `json_schema`
+    (`json_object` is NOT enforced; see `_build_preselect_schema`).
+
+    The prompt stays byte-identical: the shapes ARE the ones it already
+    shows. Measured on six recorded decision points before building (single
+    tool, parallel tools, final answer, a state answer): same decision with
+    and without the schema.
+
+    `enum` holds the names the prompt shows this step, so a name the model
+    was never offered cannot come back. With no tool on offer only the
+    final-answer shape remains. `maxItems` bounds the parallel list at the
+    limit the loop enforces anyway (`agent_max_parallel_calls`); see
+    `_build_preselect_schema` for why an unbounded array only moves the
+    failure.
+    """
+    # `reason` comes AFTER the action and is bounded: unbounded, the model kept
+    # reasoning inside it after it had committed to the action and ran into
+    # `num_predict` -- 3 of 6 answers truncated, 8.6 s median, on a correction
+    # prompt (2026-12-24). 300 characters: same decisions, none truncated.
+    reason = {"type": "string", "maxLength": _AGENT_STEP_REASON_MAX_CHARS}
+    # The step only DECIDES that it is done; the answer is written afterwards
+    # as plain text (`_write_final_answer`). Inside a JSON string an unescaped
+    # ASCII `"` ends the answer: Qwen4 closes German quotes that way and lost
+    # the rest of 30 of 42 such answers (bench 2026-12-24). No `reason`
+    # either: it cost Qwen4 a second per final step and nothing reads it
+    # (probe 2026-12-24: 1.2 s -> 0.2 s).
+    final = {
+        "type": "object",
+        "properties": {"action": {"type": "string", "enum": ["final_answer"]}},
+        "required": ["action"],
+        "additionalProperties": False,
+    }
+    if not tool_names:
+        return final
+    names = list(tool_names)
+    single = {
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": names},
+            "parameters": {"type": "object"},
+            "reason": reason,
+        },
+        "required": ["action", "parameters"],
+    }
+    parallel = {
+        "type": "object",
+        "properties": {
+            "actions": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": max_parallel,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "action": {"type": "string", "enum": names},
+                        "parameters": {"type": "object"},
+                    },
+                    "required": ["action", "parameters"],
+                },
+            },
+            "reason": reason,
+        },
+        "required": ["actions"],
+    }
+    return {"anyOf": [single, parallel, final]}
+
+
+def _build_area_schema(names: list[str]) -> dict[str, Any]:
+    """The answer to the area question: one or two of the offered names."""
+    return {
+        "type": "array",
+        "items": {"type": "string", "enum": names},
+        "minItems": 1, "maxItems": 2,
+    }
+
+
 def _build_preselect_schema(tool_names: list[str]) -> dict:
     """A root-level JSON array of tool names, constrained to the names on offer.
 
@@ -787,163 +886,22 @@ def _resolve_blobs(params: any, blob_store: dict[str, str]) -> any:
     return params
 
 
-def _fix_json_control_chars(raw: str) -> str:
-    """Escape literal control characters inside JSON string values.
-
-    Some LLMs (e.g. Qwen3) emit literal newlines/tabs inside JSON strings
-    instead of the required \\n / \\t escapes, causing json.loads to fail.
-    This walks the string tracking in-string state and replaces only control
-    chars that appear inside quoted strings.
-    """
-    out: list[str] = []
-    in_string = False
-    escape = False
-    for ch in raw:
-        if escape:
-            out.append(ch)
-            escape = False
-            continue
-        if ch == '\\' and in_string:
-            out.append(ch)
-            escape = True
-            continue
-        if ch == '"':
-            in_string = not in_string
-            out.append(ch)
-            continue
-        if in_string and ord(ch) < 0x20:
-            if ch == '\n':
-                out.append('\\n')
-            elif ch == '\r':
-                out.append('\\r')
-            elif ch == '\t':
-                out.append('\\t')
-            else:
-                out.append(f'\\u{ord(ch):04x}')
-            continue
-        out.append(ch)
-    return ''.join(out)
-
-
-#: „text" -- a German opening mark whose closing mark is a bare ASCII quote. Kept to
-#: one line and 300 characters so it cannot swallow a real JSON delimiter far away;
-#: an escaped quote (\") is a correct one and is left alone.
-_GERMAN_QUOTE_ASCII_CLOSE = re.compile(r'„([^"“”„\n]{1,300})(?<!\\)"')
-
-
-def _strip_code_fence(raw: str) -> str:
-    """The body of a ```json ... ``` block, or the text unchanged."""
-    match = re.search(r"```(?:json)?\s*(\{.*\})\s*```", raw, re.DOTALL)
-    return match.group(1) if match else raw
-
-
 def _parse_agent_json(raw: str) -> dict | None:
-    """
-    Robustly parse JSON from LLM output.
+    """Read one agent step: a JSON object, or None.
 
-    Handles:
-    - Clean JSON (including deeply nested structures)
-    - Markdown code blocks (```json ... ```)
-    - JSON embedded in text
-    - Common formatting issues
+    The step is bound to a schema (`_build_agent_step_schema`, first call and
+    retry alike), so the reply is the object itself. The repair stages that
+    once stood here (control characters, code fence, brace counting, trim,
+    German quotation marks) read no reply in 2376 agent calls of the
+    conversation catalog on either model (2026-12-27) and were removed. A
+    reply that is not an object goes to the retry of the loop, which asks
+    again under the same schema.
     """
-    raw = raw.strip()
-    if not raw:
-        return None
-
-    # Method 1: Direct parse (handles clean JSON of any nesting depth)
     try:
-        result = json.loads(raw)
-        if isinstance(result, dict):
-            return result
+        result = json.loads(raw.strip())
     except json.JSONDecodeError:
-        pass
-
-    # Method 1.5: Fix unescaped control characters in string values
-    fixed = _fix_json_control_chars(raw)
-    if fixed != raw:
-        try:
-            result = json.loads(fixed)
-            if isinstance(result, dict):
-                return result
-        except json.JSONDecodeError:
-            pass
-
-    # Method 2: Markdown code block
-    if "```" in raw:
-        match = re.search(r'```(?:json)?\s*(\{.*\})\s*```', raw, re.DOTALL)
-        if match:
-            try:
-                result = json.loads(match.group(1))
-                if isinstance(result, dict):
-                    return result
-            except json.JSONDecodeError:
-                pass
-
-    # Method 3: Find balanced JSON object using brace counting
-    start = raw.find('{')
-    if start >= 0:
-        depth = 0
-        in_string = False
-        escape = False
-        for i in range(start, len(raw)):
-            c = raw[i]
-            if escape:
-                escape = False
-                continue
-            if c == '\\' and in_string:
-                escape = True
-                continue
-            if c == '"' and not escape:
-                in_string = not in_string
-                continue
-            if in_string:
-                continue
-            if c == '{':
-                depth += 1
-            elif c == '}':
-                depth -= 1
-                if depth == 0:
-                    candidate = raw[start:i + 1]
-                    try:
-                        result = json.loads(candidate)
-                        if isinstance(result, dict):
-                            return result
-                    except json.JSONDecodeError:
-                        break
-
-    # Method 4: Trim after last closing brace (last resort)
-    if '}' in raw:
-        trimmed = raw[:raw.rfind('}') + 1]
-        # Find the first opening brace
-        first_brace = trimmed.find('{')
-        if first_brace >= 0:
-            try:
-                result = json.loads(trimmed[first_brace:])
-                if isinstance(result, dict):
-                    return result
-            except json.JSONDecodeError:
-                pass
-
-    # Method 5 (last resort): a German quotation closed with an ASCII quote inside
-    # a string value („Hast du was gefangen?" -- the closing mark ends the JSON
-    # string early). Tried only after every other method failed: run earlier it
-    # could replace a correct result of the brace-counting method with another
-    # dict. Requoted from the RAW text, because the control-character fix tracks
-    # string state by quote parity and the stray quote makes it escape the
-    # newlines around a code fence.
-    requoted = _GERMAN_QUOTE_ASCII_CLOSE.sub(r"„\1“", raw)
-    if requoted != raw:
-        for body in (requoted, _strip_code_fence(requoted)):
-            for candidate in (body, _fix_json_control_chars(body)):
-                try:
-                    result = json.loads(candidate)
-                    if isinstance(result, dict):
-                        return result
-                except json.JSONDecodeError:
-                    pass
-
-    return None
+        return None
+    return result if isinstance(result, dict) else None
 
 
 #: Top-level keys of the agent's JSON schema. The parse-failure fingerprint
@@ -1161,6 +1119,76 @@ def _response_keys(raw: str) -> list[str]:
     return [k for k in _AGENT_SCHEMA_KEYS if re.search(rf'"{k}"\s*:', raw)]
 
 
+#: How much of one tool error the honest-failure answer is worded from.
+_FAILURE_LINE_CAP = 300
+
+
+#: How much of the previous answer the preselect sees: enough to know what
+#: "die", "sie" or "doch nur halb" points at, not the whole reply.
+_PRESELECT_THREAD_ANSWER_CHARS = 300
+
+
+def _preselect_thread(conversation_history: list[dict] | None, lang: str) -> str:
+    """The previous exchange for the tool preselect (pass D2): the user's
+    message, the answer, and the tools that answer used. Without it a
+    follow-up ("Sorry, ich meinte im Esszimmer", "Doch nur halb") reached the
+    preselect as a sentence without an object, and the tool it needed was not
+    offered (conversation bench 2026-12-22). Empty without a previous
+    exchange -- the prompt is then the one it always was."""
+    exchange = last_exchange(conversation_history)
+    if exchange is None:
+        return ""
+    user_text, answer_entry = exchange
+    return prompt_manager.get(
+        "agent", "tool_preselect_thread", lang=lang,
+        previous_message=user_text[:_PRESELECT_THREAD_ANSWER_CHARS],
+        previous_answer=answer_of(answer_entry)[:_PRESELECT_THREAD_ANSWER_CHARS],
+        previous_tools=", ".join(tools_of(answer_entry)) or "-",
+    )
+
+
+def _area_thread(conversation_history: list[dict] | None, lang: str) -> str:
+    """The previous exchange for the AREA question: message, answer, the
+    tools the answer used and the areas those tools belong to.
+
+    The area question used to carry the tool stage's block, whose rule speaks
+    of tools; nothing told it which AREA the previous turn ran in. A follow-up
+    ("Was hat sie geschrieben?") was then placed by the wording of the
+    previous answer alone, and the tool the continuation needed was outside
+    the offer (conversation bench 2026-12-28). Empty without a previous
+    exchange."""
+    from services.tool_areas import areas
+
+    exchange = last_exchange(conversation_history)
+    if exchange is None:
+        return ""
+    user_text, answer_entry = exchange
+    used = tools_of(answer_entry)
+    # The area the turn RAN in, when it recorded one. Deriving it from the
+    # tools names every area that lists them: a light switched in
+    # `smart_home` read "smart_home, routine", the rule below then kept both,
+    # and two areas are no area (conversation bench 2026-12-29).
+    ran_in = role_of(answer_entry)
+    previous_areas = (
+        [ran_in] if any(a.name == ran_in for a in areas())
+        else [a.name for a in areas() if any(a.lists(t) for t in used)]
+    )
+    return prompt_manager.get(
+        "agent", "tool_area_thread", lang=lang,
+        previous_message=user_text[:_PRESELECT_THREAD_ANSWER_CHARS],
+        previous_answer=answer_of(answer_entry)[:_PRESELECT_THREAD_ANSWER_CHARS],
+        previous_tools=", ".join(used) or "-",
+        previous_areas=", ".join(previous_areas) or "-",
+    )
+
+
+def _looks_like_json(text: str) -> bool:
+    """Whether an unparsable reply was MEANT as the JSON protocol (a missing
+    brace, trailing prose after an object) rather than a plain-prose answer."""
+    head = text.lstrip()
+    return head.startswith(("{", "[", "```")) or '"action"' in text
+
+
 def _describe_unparsable(raw: str) -> str:
     """Fingerprint an unparsable agent response WITHOUT its content (#1381).
 
@@ -1314,6 +1342,127 @@ _PRESELECT_DESC_BUDGET: dict[str, int] = {
 }
 
 
+async def choose_areas(
+    message: str,
+    agent_client,
+    agent_model: str,
+    lang: str,
+    conversation_history: list[dict] | None,
+    known_context: str = "",
+    session_id: str | None = None,
+) -> list[str] | None:
+    """Ask the model which one or two areas a turn belongs to.
+
+    The one classification of a chat turn (stage 5): the chat path asks it
+    before it builds the agent, and a turn with exactly one area then runs
+    that area's role. `[]` means none of the areas, None means the question
+    could not be answered (no areas, missing prompt, timeout, unusable
+    reply) -- the two are different and the caller must not mix them.
+    """
+    from services.tool_areas import areas
+
+    known = areas()
+    if not known:
+        return None
+    none_name = prompt_manager.get("agent", "tool_area_none_name", lang=lang) or "none"
+    none_line = prompt_manager.get("agent", "tool_area_none", lang=lang) or ""
+    area_list = "\n".join(
+        f"- {a.name}: {a.description.get(lang) or a.description.get('de') or ''}" for a in known
+    ) + f"\n- {none_name}: {none_line}"
+    prompt = prompt_manager.get(
+        "agent", "tool_area_prompt", lang=lang, message=message,
+        thread=_area_thread(conversation_history, lang) + (
+            # What the turn already knows about the user (memories, graph,
+            # plugin facts) stands before the choice.
+            prompt_manager.get("agent", "tool_area_known", lang=lang, known=known_context.strip())
+            if known_context.strip() else ""
+        ) + prompt_manager.supplement("agent", "tool_area", agent_model, lang),
+        area_list=area_list,
+    )
+    if not prompt:
+        return None
+    kwargs = get_classification_chat_kwargs(agent_model)
+    kwargs["format"] = _build_area_schema([a.name for a in known] + [none_name])
+    options = _llm_options_or_default(
+        "llm_options_tool_preselect", _DEFAULT_LLM_OPTIONS_TOOL_PRESELECT,
+    )
+    call = {
+        "model": agent_model,
+        "messages": [{"role": "user", "content": prompt}],
+        "options": options, **kwargs,
+    }
+    try:
+        await _maybe_dump_prompt(settings, session_id, 0, "areas", call)
+        with observe_duration(record_llm_call, agent_model, "agent_preselect_areas"):
+            raw = await asyncio.wait_for(
+                agent_client.chat(**call), timeout=settings.agent_preselect_timeout,
+            )
+        chosen = json.loads(extract_response_content(raw) or "")
+    except Exception as e:
+        logger.warning("Area question failed ({})", type(e).__name__)
+        return None
+    if not isinstance(chosen, list) or not chosen:
+        logger.warning("Area question: unusable response")
+        return None
+    names = {a.name for a in known}
+    picked = list(dict.fromkeys(c for c in chosen if c in names))
+    if not picked and none_name not in chosen:
+        logger.warning("Area question: no known area in the response")
+        return None
+    logger.info("Area question: {}", picked or "no area")
+    return picked
+
+
+# An area with at most this many tools of its own is offered whole; the same
+# bound below which a role's registry gets no pre-selection at all.
+_SMALL_AREA_TOOLS = 6
+#: The tool the knowledge-base switch of the chat input pins into the offer.
+KNOWLEDGE_SEARCH_TOOL = "internal.knowledge_search"
+
+
+def internal_filter_for_turn(role, knowledge_requested: bool) -> list[str] | None:
+    """The internal tools of *role* for one turn.
+
+    With the knowledge-base switch on, the search tool joins a scoped role's
+    list, so the turn still runs as the role its area settled (tool scope,
+    sub-intent, plugin tool filter, output gate) and can search all the same.
+    None stays None: the unscoped role already holds every tool.
+    """
+    tools = role.internal_tools
+    if not knowledge_requested or tools is None or KNOWLEDGE_SEARCH_TOOL in tools:
+        return tools
+    return [*tools, KNOWLEDGE_SEARCH_TOOL]
+
+
+async def tools_a_stored_correction_names(
+    corrections: list[dict], role, open_role, mcp_manager, message: str,
+) -> dict:
+    """The tools the nearest stored correction names, taken from the unscoped
+    role's registry: `{name: definition}`, empty when it names no tool.
+
+    A turn runs in the area the area question chose, and the tools a
+    correction names may sit outside it -- that the turn landed elsewhere is
+    what the user corrected. The area question is not told: measured
+    2026-12-29, one model followed such a hint and the other kept its area in
+    10 of 10. The tools are handed to the agent instead, whatever the area.
+    The registry passes the plugin filter of the TURN's role like every other
+    registry of the turn; permissions are checked at execution as always.
+    """
+    if not corrections or open_role is None:
+        return {}
+    from utils.hooks import run_hooks
+
+    registry = await AgentToolRegistry.create(
+        mcp_manager=mcp_manager,
+        server_filter=open_role.mcp_servers,
+        federation=open_role.federation,
+        internal_filter=open_role.internal_tools,
+    )
+    await run_hooks("filter_agent_tools", registry=registry, role=role, message=message)
+    names = _tools_pinned_by_correction(corrections[0].get("corrected_value"), registry._tools)
+    return {name: registry._tools[name] for name in names}
+
+
 def _tools_pinned_by_correction(
     corrected_intent: str | None, registry: dict,
 ) -> list[str]:
@@ -1441,6 +1590,17 @@ class AgentService:
             await websocket.send_json(step_to_ws_message(step))
     """
 
+    #: `(user_id,)` when the prompt's personal lookups run for another
+    #: identity than the tools do; None = the same one (`set_prompt_asker`).
+    #: Class-level like the next one: tests build the service without
+    #: `__init__`.
+    _prompt_asker: tuple[int | None] | None = None
+    #: The user switched the knowledge base on for this turn
+    #: (`request_knowledge_base`).
+    _knowledge_requested: bool = False
+    #: The answer is read aloud, not displayed (`answer_is_spoken`).
+    _spoken_answer: bool = False
+
     def __init__(
         self,
         tool_registry: AgentToolRegistry,
@@ -1448,6 +1608,7 @@ class AgentService:
         step_timeout: float | None = None,
         total_timeout: float | None = None,
         role: Optional["AgentRole"] = None,
+        chosen_areas: list[str] | None = None,
     ):
         self.tool_registry = tool_registry
         self.role = role
@@ -1456,8 +1617,29 @@ class AgentService:
         self.step_timeout = step_timeout or settings.agent_step_timeout
         self.total_timeout = total_timeout or settings.agent_total_timeout
         self._prompt_key = (role.prompt_key if role else None) or "agent_prompt"
+        # The one area the open loop chose for this turn (None: a scoped
+        # role, no area, or two areas). Read by the caller after the run.
+        self.chosen_area: str | None = None
+        # The areas the caller already asked for (None: ask here).
+        self._given_areas: list[str] | None = chosen_areas
         self._role = role  # exposed to the agent_system_prompt hook (plugin role prompts)
         self._preselected_tools: dict | None = None
+
+    def _resolve_offered(self, name: str) -> str | None:
+        """Resolve a tool name the model emitted -- inside this turn's offer only.
+
+        The offer (the pre-selection) is what the prompt and the step schema
+        show. It is also the boundary of what a step may run: a name the
+        registry knows but the turn did not offer is refused like an unknown
+        one. The schema keeps a model on the offer; this holds where no schema
+        does (native function calling, a recovered send, text a tool result
+        smuggled into the step). No pre-selection means the whole registry
+        was offered.
+        """
+        resolved = self.tool_registry.resolve_tool_name(name)
+        if resolved is None or self._preselected_tools is None:
+            return resolved
+        return resolved if resolved in self._preselected_tools else None
 
     def _should_use_native_fc(self, agent_client) -> bool:
         """Whether this step should use native function calling.
@@ -1467,9 +1649,10 @@ class AgentService:
         ``supports_native_tools = True``. Default is False so the ReAct
         path stays unchanged for every role that hasn't explicitly opted in.
 
-        Benchmarks (docs/qwen3.6-benchmark-full-2026-04-21.md and
-        docs/native-fc-benchmark-2026-04-16.md) show Native FC regresses
-        tool-selection accuracy on both qwen3.5:27b and qwen3.6:35b. Keep
+        Benchmarks show Native FC regresses tool-selection accuracy on both
+        qwen3.5:27b and qwen3.6:35b. They are not in this repository: the
+        one of 2026-04-16 lives in the Reva repository under `docs/`, the
+        one of 2026-04-21 only on its branch `eval/qwen3.6`. Keep
         the flag off unless a specific role + model pairing benchmarks
         clean in your own data.
         """
@@ -1549,6 +1732,102 @@ class AgentService:
 
         return None, ""
 
+    def _is_unscoped_role(self) -> bool:
+        """A role that sees every tool (`general`, or no role at all)."""
+        role = self.role
+        return role is None or (role.mcp_servers is None and role.internal_tools is None)
+
+    async def _preselect_areas(
+        self,
+        message: str,
+        agent_client,
+        agent_model: str,
+        lang: str,
+        conversation_history: list[dict] | None,
+        offered: list[str],
+        known_context: str = "",
+        session_id: str | None = None,
+    ) -> list[str] | None:
+        """Stage 1 of the two-stage pre-selection: the tools of the chosen
+        areas plus the cross-cutting ones (order kept).
+
+        The caller of the service may have asked the area question already
+        (`chosen_areas`); otherwise it is asked here. None on any failure: the
+        caller then chooses from all tools, the one-stage path. Why two
+        stages: services/tool_areas.py.
+        """
+        from services.tool_areas import areas, tools_of
+
+        picked = self._given_areas
+        if picked is None:
+            picked = await choose_areas(
+                message, agent_client, agent_model, lang, conversation_history, known_context,
+                session_id=session_id,
+            )
+        if picked is None:
+            logger.warning("Tool area pre-selection failed — choosing from all {} tools", len(offered))
+            return None
+        if not picked:
+            # No area means no area's tools: only the cross-cutting ones stay
+            # on offer, not the whole registry.
+            narrowed = tools_of([], offered)
+            logger.info(
+                "Tool area pre-selection: no area -> {}/{} cross-cutting tools",
+                len(narrowed), len(offered),
+            )
+            return narrowed or None
+        narrowed = tools_of(picked, offered)
+        logger.info(
+            "Tool area pre-selection: {} -> {}/{} tools", picked, len(narrowed), len(offered),
+        )
+        # An area brings its instructions. One area chosen: the turn runs
+        # with that area's prompt and step budget.
+        if len(picked) == 1:
+            bundle = next((a for a in areas() if a.name == picked[0]), None)
+            if bundle is not None:
+                self.chosen_area = bundle.name
+                self._prompt_key = bundle.prompt_key
+                self.max_steps = max(self.max_steps, bundle.max_steps)
+        return narrowed
+
+    def _pin_correction(
+        self, filtered: dict, corrected_intent: str | None, input_signature: str,
+    ) -> None:
+        """Add to *filtered* the tools an explicit user correction names.
+
+        Every path that settles the offer runs through here, also the one
+        that offers a small area whole: a correction may name a tool outside
+        the chosen area.
+        """
+        if not corrected_intent:
+            return
+        pinned = _tools_pinned_by_correction(
+            corrected_intent, self.tool_registry._tools,
+        )
+        newly_added = [n for n in pinned if n not in filtered]
+        for name in newly_added:
+            filtered[name] = self.tool_registry._tools[name]
+        # 🛑 ONE line, always -- even when nothing was pinned down.
+        # Without it five different cases look identical, namely
+        # SILENCE: `knowledge.ask` (no tool behind it), an unknown
+        # server, a server the chosen role does not own (palette role
+        # hint), a preselect that aborted earlier, and a tool the model
+        # had already picked. The next report "my correction did
+        # nothing" would then be just as hard to answer as the one that
+        # produced this branch.
+        logger.info(
+            "Tool pre-selection: correction {!r} pinned {} tool(s), "
+            "{} newly added{} (in={})",
+            corrected_intent, len(pinned), len(newly_added),
+            f" {sorted(newly_added)}" if newly_added else "",
+            input_signature,
+        )
+
+    # Class-level defaults: a service built without __init__ (tests) reads them.
+    chosen_area: str | None = None
+    _given_areas: list[str] | None = None
+    _area_offer: dict | None = None
+
     async def _preselect_tools(
         self,
         message: str,
@@ -1557,14 +1836,49 @@ class AgentService:
         lang: str = "de",
         corrected_intent: str | None = None,
         session_id: str | None = None,
+        conversation_history: list[dict] | None = None,
+        known_context: str = "",
+    ) -> dict | None:
+        """The turn's offer: a dict of tools, or None for the whole registry.
+
+        Once an area is chosen, a tool stage that fails does NOT fall back to
+        the whole registry: the offer stays the area's tools. An unscoped
+        turn would otherwise get every tool of the instance on a timeout or
+        an unusable reply.
+        """
+        self._area_offer = None
+        chosen = await self._choose_tools(
+            message, agent_client, agent_model, lang,
+            corrected_intent=corrected_intent, session_id=session_id,
+            conversation_history=conversation_history, known_context=known_context,
+        )
+        if chosen is None and self._area_offer is not None:
+            whole = dict(self._area_offer)
+            self._pin_correction(whole, corrected_intent, "area-fallback")
+            logger.warning(
+                "Tool pre-selection failed inside a chosen area — offering the area's {} tools",
+                len(whole),
+            )
+            return self._pin_knowledge_search(whole)
+        return self._pin_knowledge_search(chosen)
+
+    async def _choose_tools(
+        self,
+        message: str,
+        agent_client,
+        agent_model: str,
+        lang: str = "de",
+        corrected_intent: str | None = None,
+        session_id: str | None = None,
+        conversation_history: list[dict] | None = None,
+        known_context: str = "",
     ) -> dict | None:
         """Pre-select relevant tools via LLM when there are many available.
 
-        Returns filtered tools dict or None (use all tools).
-        Gracefully falls back to all tools on any error.
+        Returns filtered tools dict or None (the stage did not decide).
         """
         tool_names = self.tool_registry.get_tool_names()
-        if len(tool_names) <= 6:
+        if len(tool_names) <= _SMALL_AREA_TOOLS:
             return None
 
         # Build compact tool list (name + description only, no parameters)
@@ -1594,6 +1908,31 @@ class AgentService:
             name for name in tool_names
             if self.tool_registry._tools.get(name) is not None
         ]
+        if self._is_unscoped_role():
+            narrowed = await self._preselect_areas(
+                message, agent_client, agent_model, lang, conversation_history, offered,
+                known_context=known_context,
+            )
+            if narrowed:
+                # A small area is offered whole, the way a scoped role with
+                # at most six tools always was (no tool stage, one model call
+                # less). Measured 2026-12-26: narrowed to one tool, the
+                # follow-up of a reminder lost its subject -- the sibling
+                # contracts are part of what the step reads.
+                from services.tool_areas import cross_cutting
+
+                shared = cross_cutting(offered)
+                own = [n for n in narrowed if n not in shared]
+                if 0 < len(own) <= _SMALL_AREA_TOOLS:
+                    whole = {n: self.tool_registry._tools[n] for n in own}
+                    self._pin_correction(whole, corrected_intent, "small-area")
+                    logger.info(
+                        "Tool pre-selection: small area, all {} tools offered: {}",
+                        len(own), sorted(whole),
+                    )
+                    return whole
+                offered = narrowed
+                self._area_offer = {n: self.tool_registry._tools[n] for n in narrowed}
         tool_lines = [
             preselect_tool_line(name, self.tool_registry._tools[name])
             for name in offered
@@ -1602,7 +1941,9 @@ class AgentService:
         tool_list = "\n".join(tool_lines)
         preselect_prompt = prompt_manager.get(
             "agent", "tool_preselect_prompt", lang=lang,
-            message=message, tool_list=tool_list
+            message=message, tool_list=tool_list,
+            thread=_preselect_thread(conversation_history, lang)
+            + prompt_manager.supplement("agent", "tool_preselect", agent_model, lang),
         )
         if not preselect_prompt:
             # 🛑 This too is a silent fallback to ALL tools: a missing or
@@ -1733,28 +2074,7 @@ class AgentService:
             # stand-in would be wrong -- the user means "this is a scanner
             # matter", not "call `list_scanners`". An `internal.<x>`, by
             # contrast, IS one tool and stays one.
-            if corrected_intent:
-                pinned = _tools_pinned_by_correction(
-                    corrected_intent, self.tool_registry._tools,
-                )
-                newly_added = [n for n in pinned if n not in filtered]
-                for name in newly_added:
-                    filtered[name] = self.tool_registry._tools[name]
-                # 🛑 ONE line, always -- even when nothing was pinned down.
-                # Without it five different cases look identical, namely
-                # SILENCE: `knowledge.ask` (no tool behind it), an unknown
-                # server, a server the chosen role does not own (palette role
-                # hint), a preselect that aborted earlier, and a tool the model
-                # had already picked. The next report "my correction did
-                # nothing" would then be just as hard to answer as the one that
-                # produced this branch.
-                logger.info(
-                    "Tool pre-selection: correction {!r} pinned {} tool(s), "
-                    "{} newly added{} (in={})",
-                    corrected_intent, len(pinned), len(newly_added),
-                    f" {sorted(newly_added)}" if newly_added else "",
-                    input_signature,
-                )
+            self._pin_correction(filtered, corrected_intent, input_signature)
 
             if no_tool_needed:
                 # `{}` and NOT `None`: `None` means "no preselect, use all".
@@ -2050,6 +2370,163 @@ class AgentService:
                 "passes": list(passes_run),
             })
 
+    def request_knowledge_base(self) -> None:
+        """The user switched the knowledge base on for this turn.
+
+        A request to the loop, not another path: the search tool is on offer
+        whatever the pre-selection chose, and the prompt says that a question
+        of knowledge is looked up there first. Every other tool stays
+        reachable -- a command given with the switch on is still carried out,
+        and a search that finds nothing is said to have found nothing.
+        """
+        self._knowledge_requested = True
+
+    def answer_is_spoken(self) -> None:
+        """This turn's answer is read aloud. Said by the caller that speaks
+        it (the voice seam), not inferred from the room context: a satellite
+        the manager has lost on a reconnect brings none."""
+        self._spoken_answer = True
+
+    def _knowledge_search_on_hand(self) -> bool:
+        return self._knowledge_requested and KNOWLEDGE_SEARCH_TOOL in self.tool_registry._tools
+
+    def _pin_knowledge_search(self, offer: dict | None) -> dict | None:
+        """Add the knowledge-base search to *offer* when the switch is on.
+        None is the whole registry and already holds it."""
+        if not self._knowledge_requested or offer is None:
+            return offer
+        tool = self.tool_registry._tools.get(KNOWLEDGE_SEARCH_TOOL)
+        if tool is None:
+            logger.warning("Knowledge base requested, but the registry holds no search tool")
+            return offer
+        if KNOWLEDGE_SEARCH_TOOL not in offer:
+            offer = {**offer, KNOWLEDGE_SEARCH_TOOL: tool}
+            logger.info("Tool pre-selection: knowledge base requested, search tool pinned")
+        return offer
+
+    #: The asker's stored corrections for this turn's message, looked up by
+    #: the handler before the area question; None = not looked up, the prompt
+    #: builder asks itself.
+    #: The room the turn's device stands in, for `with_room_default`.
+    _room_name: str | None = None
+    #: The rooms this turn's calls were aimed at, in first-call order; the
+    #: handler stores them with the turn. Replaced as a whole, never mutated.
+    rooms_acted: list[str] = []
+    _known_corrections: list[dict] | None = None
+    #: The tools the nearest of them names (`tools_a_stored_correction_names`).
+    _corrected_tools: dict = {}  # replaced as a whole, never mutated
+
+    def _room_filled_at_execution(self) -> bool:
+        """Whether this turn's prompt follows the room-default contract
+        (services/room_default.py): the room is not named in the prompt, the
+        offered tools say what a call without a room means, and a room
+        parameter left open is filled when the call is executed. Not under
+        native function calling, which offers the tools by their own schema."""
+        if getattr(self.role, "native_function_calling", False):
+            return False
+        return self._prompt_key in (prompt_manager.get_config("agent", "room_default_prompts") or ())
+
+    def _offered_under_the_room_contract(self, tools: dict | None, lang: str) -> dict:
+        """The turn's tools as the prompt lists them under the contract."""
+        note = prompt_manager.get("agent", "room_default_note", lang=lang).strip()
+        whole_house = prompt_manager.get("agent", "room_default_whole_house_note", lang=lang).strip()
+        return {
+            name: dataclasses.replace(
+                tool, parameters=offered_parameters(name, tool.parameters, note, whole_house),
+            )
+            for name, tool in (tools if tools is not None else self.tool_registry._tools).items()
+        }
+
+    def _answer_instruction(self, lang: str) -> str:
+        """The instruction the final answer is written under. On a turn whose
+        prompt withholds the room, this is where the model learns it: a
+        question about "here" is answered from a result that covers every
+        room, and the answer step can no longer choose a call."""
+        instruction = prompt_manager.get("agent", "final_answer_write", lang=lang)
+        if self._room_name and self._room_filled_at_execution():
+            instruction += prompt_manager.get(
+                "agent", "final_answer_room", lang=lang, room_name=self._room_name,
+            )
+        return instruction
+
+    def _as_executed(self, tool: str, parameters: dict | None) -> dict:
+        """A tool call's parameters with the room default applied, on a turn
+        whose prompt follows that contract; otherwise unchanged. The room the
+        call is aimed at is noted for the turn's record (`rooms_acted`) --
+        before it runs, so also for a call that then fails or is refused:
+        the record says where the turn was aimed, and a failed turn carries
+        its own marker in the history."""
+        definition = self.tool_registry._tools.get(tool)
+        declared = definition.parameters if definition else None
+        if self._room_filled_at_execution():
+            executed = with_room_default(tool, parameters, declared, self._room_name)
+        else:
+            executed = parameters if parameters is not None else {}
+        room = room_acted_in(tool, executed, declared)
+        if room and room not in self.rooms_acted:
+            self.rooms_acted = [*self.rooms_acted, room]
+        return executed
+
+    def _previous_turn_elsewhere(self, conversation_history: list[dict] | None, lang: str) -> str:
+        """One line of fact for a turn from a room device whose prompt
+        withholds the room: the previous turn acted in a room that is not the
+        device's. Empty in every other case.
+
+        Without it a follow-up that asks for the same "here" was answered as
+        done, with no call: the model had no way to know that "here" is not
+        where the previous turn acted (both models, 10 of 10). The device's
+        room stays unnamed -- its name in the prompt draws calls
+        (services/room_default.py)."""
+        if not self._room_name or not self._room_filled_at_execution():
+            return ""
+        exchange = last_exchange(conversation_history)
+        rooms = rooms_of(exchange[1]) if exchange else []
+        if not rooms or any(same_room(room, self._room_name) for room in rooms):
+            return ""
+        return prompt_manager.get("agent", "previous_turn_other_room", lang=lang)
+
+    def knows_corrections(self, corrections: list[dict], tools: dict | None = None) -> None:
+        """Hand over the stored corrections the handler found for this turn.
+
+        The agent prompt names them, and the nearest one puts its *tools* on
+        offer the way an explicit correction of this very message does --
+        also when they sit outside the turn's area, and unless the message
+        carries a correction of its own. Which tool the turn uses stays the
+        agent's decision.
+        """
+        self._known_corrections = list(corrections)
+        self._corrected_tools = dict(tools or {})
+
+    def _correction_for_turn(self, explicit: str | None) -> str | None:
+        """The correction the tool stage pins: the explicit one of this
+        message, else the nearest stored one -- whose tools join the turn's
+        registry first, so the offer can carry them in any area."""
+        if explicit is not None or not self._known_corrections:
+            return explicit
+        stored = self._known_corrections[0].get("corrected_value")
+        beyond = [n for n in self._corrected_tools if n not in self.tool_registry._tools]
+        for name in beyond:
+            self.tool_registry._tools[name] = self._corrected_tools[name]
+        # One line, always: without it "my correction did nothing" has no
+        # trace to start from (see `_pin_correction`).
+        logger.info(
+            "Stored correction applies: {!r}, {} tool(s) from outside the area",
+            stored, len(beyond),
+        )
+        return stored
+
+    def set_prompt_asker(self, user_id: int | None) -> None:
+        """Whose personal context the PROMPT may draw on (corrections, tool
+        health, learned skills) -- when that differs from who runs the tools.
+
+        A spoken turn executes with the account the voice resolved to, but
+        that match can sit below the identity floor, and for an unrecognised
+        voice it is the device account. What is personal to somebody enters
+        a prompt -- and from there a spoken answer -- only for a person the
+        handler vouches for; `None` means nobody's.
+        """
+        self._prompt_asker = (user_id,)
+
     async def _build_agent_prompt(
         self,
         message: str,
@@ -2066,17 +2543,25 @@ class AgentService:
         user_id: int | None = None,
     ) -> str:
         """Build the prompt for the Agent LLM call."""
+        if self._prompt_asker is not None:
+            # Whose corrections, tool warnings and learned skills the prompt
+            # may carry is a narrower question than who executes the tools.
+            user_id = self._prompt_asker[0]
+        room_name = (room_context or {}).get("room_name")
+        room_withheld = bool(room_name) and self._room_filled_at_execution()
         tools_prompt = self.tool_registry.build_tools_prompt(
-            tools=self._preselected_tools
+            tools=(
+                self._offered_under_the_room_contract(self._preselected_tools, lang)
+                if room_withheld else self._preselected_tools
+            )
         )
         history_prompt = context.build_history_prompt(lang=lang)
 
         # Build room context string for the prompt
         room_context_str = ""
-        if room_context and room_context.get("room_name"):
+        if room_name and not room_withheld:
             room_context_str = prompt_manager.get(
-                "agent", "room_context_template", lang=lang,
-                room_name=room_context["room_name"]
+                "agent", "room_context_template", lang=lang, room_name=room_name,
             )
 
         # Conversation context prefix: context vars + summary before raw history.
@@ -2120,7 +2605,7 @@ class AgentService:
                 # (the exact structural-breakout the fix targets) and re-enters
                 # the prompt here via the multi-turn history — neutralize it.
                 content = neutralize_delimiters(
-                    _compress_history_message(msg.get("content", ""))
+                    _compress_history_message(with_tool_data(msg))
                 )
                 # Mark assistant turns where the tool action failed. Without
                 # this marker the LLM has no way to tell a transient past
@@ -2132,6 +2617,9 @@ class AgentService:
                         and (msg.get("metadata") or {}).get("action_success") is False):
                     content = f"[VORHERIGE_FEHLGESCHLAGENE_AKTION] {content}"
                 history_lines.append(f"  {role}: {content}")
+            elsewhere = self._previous_turn_elsewhere(conversation_history, lang)
+            if elsewhere:
+                history_lines.append(elsewhere)
             conv_context = prompt_manager.get(
                 "agent", "conv_context_template", lang=lang,
                 history_lines="\n".join(history_lines)
@@ -2148,20 +2636,37 @@ class AgentService:
             step_directive = prompt_manager.get("agent", "step_directive_first", lang=lang)
 
         # Load tool corrections from semantic feedback
-        tool_corrections = ""
-        try:
-            from services.database import AsyncSessionLocal
+        # Looked up once per turn: the message does not change between the
+        # steps of a turn, and with a stored correction every build embedded
+        # it again (review 2026-12-24, finding 8). A failed lookup is not
+        # kept, so a later step of the turn asks again.
+        if context._tool_corrections_cache is not None:
+            tool_corrections = context._tool_corrections_cache
+        elif self._known_corrections is not None:
             from services.intent_feedback_service import IntentFeedbackService
-            async with AsyncSessionLocal() as feedback_db:
-                service = IntentFeedbackService(feedback_db)
-                similar = await service.find_similar_corrections(
-                    message, feedback_type="agent_tool", user_id=user_id,
+            tool_corrections = IntentFeedbackService(None).format_agent_corrections(
+                self._known_corrections, lang=lang,
+            )
+            context._tool_corrections_cache = tool_corrections
+        else:
+            tool_corrections = ""
+            try:
+                from services.database import AsyncSessionLocal
+                from services.intent_feedback_service import (
+                    TOOL_CORRECTION_TYPES,
+                    IntentFeedbackService,
                 )
-                if similar:
-                    tool_corrections = service.format_agent_corrections(similar, lang=lang)
-                    logger.info(f"📝 {len(similar)} tool correction(s) injected into agent prompt")
-        except Exception as e:
-            logger.warning(f"⚠️ Agent tool correction lookup failed: {error_text_without_content(e)}")
+                async with AsyncSessionLocal() as feedback_db:
+                    service = IntentFeedbackService(feedback_db)
+                    similar = await service.find_similar_corrections(
+                        message, feedback_type=TOOL_CORRECTION_TYPES, user_id=user_id,
+                    )
+                    if similar:
+                        tool_corrections = service.format_agent_corrections(similar, lang=lang)
+                        logger.info(f"📝 {len(similar)} tool correction(s) injected into agent prompt")
+                context._tool_corrections_cache = tool_corrections
+            except Exception as e:
+                logger.warning(f"⚠️ Agent tool correction lookup failed: {error_text_without_content(e)}")
 
         # Load tool-health warnings (self-learning Phase 3). Per-user
         # rolling outcome counters; warns the LLM about tools currently
@@ -2263,6 +2768,20 @@ class AgentService:
         self_learning_blocks = "\n\n".join(
             b for b in (tool_corrections, tool_health_warnings, learned_skills) if b
         )
+        if self._knowledge_search_on_hand():
+            # Only with the tool in this turn's registry: a prompt that names
+            # a tool the step schema forbids makes the model report a search
+            # that never ran. In the one slot EVERY prompt variant carries. `{room_context}`
+            # exists in three of the eight only (smart_home, media, routine):
+            # a hint placed there never reached a documents or general turn.
+            hint = prompt_manager.get("agent", "knowledge_switch_hint", lang=lang).strip()
+            self_learning_blocks = "\n\n".join(b for b in (self_learning_blocks, hint) if b)
+        if self._spoken_answer:
+            # The answer is read aloud: the chat form (bold, lists, line
+            # breaks) is spoken as symbols or swallowed. Said in the prompt,
+            # in the slot every variant carries, not repaired on the text.
+            spoken = prompt_manager.get("agent", "spoken_channel_hint", lang=lang).strip()
+            self_learning_blocks = "\n\n".join(b for b in (self_learning_blocks, spoken) if b)
 
         # Build prompt from externalized template (role-specific or default).
         # #686: the user message fills the <user_message> DATA frame; neutralize
@@ -2270,6 +2789,16 @@ class AgentService:
         # <tool_result> the model would treat as prior tool output (a real
         # escalation vector when a low-privilege household voice is the author).
         safe_message = neutralize_delimiters(message)
+        if history_prompt.strip():
+            # What the tools just returned stands next to the question it
+            # answers ("Was ist der nächste Schritt?"), not in the middle of
+            # the prompt, 6 000 characters before it. There, qwen3.6 opened a
+            # document it had just read again (4 of 4 on two recorded decision
+            # points; at the end 4 of 4 "final"; a tool called 3+ times in 33
+            # -> 10 of 210 bench turns, 2026-12-25). The templates keep the
+            # `{history_prompt}` slot; it is filled with nothing.
+            step_directive = f"{history_prompt.strip()}\n\n{step_directive}"
+            history_prompt = ""
         prompt = prompt_manager.get(
             "agent", self._prompt_key, lang=lang,
             message=safe_message,
@@ -2325,8 +2854,14 @@ class AgentService:
         session_id: str | None = None,
         corrected_intent: str | None = None,
         context_vars_out: dict[str, Any] | None = None,
+        learn_from_turn: bool = True,
     ) -> AsyncGenerator[AgentStep, None]:
         """Thin wrapper around _run_impl.
+
+        ``learn_from_turn=False``: no post-turn bookkeeping (skill extraction,
+        trajectory capture, tool outcomes). For a turn with no identified
+        person behind it -- a voice running as the device account -- whose
+        words must not be stored or learned from under that account.
 
         ``context_vars_out``: when given, the turn's extracted context
         variables (``context_extractor.extract_context_vars`` over each tool
@@ -2437,7 +2972,7 @@ class AgentService:
             # — only the per-user write branches (tool-outcome, skill
             # auto-extraction) require a real owner; the helper gates
             # those internally.
-            should_dispatch = (
+            should_dispatch = learn_from_turn and (
                 settings.skills_enabled
                 or settings.trajectory_capture_enabled
                 or settings.tool_health_tracking_enabled
@@ -2526,6 +3061,10 @@ class AgentService:
         role_label = self.role.name if self.role else "default"
         logger.info(f"🤖 Agent [{role_label}] using Ollama: {resolved_url} / {agent_model}")
 
+        self._room_name = (room_context or {}).get("room_name") or None
+        self.rooms_acted = []
+        corrected_intent = self._correction_for_turn(corrected_intent)
+
         # Pre-select tools if many available (>6), otherwise use all
         total_tools = len(self.tool_registry.get_tool_names())
         if total_tools > 6:
@@ -2533,6 +3072,8 @@ class AgentService:
                 message, agent_client, agent_model, lang,
                 corrected_intent=corrected_intent,
                 session_id=context.session_id,
+                conversation_history=conversation_history,
+                known_context=memory_context,
             )
             # `is not None`: an empty selection (#1599) is 0 tools, not all.
             if self._preselected_tools is not None:
@@ -2612,6 +3153,17 @@ class AgentService:
                 chat_kwargs: dict = dict(classification_kwargs)
                 if use_native_fc and native_fc_tools:
                     chat_kwargs["tools"] = native_fc_tools
+                else:
+                    # The names the prompt shows THIS step (#1599: an empty
+                    # selection is 0 tools, not all).
+                    offered = (
+                        self._preselected_tools
+                        if self._preselected_tools is not None
+                        else self.tool_registry.get_tool_names()
+                    )
+                    chat_kwargs["format"] = _build_agent_step_schema(
+                        list(offered), settings.agent_max_parallel_calls,
+                    )
                 # One dict for the dump AND the call (#1793).
                 step_call: dict = dict(
                     model=agent_model,
@@ -2707,15 +3259,36 @@ class AgentService:
                     parsed = None
                     response_text = ""
 
-            # Retry once on empty response with a nudge prompt
-            if not parsed and not response_text.strip():
-                logger.info(f"🔄 Agent step {step_num}: Empty LLM response, retrying with nudge...")
-                retry_nudge = prompt_manager.get("agent", "retry_nudge", lang=lang)
+            # A truncated send_email call is recovered from THIS reply, before
+            # a retry could replace it.
+            if not parsed and "send_email" in response_text and context.blob_store:
+                parsed = _recover_send_email(response_text, context)
+
+            # Retry once, with a nudge, on an empty response AND on BROKEN JSON:
+            # without the second case a single missing brace on step 1 ended
+            # the turn in "konnte die Anfrage nicht vollständig bearbeiten"
+            # without a tool call (conversation bench, 2026-12-22, 5 of 5
+            # repetitions). Plain prose is no broken JSON -- it stays the answer,
+            # as before, without a second call. The nudge says which case it is.
+            first_text = response_text
+            if not parsed and (not response_text.strip() or _looks_like_json(response_text)):
+                unparsable = bool(response_text.strip())
+                logger.info(
+                    f"🔄 Agent step {step_num}: "
+                    f"{'Unparsable' if unparsable else 'Empty'} LLM response, retrying with nudge..."
+                )
+                retry_nudge = prompt_manager.get(
+                    "agent", "retry_nudge_invalid_json" if unparsable else "retry_nudge", lang=lang)
                 nudge = prompt + retry_nudge
                 try:
                     retry_kwargs: dict = dict(classification_kwargs)
                     if use_native_fc and native_fc_tools:
                         retry_kwargs["tools"] = native_fc_tools
+                    elif "format" in chat_kwargs:
+                        # The retry asks for the same step, so it is bound to
+                        # the same schema: unbound, the one call that follows
+                        # a broken answer was the only one free to break again.
+                        retry_kwargs["format"] = chat_kwargs["format"]
                     retry_call: dict = dict(
                         model=agent_model,
                         messages=[
@@ -2754,6 +3327,11 @@ class AgentService:
                     logger.debug(f"🔄 Agent step {step_num} retry text: {logged_content(response_text, 200)}")
                 except Exception as e:
                     logger.warning(f"🔄 Agent step {step_num} retry failed: {e}")
+                if not parsed and not response_text.strip():
+                    # A retry that brought nothing does not erase what the
+                    # first attempt said (its broken JSON still meets the
+                    # leak guard below).
+                    response_text = first_text
 
             # Try to recover truncated send_email calls (LLM pasted base64 content)
             if not parsed and "send_email" in response_text and context.blob_store:
@@ -2780,7 +3358,10 @@ class AgentService:
                     # No tool results but LLM gave some text — use it as answer
                     # Guard: don't leak truncated/malformed JSON as user-facing text
                     raw = response_text.strip()
-                    if raw.startswith("{") or raw.startswith("["):
+                    # A fenced or prefixed protocol object leaked verbatim once
+                    # the parser stopped repairing; a fence alone is not
+                    # protocol (an answer may open with a code block).
+                    if raw.startswith(("{", "[")) or '"action"' in raw:
                         logger.warning(f"⚠️ Agent step {step_num}: Suppressing malformed JSON from response")
                         yield AgentStep(
                             step_number=step_num,
@@ -2816,7 +3397,7 @@ class AgentService:
                 if not isinstance(parallel_reason, str):
                     parallel_reason = ""
                 valid_actions, unknown_tools, wrapped_final = _split_parallel_actions(
-                    parsed["actions"], self.tool_registry.resolve_tool_name)
+                    parsed["actions"], self._resolve_offered)
 
                 too_many = len(valid_actions) > settings.agent_max_parallel_calls
                 if too_many:
@@ -2913,7 +3494,7 @@ class AgentService:
                     if act["skip"]:
                         logger.info(f"🤖 Agent step {step_num}: '{tool}' is started once per turn — not executed again")
                     act["hook_parameters"], act["resolved"], act["display"] = _prepare_tool_call(
-                        tool, act["parameters"], context)
+                        tool, self._as_executed(tool, act["parameters"]), context)
                     call_step = AgentStep(
                         step_number=step_num,
                         step_type="tool_call",
@@ -3099,6 +3680,30 @@ class AgentService:
             # Handle final_answer
             if action == "final_answer":
                 answer = parsed.get("answer", "")
+                if not use_native_fc and not answer:
+                    write_failure = None
+                    try:
+                        answer = await self._write_final_answer(
+                            agent_client, step_call, response_text, lang,
+                            context=context, step_num=step_num,
+                        )
+                    except Exception as e:  # timeout or LLM error: summary below
+                        await agent_circuit_breaker.record_failure()
+                        write_failure = type(e).__name__
+                    else:
+                        # An empty text is no answer either: the user would
+                        # get a blank bubble, a voice silence.
+                        if not answer:
+                            write_failure = "empty"
+                    if write_failure:
+                        logger.warning(
+                            f"⚠️ Agent step {step_num}: writing the answer failed ({write_failure})"
+                        )
+                        yield await self._build_summary_answer(
+                            context, step_num, message, ollama, agent_model, lang=lang,
+                            agent_client=agent_client, trigger="answer_write_failed",
+                        )
+                        return
 
                 # Output guard: check for leakage and role confusion
                 from services.output_guard import check_output
@@ -3116,7 +3721,7 @@ class AgentService:
                 return
 
             # Validate and resolve tool name (supports short names from small LLMs)
-            resolved = self.tool_registry.resolve_tool_name(action)
+            resolved = self._resolve_offered(action)
             if not resolved:
                 action = action[:_TOOL_NAME_SHOWN]
                 logger.warning(f"⚠️ Agent step {step_num}: Invalid tool '{action}'")
@@ -3181,7 +3786,9 @@ class AgentService:
                 continue
             # E-mail attachments attached, $blob: references resolved; the
             # display copy carries no base64 content.
-            parameters, resolved_parameters, display_params = _prepare_tool_call(action, parameters, context)
+            parameters, resolved_parameters, display_params = _prepare_tool_call(
+                action, self._as_executed(action, parameters), context,
+            )
             tool_call_step = AgentStep(
                 step_number=step_num,
                 step_type="tool_call",
@@ -3347,6 +3954,39 @@ class AgentService:
         summary_step = await self._build_summary_answer(context, self.max_steps, message, ollama, agent_model, lang=lang, agent_client=agent_client, trigger="max_steps")
         yield summary_step
 
+    async def _write_final_answer(
+        self, agent_client, step_call: dict, decision: str, lang: str,
+        *, context: "AgentContext | None" = None, step_num: int = 0,
+    ) -> str:
+        """Write the final answer as plain text after the step decided it is
+        done.
+
+        The same messages as the deciding step, its decision as the assistant
+        turn, then one instruction: the prompt prefix is the step's, so
+        llama-server serves it from the slot cache. No `format`: the answer is
+        free text, and a quote character is just a character in it.
+        """
+        call = {
+            key: value for key, value in step_call.items()
+            if key not in ("format", "tools", "messages")
+        }
+        call["messages"] = [
+            *step_call["messages"],
+            {"role": "assistant", "content": decision},
+            {"role": "user", "content": self._answer_instruction(lang)},
+        ]
+        agent_model = step_call.get("model", "")
+        await _maybe_dump_prompt(
+            settings, context.session_id if context else None, step_num, "answer", call,
+        )
+        with observe_duration(record_llm_call, agent_model, "agent_answer"):
+            raw = await asyncio.wait_for(agent_client.chat(**call), timeout=self.step_timeout)
+        _warn_if_truncated(raw, agent_model, "agent_answer")
+        text = (extract_response_content(raw) or "").strip()
+        if context is not None:
+            context.track_tokens(call["messages"][-1]["content"], text)
+        return text
+
     async def _build_summary_answer(
         self,
         context: AgentContext,
@@ -3374,8 +4014,30 @@ class AgentService:
         for step in context.steps:
             if step.step_type == "tool_result" and step.success:
                 collected.append(step.content)
+        # Capped: an exception's text can carry hosts or long traces, and the
+        # answer may be spoken by a satellite.
+        failures = list(dict.fromkeys(
+            step.content[:_FAILURE_LINE_CAP] for step in context.steps
+            if step.step_type == "tool_result" and not step.success and step.content
+        ))
 
         if not collected:
+            # Every call failed: the user hears WHICH source failed and why
+            # (the tool's own error message), not a bare apology that reads
+            # like the assistant gave up. Still incomplete -- no content came
+            # back, and the orchestrator must keep treating the domain as failed.
+            if failures:
+                honest = await self._summarize_results(
+                    failures, context, original_message, ollama, agent_model, lang,
+                    agent_client, step_num=step_num, prompt_key="summary_prompt_failed")
+                if honest:
+                    return AgentStep(
+                        step_number=step_num,
+                        step_type="final_answer",
+                        content=honest,
+                        reason="Tool errors reported" if lang == "en" else "Werkzeugfehler gemeldet",
+                        data={"incomplete": True},
+                    )
             reason_text = "No results collected" if lang == "en" else "Keine Ergebnisse gesammelt"
             # Structural incomplete marker: the agent was force-summarized (max_steps
             # / loop abort) with NO usable tool results, so this "answer" is the
@@ -3390,9 +4052,15 @@ class AgentService:
                 data={"incomplete": True},
             )
 
+        # Some calls failed, others answered (D23, 2026-12-24): Paperless timed
+        # out, the knowledge base answered "0 results", and the summary -- shown
+        # only the successes -- told the user "keine Arztrechnungen gefunden",
+        # 5 of 5. An empty result from one source says nothing about the one
+        # that failed, so the failures go into the prompt too.
         summary = await self._summarize_results(
             collected, context, original_message, ollama, agent_model, lang, agent_client,
-            step_num=step_num)
+            step_num=step_num,
+            **({"prompt_key": "summary_prompt_partial", "failures": failures} if failures else {}))
         if summary:
             reason_text = "LLM summary of collected results" if lang == "en" else "LLM-Zusammenfassung der gesammelten Ergebnisse"
             return AgentStep(
@@ -3422,16 +4090,26 @@ class AgentService:
         agent_client=None,
         *,
         step_num: int = 0,
+        prompt_key: str = "summary_prompt",
+        failures: list[str] | None = None,
     ) -> str | None:
         """One LLM call that words ``results`` as an answer to the user's
         message. None when the call fails or returns nothing -- what stands
         in for it is the caller's decision. ``step_num`` names the step in
-        the payload dump's file name only (#1793)."""
+        the payload dump's file name only (#1793). ``prompt_key`` picks the
+        instruction: ``summary_prompt_failed`` words tool ERRORS honestly,
+        ``summary_prompt_partial`` results AND the ``failures`` beside them."""
         summary_prompt_text = prompt_manager.get(
-            "agent", "summary_prompt", lang=lang,
+            "agent", prompt_key, lang=lang,
             message=original_message,
             results="\n".join(f"- {r}" for r in results),
+            failures="\n".join(f"- {f}" for f in failures or ()),
         )
+        if self._spoken_answer:
+            # The summary exits (step budget, loop, timeout, failed tools)
+            # word an answer too, and it is read aloud just the same.
+            spoken = prompt_manager.get("agent", "spoken_channel_hint", lang=lang).strip()
+            summary_prompt_text = f"{summary_prompt_text}\n\n{spoken}"
         # YAML wins; the module-level constant is the fallback.
         llm_options_summary = _llm_options_or_default(
             "llm_options_summary", _DEFAULT_LLM_OPTIONS_SUMMARY,

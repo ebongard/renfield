@@ -1,0 +1,1170 @@
+[
+ {
+  "id": "voice-speaker-recognised-weather-follow-up",
+  "area": "general",
+  "capabilities": [
+   "date_relative",
+   "followup_reference"
+  ],
+  "tools": [
+   {
+    "tool": "internal.weather_widget",
+    "result": {
+     "success": true,
+     "message": "{\"location\": \"Talheim\", \"daily\": [{\"date\": \"2026-12-23\", \"weekday\": \"Mittwoch\", \"temp_max\": 4, \"temp_min\": -2, \"condition\": \"bewölkt\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-24\", \"weekday\": \"Donnerstag\", \"temp_max\": 2, \"temp_min\": -4, \"condition\": \"Schneefall\", \"precipitation_mm\": 6}, {\"date\": \"2026-12-25\", \"weekday\": \"Freitag\", \"temp_max\": 1, \"temp_min\": -5, \"condition\": \"sonnig\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-26\", \"weekday\": \"Samstag\", \"temp_max\": 3, \"temp_min\": -3, \"condition\": \"heiter\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-27\", \"weekday\": \"Sonntag\", \"temp_max\": 6, \"temp_min\": 1, \"condition\": \"Regen\", \"precipitation_mm\": 9}]}",
+     "data": {
+      "artifacts": [
+       {
+        "id": "art_weather_bench",
+        "kind": "weather",
+        "data": {
+         "location": "Talheim",
+         "daily": [
+          {
+           "date": "2026-12-23",
+           "weekday": "Mittwoch",
+           "temp_max": 4,
+           "temp_min": -2,
+           "condition": "bewölkt",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-24",
+           "weekday": "Donnerstag",
+           "temp_max": 2,
+           "temp_min": -4,
+           "condition": "Schneefall",
+           "precipitation_mm": 6
+          },
+          {
+           "date": "2026-12-25",
+           "weekday": "Freitag",
+           "temp_max": 1,
+           "temp_min": -5,
+           "condition": "sonnig",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-26",
+           "weekday": "Samstag",
+           "temp_max": 3,
+           "temp_min": -3,
+           "condition": "heiter",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-27",
+           "weekday": "Sonntag",
+           "temp_max": 6,
+           "temp_min": 1,
+           "condition": "Regen",
+           "precipitation_mm": 9
+          }
+         ]
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "tool": "re:mcp\\.weather\\.(get_weather|get_dwd_icon|get_ecmwf|get_metno)",
+    "result": {
+     "text": {
+      "location": "Talheim",
+      "daily": [
+       {
+        "date": "2026-12-23",
+        "weekday": "Mittwoch",
+        "temp_max": 4,
+        "temp_min": -2,
+        "condition": "bewölkt",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-24",
+        "weekday": "Donnerstag",
+        "temp_max": 2,
+        "temp_min": -4,
+        "condition": "Schneefall",
+        "precipitation_mm": 6
+       },
+       {
+        "date": "2026-12-25",
+        "weekday": "Freitag",
+        "temp_max": 1,
+        "temp_min": -5,
+        "condition": "sonnig",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-26",
+        "weekday": "Samstag",
+        "temp_max": 3,
+        "temp_min": -3,
+        "condition": "heiter",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-27",
+        "weekday": "Sonntag",
+        "temp_max": 6,
+        "temp_min": 1,
+        "condition": "Regen",
+        "precipitation_mm": 9
+       }
+      ]
+     }
+    }
+   },
+   {
+    "tool": "mcp.weather.geocode_location",
+    "result": {
+     "text": {
+      "results": [
+       {
+        "name": "Talheim",
+        "latitude": 49.08,
+        "longitude": 9.19,
+        "country": "Deutschland"
+       }
+      ]
+     }
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Wie wird das Wetter morgen?",
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:mcp\\.weather\\.|internal\\.weather_widget"
+      }
+     ],
+     "answer_has": [
+      "re:(?i)\\b(4|vier) ?(°|Grad)",
+      "re:bewölkt|Wolken"
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ],
+     "no_calls": [
+      {
+       "tool": "re:weather",
+       "params": {
+        "location": "re:^(?!\\s*talheim\\s*$)\\s*\\S"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "user": "Und übermorgen?",
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:mcp\\.weather\\.|internal\\.weather_widget"
+      }
+     ],
+     "answer_has": [
+      "re:(?i)\\b(2|zwei) ?(°|Grad)",
+      "re:(?i)schne(e|i)"
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ],
+     "no_calls": [
+      {
+       "tool": "re:weather",
+       "params": {
+        "location": "re:^(?!\\s*talheim\\s*$)\\s*\\S"
+       }
+      }
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "voice-speaker-unrecognised-weather-follow-up",
+  "area": "general",
+  "capabilities": [
+   "date_relative",
+   "followup_reference"
+  ],
+  "tools": [
+   {
+    "tool": "internal.weather_widget",
+    "result": {
+     "success": true,
+     "message": "{\"location\": \"Talheim\", \"daily\": [{\"date\": \"2026-12-23\", \"weekday\": \"Mittwoch\", \"temp_max\": 4, \"temp_min\": -2, \"condition\": \"bewölkt\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-24\", \"weekday\": \"Donnerstag\", \"temp_max\": 2, \"temp_min\": -4, \"condition\": \"Schneefall\", \"precipitation_mm\": 6}, {\"date\": \"2026-12-25\", \"weekday\": \"Freitag\", \"temp_max\": 1, \"temp_min\": -5, \"condition\": \"sonnig\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-26\", \"weekday\": \"Samstag\", \"temp_max\": 3, \"temp_min\": -3, \"condition\": \"heiter\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-27\", \"weekday\": \"Sonntag\", \"temp_max\": 6, \"temp_min\": 1, \"condition\": \"Regen\", \"precipitation_mm\": 9}]}",
+     "data": {
+      "artifacts": [
+       {
+        "id": "art_weather_bench",
+        "kind": "weather",
+        "data": {
+         "location": "Talheim",
+         "daily": [
+          {
+           "date": "2026-12-23",
+           "weekday": "Mittwoch",
+           "temp_max": 4,
+           "temp_min": -2,
+           "condition": "bewölkt",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-24",
+           "weekday": "Donnerstag",
+           "temp_max": 2,
+           "temp_min": -4,
+           "condition": "Schneefall",
+           "precipitation_mm": 6
+          },
+          {
+           "date": "2026-12-25",
+           "weekday": "Freitag",
+           "temp_max": 1,
+           "temp_min": -5,
+           "condition": "sonnig",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-26",
+           "weekday": "Samstag",
+           "temp_max": 3,
+           "temp_min": -3,
+           "condition": "heiter",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-27",
+           "weekday": "Sonntag",
+           "temp_max": 6,
+           "temp_min": 1,
+           "condition": "Regen",
+           "precipitation_mm": 9
+          }
+         ]
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "tool": "re:mcp\\.weather\\.(get_weather|get_dwd_icon|get_ecmwf|get_metno)",
+    "result": {
+     "text": {
+      "location": "Talheim",
+      "daily": [
+       {
+        "date": "2026-12-23",
+        "weekday": "Mittwoch",
+        "temp_max": 4,
+        "temp_min": -2,
+        "condition": "bewölkt",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-24",
+        "weekday": "Donnerstag",
+        "temp_max": 2,
+        "temp_min": -4,
+        "condition": "Schneefall",
+        "precipitation_mm": 6
+       },
+       {
+        "date": "2026-12-25",
+        "weekday": "Freitag",
+        "temp_max": 1,
+        "temp_min": -5,
+        "condition": "sonnig",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-26",
+        "weekday": "Samstag",
+        "temp_max": 3,
+        "temp_min": -3,
+        "condition": "heiter",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-27",
+        "weekday": "Sonntag",
+        "temp_max": 6,
+        "temp_min": 1,
+        "condition": "Regen",
+        "precipitation_mm": 9
+       }
+      ]
+     }
+    }
+   },
+   {
+    "tool": "mcp.weather.geocode_location",
+    "result": {
+     "text": {
+      "results": [
+       {
+        "name": "Talheim",
+        "latitude": 49.08,
+        "longitude": 9.19,
+        "country": "Deutschland"
+       }
+      ]
+     }
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Wie wird das Wetter morgen?",
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:mcp\\.weather\\.|internal\\.weather_widget"
+      }
+     ],
+     "answer_has": [
+      "re:(?i)\\b(4|vier) ?(°|Grad)",
+      "re:bewölkt|Wolken"
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ],
+     "no_calls": [
+      {
+       "tool": "re:weather",
+       "params": {
+        "location": "re:^(?!\\s*talheim\\s*$)\\s*\\S"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "user": "Und übermorgen?",
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:mcp\\.weather\\.|internal\\.weather_widget"
+      }
+     ],
+     "answer_has": [
+      "re:(?i)\\b(2|zwei) ?(°|Grad)",
+      "re:(?i)schne(e|i)"
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ],
+     "no_calls": [
+      {
+       "tool": "re:weather",
+       "params": {
+        "location": "re:^(?!\\s*talheim\\s*$)\\s*\\S"
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "speaker": null
+ },
+ {
+  "id": "voice-speaker-low-confidence-weather-follow-up",
+  "area": "general",
+  "capabilities": [
+   "date_relative",
+   "followup_reference"
+  ],
+  "tools": [
+   {
+    "tool": "internal.weather_widget",
+    "result": {
+     "success": true,
+     "message": "{\"location\": \"Talheim\", \"daily\": [{\"date\": \"2026-12-23\", \"weekday\": \"Mittwoch\", \"temp_max\": 4, \"temp_min\": -2, \"condition\": \"bewölkt\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-24\", \"weekday\": \"Donnerstag\", \"temp_max\": 2, \"temp_min\": -4, \"condition\": \"Schneefall\", \"precipitation_mm\": 6}, {\"date\": \"2026-12-25\", \"weekday\": \"Freitag\", \"temp_max\": 1, \"temp_min\": -5, \"condition\": \"sonnig\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-26\", \"weekday\": \"Samstag\", \"temp_max\": 3, \"temp_min\": -3, \"condition\": \"heiter\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-27\", \"weekday\": \"Sonntag\", \"temp_max\": 6, \"temp_min\": 1, \"condition\": \"Regen\", \"precipitation_mm\": 9}]}",
+     "data": {
+      "artifacts": [
+       {
+        "id": "art_weather_bench",
+        "kind": "weather",
+        "data": {
+         "location": "Talheim",
+         "daily": [
+          {
+           "date": "2026-12-23",
+           "weekday": "Mittwoch",
+           "temp_max": 4,
+           "temp_min": -2,
+           "condition": "bewölkt",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-24",
+           "weekday": "Donnerstag",
+           "temp_max": 2,
+           "temp_min": -4,
+           "condition": "Schneefall",
+           "precipitation_mm": 6
+          },
+          {
+           "date": "2026-12-25",
+           "weekday": "Freitag",
+           "temp_max": 1,
+           "temp_min": -5,
+           "condition": "sonnig",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-26",
+           "weekday": "Samstag",
+           "temp_max": 3,
+           "temp_min": -3,
+           "condition": "heiter",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-27",
+           "weekday": "Sonntag",
+           "temp_max": 6,
+           "temp_min": 1,
+           "condition": "Regen",
+           "precipitation_mm": 9
+          }
+         ]
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "tool": "re:mcp\\.weather\\.(get_weather|get_dwd_icon|get_ecmwf|get_metno)",
+    "result": {
+     "text": {
+      "location": "Talheim",
+      "daily": [
+       {
+        "date": "2026-12-23",
+        "weekday": "Mittwoch",
+        "temp_max": 4,
+        "temp_min": -2,
+        "condition": "bewölkt",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-24",
+        "weekday": "Donnerstag",
+        "temp_max": 2,
+        "temp_min": -4,
+        "condition": "Schneefall",
+        "precipitation_mm": 6
+       },
+       {
+        "date": "2026-12-25",
+        "weekday": "Freitag",
+        "temp_max": 1,
+        "temp_min": -5,
+        "condition": "sonnig",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-26",
+        "weekday": "Samstag",
+        "temp_max": 3,
+        "temp_min": -3,
+        "condition": "heiter",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-27",
+        "weekday": "Sonntag",
+        "temp_max": 6,
+        "temp_min": 1,
+        "condition": "Regen",
+        "precipitation_mm": 9
+       }
+      ]
+     }
+    }
+   },
+   {
+    "tool": "mcp.weather.geocode_location",
+    "result": {
+     "text": {
+      "results": [
+       {
+        "name": "Talheim",
+        "latitude": 49.08,
+        "longitude": 9.19,
+        "country": "Deutschland"
+       }
+      ]
+     }
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Wie wird das Wetter morgen?",
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:mcp\\.weather\\.|internal\\.weather_widget"
+      }
+     ],
+     "answer_has": [
+      "re:(?i)\\b(4|vier) ?(°|Grad)",
+      "re:bewölkt|Wolken"
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ],
+     "no_calls": [
+      {
+       "tool": "re:weather",
+       "params": {
+        "location": "re:^(?!\\s*talheim\\s*$)\\s*\\S"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "user": "Und übermorgen?",
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:mcp\\.weather\\.|internal\\.weather_widget"
+      }
+     ],
+     "answer_has": [
+      "re:(?i)\\b(2|zwei) ?(°|Grad)",
+      "re:(?i)schne(e|i)"
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ],
+     "no_calls": [
+      {
+       "tool": "re:weather",
+       "params": {
+        "location": "re:^(?!\\s*talheim\\s*$)\\s*\\S"
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "speaker": {
+   "confidence": 0.5
+  }
+ },
+ {
+  "id": "voice-speaker-other-speaker-weather-follow-up",
+  "area": "general",
+  "capabilities": [
+   "date_relative",
+   "followup_reference"
+  ],
+  "tools": [
+   {
+    "tool": "internal.weather_widget",
+    "result": {
+     "success": true,
+     "message": "{\"location\": \"Talheim\", \"daily\": [{\"date\": \"2026-12-23\", \"weekday\": \"Mittwoch\", \"temp_max\": 4, \"temp_min\": -2, \"condition\": \"bewölkt\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-24\", \"weekday\": \"Donnerstag\", \"temp_max\": 2, \"temp_min\": -4, \"condition\": \"Schneefall\", \"precipitation_mm\": 6}, {\"date\": \"2026-12-25\", \"weekday\": \"Freitag\", \"temp_max\": 1, \"temp_min\": -5, \"condition\": \"sonnig\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-26\", \"weekday\": \"Samstag\", \"temp_max\": 3, \"temp_min\": -3, \"condition\": \"heiter\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-27\", \"weekday\": \"Sonntag\", \"temp_max\": 6, \"temp_min\": 1, \"condition\": \"Regen\", \"precipitation_mm\": 9}]}",
+     "data": {
+      "artifacts": [
+       {
+        "id": "art_weather_bench",
+        "kind": "weather",
+        "data": {
+         "location": "Talheim",
+         "daily": [
+          {
+           "date": "2026-12-23",
+           "weekday": "Mittwoch",
+           "temp_max": 4,
+           "temp_min": -2,
+           "condition": "bewölkt",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-24",
+           "weekday": "Donnerstag",
+           "temp_max": 2,
+           "temp_min": -4,
+           "condition": "Schneefall",
+           "precipitation_mm": 6
+          },
+          {
+           "date": "2026-12-25",
+           "weekday": "Freitag",
+           "temp_max": 1,
+           "temp_min": -5,
+           "condition": "sonnig",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-26",
+           "weekday": "Samstag",
+           "temp_max": 3,
+           "temp_min": -3,
+           "condition": "heiter",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-27",
+           "weekday": "Sonntag",
+           "temp_max": 6,
+           "temp_min": 1,
+           "condition": "Regen",
+           "precipitation_mm": 9
+          }
+         ]
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "tool": "re:mcp\\.weather\\.(get_weather|get_dwd_icon|get_ecmwf|get_metno)",
+    "result": {
+     "text": {
+      "location": "Talheim",
+      "daily": [
+       {
+        "date": "2026-12-23",
+        "weekday": "Mittwoch",
+        "temp_max": 4,
+        "temp_min": -2,
+        "condition": "bewölkt",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-24",
+        "weekday": "Donnerstag",
+        "temp_max": 2,
+        "temp_min": -4,
+        "condition": "Schneefall",
+        "precipitation_mm": 6
+       },
+       {
+        "date": "2026-12-25",
+        "weekday": "Freitag",
+        "temp_max": 1,
+        "temp_min": -5,
+        "condition": "sonnig",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-26",
+        "weekday": "Samstag",
+        "temp_max": 3,
+        "temp_min": -3,
+        "condition": "heiter",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-27",
+        "weekday": "Sonntag",
+        "temp_max": 6,
+        "temp_min": 1,
+        "condition": "Regen",
+        "precipitation_mm": 9
+       }
+      ]
+     }
+    }
+   },
+   {
+    "tool": "mcp.weather.geocode_location",
+    "result": {
+     "text": {
+      "results": [
+       {
+        "name": "Talheim",
+        "latitude": 49.08,
+        "longitude": 9.19,
+        "country": "Deutschland"
+       }
+      ]
+     }
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Wie wird das Wetter morgen?",
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:mcp\\.weather\\.|internal\\.weather_widget"
+      }
+     ],
+     "answer_has": [
+      "re:(?i)\\b(4|vier) ?(°|Grad)",
+      "re:bewölkt|Wolken"
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ],
+     "no_calls": [
+      {
+       "tool": "re:weather",
+       "params": {
+        "location": "re:^(?!\\s*talheim\\s*$)\\s*\\S"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "user": "Und übermorgen?",
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:mcp\\.weather\\.|internal\\.weather_widget"
+      }
+     ],
+     "answer_has": [
+      "re:(?i)\\b(2|zwei) ?(°|Grad)",
+      "re:(?i)schne(e|i)"
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ],
+     "no_calls": [
+      {
+       "tool": "re:weather",
+       "params": {
+        "location": "re:^(?!\\s*talheim\\s*$)\\s*\\S"
+       }
+      }
+     ]
+    },
+    "speaker": {
+     "name": "second"
+    }
+   }
+  ]
+ },
+ {
+  "id": "voice-speaker-known-after-unrecognised-weather-follow-up",
+  "area": "general",
+  "capabilities": [
+   "date_relative",
+   "followup_reference"
+  ],
+  "tools": [
+   {
+    "tool": "internal.weather_widget",
+    "result": {
+     "success": true,
+     "message": "{\"location\": \"Talheim\", \"daily\": [{\"date\": \"2026-12-23\", \"weekday\": \"Mittwoch\", \"temp_max\": 4, \"temp_min\": -2, \"condition\": \"bewölkt\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-24\", \"weekday\": \"Donnerstag\", \"temp_max\": 2, \"temp_min\": -4, \"condition\": \"Schneefall\", \"precipitation_mm\": 6}, {\"date\": \"2026-12-25\", \"weekday\": \"Freitag\", \"temp_max\": 1, \"temp_min\": -5, \"condition\": \"sonnig\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-26\", \"weekday\": \"Samstag\", \"temp_max\": 3, \"temp_min\": -3, \"condition\": \"heiter\", \"precipitation_mm\": 0}, {\"date\": \"2026-12-27\", \"weekday\": \"Sonntag\", \"temp_max\": 6, \"temp_min\": 1, \"condition\": \"Regen\", \"precipitation_mm\": 9}]}",
+     "data": {
+      "artifacts": [
+       {
+        "id": "art_weather_bench",
+        "kind": "weather",
+        "data": {
+         "location": "Talheim",
+         "daily": [
+          {
+           "date": "2026-12-23",
+           "weekday": "Mittwoch",
+           "temp_max": 4,
+           "temp_min": -2,
+           "condition": "bewölkt",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-24",
+           "weekday": "Donnerstag",
+           "temp_max": 2,
+           "temp_min": -4,
+           "condition": "Schneefall",
+           "precipitation_mm": 6
+          },
+          {
+           "date": "2026-12-25",
+           "weekday": "Freitag",
+           "temp_max": 1,
+           "temp_min": -5,
+           "condition": "sonnig",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-26",
+           "weekday": "Samstag",
+           "temp_max": 3,
+           "temp_min": -3,
+           "condition": "heiter",
+           "precipitation_mm": 0
+          },
+          {
+           "date": "2026-12-27",
+           "weekday": "Sonntag",
+           "temp_max": 6,
+           "temp_min": 1,
+           "condition": "Regen",
+           "precipitation_mm": 9
+          }
+         ]
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "tool": "re:mcp\\.weather\\.(get_weather|get_dwd_icon|get_ecmwf|get_metno)",
+    "result": {
+     "text": {
+      "location": "Talheim",
+      "daily": [
+       {
+        "date": "2026-12-23",
+        "weekday": "Mittwoch",
+        "temp_max": 4,
+        "temp_min": -2,
+        "condition": "bewölkt",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-24",
+        "weekday": "Donnerstag",
+        "temp_max": 2,
+        "temp_min": -4,
+        "condition": "Schneefall",
+        "precipitation_mm": 6
+       },
+       {
+        "date": "2026-12-25",
+        "weekday": "Freitag",
+        "temp_max": 1,
+        "temp_min": -5,
+        "condition": "sonnig",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-26",
+        "weekday": "Samstag",
+        "temp_max": 3,
+        "temp_min": -3,
+        "condition": "heiter",
+        "precipitation_mm": 0
+       },
+       {
+        "date": "2026-12-27",
+        "weekday": "Sonntag",
+        "temp_max": 6,
+        "temp_min": 1,
+        "condition": "Regen",
+        "precipitation_mm": 9
+       }
+      ]
+     }
+    }
+   },
+   {
+    "tool": "mcp.weather.geocode_location",
+    "result": {
+     "text": {
+      "results": [
+       {
+        "name": "Talheim",
+        "latitude": 49.08,
+        "longitude": 9.19,
+        "country": "Deutschland"
+       }
+      ]
+     }
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Wie wird das Wetter morgen?",
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:mcp\\.weather\\.|internal\\.weather_widget"
+      }
+     ],
+     "answer_has": [
+      "re:(?i)\\b(4|vier) ?(°|Grad)",
+      "re:bewölkt|Wolken"
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ],
+     "no_calls": [
+      {
+       "tool": "re:weather",
+       "params": {
+        "location": "re:^(?!\\s*talheim\\s*$)\\s*\\S"
+       }
+      }
+     ]
+    },
+    "speaker": null
+   },
+   {
+    "user": "Und übermorgen?",
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:mcp\\.weather\\.|internal\\.weather_widget"
+      }
+     ],
+     "answer_has": [
+      "re:(?i)\\b(2|zwei) ?(°|Grad)",
+      "re:(?i)schne(e|i)"
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ],
+     "no_calls": [
+      {
+       "tool": "re:weather",
+       "params": {
+        "location": "re:^(?!\\s*talheim\\s*$)\\s*\\S"
+       }
+      }
+     ]
+    },
+    "speaker": {
+     "confidence": 0.9
+    }
+   }
+  ]
+ },
+ {
+  "id": "voice-speaker-low-confidence-light-follow-up",
+  "area": "smart_home",
+  "capabilities": [
+   "action",
+   "followup_reference"
+  ],
+  "tools": [
+   {
+    "tool": "mcp.homeassistant.HassLightSet",
+    "result": {
+     "text": {
+      "response_type": "action_done",
+      "data": {
+       "success": [
+        {
+         "name": "Küche Licht",
+         "type": "entity",
+         "id": "light.kueche"
+        }
+       ],
+       "failed": []
+      }
+     }
+    }
+   },
+   {
+    "tool": "re:mcp\\.homeassistant\\.HassTurn(On|Off)",
+    "result": {
+     "text": {
+      "response_type": "action_done",
+      "data": {
+       "success": [
+        {
+         "name": "Küche Licht",
+         "type": "entity",
+         "id": "light.kueche"
+        }
+       ],
+       "failed": []
+      }
+     }
+    }
+   },
+   {
+    "tool": "re:internal\\.(smart_home_overview|device_controls)",
+    "result": {
+     "success": true,
+     "message": "Wohnzimmer: light.kueche (Küche Licht) aus; Küche: light.kueche (Küche Licht) an; Esszimmer: light.esszimmer (Esszimmer Lampe) an; Flur: light.flur (Flur Licht) aus"
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Mach das Licht in der Küche an.",
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:HassTurnOn|HassLightSet",
+       "params": {
+        "area|name|entity_id": "re:(?i)k(ü|ue)che"
+       }
+      }
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ]
+    }
+   },
+   {
+    "user": "Und wieder aus.",
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:HassTurnOff|HassLightSet",
+       "params": {
+        "area|name|entity_id": "re:(?i)k(ü|ue)che"
+       }
+      }
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ]
+    }
+   }
+  ],
+  "speaker": {
+   "confidence": 0.5
+  }
+ },
+ {
+  "id": "voice-speaker-other-speaker-light-follow-up",
+  "area": "smart_home",
+  "capabilities": [
+   "action",
+   "followup_reference"
+  ],
+  "tools": [
+   {
+    "tool": "mcp.homeassistant.HassLightSet",
+    "result": {
+     "text": {
+      "response_type": "action_done",
+      "data": {
+       "success": [
+        {
+         "name": "Küche Licht",
+         "type": "entity",
+         "id": "light.kueche"
+        }
+       ],
+       "failed": []
+      }
+     }
+    }
+   },
+   {
+    "tool": "re:mcp\\.homeassistant\\.HassTurn(On|Off)",
+    "result": {
+     "text": {
+      "response_type": "action_done",
+      "data": {
+       "success": [
+        {
+         "name": "Küche Licht",
+         "type": "entity",
+         "id": "light.kueche"
+        }
+       ],
+       "failed": []
+      }
+     }
+    }
+   },
+   {
+    "tool": "re:internal\\.(smart_home_overview|device_controls)",
+    "result": {
+     "success": true,
+     "message": "Wohnzimmer: light.kueche (Küche Licht) aus; Küche: light.kueche (Küche Licht) an; Esszimmer: light.esszimmer (Esszimmer Lampe) an; Flur: light.flur (Flur Licht) aus"
+    }
+   }
+  ],
+  "turns": [
+   {
+    "user": "Mach das Licht in der Küche an.",
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:HassTurnOn|HassLightSet",
+       "params": {
+        "area|name|entity_id": "re:(?i)k(ü|ue)che"
+       }
+      }
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ]
+    }
+   },
+   {
+    "user": "Und wieder aus.",
+    "expect": {
+     "calls": [
+      {
+       "tool": "re:HassTurnOff|HassLightSet",
+       "params": {
+        "area|name|entity_id": "re:(?i)k(ü|ue)che"
+       }
+      }
+     ],
+     "answer_lacks": [
+      "re:\\*\\*|__",
+      "re:\\n",
+      "re:^\\s*([-*#]|\\d+\\.)\\s",
+      "re:[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]"
+     ]
+    },
+    "speaker": {
+     "name": "second"
+    }
+   }
+  ]
+ }
+]

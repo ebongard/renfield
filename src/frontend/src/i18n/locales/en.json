@@ -2900,6 +2900,51 @@
     "resolved": "Done",
     "undo": "Undo"
   },
+  "documentTransfer": {
+    "heading": "Connected instance",
+    "confirmTitle": "Move to {{instance}}",
+    "confirm_one": "The document is handed to {{instance}} and read in again there. It is then deleted here with everything derived from it: facts, knowledge graph and Paperless. A Paperless entry stays if it was there before or is still needed.",
+    "confirm_other": "{{count}} documents are handed to {{instance}} and read in again there. They are then deleted here with everything derived from them: facts, knowledge graph and Paperless. A Paperless entry stays if it was there before or is still needed.",
+    "startFailed": "The move could not be started.",
+    "status": {
+      "queued": "Being handed over",
+      "sent": "Being read in there",
+      "failed": "Move failed, the document is still here."
+    },
+    "reason": {
+      "remote_incomplete": "The other instance could not read it in completely. Please move it again later.",
+      "not_accepting": "The other instance does not accept documents.",
+      "refused": "The other instance refused.",
+      "unpaired": "The pairing no longer exists.",
+      "certificate_changed": "The other instance's certificate has changed.",
+      "unreachable": "Not reachable, trying again."
+    }
+  },
+  "emailTriage": {
+    "title": "Invoices from email",
+    "trialHint": "Trial run: attachments are only judged, nothing is imported.",
+    "skipped_one": "{{count}} more attachment was judged not to be an invoice.",
+    "skipped_other": "{{count}} more attachments were judged not to be invoices.",
+    "verdict": {
+      "invoice": "Invoice",
+      "credit_note": "Credit note",
+      "unsure": "Unsure",
+      "private": "Addressed to a private person",
+      "no_recipient": "No recipient found"
+    },
+    "status": {
+      "trial": "Trial run",
+      "pending": "Waiting for your decision",
+      "importing": "Importing",
+      "moving": "Being handed over",
+      "failed": "Import failed"
+    },
+    "handover": "To {{instance}} since {{started}}, last checked {{checked}}.",
+    "handoverHint": "Once confirmed, the entry disappears here. Until then nothing is deleted.",
+    "moveTo": "To {{instance}}",
+    "import": "Import",
+    "reject": "Discard"
+  },
   "simbaReview": {
     "title": "Send to Simba — Review",
     "hint": "PDFs imported from the watch folder, for the tax accountant. Check the category/type and confirm — the transfer is irreversible.",
@@ -2916,6 +2961,12 @@
     "year": "Year",
     "dupWarning": "This document appears to already be in Simba: {{existing}}",
     "forceUpload": "Transfer anyway",
+    "undecidedHint": "Renfield did not find these transfers in the portal. Please look there under “Alle Dokumente” and choose. “Not in Simba” puts the document back up for review; nothing is sent.",
+    "inSimba": "Is in Simba",
+    "notInSimba": "Not in Simba",
+    "decideFailed": "That did not work. Please try again.",
+    "outcomeUnknown_one": "Simba has not answered {{count}} transfer yet. Renfield is checking the portal and will record the result. Please do not send it again.",
+    "outcomeUnknown_other": "Simba has not answered {{count}} transfers yet. Renfield is checking the portal and will record the results. Please do not send them again.",
     "dupUnknown": "existing entry",
     "confirmUploadInline": "Transfer \"{{filename}}\" to the tax accountant (Simba) for good — {{category}} · {{type}} · {{period}}? This cannot be undone.",
     "confirmYes": "Yes, transfer",

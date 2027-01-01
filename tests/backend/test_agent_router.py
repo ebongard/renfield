@@ -279,7 +279,7 @@ class TestParseRoles:
         assert rem.mcp_servers == []
         assert set(rem.internal_tools) == {
             "internal.create_reminder", "internal.list_reminders",
-            "internal.cancel_reminder", "internal.phone_call",
+            "internal.cancel_reminder", "internal.phone_call", "internal.list_calls",
         }
         assert "utterances" not in raw["roles"]["reminders"]
         assert roles["general"].internal_tools is None

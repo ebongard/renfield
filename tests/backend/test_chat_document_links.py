@@ -608,7 +608,7 @@ def _turn(monkeypatch, role_name: str) -> list[dict]:
     # `LEGACY` = no router: the ranked-intent path, the third caller of
     # `_stream_rag_response`.
     app.state.agent_router = None if role_name == LEGACY else SimpleNamespace(
-        classify_with_context=AsyncMock(return_value=_Role(role_name)),
+        role_for_turn=AsyncMock(return_value=(_Role(role_name), None)),
         role_for_intent=lambda _intent: None,
         roles={},
     )
