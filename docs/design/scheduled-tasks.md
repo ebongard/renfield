@@ -509,7 +509,7 @@ endpoints, and the peer instance watches this one.
   host, `/api/tasks/run/` accepts only train_classifier/sanity_check, and `/api/status/` `index_status` means
   "openable", not "complete".
 - `mcp.paperless.search_index_health` (renfield-mcp-paperless ≥1.13.0) probes one DB page of ids against the index via
-  `query=id:<n>`. Misses count as `degraded` only once the probe is proven; the positive control and the remembered
+  `query=id:<n>` (Paperless 3.x: `query=*&id__in=<n>`). Misses count as `degraded` only once the probe is proven; the positive control and the remembered
   proof are what let check mode catch an index that lost its OLD documents (every old page 100 % missing).
 - The heal is an EMPTY partial PATCH because paperless-ngx `DocumentViewSet.update` re-indexes unconditionally. It
   ALWAYS fires `document_updated`, so the MCP reports `heal_blocked` while enabled "Document Updated" workflows exist
