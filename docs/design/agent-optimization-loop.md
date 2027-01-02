@@ -1731,6 +1731,27 @@ Offen: Bereichsfrage und Vorauswahl mit einem Schema, das von sich aus ein Objek
 dazu passt, gemessen auf beiden Modellen. Erst das macht die Vorgabe überflüssig.
 
 
+#### Qwen 4 auf der 5090 gegen qwen3.6, gleiche Fälle (2027-01-01) — und die Vorauswahl ohne Schalter
+
+Fenster von 31 Minuten auf dem Produktionsserver (Basalt 0.12.0, Qwen4-35B-A3B NVFP4, als `qwen3.6` bedient),
+je zwei gleichzeitige Anfragen, Qwen 4 in zwei Durchgängen mit gleichem Ergebnis:
+
+| Lauf | qwen3.6 | Qwen 4 | p50 qwen3.6 | p50 Qwen 4 |
+|---|---|---|---|---|
+| Fälle der zweiten Instanz (50 Gespräche) | 45 | 45 | 7,0 s | 3,2 s |
+| Chat-Katalog (146 Züge) | 139 | 134 | 3,1 s | 1,5 s |
+| Sprach-Katalog (74 Züge) | 71 | 68 | 2,1 s | 1,3 s |
+
+- Ohne `LLM_OPENAI_SCHEMA_OBJECT_ROOT=true` beantwortet Basalt jeden Agentenschritt mit 400; der erste Lauf war
+  deshalb ungültig (8/146). Vor einem Modelltausch muss die Einstellung auf beiden Instanzen stehen.
+- Wo die Vorauswahl ungebunden lief (zweite Instanz), packte Qwen 4 die Liste in 30 von 50 Zügen in einen
+  Codeblock; jeder dieser Züge bekam alle Werkzeuge. qwen3.6: 0 von 50. Wo sie gebunden lief: 0 auf beiden.
+- Darum ist die Bindung jetzt der einzige Pfad (Schalter `AGENT_PRESELECT_TYPED` entfernt). Gepaart auf qwen3.6,
+  dieselben Fälle nebeneinander: gebunden 45/50, ungebunden 45/50, dieselben fünf Ausfälle; gescheiterte
+  Vorauswahlen 0 gegen 1. Auf Qwen 4 ist die Änderung an diesen Fällen noch NICHT nachgemessen.
+- Ausfälle von Qwen 4, offen: beide Anrufbeantworter-Fälle (Anrufliste nicht gerufen), „im Januar fällig"
+  (Wissenssuche ohne Datumsfenster, 5 von 5), eine Anleitungsfrage geht in die Web-Recherche.
+
 ### Sprecherfälle im Sprachkatalog (2026-12-29, nur Messung)
 
 Der Sprachkatalog maß bisher nur einen erkannten Sprecher (Erkennung 0,9, alle Rechte). Ein Zug des

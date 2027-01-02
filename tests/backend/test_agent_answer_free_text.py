@@ -86,6 +86,10 @@ async def _run(script, fail_write: bool = False):
     answers = list(script)
 
     async def chat(**kwargs):
+        if kwargs["messages"][0]["role"] == "user":
+            # The tool preselection: one user message, bound to its own schema.
+            # An empty answer falls back to every tool and takes no scripted step.
+            return _resp("")
         calls.append(kwargs)
         if "format" in kwargs:
             return _resp(answers.pop(0))
