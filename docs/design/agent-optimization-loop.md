@@ -1752,6 +1752,19 @@ je zwei gleichzeitige Anfragen, Qwen 4 in zwei Durchgängen mit gleichem Ergebni
 - Ausfälle von Qwen 4, offen: beide Anrufbeantworter-Fälle (Anrufliste nicht gerufen), „im Januar fällig"
   (Wissenssuche ohne Datumsfenster, 5 von 5), eine Anleitungsfrage geht in die Web-Recherche.
 
+**Nachweis auf Qwen 4 (2027-01-02, 14:48–15:00 MEZ).** Dieselben xidra-Fälle gegen die Basalt-0.12.0-Portierung
+auf dem Testsystem (dasselbe NVFP4-Paket), beide Seiten nebeneinander, je 5 Wiederholungen, 2 Arbeiter; die
+Bäume unterscheiden sich nur in `agent_service.py` und `config.py`:
+
+| | ungebunden (main) | immer gebunden |
+|---|---|---|
+| bestanden | 45 von 50 | 45 von 50 |
+| gescheiterte Vorauswahl | 40 von 50 | 1 von 50 |
+| p50 / p90 | 22,7 / 37,1 s | 22,3 / 40,0 s |
+
+Der eine Fehlschlag der gebundenen Seite trägt eine leere Fehlermeldung (Ursache offen). Die fünf Ausfälle
+sind auf beiden Seiten `x-docs-due-january`. Die Zeiten gelten nur für die Testkarte.
+
 ### Sprecherfälle im Sprachkatalog (2026-12-29, nur Messung)
 
 Der Sprachkatalog maß bisher nur einen erkannten Sprecher (Erkennung 0,9, alle Rechte). Ein Zug des
