@@ -188,6 +188,13 @@ class TestTheEnumMatchesTheOffer:
         prompt = kwargs["messages"][0]["content"]
         enum = kwargs["format"]["items"]["enum"]
 
+        # The call itself carries the schema of exactly the offered names. The
+        # AST check above only sees an `if`; this sees every other way of
+        # leaving the binding out (early return, ternary, a later `pop`).
+        from services.agent_service import _build_preselect_schema
+        assert kwargs["format"] == _build_preselect_schema(
+            [f"mcp.server.tool_{i}" for i in range(8)])
+
         assert "mcp.server.kaputt" not in prompt, "the broken name stands in the prompt"
         assert "mcp.server.kaputt" not in enum, (
             "the enum permits a name the model never saw")

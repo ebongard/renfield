@@ -2129,8 +2129,8 @@ class AgentService:
 
         except (TimeoutError, json.JSONDecodeError, Exception) as e:
             logger.warning(
-                "Tool pre-selection failed (in={}, using all {} tools): {}",
-                input_signature, len(tool_names), e,
+                "Tool pre-selection failed (in={}, using all {} tools): {}: {}",
+                input_signature, len(tool_names), type(e).__name__, e,
             )
             return None
 

@@ -202,9 +202,13 @@ def main() -> int:
     p.add_argument("--timeout", type=float, default=180.0)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--original-task", help="Aufgabe, die in den Dateien steht")
-    p.add_argument("--typed", action="store_true",
-                   help="Antwort an ein JSON-Schema binden (Wurzel-Array, enum "
-                        "ueber die angebotenen Namen) — Prompt bleibt identisch")
+    p.add_argument("--untyped", dest="typed", action="store_false",
+                   help="Antwort NICHT an das JSON-Schema binden. Produktion bindet "
+                        "immer (Wurzel-Array, enum ueber die angebotenen Namen); "
+                        "nur fuer den Vergleich gegen die freie Antwort")
+    p.add_argument("--typed", dest="typed", action="store_true",
+                   help="Vorgabe, bleibt fuer alte Aufrufe erhalten")
+    p.set_defaults(typed=True)
     p.add_argument("--verify-signature", metavar="HEX8",
                    help="bricht ab, wenn eine Datei nicht diese Signatur hat")
     a = p.parse_args()

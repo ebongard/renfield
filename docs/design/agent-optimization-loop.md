@@ -1720,8 +1720,9 @@ Katalog mit ihnen (185 Züge). Zehn der elf Chat-Fehler
 auf Basalt liegen in einem Fall (die Frage nach Nachrichten auf der „Mailbox", vgl. D39); die Bereichswahl
 ist dort richtig, der Schritt ruft die Anrufliste nicht auf.
 
-`bin/measure-preselect.py` baut seine Anfrage selbst und kennt die Einstellung nicht: mit seinem
-Schema-Schalter schickt es die Liste an der Wurzel und bekommt von einem solchen Server ein 400.
+`bin/measure-preselect.py` baut seine Anfrage selbst und kennt die Einstellung nicht: es bindet
+wie die Produktion (abschaltbar mit `--untyped`), schickt die Liste an der Wurzel und bekommt von einem
+solchen Server ein 400.
 
 Derselbe Katalog auf der Tesla V100 mit einer Portierung von Basalt 0.12.0 (2027-01-01): Chat 347 von 350,
 Sprache 184 von 185, Wissensschalter 35 von 35 bei 14,9/27,4 s im Chat. Gegenüberstellung beider Karten:
@@ -1748,7 +1749,7 @@ je zwei gleichzeitige Anfragen, Qwen 4 in zwei Durchgängen mit gleichem Ergebni
   Codeblock; jeder dieser Züge bekam alle Werkzeuge. qwen3.6: 0 von 50. Wo sie gebunden lief: 0 auf beiden.
 - Darum ist die Bindung jetzt der einzige Pfad (Schalter `AGENT_PRESELECT_TYPED` entfernt). Gepaart auf qwen3.6,
   dieselben Fälle nebeneinander: gebunden 45/50, ungebunden 45/50, dieselben fünf Ausfälle; gescheiterte
-  Vorauswahlen 0 gegen 1. Auf Qwen 4 ist die Änderung an diesen Fällen noch NICHT nachgemessen.
+  Vorauswahlen 0 gegen 1. Die Messung auf Qwen 4 steht unter dieser Liste.
 - Ausfälle von Qwen 4, offen: beide Anrufbeantworter-Fälle (Anrufliste nicht gerufen), „im Januar fällig"
   (Wissenssuche ohne Datumsfenster, 5 von 5), eine Anleitungsfrage geht in die Web-Recherche.
 
@@ -1762,7 +1763,8 @@ Bäume unterscheiden sich nur in `agent_service.py` und `config.py`:
 | gescheiterte Vorauswahl | 40 von 50 | 1 von 50 |
 | p50 / p90 | 22,7 / 37,1 s | 22,3 / 40,0 s |
 
-Der eine Fehlschlag der gebundenen Seite trägt eine leere Fehlermeldung (Ursache offen). Die fünf Ausfälle
+Der eine Fehlschlag der gebundenen Seite trägt eine leere Fehlermeldung; die Warnzeile nannte den
+Ausnahmetyp nicht (jetzt schon), ein Zeitüberlauf hat einen leeren Text — belegt ist die Ursache nicht. Die fünf Ausfälle
 sind auf beiden Seiten `x-docs-due-january`. Die Zeiten gelten nur für die Testkarte.
 
 ### Sprecherfälle im Sprachkatalog (2026-12-29, nur Messung)
