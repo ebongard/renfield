@@ -452,10 +452,6 @@ class Settings(BaseSettings):
     agent_preselect_timeout: float = Field(default=10.0, ge=1.0, le=60.0)
     """Timeout for tool pre-selection LLM call in agent_service.py:_preselect_tools.
     Short JSON-only response, deterministic — keep low to fail fast."""
-    # Binds the tool preselect's answer to a JSON schema (root array, `enum`
-    # over the offered names). Dark: the `false` path is byte-identical to the
-    # old one, and the prompt is the same either way.
-    agent_preselect_typed: bool = False
     agent_preselect_prompt_dump: bool = False
     """Logs the COMPLETE preselect prompt at INFO. Dark.
 

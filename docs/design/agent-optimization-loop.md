@@ -1720,8 +1720,9 @@ Katalog mit ihnen (185 Züge). Zehn der elf Chat-Fehler
 auf Basalt liegen in einem Fall (die Frage nach Nachrichten auf der „Mailbox", vgl. D39); die Bereichswahl
 ist dort richtig, der Schritt ruft die Anrufliste nicht auf.
 
-`bin/measure-preselect.py` baut seine Anfrage selbst und kennt die Einstellung nicht: mit seinem
-Schema-Schalter schickt es die Liste an der Wurzel und bekommt von einem solchen Server ein 400.
+`bin/measure-preselect.py` baut seine Anfrage selbst und kennt die Einstellung nicht: es bindet
+wie die Produktion (abschaltbar mit `--untyped`), schickt die Liste an der Wurzel und bekommt von einem
+solchen Server ein 400.
 
 Derselbe Katalog auf der Tesla V100 mit einer Portierung von Basalt 0.12.0 (2027-01-01): Chat 347 von 350,
 Sprache 184 von 185, Wissensschalter 35 von 35 bei 14,9/27,4 s im Chat. Gegenüberstellung beider Karten:
@@ -1730,6 +1731,41 @@ Sprache 184 von 185, Wissensschalter 35 von 35 bei 14,9/27,4 s im Chat. Gegenüb
 Offen: Bereichsfrage und Vorauswahl mit einem Schema, das von sich aus ein Objekt ist und dessen Prompt
 dazu passt, gemessen auf beiden Modellen. Erst das macht die Vorgabe überflüssig.
 
+
+#### Qwen 4 auf der 5090 gegen qwen3.6, gleiche Fälle (2027-01-01) — und die Vorauswahl ohne Schalter
+
+Fenster von 31 Minuten auf dem Produktionsserver (Basalt 0.12.0, Qwen4-35B-A3B NVFP4, als `qwen3.6` bedient),
+je zwei gleichzeitige Anfragen, Qwen 4 in zwei Durchgängen mit gleichem Ergebnis:
+
+| Lauf | qwen3.6 | Qwen 4 | p50 qwen3.6 | p50 Qwen 4 |
+|---|---|---|---|---|
+| Fälle der zweiten Instanz (50 Gespräche) | 45 | 45 | 7,0 s | 3,2 s |
+| Chat-Katalog (146 Züge) | 139 | 134 | 3,1 s | 1,5 s |
+| Sprach-Katalog (74 Züge) | 71 | 68 | 2,1 s | 1,3 s |
+
+- Ohne `LLM_OPENAI_SCHEMA_OBJECT_ROOT=true` beantwortet Basalt jeden Agentenschritt mit 400; der erste Lauf war
+  deshalb ungültig (8/146). Vor einem Modelltausch muss die Einstellung auf beiden Instanzen stehen.
+- Wo die Vorauswahl ungebunden lief (zweite Instanz), packte Qwen 4 die Liste in 30 von 50 Zügen in einen
+  Codeblock; jeder dieser Züge bekam alle Werkzeuge. qwen3.6: 0 von 50. Wo sie gebunden lief: 0 auf beiden.
+- Darum ist die Bindung jetzt der einzige Pfad (Schalter `AGENT_PRESELECT_TYPED` entfernt). Gepaart auf qwen3.6,
+  dieselben Fälle nebeneinander: gebunden 45/50, ungebunden 45/50, dieselben fünf Ausfälle; gescheiterte
+  Vorauswahlen 0 gegen 1. Die Messung auf Qwen 4 steht unter dieser Liste.
+- Ausfälle von Qwen 4, offen: beide Anrufbeantworter-Fälle (Anrufliste nicht gerufen), „im Januar fällig"
+  (Wissenssuche ohne Datumsfenster, 5 von 5), eine Anleitungsfrage geht in die Web-Recherche.
+
+**Nachweis auf Qwen 4 (2027-01-02, 14:48–15:00 MEZ).** Dieselben xidra-Fälle gegen die Basalt-0.12.0-Portierung
+auf dem Testsystem (dasselbe NVFP4-Paket), beide Seiten nebeneinander, je 5 Wiederholungen, 2 Arbeiter; die
+Bäume unterscheiden sich nur in `agent_service.py` und `config.py`:
+
+| | ungebunden (main) | immer gebunden |
+|---|---|---|
+| bestanden | 45 von 50 | 45 von 50 |
+| gescheiterte Vorauswahl | 40 von 50 | 1 von 50 |
+| p50 / p90 | 22,7 / 37,1 s | 22,3 / 40,0 s |
+
+Der eine Fehlschlag der gebundenen Seite trägt eine leere Fehlermeldung; die Warnzeile nannte den
+Ausnahmetyp nicht (jetzt schon), ein Zeitüberlauf hat einen leeren Text — belegt ist die Ursache nicht. Die fünf Ausfälle
+sind auf beiden Seiten `x-docs-due-january`. Die Zeiten gelten nur für die Testkarte.
 
 ### Sprecherfälle im Sprachkatalog (2026-12-29, nur Messung)
 

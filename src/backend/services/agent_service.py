@@ -633,9 +633,9 @@ def _build_preselect_schema(tool_names: list[str]) -> dict:
 
     🛑 Why a ROOT ARRAY and not an object: the prompt already asks for an array
     and the parser already expects one, so binding the array shape leaves the
-    prompt BYTE-IDENTICAL. Flag off and flag on then differ in exactly one
-    variable, which is what makes the harness comparison a comparison. An
-    object (`{"tools": [...]}`) would have forced a prompt edit and measured two
+    prompt BYTE-IDENTICAL. Bound and unbound then differed in exactly one
+    variable, which made the harness comparison a comparison. An object
+    (`{"tools": [...]}`) would have forced a prompt edit and measured two
     changes at once.
 
     🛑 Verified against the live endpoint before building (cuda.local:8081,
@@ -2000,12 +2000,11 @@ class AgentService:
             # instead of with the list. The same input scored 5/5 in the probe
             # run; the miss was not in the prompt but in the free form of the
             # answer.
-            typed_format = (
-                _build_preselect_schema(offered)
-                if settings.agent_preselect_typed else None
-            )
-            if typed_format is not None:
-                classification_kwargs["format"] = typed_format
+            # Bound on every call, no switch: Qwen 4 wrapped the free answer in
+            # a code fence in 30 of 50 turns where the binding was off
+            # (2027-01-01), qwen3.6 in none -- the same cases passed equally
+            # often bound and unbound on qwen3.6.
+            classification_kwargs["format"] = _build_preselect_schema(offered)
             # One dict for the dump AND the call (#1793): the file cannot
             # drift from what the client receives.
             call_kwargs: dict = dict(
@@ -2130,8 +2129,8 @@ class AgentService:
 
         except (TimeoutError, json.JSONDecodeError, Exception) as e:
             logger.warning(
-                "Tool pre-selection failed (in={}, using all {} tools): {}",
-                input_signature, len(tool_names), e,
+                "Tool pre-selection failed (in={}, using all {} tools): {}: {}",
+                input_signature, len(tool_names), type(e).__name__, e,
             )
             return None
 

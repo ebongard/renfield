@@ -261,8 +261,8 @@ Both halves can be intact and the marker still never fire, because nothing ever 
 Eine unparsbare Antwort der Werkzeug-Vorauswahl gibt `None` zurueck — und dann stehen ALLE Werkzeuge im
 Agent-Prompt. Das ist kein Randfall: ohne Formatbindung ist die freie Antwort bauartbedingt moeglich
 (2026-10-28 live: das Modell antwortete auf „scanne nach x-idra" in der Form eines Werkzeug-AUFRUFS).
-`AGENT_PRESELECT_TYPED` bindet sie an ein Wurzel-Array mit `enum` — der Prompt bleibt dabei unveraendert,
-damit an/aus sich in genau einer Variable unterscheiden.
+Darum ist sie IMMER an ein Wurzel-Array mit `enum` gebunden (`_build_preselect_schema`), ohne Schalter: wo
+er fehlte, packte Qwen 4 die Liste in 30 von 50 Zuegen in einen Codeblock (qwen3.6: 0), 2027-01-01.
 🛑 **`maxItems` ist Pflicht, nicht Zierde.** `uniqueItems` wird von llama-server NICHT erzwungen; ohne
 Laengengrenze wiederholt das Modell einen gueltigen Namen, bis das Budget aufgebraucht ist, und die Antwort
 kommt ABGESCHNITTEN zurueck — unparsbar wie vorher. Ohne diesen Schluessel verschiebt die Bindung den Fehler.

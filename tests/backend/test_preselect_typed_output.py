@@ -1,4 +1,4 @@
-"""The tool preselection bound to a JSON schema (`AGENT_PRESELECT_TYPED`).
+"""The tool preselection is bound to a JSON schema on every call.
 
 The occasion, observed live on 2026-10-28: to "scanne nach x-idra" the
 preselection model answered in the shape of a tool CALL (`"query": "xidra"`
@@ -74,43 +74,40 @@ def test_an_empty_offer_does_not_produce_a_schema_that_matches_nothing():
     assert s["items"]["enum"] == []
 
 
-def test_the_flag_is_dark_by_default():
-    """A new feature is dark. The path with `false` has to be the old one."""
+def test_there_is_no_switch_for_the_binding():
+    """The binding corrects existing behaviour, so it has no switch: where the
+    switch was missing, Qwen 4 fenced the free answer in 30 of 50 turns
+    (2027-01-01) and every one of them fell back to ALL tools."""
     from utils.config import Settings
 
-    assert Settings.model_fields["agent_preselect_typed"].default is False
+    assert "agent_preselect_typed" not in Settings.model_fields
 
 
-def test_the_binding_is_the_ONLY_difference_the_flag_makes():
-    """🛑 Checked structurally on the AST, not on the source text: the flag
-    branch may set `format` and nothing else. Were it to set something on the
-    prompt or on the sampling options as well, the measured comparison (95 %
-    bound against 95 % unbound) would be worthless, because it would be
-    measuring two things at once.
+def test_the_binding_does_not_hang_on_a_condition():
+    """🛑 Checked on the AST: `format` is set in `_choose_tools` outside any
+    `if`. A condition around it is the switch coming back under another name.
     """
     from services import agent_service
 
     # 🛑 `dedent` is mandatory: `getsource` of a METHOD yields indented code,
-    # and `ast.parse` raises `IndentationError` on it. This test failed on that
-    # before it ever checked anything.
+    # and `ast.parse` raises `IndentationError` on it.
     source = textwrap.dedent(
         inspect.getsource(agent_service.AgentService._choose_tools))
-    tree = ast.parse(ast.unparse(ast.parse(source)))  # comments fall away
+    tree = ast.parse(source)
 
-    assignments: list[str] = []
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.If):
-            continue
-        condition = ast.unparse(node.test)
-        if "typed_format" not in condition:
-            continue
-        for k in ast.walk(node):
-            if isinstance(k, ast.Subscript) and isinstance(k.ctx, ast.Store):
-                assignments.append(ast.unparse(k))
+    def sets_format(node: ast.AST) -> bool:
+        return any(
+            isinstance(k, ast.Subscript) and isinstance(k.ctx, ast.Store)
+            and ast.unparse(k) == "classification_kwargs['format']"
+            for k in ast.walk(node)
+        )
 
-    assert assignments, "the flag branch was not found — test or code is drifting"
-    assert all("format" in z for z in assignments), (
-        f"the flag branch sets more than `format`: {assignments}")
+    assert sets_format(tree), "`format` is no longer set — test or code is drifting"
+    conditional = [
+        ast.unparse(n.test) for n in ast.walk(tree)
+        if isinstance(n, ast.If | ast.IfExp) and sets_format(n)
+    ]
+    assert not conditional, f"the binding hangs on a condition: {conditional}"
 
 
 def test_the_harness_measures_the_SAME_schema_as_production():
@@ -158,12 +155,11 @@ class TestTheEnumMatchesTheOffer:
     """
 
     @pytest.mark.unit
-    async def test_a_None_tool_is_in_neither_the_prompt_nor_the_enum(self, monkeypatch):
+    async def test_a_None_tool_is_in_neither_the_prompt_nor_the_enum(self):
         from unittest.mock import AsyncMock, MagicMock
 
         from services.agent_service import AgentService
         from services.agent_tools import AgentToolRegistry
-        from utils.config import settings
 
         registry = MagicMock(spec=AgentToolRegistry)
         tools: dict = {}
@@ -186,12 +182,18 @@ class TestTheEnumMatchesTheOffer:
         client = AsyncMock()
         client.chat = AsyncMock(return_value=response)
 
-        monkeypatch.setattr(settings, "agent_preselect_typed", True)
         await agent._preselect_tools("Test", client, "qwen3.6")
 
         kwargs = client.chat.await_args.kwargs
         prompt = kwargs["messages"][0]["content"]
         enum = kwargs["format"]["items"]["enum"]
+
+        # The call itself carries the schema of exactly the offered names. The
+        # AST check above only sees an `if`; this sees every other way of
+        # leaving the binding out (early return, ternary, a later `pop`).
+        from services.agent_service import _build_preselect_schema
+        assert kwargs["format"] == _build_preselect_schema(
+            [f"mcp.server.tool_{i}" for i in range(8)])
 
         assert "mcp.server.kaputt" not in prompt, "the broken name stands in the prompt"
         assert "mcp.server.kaputt" not in enum, (
@@ -199,35 +201,3 @@ class TestTheEnumMatchesTheOffer:
         # Negative control: the check is not trivially true -- the HEALTHY
         # names do stand in both.
         assert "mcp.server.tool_0" in enum and "mcp.server.tool_0" in prompt
-
-    @pytest.mark.unit
-    async def test_the_flag_off_path_sends_no_format_at_all(self, monkeypatch):
-        """Dark means the old path byte for byte -- no `format` in the call."""
-        from unittest.mock import AsyncMock, MagicMock
-
-        from services.agent_service import AgentService
-        from services.agent_tools import AgentToolRegistry
-        from utils.config import settings
-
-        registry = MagicMock(spec=AgentToolRegistry)
-        tools = {}
-        for i in range(8):
-            w = MagicMock()
-            w.description = f"Beschreibung {i}"
-            tools[f"mcp.server.tool_{i}"] = w
-        registry._tools = tools
-        registry.get_tool_names.return_value = list(tools.keys())
-        fake_role = MagicMock()
-        fake_role.max_steps, fake_role.prompt_key = 5, "agent_prompt"
-        fake_role.model = fake_role.ollama_url = None
-        fake_role.name = "general"
-        agent = AgentService(registry, role=fake_role)
-
-        response = MagicMock()
-        response.message.content = '["mcp.server.tool_0"]'
-        client = AsyncMock()
-        client.chat = AsyncMock(return_value=response)
-
-        monkeypatch.setattr(settings, "agent_preselect_typed", False)
-        await agent._preselect_tools("Test", client, "qwen3.6")
-        assert "format" not in client.chat.await_args.kwargs
